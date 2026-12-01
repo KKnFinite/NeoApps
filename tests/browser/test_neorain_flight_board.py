@@ -183,6 +183,10 @@ class FlightBoardBrowserTest(unittest.TestCase):
                         if delay.get_attribute("open") is None:
                             delay.locator("summary").click()
                         self.assert_flow_fits(page, board)
+                page.set_viewport_size({"width": 320, "height": 846})
+                fixture().ready(page, f"/neorain/inbound#mobile-flight-{Host.ids['arrival']}")
+                expect(board.locator("[data-neorain-mobile-inline-detail]")).to_be_visible()
+                expect(board.locator("[data-neorain-mobile-delay]")).to_have_attribute("open", "")
             else:
                 page.locator(".operational-sidebar-utilities [data-operational-board-toggle]").click()
                 expect(page.get_by_role("button", name="Exit Board View")).to_be_visible()

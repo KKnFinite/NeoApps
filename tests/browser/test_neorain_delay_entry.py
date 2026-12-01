@@ -1,6 +1,5 @@
 """Real, CSRF-protected Delay Info forms under a gateway Rain MASTER role."""
 from datetime import datetime
-from zoneinfo import ZoneInfo
 from pathlib import Path
 import unittest
 
@@ -57,8 +56,7 @@ class RainDelayEntryBrowserTest(unittest.TestCase):
         browser = self.fixture.pw.chromium.launch(headless=True)
         try:
             page = browser.new_page(viewport={'width':1920, 'height':1000})
-            self.fixture().login(page, 'rain-master')
-            page.clock.install(time=self.rain.sort_time.replace(tzinfo=ZoneInfo('America/Chicago')))
+            self.rain().login_for_sort(page, 'rain-master')
             self.fixture().ready(page, '/neorain/inbound')
             panel = self.open_panel(page, 'inbound', 1920)
             form = self.add_form(panel)
@@ -81,7 +79,7 @@ class RainDelayEntryBrowserTest(unittest.TestCase):
             page.set_default_timeout(7000)
             page.set_default_navigation_timeout(15000)
             page.on('pageerror', lambda error: print('DELAY PAGE ERROR:', str(error), flush=True))
-            self.fixture().login(page, 'rain-master')
+            self.rain().login_for_sort(page, 'rain-master')
             for board, kind in (('inbound','arrival'), ('outbound','departure')):
                 with self.subTest(engine=engine, board=board):
                     with self.fixture.app.app_context():
@@ -144,7 +142,7 @@ class RainDelayEntryBrowserTest(unittest.TestCase):
             with self.subTest(engine=engine), getattr(self.fixture.pw, engine).launch() as browser:
                 context = browser.new_context(viewport={"width": 1440, "height": 900}, service_workers="block")
                 page = context.new_page()
-                self.fixture().login(page, 'rain-master')
+                self.rain().login_for_sort(page, 'rain-master')
                 self.fixture().ready(page, '/neorain/inbound')
                 desktop = self.add_form(self.open_panel(page, 'inbound', 1440))
                 context.set_offline(True)
@@ -173,7 +171,7 @@ class RainDelayEntryBrowserTest(unittest.TestCase):
             browser = getattr(self.fixture.pw, engine).launch(headless=True)
             try:
                 page = browser.new_page(viewport={'width':width,'height':950})
-                self.fixture().login(page, 'rain-master')
+                self.rain().login_for_sort(page, 'rain-master')
                 for board in ('inbound','outbound'):
                     self.fixture().ready(page, '/neorain/' + board)
                     panel = self.open_panel(page, board, width)

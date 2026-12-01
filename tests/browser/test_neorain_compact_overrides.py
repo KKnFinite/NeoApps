@@ -130,9 +130,9 @@ class CompactRainBrowserTest(unittest.TestCase):
                             for x in geometry), geometry)
         self.assertTrue(all(not x['value'] or (len(x['value']) == 5 and x['value'][2] == ':' and x['value'].replace(':','').isdigit()) for x in geometry))
 
-    def login_for_sort(self, page):
+    def login_for_sort(self, page, username="drawer-admin"):
         page.clock.install(time=self.sort_time.replace(tzinfo=ZoneInfo("America/Chicago")))
-        self.fixture().login(page)
+        self.fixture().login(page, username)
 
     def reveal(self, page, field):
         if not page.locator(f'.rain-override[data-rain-override-field="{field}"] [data-rain-override-time]:visible').count():

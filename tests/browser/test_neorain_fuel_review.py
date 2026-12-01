@@ -30,7 +30,7 @@ class FuelReviewBrowserTest(unittest.TestCase):
                 browser=getattr(F.pw,engine).launch()
                 try:
                     context=browser.new_context(viewport={'width':width,'height':900},has_touch=width<900,is_mobile=width<900)
-                    page=context.new_page();F().login(page);F().ready(page,'/neorain/outbound')
+                    page=context.new_page();R().login_for_sort(page);F().ready(page,'/neorain/outbound')
                     def reveal():
                         if width<900:
                             button=page.locator(f'#mobile-flight-{R.ids["departure"]} [data-neorain-mobile-row-open]').first

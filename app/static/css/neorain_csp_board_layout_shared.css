@@ -551,6 +551,7 @@ body.blueprint-neorain [data-neorain-scorpion-fuel] {font:inherit; font-variant-
     body.blueprint-neorain .neorain-mobile-board .neorain-mobile-mission {
         border:0;
         border-block-end:1px solid rgba(var(--node-rgb),.18);
+        scroll-margin-block-start:calc(var(--operational-mobile-header-height,0px) + 38px);
     }
     .neorain-mobile-mission:nth-of-type(even) .neorain-mobile-mission-grid {
         background:rgba(171,151,217,.045);
