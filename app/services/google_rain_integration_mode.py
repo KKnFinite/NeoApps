@@ -53,14 +53,21 @@ def rain_integration_mode(gateway=None, sort_name=None, *, setting=None, lock=Fa
     return _normalized_mode(getattr(setting, "rain_integration_mode", None))
 
 
-def operation_mode(operation, *, lock=False):
+def operation_integration_settings(operation, *, lock=False):
     gateway = operation.gateway or Gateway.query.filter_by(code=operation.gateway_code).one_or_none()
     if gateway is None or gateway.code != operation.gateway_code:
         raise RainIntegrationTransitionError("NeoRain operation has no verified gateway.")
-    mode = rain_integration_mode(gateway, operation.sort_name, lock=lock)
+    if lock:
+        db.session.query(Gateway.id).filter_by(id=gateway.id).with_for_update(read=True).one()
+    setting = _existing_setting(gateway, operation.sort_name)
+    mode = _normalized_mode(getattr(setting, "rain_integration_mode", None))
     if mode not in RAIN_INTEGRATION_MODES:
         raise RainIntegrationTransitionError("Invalid NeoRain authority. Correct the integration mode between Sorts.")
-    return mode
+    return mode, setting
+
+
+def operation_mode(operation, *, lock=False):
+    return operation_integration_settings(operation, lock=lock)[0]
 
 
 def rain_operation_is_native(operation):

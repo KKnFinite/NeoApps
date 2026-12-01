@@ -10,7 +10,7 @@
         <tbody>{% for prefix,label in (('ramp','Ramp'),('hub','Hub')) %}
           <tr><th scope="row">{{ label }}</th>
             {% for key in (prefix ~ '_planned_payroll', prefix ~ '_actual_payroll', 'briefing_' ~ prefix ~ '_staffing_planned', 'briefing_' ~ prefix ~ '_staffing_actual') %}
-            <td data-rainrock-value="{{ key }}" title="{{ report.inputs[key].source }}">{{ report.inputs[key].display }}</td>
+            <td data-rainrock-value="{{ key }}" title="{{ report.inputs[key].source }}">{{ report.inputs[key].display }}{% if report.inputs[key].notice %} <small>{{ report.inputs[key].notice }}</small>{% endif %}</td>
             {% endfor %}
           </tr>{% endfor %}
         </tbody>

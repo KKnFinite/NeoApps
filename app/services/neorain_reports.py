@@ -24,7 +24,7 @@ from app.services.google_motherbrain_sheets import (
     _configured_reader_inputs, _create_gspread_client, _google_call,
 )
 from app.services.time_display import format_local_hhmm
-from app.services.google_rain_integration_mode import NATIVE_MODES, operation_mode, rain_operation_is_native
+from app.services.google_rain_integration_mode import NATIVE_MODES, operation_mode, operation_integration_settings
 from app.services.neorain_performance import completed_actual, completed_variance_minutes, eligible_for_performance, mission_cancelled
 
 
@@ -199,8 +199,23 @@ def _canonical_hub_working(operation, *, current=False):
     return None
 
 
+def apply_ramp_observation(operation, field, setting, *, current, saved):
+    """Keep operator entries and previously finalized reports without a slot receipt."""
+    if saved or (not current and field["value"] is not None and not operation.ramp_staffing_observation):
+        return
+    from app.services.google_ramp_staffing import projection, runtime_enabled
+    enabled = bool(setting and setting.gateway_code == operation.gateway_code
+                   and setting.live_polling_enabled and setting.ramp_staffing_reads_enabled)
+    observed = projection(operation, authorized=enabled)
+    if observed["value"] is not None:
+        field.update(value=str(observed["value"]), source=observed["source"], notice=observed.get("notice", ""))
+    elif field["value"] is None or (current and enabled and runtime_enabled()):
+        field.update(value=None, source=observed["source"])
+
+
 def resolved_report_fields(operation, *, current=False):
-    native = rain_operation_is_native(operation)
+    mode, setting = operation_integration_settings(operation)
+    native = mode in NATIVE_MODES
     google_status = "Native NeoRain" if native else "Historical Google snapshot only"
     if current and not native:
         google_status = snapshot_current_google(operation)
@@ -230,6 +245,9 @@ def resolved_report_fields(operation, *, current=False):
             "manual_value": manual.value if manual else "",
             "kind": kind,
         }
+    manual_ramp = entries.get(("ramp_actual_working", "manual"))
+    apply_ramp_observation(operation, result["ramp_actual_working"], setting, current=current,
+                           saved=manual_ramp and manual_ramp.value)
     return result, google_status
 
 

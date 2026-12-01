@@ -112,7 +112,7 @@ body.blueprint-neoraiden .raiden select:not([multiple]) {
 .rd-performance .rd-removed-total {color:var(--accent); font-weight:700}
 .rd-metric {display:grid; align-content:center; gap:3px; min-width:0; text-align:center}
 .rd-totals {display:grid; gap:6px; padding:6px 2px}
-.rd-totals [data-metric="ramp-staffing"] dd,.rd-empty {color:var(--muted)}
+.rd-totals [data-metric="ramp-staffing"] dd:empty,.rd-empty {color:var(--muted)}
 .rd-deice {position:relative; border-inline-start:3px solid var(--rd-deice-color, var(--line)); padding-inline-start:3px}
 .rd-deice-full {position:absolute; inset:0 auto auto 0; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap}
 /* NeoSubZero aircraft-state colors from neosubzero_workspace.css. */

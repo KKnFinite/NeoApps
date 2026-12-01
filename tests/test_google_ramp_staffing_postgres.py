@@ -1,0 +1,164 @@
+"""Real slot receipts, restart, concurrency, authorities and report ownership."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, time, timedelta
+from threading import Event
+from unittest import TestCase, skipUnless
+from unittest.mock import Mock, patch
+
+from app.extensions import db
+from app.models import Gateway, MotherBrainGoogleIntegrationSetting as Setting, SortDateOperation
+from app.services import google_ramp_staffing as ramp
+from app.services.neorain_daily_briefing import briefing_context
+from app.services.neorain_reports import resolved_report_fields, save_report_entry
+from tests import test_neorain_overrides_postgres as fixture
+from tests.test_neorain_sort_refresh import configure_sort_window
+
+
+class SourceTest(TestCase):
+    def test_exact_range_and_http_call_count(self):
+        client = Mock()
+        client.http_client.values_get.return_value = {"values": [[0]]}
+        from flask import Flask
+        with Flask(__name__).app_context(), patch.object(ramp, "_configured_reader_inputs", return_value=({}, "")), \
+                patch.object(ramp, "_create_gspread_client", return_value=client):
+            self.assertEqual(ramp.read_cell(lambda: True), 0)
+            with self.assertRaises(ValueError):
+                ramp.read_cell(lambda: False)
+        client.http_client.values_get.assert_called_once_with(ramp.RAIDEN_WORKBOOK_ID, "'Display'!P23",
+                                                             params={"valueRenderOption": "UNFORMATTED_VALUE"})
+
+    def test_dst(self):
+        for day, count in ((date(2026, 3, 8), 8), (date(2026, 11, 1), 12)):
+            slots = list(ramp.slots(day))
+            self.assertEqual(len(set(slots)), count)
+            self.assertEqual(len({slot.astimezone(ramp.CENTRAL).strftime('%H:%M') for slot in slots}), count)
+
+
+@skipUnless(fixture.URI, "Requires disposable loopback PostgreSQL")
+class RampStaffingTest(TestCase):
+    def setUp(self):
+        f = fixture.RainOverridePostgresTest()
+        f.setUp()
+        self.addCleanup(f.doCleanups)
+        self.app, self.gateway, self.op = f.app, f.gateway, f.operation
+        self.actor_id, self.gid = f.actor.id, f.gateway.id
+        self.night, _ = configure_sort_window(self.gateway, self.op.sort_date)
+        self.app.config["GOOGLE_MOTHERBRAIN_READER_ENABLED"] = True
+        self.slots = list(ramp.slots(self.op.sort_date + timedelta(days=1)))
+        ramp.set_reads(self.gateway, "1", self.actor_id)
+        self.setting = Setting.query.filter_by(gateway_id=self.gid, sort_name="night").one()
+        self.setting.live_polling_enabled = True
+        self.setting.updated_at = self.slots[0].replace(tzinfo=None) - timedelta(hours=1)
+        db.session.commit()
+
+    def acquire(self, at, reader):
+        ramp.acquire(self.gid, clock=lambda: at, reader=reader)
+
+    def test_slots_failures_zero_restart_shared_projections_and_history(self):
+        self.assertEqual([s.astimezone(ramp.CENTRAL).strftime("%H:%M") for s in self.slots],
+                         ["00:15","00:30","00:45","01:00","01:15","01:30","01:45","02:00","02:15","02:30","02:45","03:00"])
+        responses = [0, "", -1, RuntimeError(), False, "23", 2.5, 1, 2, 3, 4, 338]
+        reader = Mock(side_effect=responses)
+        for i, slot in enumerate(self.slots):
+            self.acquire(slot - timedelta(minutes=1), reader)
+            naive = slot.replace(tzinfo=None)
+            self.assertEqual(ramp.next_deadline(self.gid, naive - timedelta(minutes=2), naive), naive)
+            self.acquire(slot, reader)
+            db.session.remove()
+            self.acquire(slot + timedelta(seconds=9), reader)
+            self.assertIsNone(ramp.next_deadline(self.gid, naive, naive))
+            row = SortDateOperation.query.filter_by(gateway_id=self.gid).one()
+            receipt = row.ramp_staffing_observation
+            self.assertEqual(receipt["attempts"], i+1)
+            self.assertEqual(reader.call_count, i+1)
+            if i in range(7):
+                self.assertEqual(receipt["value"], 0)
+                self.assertEqual(receipt["status"], ["valid","missing","invalid","failed","invalid","invalid","invalid"][i])
+                if i:
+                    self.assertIn("stale", ramp.projection(row, authorized=True, now=slot)["source"])
+        self.acquire(slot + timedelta(minutes=15), reader)
+        self.assertEqual(reader.call_count, 12)
+        self.assertIn("final", ramp.projection(row, authorized=True, now=slot+timedelta(hours=6))["source"])
+        with patch("app.services.neorain_reports.snapshot_current_google", return_value="fixture"):
+            self.assertEqual(resolved_report_fields(row, current=True)[0]["ramp_actual_working"]["value"], "338")
+        fields = briefing_context(row)["fields"]
+        self.assertEqual(fields["briefing_ramp_staffing_actual"]["value"], "338")
+        self.assertIsNone(fields["briefing_ramp_staffing_planned"]["value"])
+        save_report_entry(row, "ramp_actual_working", "18", 0, self.actor_id)
+        self.assertEqual(briefing_context(row)["fields"]["briefing_ramp_staffing_actual"]["value"], "18")
+        self.assertEqual(resolved_report_fields(row)[0]["ramp_actual_working"]["value"], "18")
+        following = SortDateOperation(gateway_id=self.gid, gateway_code="RFD",sort_name="night",
+                                      sort_date=row.sort_date+timedelta(days=1))
+        self.assertIsNone(ramp.projection(following, authorized=True)["value"])
+
+    def test_archive_worker_schedules_only_inside_the_physical_window(self):
+        from app.services.background_deadlines import plan
+        slot = self.slots[0].replace(tzinfo=None)
+        before = slot - timedelta(minutes=5)
+        due, deadline = plan(before)
+        self.assertNotIn("ramp_staffing", due.get(self.gid, set()))
+        self.assertLessEqual(deadline, slot)
+        self.assertIn("ramp_staffing", plan(slot)[0][self.gid])
+        self.night.sort_window_end_local = time(0, 10)
+        db.session.commit()
+        self.assertNotIn("ramp_staffing", plan(slot)[0].get(self.gid, set()))
+
+    def test_scope_global_switch_and_physical_window(self):
+        slot = self.slots[0]
+        reader = Mock(return_value=12)
+        self.night.sort_window_end_local = time(0, 15)
+        db.session.commit()
+        self.acquire(slot, reader)
+        self.night.sort_window_end_local = time(5)
+        db.session.commit()
+        ramp.set_reads(self.gateway, "0", self.actor_id)
+        db.session.commit()
+        self.acquire(slot, reader)
+        self.assertTrue(self.setting.live_polling_enabled)
+        self.assertIn("reads off", ramp.projection(self.op, authorized=self.setting.ramp_staffing_reads_enabled)["source"])
+        other = Gateway(code="AAA", name="Other")
+        db.session.add(other)
+        db.session.commit()
+        with self.assertRaises(ValueError):
+            ramp.set_reads(other, "1", self.actor_id)
+        ramp.acquire(other.id, clock=lambda: slot, reader=reader)
+        ramp.set_reads(self.gateway, "1", self.actor_id)
+        db.session.commit()
+        self.acquire(slot, reader)  # Re-enabling after the boundary does not backfill it.
+        self.setting.updated_at = slot.replace(tzinfo=None) - timedelta(hours=1)
+        self.setting.live_polling_enabled = False
+        db.session.commit()
+        self.acquire(slot, reader)
+        self.setting.live_polling_enabled = True
+        self.setting.updated_at = slot.replace(tzinfo=None) - timedelta(hours=1)
+        db.session.commit()
+        self.app.config["GOOGLE_MOTHERBRAIN_READER_ENABLED"] = False
+        self.acquire(slot, reader)
+        reader.assert_not_called()
+
+    def test_two_workers_claim_once_and_off_on_fences_publication(self):
+        started, release = Event(), Event()
+        slot = self.slots[1]
+        def read():
+            started.set()
+            self.assertTrue(release.wait(10))
+            return 137
+        def worker():
+            with self.app.app_context():
+                self.acquire(slot, read)
+        with ThreadPoolExecutor(1) as pool:
+            job = pool.submit(worker)
+            try:
+                self.assertTrue(started.wait(8))
+                duplicate = Mock()
+                self.acquire(slot, duplicate)
+                duplicate.assert_not_called()
+                for enabled in ("0", "1"):
+                    ramp.set_reads(self.gateway, enabled, self.actor_id)
+                    db.session.commit()
+            finally:
+                release.set()
+            job.result(timeout=10)
+        db.session.expire_all()
+        self.assertEqual(self.op.ramp_staffing_observation["attempts"], 1)
+        self.assertNotIn("value", self.op.ramp_staffing_observation)

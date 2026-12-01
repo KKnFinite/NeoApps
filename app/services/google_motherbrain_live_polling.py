@@ -22,6 +22,7 @@ def google_motherbrain_live_polling_status(gateway=None, sort_name=None):
     setting = _existing_setting(gateway, normalized_sort)
     return {
         "enabled": bool(setting and setting.live_polling_enabled),
+        "ramp_reads": bool(setting and setting.ramp_staffing_reads_enabled),
         "gateway_code": gateway.code if gateway else None,
         "sort_name": normalized_sort,
         "persisted": setting is not None,

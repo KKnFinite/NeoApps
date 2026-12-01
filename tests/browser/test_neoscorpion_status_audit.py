@@ -1,5 +1,6 @@
 """Actual Dispatch status, advance assignment and same-stage live updates."""
 from datetime import date, datetime, timedelta
+import re
 import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -47,13 +48,13 @@ class StatusBrowserTest(unittest.TestCase):
                 starting_gallons=9000, current_gallons=9000,
             ))
             rows = []
-            for index, tail in enumerate(("N498UP", "N499UP")):
+            for index, tail in enumerate(("N498UP", "N499UP", "N497UP")):
                 outbound = SortDateMission(
                     sort_date_operation_id=op_id, sort_date=sort_date, gateway_code=gateway.code,
                     sort_name="night", mission_type="departure", mission_source="manual",
                     flight_number=f"UPS12{8 + index}", origin=gateway.code, destination="ONT",
                     timezone=zone.key, assigned_tail_number=tail, planned_fuel_load=25000,
-                    planned_datetime_utc=now + timedelta(hours=8, minutes=index),
+                    planned_datetime_utc=now + timedelta(hours=8, minutes=(1, 0, 2)[index]),
                 )
                 db.session.add(outbound)
                 db.session.flush()
@@ -73,6 +74,10 @@ class StatusBrowserTest(unittest.TestCase):
             db.session.add(arrival)
             db.session.flush()
             arrival_id = arrival.id
+            db.session.add(SortDateMission(sort_date_operation_id=op_id, sort_date=sort_date,
+                gateway_code=gateway.code, sort_name="night", mission_type="arrival", mission_source="manual",
+                flight_number="UPS127", origin="ONT", destination=gateway.code, timezone=zone.key,
+                assigned_tail_number="N497UP", arrival_status="arrived", actual_block_in_datetime_utc=now))
             db.session.commit()
 
         for engine, mobile in ((fixture.pw.chromium, False), (fixture.pw.webkit, True)):
@@ -92,15 +97,30 @@ class StatusBrowserTest(unittest.TestCase):
                     fixture().login(page)
                     page.evaluate("localStorage.setItem('neoapps.neoscorpion.spear-splash.v1','seen')")
                     fixture().ready(page, "/neoscorpion/fuel-dispatch")
-                    assumed, incoming = [
+                    assumed, incoming, arrived = [
                         page.locator(f'[data-dispatch-mission-id="{mission_id}"]') for mission_id in rows
                     ]
                     expect(assumed.locator("[data-fuel-status]")).to_have_attribute("data-fuel-status", "ready")
                     arrival_status = ".neoscorpion-dispatch-arrival .neoscorpion-dispatch-arrival-secondary"
                     expect(assumed.locator(arrival_status)).to_have_text("Assumed Here")
-                    expect(assumed).to_have_attribute("data-ready-pulse-arrived", "0")
+                    expect(assumed).to_have_attribute("data-ready-pulse-arrived", "1")
+                    expect(assumed).to_have_class(re.compile(r"\bis-arrived\b"))
                     expect(incoming.locator("[data-fuel-status]")).to_have_attribute("data-fuel-status", "pending")
                     expect(incoming.locator("[data-fuel-status-secondary]")).to_have_text("AWAITING ARRIVAL")
+                    order = page.locator(".neoscorpion-dispatch-primary-row[data-dispatch-mission-id]")
+                    def ordered(indices):
+                        expect(order).to_have_count(3)
+                        self.assertEqual(order.evaluate_all("els => els.map(el => +el.dataset.dispatchMissionId)"),
+                                         [rows[i] for i in indices])
+                    expect(arrived.locator(arrival_status)).to_have_text("Arrived")
+                    for item in (arrived, assumed):
+                        expect(item).to_have_attribute("data-ready-pulse-arrived", "1")
+                        expect(item.locator(arrival_status)).to_have_css("color", "rgb(143, 255, 168)")
+                    ordered((0, 2, 1))
+                    page.locator('[data-dispatch-arrived-first="0"]').click()
+                    ordered((1, 0, 2))
+                    page.locator('[data-dispatch-arrived-first="1"]').click()
+                    ordered((0, 2, 1))
                     if not mobile:
                         page.locator("[data-operational-board-toggle]:visible").click()
                         expect(assumed.locator(arrival_status)).to_be_visible()
@@ -112,6 +132,7 @@ class StatusBrowserTest(unittest.TestCase):
                     expect(incoming.locator("[data-fuel-status]")).to_have_attribute("data-fuel-status", "ready",
                                                                                    timeout=15000)
                     expect(incoming.locator(arrival_status)).to_have_text("On Ground")
+                    ordered((1, 0, 2))
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"))
                     page.screenshot(path=str(fixture.evidence / f"assumed-here-{engine.name}.png"))
 

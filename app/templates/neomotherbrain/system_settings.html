@@ -233,6 +233,21 @@
             <p class="view-only-pill">VIEW ONLY</p>
             {% endif %}
         </section>
+        {% if gateway.code == 'RFD' %}
+        <section class="mb-section" aria-labelledby="ramp-reads-title">
+            <div class="mb-section-title admin-heading">
+                <div><h2 id="ramp-reads-title">GOOGLE RAMP STAFFING READS</h2>
+                <p>Read Raiden Display!P23 for RFD Night every 15 minutes from 00:15 through 03:00 Central during the physical Sort. Requires Google live polling.</p></div>
+                <strong class="google-live-polling-badge {{ 'is-on' if google_live_polling_status.ramp_reads else 'is-off' }}">{{ 'ON' if google_live_polling_status.ramp_reads else 'OFF' }}</strong>
+            </div>
+            {% if can_edit_system_settings %}
+            <form method="post" class="system-settings-form">
+                <input type="hidden" name="action" value="set_ramp_staffing_reads">
+                <button class="action-button {{ 'destructive-action' if google_live_polling_status.ramp_reads else 'primary-action' }}" type="submit" name="enabled" value="{{ '0' if google_live_polling_status.ramp_reads else '1' }}">{{ 'DISABLE' if google_live_polling_status.ramp_reads else 'ENABLE' }} RAMP STAFFING READS</button>
+            </form>
+            {% else %}<p class="view-only-pill">VIEW ONLY</p>{% endif %}
+        </section>
+        {% endif %}
     </div>
 </section>
 {% endblock %}

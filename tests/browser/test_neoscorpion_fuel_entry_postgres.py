@@ -57,7 +57,7 @@ class FuelEntryBrowserTest(TestCase):
         with self.app.app_context():
             gateway = Gateway.query.filter_by(code="RFD").one()
             admin = User.query.filter_by(username="drawer-admin").one()
-            _, opening = configure_sort_window(gateway, date.today())
+            _, opening = configure_sort_window(gateway, date.today() - timedelta(days=1))
             self.inside = opening.replace(tzinfo=ZoneInfo("America/Chicago")) + timedelta(minutes=15)
             self.app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = self.inside
             operation = SortDateOperation(
@@ -114,6 +114,7 @@ class FuelEntryBrowserTest(TestCase):
 
         self.fixture.ready(page, f"{SCORPION}/fuel-dispatch")
         row = page.locator(f'[data-dispatch-mission-id="{mission_id}"]')
+        expect(row.locator(".neoscorpion-dispatch-arrival .neoscorpion-dispatch-arrival-secondary")).to_have_text("Assumed Here")
         row.locator('[name="required_fuel"]').fill("25.0")
         row.locator('[name="required_fuel"]').blur()
         expect(row.locator('[name="required_fuel"]')).to_have_attribute("data-saved-lbs", "25000")
@@ -313,3 +314,6 @@ class FuelEntryBrowserTest(TestCase):
         with self.app.app_context():
             event = NeoScorpionFuelingEvent.query.filter_by(fuel_assignment_id=assignment_id).one()
             self.assertEqual((event.fuel_work_state_id, event.transfer_fuel_gallons), (work_id, 3000))
+            self.assertEqual(SortDateMission.query.filter_by(sort_date_operation_id=self.operation_id,
+                                                             mission_type="arrival").count(), 0)
+            self.assertIsNone(db.session.get(SortDateMission, mission_id).actual_block_in_datetime_utc)

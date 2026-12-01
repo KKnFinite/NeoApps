@@ -99,6 +99,7 @@ LOCAL_SQLITE_OPTIONAL_COLUMNS = {
         "load_planner_person_id": "INTEGER",
     },
     "sort_date_operations": {
+        "ramp_staffing_observation": "JSON",
         "first_wave_window_minutes": "INTEGER",
         "second_wave_window_minutes": "INTEGER",
         "flight_api_last_attempted_poll_at_utc": "DATETIME",
@@ -125,6 +126,7 @@ LOCAL_SQLITE_OPTIONAL_COLUMNS = {
         "google_mirror_failed_at_utc": "DATETIME",
     },
     "motherbrain_google_integration_settings": {
+        "ramp_staffing_reads_enabled": "BOOLEAN NOT NULL DEFAULT 0",
         "rain_mirror_writes_enabled": "BOOLEAN NOT NULL DEFAULT 0",
         "rain_integration_mode": (
             "VARCHAR(40) NOT NULL DEFAULT 'google_primary'"
@@ -410,6 +412,7 @@ POSTGRES_OPTIONAL_COLUMNS = {
         "load_planner_person_id": "INTEGER",
     },
     "sort_date_operations": {
+        "ramp_staffing_observation": "JSONB",
         "first_wave_window_minutes": "INTEGER",
         "second_wave_window_minutes": "INTEGER",
         "flight_api_last_attempted_poll_at_utc": "TIMESTAMP",
@@ -438,6 +441,7 @@ POSTGRES_OPTIONAL_COLUMNS = {
         "google_mirror_failed_at_utc": "TIMESTAMP",
     },
     "motherbrain_google_integration_settings": {
+        "ramp_staffing_reads_enabled": "BOOLEAN NOT NULL DEFAULT FALSE",
         "rain_mirror_writes_enabled": "BOOLEAN NOT NULL DEFAULT FALSE",
         "rain_integration_mode": (
             "VARCHAR(40) NOT NULL DEFAULT 'google_primary'"

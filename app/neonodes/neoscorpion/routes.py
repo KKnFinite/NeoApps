@@ -1,3 +1,4 @@
+from app.services.neoscorpion_fueling_status import aircraft_arrival_ready
 from app.services.neoscorpion_tail_notes import tail_notes_revision
 from app.services.neoscorpion_dispatch_fragments import panel_content, spear_fragments, DispatchParts, template_context as dispatch_template_context
 from app.services.neoscorpion_admin_forms import (SettingsConflict, guard_settings, admin_form_context, truck_integrity_message)
@@ -2166,6 +2167,8 @@ def _dispatch_presentation_context(gateway, *, include_asset_choices=False, incl
         driver_admin = driver_management_context(gateway, operation, active_users=context["fuelers"])
     def present(context):
         rows = [dict(row) for row in context["rows"]]
+        for row in rows:
+            row["arrival_present"] = aircraft_arrival_ready(row)
         # Browser reorders existing DOM groups using ranks derived from full UTC
         # timestamps, never formatted clock strings or operational planning order.
         for mode in ("arrival", "etd"):
@@ -2243,7 +2246,7 @@ def _dispatch_presentation_key(row, mode="etd", arrived_first=True):
         stamp = (getattr(arrival, "actual_block_in_datetime_utc", None)
                  or getattr(arrival, "eta_datetime_utc", None)
                  or getattr(arrival, "planned_datetime_utc", None))
-    present = str(row.get('arrival_status') or '').strip().casefold() in {'arrived', 'on ground'}
+    present = aircraft_arrival_ready(row)
     return (completed, not present if arrived_first and not completed else False, stamp is None,
             utc_naive(stamp) or datetime.max,
             etd or datetime.max,

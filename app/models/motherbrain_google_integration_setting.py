@@ -23,6 +23,7 @@ class MotherBrainGoogleIntegrationSetting(db.Model):
     gateway_code = db.Column(db.String(8), nullable=False, index=True)
     sort_name = db.Column(db.String(32), nullable=False, index=True)
     live_polling_enabled = db.Column(db.Boolean, nullable=False, default=False)
+    ramp_staffing_reads_enabled = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
     rain_integration_mode = db.Column(
         db.String(40),
         nullable=False,

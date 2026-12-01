@@ -139,6 +139,16 @@ class GoogleMotherBrainLivePollingTest(unittest.TestCase):
         self.assertIn(b"Live Google Polling is now OFF.", disabled.data)
         self.assertFalse(google_motherbrain_live_polling_enabled(self.gateway, "night"))
 
+    def test_ramp_read_switch_requires_integration_edit_and_valid_value(self):
+        for role in ("watcher", "operator", "simulator", "master"):
+            self._login_role(role)
+            result = self.client.post(self.system_settings_endpoint, data={"action": "set_ramp_staffing_reads", "enabled": "1"})
+            self.assertIn(result.status_code, (302, 403))
+        self._login_role("grandmaster")
+        result = self.client.post(self.system_settings_endpoint, data={"action": "set_ramp_staffing_reads", "enabled": "invalid"})
+        self.assertEqual(result.status_code, 400)
+        self.assertFalse(MotherBrainGoogleIntegrationSetting.query.filter_by(ramp_staffing_reads_enabled=True).count())
+
     def test_watcher_and_operator_cannot_change_state_by_direct_post(self):
         ensure_google_motherbrain_live_polling_setting(self.gateway)
         db.session.commit()
