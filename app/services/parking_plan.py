@@ -905,6 +905,10 @@ def ensure_hot_departure_mission(
         if str(mission_source or "").strip().lower() == "google_motherbrain"
         else "manual"
     )
+    if source == "google_motherbrain":
+        from app.services.mission_removal import lock_removals, removed_flight
+        if removed_flight(lock_removals(operation), "departure", _hot_placeholder_flight_number(tail_number), "HOT"):
+            return None  # Preserve updates to the arrival and its shared tail.
     mission = SortDateMission(
         sort_date_operation=operation,
         sort_date=operation.sort_date,

@@ -108,7 +108,9 @@ def generate_sort_date_operation_from_master(
 
 def sync_sort_operation_with_master(operation):
     from app.services.master_schedule_sync import lock_schedule_gateway, update_linked_template
+    from app.services.mission_removal import lock_removals, removed_master
     lock_schedule_gateway(operation.gateway_code)
+    removed = lock_removals(operation)
     gateway_code = str(operation.gateway_code).strip().upper()
     sort_name = str(operation.sort_name).strip().lower()
     master_rows = (
@@ -147,7 +149,7 @@ def sync_sort_operation_with_master(operation):
                     updated.append(linked_mission)
             continue
 
-        if flight_identity(master_row.flight_number) in existing_flight_numbers:
+        if flight_identity(master_row.flight_number) in existing_flight_numbers or removed_master(removed, master_row):
             skipped.append(master_row)
             continue
 

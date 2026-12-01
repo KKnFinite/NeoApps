@@ -4177,6 +4177,9 @@ class MotherBrainRoutesTest(unittest.TestCase):
 
     def test_delete_mission_removes_mission_and_crew_assignments(self):
         operation = self._operation()
+        from tests.test_neorain_sort_refresh import configure_sort_window
+        _, opening = configure_sort_window(self.rfd_gateway, operation.sort_date)
+        self.app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = opening
         db.session.add(operation)
         mission = self._mission(operation, "departure", "DEL001")
         db.session.add(mission)
@@ -4192,6 +4195,7 @@ class MotherBrainRoutesTest(unittest.TestCase):
 
         response = self.client.post(
             f"/motherbrain/operations/{operation.id}/missions/{mission.id}/delete",
+            data={"confirm_mission_id": str(mission.id), "expected_version": mission.updated_at.isoformat(timespec="microseconds")},
             follow_redirects=False,
         )
 

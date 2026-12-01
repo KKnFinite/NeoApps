@@ -179,6 +179,8 @@ def apply_google_motherbrain_live_mission_batch(
         list(rows or ()),
         key=lambda row: (_row_number((row or {}).get("sheet_row") or (row or {}).get("row_number")) or 10**9),
     )
+    from app.services.mission_removal import lock_removals, removed_flight
+    receipts = lock_removals(operation) if ordered_rows else ()
     seen_flight_keys = set()
     results = []
     links = {
@@ -211,6 +213,13 @@ def apply_google_motherbrain_live_mission_batch(
             results.append(_skipped_result(row, str(error)))
             continue
         flight_key = flight_identity(row["flight_number"])
+        airport = row["origin"] if mission_type == "arrival" else ("HOT" if row["destination_mode"] == "hot" else row["destination"])
+        if removed_flight(receipts, mission_type, flight_key, airport, google=True):
+            # An intentional manual re-add may receive updates for its own route.
+            existing = flights.get(flight_key, {}).values()
+            if not any((m.origin if mission_type == "arrival" else m.destination).upper() == airport for m in existing):
+                results.append(_skipped_result(row, "Mission removed from this Sort in MotherBrain."))
+                continue
         if flight_key and flight_key in seen_flight_keys:
             results.append(
                 _skipped_result(row, "Duplicate Google flight row; first row wins.")

@@ -1,3 +1,4 @@
+{% from 'neomotherbrain/_planning_macros.html' import delete_mission_link %}
 {% macro mobile_flight(mission) %}
     {% if can_edit %}<a href="{{ url_for('neomotherbrain.edit_mission', operation_id=operation.id, mission_id=mission.id) }}" aria-label="Edit {{ mission.flight_number|upper }}">{{ mission.flight_number|upper }}</a>{% else %}{{ mission.flight_number|upper }}{% endif %}
 {% endmacro %}
@@ -17,7 +18,7 @@
     role="listitem"
     data-live-row
     data-live-id="mission:{{ mission.id }}"
-    data-live-version="{{ row.display_version }}-{{ can_edit|int }}"
+    data-live-version="{{ row.display_version }}-{{ can_edit|int }}-{{ can_delete|default(false)|int }}"
     aria-label="Flight {{ mission.flight_number|upper }} tail {{ mission.assigned_tail_number|upper if mission.assigned_tail_number else '-' }} origin {{ mission.origin|upper if mission.origin else '-' }} ETA {{ row.eta_time.strftime('%H:%M') if row.eta_time else '-' }} variance {{ row.eta_delta_display }}"
     {% if row.is_late %}data-mobile-arrival-late-row{% endif %}
 >
@@ -26,6 +27,7 @@
     <span class="planning-mobile-arrival-origin">{{ mission.origin|upper if mission.origin else "-" }}</span>
     <time class="planning-mobile-arrival-eta" datetime="{{ row.eta_time.isoformat() if row.eta_time else '' }}">{{ row.eta_time.strftime("%H:%M") if row.eta_time else "-" }}</time>
     <span class="planning-mobile-arrival-variance">{{ row.eta_delta_display }}</span>
+    {% if can_delete and not row.is_cancelled and not mission.master_retirement %}{{ delete_mission_link(operation, mission) }}{% endif %}
 </article>
 {% else %}
 <article
@@ -33,7 +35,7 @@
     role="listitem"
     data-live-row
     data-live-id="mission:{{ mission.id }}"
-    data-live-version="{{ row.display_version }}-{{ can_edit|int }}"
+    data-live-version="{{ row.display_version }}-{{ can_edit|int }}-{{ can_delete|default(false)|int }}"
     aria-label="Flight {{ mission.flight_number|upper }} tail {{ mission.assigned_tail_number|upper if mission.assigned_tail_number else '-' }} destination {{ row.destination_label if mission.destination else '-' }} parking {{ parking.label|upper if parking and parking.has_tail else '-' }}"
 >
     <strong class="planning-mobile-departure-flight">{{ mobile_flight(mission) }}</strong>
@@ -65,6 +67,7 @@
         <span class="planning-mobile-tail-swap-note">View</span>
         {% endif %}
     </div>
+    {% if can_delete and not row.is_cancelled and not mission.master_retirement %}{{ delete_mission_link(operation, mission) }}{% endif %}
 </article>
 {% endif %}
 {% else %}

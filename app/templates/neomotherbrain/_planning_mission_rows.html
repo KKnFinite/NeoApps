@@ -1,3 +1,4 @@
+{% from 'neomotherbrain/_planning_macros.html' import delete_mission_link %}
 {% from "neomotherbrain/_planning_macros.html" import planning_parking_cell %}
 {% for row in mission_rows %}
 {% set mission = row.mission %}
@@ -5,7 +6,7 @@
 <tr
     data-live-row
     data-live-id="mission:{{ mission.id }}"
-    data-live-version="{{ row.display_version }}-{{ can_edit|int }}"
+    data-live-version="{{ row.display_version }}-{{ can_edit|int }}-{{ can_delete|default(false)|int }}"
     {% if row.is_late %}class="is-arrival-late"{% endif %}
 >
     <td>{{ mission.wave|wave_label }}</td>
@@ -19,6 +20,7 @@
     <td>{{ row.status_label }}</td>
     <td class="table-actions planning-mission-actions">
         {% if can_edit %}
+        {% if can_delete and not row.is_cancelled and not mission.master_retirement %}{{ delete_mission_link(operation, mission) }}{% endif %}
         <a href="{{ url_for('neomotherbrain.edit_mission', operation_id=operation.id, mission_id=mission.id) }}">EDIT</a>
         <button class="table-row-button" type="button" disabled title="Tail Swap is available for departure planning rows.">TAILSWAP</button>
         {% if row.is_cancelled %}
@@ -44,7 +46,7 @@
 <tr
     data-live-row
     data-live-id="mission:{{ mission.id }}"
-    data-live-version="{{ row.display_version }}-{{ can_edit|int }}"
+    data-live-version="{{ row.display_version }}-{{ can_edit|int }}-{{ can_delete|default(false)|int }}"
 >
     <td>{{ mission.wave|wave_label }}</td>
     <td>{{ mission.flight_number|upper }}</td>
@@ -63,6 +65,7 @@
     </td>
     <td class="table-actions planning-mission-actions">
         {% if can_edit %}
+        {% if can_delete and not row.is_cancelled and not mission.master_retirement %}{{ delete_mission_link(operation, mission) }}{% endif %}
         <a href="{{ url_for('neomotherbrain.edit_mission', operation_id=operation.id, mission_id=mission.id) }}">EDIT</a>
         {% if row.is_cancelled %}
         <button class="table-row-button" type="button" disabled title="Restore this departure before using Tail Swap.">TAILSWAP</button>

@@ -123,6 +123,9 @@ def _reconcile_operation(master, previous, operation, *, linked=None):
     if len(linked) > 1:
         raise MasterScheduleConflict(f"{master.flight_number} has multiple linked missions. Review this Sort before editing.")
     mission = next(iter(linked), None)
+    from app.services.mission_removal import removed_master
+    if not mission and removed_master(operation.mission_removals or (), master):
+        return False
     if not eligible and not mission:
         return False
     if operation.locked_at_utc:
