@@ -11,6 +11,13 @@ from app.services.neorain_daily_briefing import (
 from tests import test_neorain_overrides as fixtures
 
 
+CLOSEOUT_INPUTS = {
+    'planned_fph': '75000', 'actual_fph': '72000', 'smalls_percent': '32.5',
+    'hub_planned_payroll': '9', 'hub_actual_payroll': '1', 'ramp_planned_payroll': '17',
+    'shift_on_payroll': '11', 'load_unload_on_payroll': '5',
+}
+
+
 class DailyBriefingTest(TestCase):
     def setUp(self):
         self.f=fixtures.RainOverrideTest();self.f.setUp();self.addCleanup(self.f.doCleanups)
@@ -210,6 +217,11 @@ class DailyBriefingTest(TestCase):
         self.assertEqual(NeoRainReportEntry.query.filter_by(value="Denied").count(), 0)
 
     def test_optional_delay_details_preserve_concise_text_order_zero_and_full_notes(self):
+        saved = self.post(CLOSEOUT_INPUTS)
+        self.assertEqual(saved.status_code, 200, saved.json)
+        self.assertEqual(saved.json['fields']['ramp_actual_payroll']['value'], '16')
+        for key, value in CLOSEOUT_INPUTS.items():
+            self.assertEqual(saved.json['fields'][key]['value'], value)
         long_note = 'Complete saved note ' * 150 + 'END\nOriginal second line'
         db.session.add_all([
             NeoRainDelayInfo(sort_date_mission_id=self.arrival.id, minutes=10, code='GL', notes='Arrival only'),
@@ -223,6 +235,8 @@ class DailyBriefingTest(TestCase):
         self.assertIn('RFD-SDF UPS948 N948UP +11 RS/WS', concise)
         self.assertNotIn('Late inbound', concise)
         detailed = format_briefing(context, include_delay_details=True)
+        for text in (concise, detailed):
+            self.assertNotRegex(text, r'(?im)^(.*FPH|Smalls Processed|(?:Ramp|Hub) Payroll (?:Planned|Actual)):')
         arrival = 'SDF-RFD UPS1487 N438UP +15 — 10 GL - Arrival only'
         departure = 'RFD-SDF UPS948 N948UP +11 — 11 RS - Late inbound; 0 WS - ' + long_note + '; 5 RS - Last entry'
         self.assertIn(arrival, detailed)
