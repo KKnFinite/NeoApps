@@ -274,6 +274,13 @@ def format_dispatch_thousands(value):
     return f"{amount / Decimal('1000'):.1f}"
 
 
+def format_fuel_reading_thousands(value):
+    """Keep measured pounds intact in an editable Fueler field."""
+    if value is not None and value % 100:
+        return format_entered_thousands(value)
+    return format_dispatch_thousands(value)
+
+
 def gallons_to_lbs(gallons, density_lbs_per_gallon):
     gallons_value = _decimal_or_none(gallons)
     density = _positive_decimal(density_lbs_per_gallon, "Fuel density must be greater than zero.")
@@ -1685,6 +1692,8 @@ class FuelerSaveResult:
     revision: int
     tail_fuel_state: NeoScorpionTailFuelState | None
     fuel_work_state: NeoScorpionFuelWorkState | None
+    saved_edit_state: dict | None = None
+
 
 
 @dataclass(frozen=True)
@@ -2561,11 +2570,18 @@ def save_fueler_entry(gateway, user, form, *, now_utc=None, dispatcher=False, re
     )
     current = fueler_edit_state(assignment, mission, fuel_work_state, tail_fuel_state, tank_states)
     submitted = {}
+    tank_labels = dict(tank_layout)
     for key in current:
         if key not in form:
             continue
         if key.startswith(("remaining_", "actual_")) or key == "apu_override_allowance":
-            submitted[key] = display_thousands_to_lbs(form.get(key))
+            try:
+                submitted[key] = display_thousands_to_lbs(form.get(key))
+            except ValueError as exc:
+                reading, _, code = key.partition("_")
+                label = ("Manual APU allowance" if key == "apu_override_allowance"
+                         else f"{tank_labels[code]} {reading.title()}")
+                raise ValueError(f"{label}. {exc}") from None
         elif key == "apu_running":
             choices = {"not_confirmed": None, "no": False, "yes": True}
             if form.get(key) not in choices:
@@ -2581,7 +2597,8 @@ def save_fueler_entry(gateway, user, form, *, now_utc=None, dispatcher=False, re
             submitted[key] = (form.get(key) or "").strip() or None
     _check_fueler_expected(expected, current, submitted)
     if assignment.completed_at_utc is not None and all(current.get(key) == value for key,value in submitted.items()):
-        return FuelerSaveResult(False, int(asset_state.revision if asset_state else 0), tail_fuel_state, fuel_work_state)
+        return FuelerSaveResult(False, int(asset_state.revision if asset_state else 0), tail_fuel_state,
+                                fuel_work_state, saved_edit_state=current)
     _validate_fueler_work_access(assignment, mission, fuel_work_state)
     if fuel_work_state and fuel_work_state.physical_transfer_review and "transfer_fuel_gallons" in form:
         if not dispatcher or not (form.get("segment_review_reason") or "").strip():
@@ -2603,12 +2620,12 @@ def save_fueler_entry(gateway, user, form, *, now_utc=None, dispatcher=False, re
         remaining_field = f"remaining_{tank_code}"
         actual_field = f"actual_{tank_code}"
         if remaining_field in form:
-            remaining_lbs = display_thousands_to_lbs(form.get(remaining_field))
+            remaining_lbs = submitted[remaining_field]
             submitted_nonnull_remaining = (
                 submitted_nonnull_remaining or remaining_lbs is not None
             )
         if actual_field in form:
-            actual_lbs = display_thousands_to_lbs(form.get(actual_field))
+            actual_lbs = submitted[actual_field]
         if actual_lbs is not None and remaining_lbs is None:
             raise ValueError(f"Enter Remaining before Actual for {_label}.")
         final_tank_values[tank_code] = (remaining_lbs, actual_lbs)
@@ -2709,9 +2726,7 @@ def save_fueler_entry(gateway, user, form, *, now_utc=None, dispatcher=False, re
                                        if "apu_override_enabled" in form or expected is None else target_apu_override_enabled)
         if target_apu_override_enabled:
             if "apu_override_allowance" in form:
-                target_apu_override_allowance_lbs = display_thousands_to_lbs(
-                    form.get("apu_override_allowance")
-                )
+                target_apu_override_allowance_lbs = submitted["apu_override_allowance"]
             if target_apu_override_allowance_lbs is None:
                 raise ValueError("Enter a nonnegative APU override allowance.")
         else:
@@ -2822,6 +2837,7 @@ def save_fueler_entry(gateway, user, form, *, now_utc=None, dispatcher=False, re
             revision=revision,
             tail_fuel_state=tail_fuel_state,
             fuel_work_state=fuel_work_state,
+            saved_edit_state=current,
         )
 
     if tank_changed or apu_changed or apu_source_changed or apu_override_changed or transfer_changed or current_notes != target_notes:
@@ -2937,6 +2953,8 @@ def save_fueler_entry(gateway, user, form, *, now_utc=None, dispatcher=False, re
         revision=int(asset_state.revision),
         tail_fuel_state=tail_fuel_state,
         fuel_work_state=fuel_work_state,
+        saved_edit_state=fueler_edit_state(assignment, mission, fuel_work_state, tail_fuel_state,
+                                           tank_states_by_code.values()) if require_expected else None,
     )
 
 
@@ -6416,8 +6434,8 @@ def tank_presentation(tank_layout, tanks, planned, apu_running, allowance):
         cells.append(dict(code=code, label=label,
             remaining_lbs=state.remaining_lbs if state else None,
             actual_lbs=state.actual_lbs if state else None, planned_lbs=planned_lbs,
-            remaining_display=format_dispatch_thousands(state.remaining_lbs if state else None),
-            actual_display=format_dispatch_thousands(state.actual_lbs if state else None),
+            remaining_display=format_fuel_reading_thousands(state.remaining_lbs if state else None),
+            actual_display=format_fuel_reading_thousands(state.actual_lbs if state else None),
             planned_display=format_display_thousands(planned_lbs) if planned_lbs is not None else '-'))
     remaining, remaining_lbs, actual, actual_lbs, neo_lbs = _fuel_work_calculation(
         tank_layout, tanks, apu_running, allowance)
@@ -7131,7 +7149,7 @@ def _fuel_rows(
                 "apu_override_enabled": apu_override_enabled,
                 "apu_override_allowance_lbs": apu_override_allowance_lbs,
                 "apu_override_allowance_display": (
-                    format_dispatch_thousands(apu_override_allowance_lbs)
+                    format_fuel_reading_thousands(apu_override_allowance_lbs)
                     if apu_override_allowance_lbs is not None
                     else "-"
                 ),

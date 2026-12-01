@@ -28,6 +28,12 @@
 {% endif %}
             <article class="neoscorpion-fueler-card" {% if direct_entry %}data-direct-entry-mission-id="{{ row.mission.id }}"{% else %}data-fuel-assignment-id="{{ row.assignment.id }}"{% endif %} data-physical-work-id="{{ row.physical_work_id or '' }}" data-fuel-card-key="{{ screen_ref }}:{{ row.fuel_work_state.id if row.fuel_work_state else row.tail_number }}:{{ row.physical_sequence or '' }}" data-fuel-data-card data-dispatcher-panel="{{ 'true' if dispatcher_panel|default(false) else 'false' }}" data-screen-mode="{{ 'dispatcher_direct_entry' if direct_entry else 'dispatcher_open' if dispatcher_panel|default(false) else 'fueler' }}" data-edit-baseline='{{ row.edit_baseline|tojson }}'>
                 <p class="neoscorpion-save-status" data-fuel-data-status role="status" aria-live="polite"></p>
+                <section data-fuel-draft-review aria-label="Retained fuel entry draft" tabindex="-1" hidden>
+                    <p data-fuel-draft-message></p>
+                    <ul data-fuel-draft-values></ul>
+                    <button class="action-button" type="button" data-fuel-draft-apply>Apply reviewed draft</button>
+                    <button class="action-button" type="button" data-fuel-draft-discard>Discard draft</button>
+                </section>
                 {% if row.is_source_segment %}<p class="neoscorpion-calculation-warning">PRIOR PHYSICAL VISIT · SEGMENT {{ row.physical_work_id }} / {{ row.physical_sequence }} · Finalizing this work does not complete the current visit.</p>{% endif %}
                 {% if row.assignment_update_pending and not dispatcher_panel|default(false) %}
                 <div class="neoscorpion-assignment-update" data-assignment-update-notice role="status">
