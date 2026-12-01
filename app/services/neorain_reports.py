@@ -216,6 +216,7 @@ def report_facts(operation, *, current=False, refresh_recap=False):
         fields[key] = dict(label=label, kind=kind, value=value,
                            source=("NeoRain entry" if row.data_source == "manual" else "Google RFD Recap") if row else "Unavailable",
                            editable=True, version=own.version if own else 0, manual_value=own.value if own else "")
+    staffing.project_plans(operation, gateway_id, fields, manual)
     staffing.project(operation, fields, staffing.native_counts(operation, current=current), setting, current=current)
     for key, target in staffing.LEGACY.items():
         # Both legacy entry points report the same effective value. Keep each
@@ -232,8 +233,10 @@ def resolved_report_fields(operation, *, current=False):
 
 
 def save_report_entry(operation, field, value, expected_version, user_id, *, current=False):
-    if field in staffing.COMBINED_ACTUALS:
+    if field in staffing.COMBINED_ACTUALS or field == "ramp_planned_working":
         raise ValueError("Ramp totals are calculated from Shift and Load/Unload.")
+    if field == "hub_planned_working":
+        raise ValueError("Use Hub Planned to Work in the shared Sort Inputs.")
     if field not in REPORT_FIELDS:
         raise ValueError("Unknown recap field.")
     if field in ("hub_actual_working", "hub_actual_payroll") and (

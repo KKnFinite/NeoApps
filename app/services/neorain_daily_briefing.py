@@ -6,7 +6,7 @@ fields live alongside them in the existing versioned report-entry table.
 from decimal import Decimal
 
 from app.extensions import db
-from app.models import NeoRainReportEntry, SortDateOperation
+from app.models import Gateway, NeoRainReportEntry, NeoRainStaffingPlan, SortDateOperation
 from app.services.mission_identity import flight_identity
 from app.services.neorain_delay_info import format_delay_details, mission_delay_entries
 from app.services.neorain_reports import report_facts, _mission_rows, _report_gateway_id, normalize_report_value
@@ -73,32 +73,57 @@ def save_inputs(operation, values, versions, user_id, *, current=False, specs=No
     specs = specs or INPUTS
     if not isinstance(values, dict) or not values or set(values) - specs.keys():
         raise ValueError('Choose valid briefing inputs.')
-    if values.keys() & staffing.COMBINED_ACTUALS:
+    if values.keys() & (staffing.COMBINED_ACTUALS | {staffing.RAMP_PLAN, "ramp_planned_working"}):
         raise ValueError("Ramp totals are calculated from Shift and Load/Unload.")
     if not isinstance(versions, dict) or set(versions) != set(values):
         raise ValueError('Provide the saved version of each changed input.')
     normalized = {key: _normalize(key, raw, specs) for key, raw in values.items()}
+    plan_keys = values.keys() & staffing.PLAN_KEYS
+    if any(normalized[key] is None and values[key].strip() for key in plan_keys):
+        raise ValueError("Enter a nonnegative whole-number plan or clear the field.")
     if any(type(value) is not int or value < 0 for value in versions.values()):
         raise ValueError('Input versions must be nonnegative integers.')
-    # Serialize first inserts as well as edits, without changing the sort itself.
-    db.session.execute(db.select(SortDateOperation.id).where(
-        SortDateOperation.id == operation.id).with_for_update()).all()
-    if set(values) & staffing.COMPONENTS.keys():
-        owned = staffing.native_counts(operation, current=current).keys() & values.keys()
-        if owned:
-            raise BriefingConflict(f"NeoStaffing owns {specs[sorted(owned)[0]][0]}. Reload the saved inputs.")
-    rows = {row.field_name: row for row in NeoRainReportEntry.query.filter_by(
-        sort_date_operation_id=operation.id, data_source='manual')
-        .filter(NeoRainReportEntry.field_name.in_(values)).populate_existing().with_for_update().all()}
-    for key in values:
-        row = rows.get(key)
-        if (row.version if row else 0) != versions[key]:
-            raise BriefingConflict(f'{specs[key][0]} changed. Reload the saved inputs before retrying.')
     gateway_id = _report_gateway_id(operation)
     if gateway_id is None:
         raise ValueError('This sort does not have a valid gateway.')
+    if plan_keys:
+        # Different operations can edit the same inherited plan concurrently.
+        # FOR NO KEY UPDATE allows other nodes to insert rows referencing this gateway.
+        db.session.execute(db.select(Gateway.id).where(Gateway.id == gateway_id)
+                           .with_for_update(key_share=True)).one()
+    archived_at = db.session.execute(db.select(SortDateOperation.archived_at_utc).where(
+        SortDateOperation.id == operation.id).with_for_update()).scalar_one()
+    if values.keys() & (staffing.COMPONENTS.keys() - staffing.PLAN_KEYS):
+        owned = staffing.native_counts(operation, current=current).keys() & values.keys()
+        if owned:
+            raise BriefingConflict(f"NeoStaffing owns {specs[sorted(owned)[0]][0]}. Reload the saved inputs.")
+    # Only Hub can have a manual plan in the pre-component report table.
+    entry_keys = values.keys() - (staffing.PLAN_KEYS - {"briefing_hub_staffing_planned"})
+    rows = {row.field_name: row for row in NeoRainReportEntry.query.filter_by(
+        sort_date_operation_id=operation.id, data_source='manual')
+        .filter(NeoRainReportEntry.field_name.in_(entry_keys)).populate_existing().with_for_update().all()} if entry_keys else {}
+    revisions = staffing.effective_plans(operation, gateway_id, plan_keys) if plan_keys else {}
+    carries_forward = bool(plan_keys and staffing.plan_carries_forward(operation, current, archived_at))
+    for key in values:
+        row = rows.get(key)
+        version = row.version if row else 0
+        if key in plan_keys:
+            _, _, version = staffing.plan_fact(operation, revisions.get(key), row)
+        if version != versions[key]:
+            raise BriefingConflict(f'{specs[key][0]} changed. Reload the saved inputs before retrying.')
     for key, value in normalized.items():
         row = rows.get(key)
+        if key in plan_keys:
+            previous = revisions.get(key)
+            quantity = int(value) if value is not None else None
+            if previous and previous.sort_date_operation_id == operation.id and previous.quantity == quantity:
+                continue
+            db.session.add(NeoRainStaffingPlan(
+                gateway_id=gateway_id, sort_date_operation_id=operation.id, sort_date=operation.sort_date,
+                sort_name=operation.sort_name.casefold(), field_name=key, updated_by_user_id=user_id,
+                quantity=quantity,
+                carries_forward=carries_forward))
+            continue
         value = value or ''  # Numeric zero is normalized to the nonempty string "0".
         if row is None:
             if not value:
@@ -212,8 +237,8 @@ def format_briefing(context, *, include_delay_details=False):
          f'{operation.gateway_code} {operation.sort_name.title()} Update', '********************',
          f"Safety: {value('briefing_safety')}", f"Incident: {value('briefing_incident')}",
          f"Volume Plan: {value('planned_volume')}", f"Volume Actual: {value('actual_volume')}",
-         f"Ramp Staffing: {value('briefing_ramp_staffing_actual')}/{value('briefing_ramp_staffing_planned')}{ramp_suffix}",
-         f"Hub Staffing: {value('briefing_hub_staffing_actual')}/{value('briefing_hub_staffing_planned')}"],
+         f"Ramp Staffing: {value('briefing_ramp_staffing_planned')}/{value('briefing_ramp_staffing_actual')}{ramp_suffix}",
+         f"Hub Staffing: {value('briefing_hub_staffing_planned')}/{value('briefing_hub_staffing_actual')}"],
         performance('INBOUND PERFORMANCE', context['inbound']),
         [f'SERVICE ISSUES: {issues}', f"Inbound missorts: {value('briefing_inbound_missorts')}", f"LIB's: {value('briefing_libs')}"],
         performance('OUTBOUND PERFORMANCE', context['outbound']),

@@ -114,15 +114,15 @@ class FullNativeRainTest(TestCase):
     def test_staffing_payroll_and_worked_keep_distinct_values_both_directions(self):
         url = f"?operation_id={self.operation.id}"
         values = {"ramp_planned_payroll": "610", "shift_on_payroll": "0", "load_unload_on_payroll": "0",
-                  "briefing_ramp_staffing_planned": "480", "shift_actual_worked": "107", "load_unload_actual_worked": "320",
+                  "shift_planned_to_work": "180", "load_unload_planned_to_work": "300", "shift_actual_worked": "107", "load_unload_actual_worked": "320",
                   "hub_planned_payroll": "781", "hub_actual_payroll": "796",
                   "briefing_hub_staffing_planned": "650", "briefing_hub_staffing_actual": "599"}
         response = self.client.post("/neorain/rainrock/inputs" + url,
             json={"values": values, "versions": dict.fromkeys(values, 0)})
         self.assertEqual(response.status_code, 200, response.json)
         state = self.client.get("/neorain/daily-briefing/state" + url).json
-        self.assertIn("Ramp Staffing: 427/480", state["briefing"])
-        self.assertIn("Hub Staffing: 599/650", state["briefing"])
+        self.assertIn("Ramp Staffing: 480/427", state["briefing"])
+        self.assertIn("Hub Staffing: 650/599", state["briefing"])
         for key, value in values.items():
             self.assertEqual(state["fields"][key]["value"], value)
         response = self.client.post("/neorain/daily-briefing/inputs" + url,
@@ -130,4 +130,4 @@ class FullNativeRainTest(TestCase):
         self.assertEqual(response.status_code, 200)
         state = self.client.get("/neorain/rainrock/state" + url).json
         self.assertEqual(state["fields"]["ramp_actual_payroll"]["value"], "668")
-        self.assertEqual(NeoRainReportEntry.query.filter_by(data_source="manual").count(), len(values))
+        self.assertEqual(NeoRainReportEntry.query.filter_by(data_source="manual").count(), len(values) - 3)

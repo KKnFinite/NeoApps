@@ -50,8 +50,10 @@
 }
 
 .neorain-staffing-inputs { width: 100%; table-layout: fixed; border-spacing: 3px; font-size: 12px; }
-.neorain-staffing-inputs th { text-align: left; }
+.neorain-staffing-inputs :is(th, td) { padding: 2px; }
+.neorain-staffing-inputs th { text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .neorain-staffing-inputs th:first-child { width: 27%; }
 .neorain-staffing-inputs label { display: block; }
 .neorain-staffing-inputs input { width: 100%; min-width: 0; box-sizing: border-box; }
 .neorain-staffing-inputs small { color: #ff9ea7; overflow-wrap: anywhere; }
+.rainrock-staffing-matrix thead th { white-space: normal; }

@@ -265,7 +265,7 @@ class RampStaffingTest(TestCase):
             save_inputs(self.op, {"shift_on_payroll": "90", "load_unload_on_payroll": "12"},
                         {"shift_on_payroll": 0, "load_unload_on_payroll": 0}, self.actor_id, current=True)
         self.assertFalse(NeoRainReportEntry.query.filter_by(field_name="load_unload_on_payroll").count())
-        inputs = {"load_unload_on_payroll": "0", "briefing_ramp_staffing_planned": "400"}
+        inputs = {"load_unload_on_payroll": "0", "shift_planned_to_work": "50", "load_unload_planned_to_work": "350"}
         save_inputs(self.op, inputs, dict.fromkeys(inputs, 0), self.actor_id, current=True)
         report, briefing = report_projections(self.op, current=True)
         self.assertEqual(report["fields"]["ramp_actual_payroll"]["value"], "3")

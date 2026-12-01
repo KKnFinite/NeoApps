@@ -22,16 +22,16 @@ class RainUICorrectionsTest(unittest.TestCase):
 
     def test_missing_report_metrics_are_truthful_placeholders_and_zero_remains_available(self):
         html=self.report_html()
-        self.assertEqual(html.count('data-rainrock-value='),13)
+        self.assertEqual(html.count('data-rainrock-value='),11)
         self.assertIn('aria-label="Ramp and Hub staffing"',html)
         self.assertIn('data-rainrock-value="actual_volume">—</strong>',html)
-        self.assertIn('data-rainrock-value="briefing_ramp_staffing_planned" title="Unavailable">—</td>',html)
+        self.assertIn('data-rainrock-value="briefing_ramp_staffing_planned" title="Both Shift and Load/Unload are required">—</td>',html)
         save_report_entry(self.f.operation,'actual_volume','0',0,self.f.actor.id)
-        save_report_entry(self.f.operation,'ramp_planned_payroll','0',0,self.f.actor.id)
+        save_report_entry(self.f.operation,'hub_actual_payroll','0',0,self.f.actor.id)
         html=self.report_html()
         self.assertIn('data-rainrock-value="actual_volume">0</strong>',html)
-        self.assertIn('data-rainrock-value="ramp_planned_payroll" title="NeoRain entry">0</td>',html)
-        self.assertEqual(html.count('data-rainrock-value='),13)
+        self.assertIn('data-rainrock-value="hub_actual_payroll" title="NeoRain entry">0</td>',html)
+        self.assertEqual(html.count('data-rainrock-value='),11)
 
     def test_briefing_content_exactly_matches_existing_projection(self):
         from app.services.neorain_daily_briefing import briefing_context,format_briefing

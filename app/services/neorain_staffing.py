@@ -1,30 +1,116 @@
 """Staffing inputs and their Hub/Ramp report projection for one physical Sort."""
 from collections import defaultdict
+from datetime import timedelta
 
 from flask import current_app
+from sqlalchemy import inspect
 from sqlalchemy.orm import aliased, joinedload
 
 from app.extensions import db
-from app.models import StaffingAttendanceSummary, StaffingDailyAttendance, StaffingUnit
+from app.models import NeoRainStaffingPlan, StaffingAttendanceSummary, StaffingDailyAttendance, StaffingUnit
 from app.services import google_ramp_staffing
+from app.services.gateway_matrix import current_gateway_local_datetime, sort_lookup_window_for_operation
 from app.services.neostaffing import attendance_operation_department_counts, _normalize_staffing_sort_name
 
 
 AREAS = (
-    ("Hub", "hub_actual_payroll", "briefing_hub_staffing_actual"),
-    ("Shift", "shift_on_payroll", "shift_actual_worked"),
-    ("Load/Unload", "load_unload_on_payroll", "load_unload_actual_worked"),
+    ("Hub", "hub_actual_payroll", "briefing_hub_staffing_planned", "briefing_hub_staffing_actual"),
+    ("Shift", "shift_on_payroll", "shift_planned_to_work", "shift_actual_worked"),
+    ("Load/Unload", "load_unload_on_payroll", "load_unload_planned_to_work", "load_unload_actual_worked"),
 )
 COMPONENTS = {
     key: (f"{area} {metric}", "number")
-    for area, payroll, worked in AREAS
-    for key, metric in ((payroll, "On Payroll"), (worked, "Actual Worked"))
+    for area, payroll, planned, worked in AREAS
+    for key, metric in ((payroll, "On Payroll"), (planned, "Planned to Work"), (worked, "Actual Worked"))
 }
+PLAN_KEYS = frozenset(planned for _, _, planned, _ in AREAS)
+RAMP_PLAN = "briefing_ramp_staffing_planned"
 COMBINED_ACTUALS = {"briefing_ramp_staffing_actual", "ramp_actual_working", "ramp_actual_payroll"}
 LEGACY = {
     f"briefing_{side}_staffing_{period}": f"{side}_{period}_working"
     for side in ("hub", "ramp") for period in ("planned", "actual")
 }
+
+
+def effective_plans(operation, gateway_id, keys):
+    """One indexed latest-revision lookup per area, in a single SQL statement."""
+    plan = NeoRainStaffingPlan
+    inherited = [plan.carries_forward.is_(True), plan.sort_date < operation.sort_date]
+    if operation.archived_at_utc:
+        inherited.append(plan.created_at <= operation.archived_at_utc)
+    eligible = db.or_(plan.sort_date_operation_id == operation.id, db.and_(*inherited))
+    latest = [db.select(plan.id).where(
+        plan.gateway_id == gateway_id, plan.sort_name == operation.sort_name.casefold(),
+        plan.field_name == key, plan.sort_date <= operation.sort_date, eligible,
+    ).order_by(plan.sort_date.desc(), plan.id.desc()).limit(1).correlate(None).scalar_subquery()
+        for key in sorted(keys)]
+    return {row.field_name: row for row in plan.query.filter(plan.id.in_(latest))}
+
+
+def plan_carries_forward(operation, current, archived_at):
+    if archived_at:
+        return False
+    if current:
+        return True
+    now = current_gateway_local_datetime(operation.gateway)
+    if operation.sort_date != now.date():
+        return operation.sort_date > now.date()
+    opening, _ = sort_lookup_window_for_operation(operation)
+    return now < opening
+
+
+def adopt_existing_hub_plans(connection):
+    """One-time additive migration on the DDL connection, including pre-created Sorts."""
+    from app.models import NeoRainReportEntry, SortDateOperation, SortTimelineSortSetting
+    from app.services.gateway_matrix import _sort_window_for_date
+
+    entry, op, hours = NeoRainReportEntry, SortDateOperation, SortTimelineSortSetting
+    catalog = inspect(connection)
+    if not catalog.has_table(entry.__tablename__) or not catalog.has_table(hours.__tablename__):
+        return
+    now = current_gateway_local_datetime()
+    candidates = db.select(entry.gateway_id, entry.sort_date, entry.sort_name, entry.sort_date_operation_id,
+        entry.value, entry.updated_by_user_id, hours.sort_window_start_local, hours.sort_window_end_local
+    ).join_from(entry, op, op.id == entry.sort_date_operation_id).outerjoin(hours, db.and_(
+        hours.gateway_id == entry.gateway_id, hours.sort_name == db.func.lower(entry.sort_name)
+    )).where(entry.field_name == "briefing_hub_staffing_planned", entry.data_source == "manual",
+             entry.updated_by_user_id.is_not(None), entry.sort_date >= now.date() - timedelta(days=1),
+             op.archived_at_utc.is_(None), entry.gateway_id == op.gateway_id, entry.sort_date == op.sort_date,
+             db.func.lower(entry.sort_name) == db.func.lower(op.sort_name))
+    seeds = []
+    for row in connection.execute(candidates):
+        if not (row.value.isascii() and row.value.isdecimal() and len(row.value) <= 9):
+            continue
+        if row.sort_date <= now.date():
+            if row.sort_window_start_local is None or row.sort_window_end_local is None:
+                continue
+            _, close = _sort_window_for_date(row.sort_date, row.sort_window_start_local, row.sort_window_end_local)
+            if now >= close:
+                continue
+        seeds.append(dict(gateway_id=row.gateway_id, sort_name=row.sort_name.casefold(), sort_date=row.sort_date,
+                          sort_date_operation_id=row.sort_date_operation_id, field_name="briefing_hub_staffing_planned",
+                          quantity=int(row.value), carries_forward=True, updated_by_user_id=row.updated_by_user_id))
+    if seeds:
+        connection.execute(NeoRainStaffingPlan.__table__.insert(), seeds)
+
+
+def plan_fact(operation, row, legacy):
+    # Only a manual area-specific plan is trustworthy. Never split a Ramp
+    # total or substitute planned payroll or the old Hub / Shift recap field.
+    if (legacy and (not row or row.sort_date_operation_id != operation.id)
+            and legacy.value.isascii() and legacy.value.isdecimal() and len(legacy.value) <= 9):
+        return str(int(legacy.value)), "Saved Sort plan", 0
+    if row:
+        source = "NeoRain entry" if row.sort_date_operation_id == operation.id else "Carried forward"
+        return str(row.quantity) if row.quantity is not None else None, source, row.id
+    return None, "Unavailable", 0
+
+
+def project_plans(operation, gateway_id, fields, manual):
+    revisions = effective_plans(operation, gateway_id, PLAN_KEYS)
+    for key in PLAN_KEYS:
+        value, source, version = plan_fact(operation, revisions.get(key), manual.get(key))
+        fields[key].update(value=value, manual_value=value or "", source=source, version=version)
 
 
 def _area(unit, sort_name, *, finalized=False):
@@ -73,14 +159,14 @@ def native_counts(operation, *, current):
     live = defaultdict(list)
     roster_applies = (current and not operation.archived_at_utc
                       and operation.gateway_code.upper() == current_app.config["DEFAULT_GATEWAY_CODE"].upper())
-    if roster_applies and any(not sources[area] for area, _, _ in AREAS):
+    if roster_applies and any(not sources[area] for area, *_ in AREAS):
         try:
             live_counts = attendance_operation_department_counts(operation)
         except ValueError:
             live_counts = {"scopes": ()}
         for row in live_counts["scopes"]:
             live[_area(row["scope"], operation.sort_name)].append(row)
-    for area, payroll, worked in AREAS:
+    for area, payroll, _, worked in AREAS:
         if len(sources[area]) == 1:
             row = sources[area][0]
             # Finalization emits a 0/0 row even for departments with no
@@ -124,12 +210,13 @@ def project(operation, fields, counts, setting, *, current):
                          source=receipt["source"], notice=receipt.get("notice"))
     for key, shift_key, load_key in (
         ("ramp_actual_payroll", "shift_on_payroll", "load_unload_on_payroll"),
+        (RAMP_PLAN, "shift_planned_to_work", "load_unload_planned_to_work"),
         ("briefing_ramp_staffing_actual", "shift_actual_worked", "load_unload_actual_worked"),
     ):
         total, shift, load = fields[key], fields[shift_key], fields[load_key]
         total["editable"] = False
-        if not current and total["value"] is not None:
-            continue
+        if key != RAMP_PLAN and not current and total["value"] is not None:
+            continue  # Preserve historical payroll/worked totals captured before the split.
         if shift["value"] is not None and load["value"] is not None:
             total.update(value=str(int(shift["value"]) + int(load["value"])),
                          source=f"Shift ({shift['source']}) + Load/Unload ({load['source']})",

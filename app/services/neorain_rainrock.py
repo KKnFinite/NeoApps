@@ -56,7 +56,6 @@ def report_projections(operation, *, current=False):
         except (ValueError, ArithmeticError):
             raw = None; display = '—'
         item.update(label=label, kind=kind, value=raw, display=display,
-                    version=manual[key].version if key in manual else 0,
                     input_value=raw if raw is not None else '')
         if item.get('editable') and key in ('load_unload_actual_worked', 'load_unload_on_payroll'):
             item['input_value'] = item['manual_value']

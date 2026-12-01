@@ -63,7 +63,7 @@ class DailyBriefingTest(TestCase):
         db.session.commit()
         with patch('app.services.neorain_reports.read_google_recap',side_effect=AssertionError('No Google I/O')):
             first=self.post({'briefing_safety':'No injuries\r\nWalkways inspected','actual_volume':'0',
-                             'briefing_ramp_staffing_planned':'0','briefing_hub_staffing_actual':'4'})
+                             'shift_planned_to_work':'0','briefing_hub_staffing_actual':'4'})
             self.assertEqual(first.status_code,200,first.json)
             self.assertIn('Volume Plan: UNAVAILABLE\nVolume Actual: 0',first.json['briefing'])
             self.assertIn('No injuries\nWalkways inspected',first.json['briefing'])
@@ -80,14 +80,14 @@ class DailyBriefingTest(TestCase):
 
     def test_exact_west_zone_copy_layout_and_issue_totals(self):
         values=dict(briefing_safety='None',briefing_incident='None',planned_volume='119,805',
-            actual_volume='117540',shift_actual_worked='16',load_unload_actual_worked='300',briefing_ramp_staffing_planned='320',
+            actual_volume='117540',shift_actual_worked='16',load_unload_actual_worked='300',shift_planned_to_work='20',load_unload_planned_to_work='300',
             briefing_hub_staffing_actual='500',briefing_hub_staffing_planned='520',
             briefing_inbound_missorts='252',briefing_libs='54',briefing_service='No service failures reported.',
             briefing_operational_notes='RFD: Recovery completed.\nFinal checks complete.')
         response=self.post(values);self.assertEqual(response.status_code,200,response.json)
         self.assertEqual(response.json['briefing'],
             "********************\n08/30/2026\nRFD Night Update\n********************\n"
-            "Safety: None\nIncident: None\nVolume Plan: 119,805\nVolume Actual: 117,540\nRamp Staffing: 316/320\nHub Staffing: 500/520\n\n"
+            "Safety: None\nIncident: None\nVolume Plan: 119,805\nVolume Actual: 117,540\nRamp Staffing: 320/316\nHub Staffing: 520/500\n\n"
             "INBOUND PERFORMANCE\n1 out of 1 late for 15-minutes avg\nSDF-RFD UPS1487 N438UP +15\n\n"
             "SERVICE ISSUES: 306\nInbound missorts: 252\nLIB's: 54\n\n"
             "OUTBOUND PERFORMANCE\n1 out of 1 late for 11-minutes avg\nRFD-SDF UPS948 N948UP +11 RS\n\n"
