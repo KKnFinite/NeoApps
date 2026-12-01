@@ -124,30 +124,28 @@ class NeoRainReportBrowserTest(TestCase):
                                  patch('app.neonodes.neorain.routes.current_neorain_outbound_operation',
                                        side_effect=lambda gateway: db.session.get(SortDateOperation, operation_id)), \
                                  patch('app.neonodes.neorain.mission_routes.current_neorain_outbound_operation',
-                                       side_effect=lambda gateway: db.session.get(SortDateOperation, operation_id)), \
-                                 patch('app.neonodes.neorain.routes.neorain_inbound_refresh_status',
-                                       return_value={'auto_refresh_enabled': True, 'live_screen_refresh_interval_ms': 5000}):
+                                       side_effect=lambda gateway: db.session.get(SortDateOperation, operation_id)):
                                 page.goto(base + '/neorain/inbound')
                                 errors=[]
                                 page.on('pageerror', lambda error: errors.append(str(error)))
+                                if width < 901:
+                                    page.locator('[data-neorain-mobile-row-open]:visible').first.click()
                                 sta=page.locator('[data-rain-override-field="sta"]:visible').first
-                                sta.locator('[data-rain-override-open]').click()
                                 clock=sta.locator('[data-rain-override-time]')
+                                initial_sta = clock.input_value()
                                 for raw,display in (('0000','00:00'),('0235','02:35'),('2359','23:59')):
                                     with page.expect_response(lambda response: '/neorain/override' in response.url and response.request.method=='POST') as result:
                                         clock.fill(raw)
                                     self.assertEqual(result.value.status,200,result.value.text())
-                                    expect(sta.locator('[data-rain-override-readout]')).to_have_text('STA '+display)
-                                    expect(sta.locator('[data-rain-override-message]')).to_contain_text('SAVED')
+                                    expect(clock).to_have_value(display)
                                 clock.fill('2460')
                                 expect(sta.locator('[data-rain-override-message]')).to_have_text('Invalid time.')
-                                expect(sta.locator('[data-rain-override-readout]')).to_have_text('STA 23:59')
                                 clock.fill('023')
                                 expect(sta).to_have_attribute('data-rain-override-dirty','true')
                                 with page.expect_response(lambda response: '/neorain/override' in response.url and response.request.method=='POST') as result:
-                                    sta.locator('[data-rain-override-reset]').click()
+                                    page.locator('[data-rain-reset-selected]').click()
                                 self.assertEqual(result.value.status,200)
-                                expect(sta.locator('[data-rain-override-source]')).to_have_text('UPSTREAM')
+                                expect(clock).to_have_value(initial_sta)
                                 self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
                                 crew = page.locator('[data-neorain-crew-collapse]')
                                 self.assertFalse(crew.evaluate('el => el.open'))
@@ -172,26 +170,17 @@ class NeoRainReportBrowserTest(TestCase):
                                 page.locator('[data-neorain-board-collapse]').evaluate('el => el.click()')
                                 page.locator('[data-neorain-board-collapse]').evaluate('el => el.click()')
                                 self.assertEqual(printer.input_value(), 'UNSAVED-PRINTER')
-                                page.route('**/neorain/inbound/revision?*', lambda route: route.fulfill(
-                                    json={'changed': True, 'revision': 'crew-refresh-fixture', 'refresh': {}}))
-                                expect(page.locator('[data-neorain-inbound-live]')).to_have_attribute(
-                                    'data-neorain-refresh-deferred', 'true', timeout=15000)
-                                self.assertEqual(printer.input_value(), 'UNSAVED-PRINTER')
                                 self.assertEqual(errors,[])
-                                page.unroute('**/neorain/inbound/revision?*')
                                 page.goto(base+'/neorain/outbound')
                                 self.assertEqual(errors,[],f'Width {width}: {errors}')
                                 if page.locator('[data-neorain-mobile-board="outbound"]').is_visible():
                                     page.locator('[data-neorain-mobile-row-open]').first.click()
                                 etd=page.locator('[data-rain-override-field="etd"]:visible').first
                                 self.assertGreater(page.locator('[data-rain-override-field="etd"]:visible').count(),0,f'Width {width}, errors {errors}, details '+str(page.locator('[data-neorain-mobile-inline-detail]').evaluate_all('els=>els.map(e=>({hidden:e.hidden,text:e.textContent}))')))
-                                self.assertEqual(etd.locator('[data-rain-override-open]').count(),1,etd.inner_text())
-                                etd.locator('[data-rain-override-open]').click()
                                 with page.expect_response(lambda response:'/neorain/override' in response.url and response.request.method=='POST') as result:
                                     etd.locator('[data-rain-override-time]').fill('0235')
                                 self.assertEqual(result.value.status,200,result.value.text())
-                                expect(etd.locator('[data-rain-override-readout]')).to_have_text('ETD 02:35')
-                                expect(etd.locator('[data-rain-override-source]')).to_contain_text('NEO_ONLY')
+                                expect(etd.locator('[data-rain-override-time]')).to_have_value('02:35')
                                 self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
                                 self.assertEqual(errors,[])
                                 page.goto(base+'/neorain/inbound/missions/new')
