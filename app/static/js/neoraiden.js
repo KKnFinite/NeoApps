@@ -32,7 +32,8 @@
         try {
             const response = await fetch(root.dataset.state, {
                 credentials: "same-origin", cache: "no-store", signal: controller.signal,
-                headers: { "X-Raiden-Automatic": "1", ...(revision && { "If-None-Match": '"' + revision + '"' }) }
+                headers: { "X-Raiden-Automatic": "1", "X-Raiden-Cadence": String(intervalMs / 1000),
+                    ...(revision && { "If-None-Match": '"' + revision + '"' }) }
             });
             const periods = response.headers.get("X-Raiden-Windows");
             if (periods) windows = JSON.parse(periods);
@@ -49,7 +50,13 @@
             if (response.status === 429) {
                 const raw = response.headers.get("Retry-After");
                 const delay = raw && /^\d+$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw) - Date.now();
-                retriesAfter = Date.now() + (Number.isFinite(delay) ? Math.max(0,delay) : 30000);
+                const slot = Number(response.headers.get("X-Raiden-Next-Ms"));
+                // Independent workers and intermediaries may not share slot hints.
+                const spread = Math.random() * (slot > 0 ? 500 : Math.max(5000, intervalMs));
+                retriesAfter = Date.now() + Math.max(intervalMs, Number.isFinite(delay) ? delay : 0,
+                    Number.isFinite(slot) ? slot : 0) + Math.ceil(spread);
+                warn("Refresh rate limited. Waiting to retry.");
+                return;
             }
             if (response.status !== 304) {
                 if (!response.ok) throw Error();
@@ -60,6 +67,8 @@
                 root.dispatchEvent(new Event("raiden:updated"));
             }
             revision = (response.headers.get("ETag") || "").replaceAll('"',"");
+            const next = Number(response.headers.get("X-Raiden-Next-Ms"));
+            retriesAfter = Number.isFinite(next) && next > 0 ? Date.now() + next : 0;
             stamp();
             warn("");
         } catch (_) {
