@@ -23,6 +23,9 @@ class CommandCenterBrowser(unittest.TestCase):
             op_id = op.id
             record_pull_roster(op)
             mission = SortDateMission.query.filter_by(sort_date_operation_id=op_id, flight_number="FX101").one()
+            op.window_minutes = 5
+            mission.pure_pull_time_local = time(23, 52)
+            mission.mix_pull_time_local = time(0, 51)
             mission_id = mission.id
             _, start = configure_sort_window(gateway, op.sort_date)
             db.session.add(LiveScreenRefreshSetting(gateway_id=gateway.id, screen_key="neoraiden.index", interval_seconds=15))
@@ -69,10 +72,12 @@ class CommandCenterBrowser(unittest.TestCase):
                     expect(variance).to_have_text("-5")
                     expect(arrivals.last).to_contain_text("STA 01:00")
                     waves = page.locator('[data-performance-wave="first_wave"] td')
-                    expect(waves).to_have_text(["0", "0", "0", "", "", ""])
+                    expect(waves).to_have_text(["0", "0", "0", "0", "", "", "", ""])
                     expect(arrivals.last.locator('[data-field="variance"]')).to_be_empty()
                     departure = page.locator(f'#rd-mission-{mission_id}')
                     expect(departure.locator('[data-field="pure"] .rd-value')).to_have_text("00:02")
+                    for field in ("pure", "mix"):
+                        expect(departure.locator(f'[data-field="{field}"] .rd-value')).to_have_attribute("data-value-color", "on-time")
                     expect(departure.locator(".rd-deice")).to_have_attribute("data-deice-state", "deicing")
                     expect(departure.locator(".rd-deice")).to_have_css("animation-name", "rd-deice-breathe")
                     expect(page.locator("[data-countdown],[data-refresh],[data-interval]")).to_have_count(0)
@@ -87,10 +92,12 @@ class CommandCenterBrowser(unittest.TestCase):
                         m.ramp_load_completed_at_utc = start_utc + timedelta(minutes=90)
                         m = SortDateMission.query.filter_by(sort_date_operation_id=op_id, flight_number="UPS1361").one()
                         m.eta_datetime_utc = start_utc + timedelta(hours=4, minutes=15)
+                        m.late_metrics_included_override = False
                         other = SortDateMission.query.filter_by(sort_date_operation_id=op_id, flight_number="UPS0927").one()
                         other.arrival_status = "en_route"
                         other.eta_datetime_utc = start_utc + timedelta(hours=3, minutes=50)
                         NeoErmacDoorPull.query.filter_by(sort_date_mission_id=mission_id, door="D4").one().actual_pure_pull_time_local = None
+                        NeoErmacDoorPull.query.filter_by(sort_date_mission_id=mission_id, door="D1").one().actual_mix_pull_time_local = time(0, 58)
                         event = NeoSubZeroDepartureDeiceEvent.query.filter_by(sort_date_mission_id=mission_id).one()
                         event.status, event.clear_outcome = "cleared", "sprayed"
                         event.pass1_ended_at_utc = start_utc + timedelta(minutes=4)
@@ -108,11 +115,12 @@ class CommandCenterBrowser(unittest.TestCase):
                     expect(arrivals.locator(".rd-flight")).to_have_text(["UPS0927", "UPS1361"])
                     expect(arrivals.last).to_contain_text("ETA 01:15")
                     expect(variance).to_have_text("+200")
-                    expect(waves).to_have_text(["1", "200", "200", "", "", ""])
+                    expect(waves).to_have_text(["1", "200", "200", "", "", "", "", ""])
                     expect(arrivals.first.locator('[data-field="variance"]')).to_have_text("-10")
                     expect(variance.locator(".rd-value")).to_have_attribute("data-value-color", "late")
                     expect(departure.locator('[data-field="pure"] .rd-value')).to_be_empty()
-                    expect(departure.locator('[data-field="mix"] .rd-value')).to_have_text("00:57")
+                    expect(departure.locator('[data-field="mix"] .rd-value')).to_have_text("00:58")
+                    expect(departure.locator('[data-field="mix"] .rd-value')).to_have_attribute("data-value-color", "late")
                     expect(departure.locator(".rd-deice")).to_have_attribute("title", "Completed 21:04")
                     expect(departure.locator(".rd-deice")).to_have_css("animation-name", "none")
                     self.assertTrue(page.evaluate("window.raidenRefreshMarker"))
@@ -127,6 +135,15 @@ class CommandCenterBrowser(unittest.TestCase):
                             m.departure_status = "departed" if minutes is not None else "scheduled"
                             m.actual_block_out_datetime_utc = (m.planned_datetime_utc + timedelta(minutes=minutes)
                                                                if minutes is not None else None)
+                            if minutes == -2:
+                                NeoErmacDoorPull.query.filter_by(sort_date_mission_id=mission_id, door="D4").one().actual_pure_pull_time_local = time(0, 3)
+                                other = SortDateMission.query.filter_by(sort_date_operation_id=op_id, flight_number="UPS0927").one()
+                                other.wave = "1"
+                            if minutes is None:
+                                for door in NeoErmacDoorPull.query.filter_by(sort_date_mission_id=mission_id).filter(
+                                    NeoErmacDoorPull.door.in_(("D1", "D4"))
+                                ):
+                                    door.no_pure_pull = door.no_mix_pull = True
                             db.session.commit()
                         with page.expect_response(lambda r:"/neoraiden/state" in r.url and r.status == 200):
                             page.clock.fast_forward(15000)
@@ -138,6 +155,10 @@ class CommandCenterBrowser(unittest.TestCase):
                             expect(pair.locator('[data-field="block"]')).to_have_count(0)
                             expect(marker).to_have_count(0)
                             expect(paired_row.locator('[data-field="flight"] .rd-value')).not_to_have_attribute("data-value-color", "on-time")
+                            for field in ("pure", "mix"):
+                                pull = paired_row.locator(f'[data-field="{field}"] .rd-value')
+                                expect(pull).to_have_text(f"NO {field.upper()}")
+                                self.assertIsNone(pull.get_attribute("data-value-color"))
                         else:
                             expect(pair.locator('[data-field="time"], [data-field="status"]')).to_have_count(0)
                             expect(pair.locator('[data-field="block"]')).to_be_visible()
@@ -146,6 +167,12 @@ class CommandCenterBrowser(unittest.TestCase):
                             expect(value).to_have_attribute("data-value-color", tone)
                             expect(paired_row.locator('[data-field="flight"] .rd-value')).to_have_attribute("data-value-color", tone)
                             expect(marker).to_be_visible()
+                            if minutes == -2:
+                                expect(waves).to_have_text(["1", "200", "200", "0", "", "", "", ""])
+                                for field, actual in (("pure", "00:03"), ("mix", "00:58")):
+                                    pull = paired_row.locator(f'[data-field="{field}"] .rd-value')
+                                    expect(pull).to_have_text(actual)
+                                    expect(pull).to_have_attribute("data-value-color", "late")
                     for w,h in ((1366,768),(1920,1080),(1024,768),(768,1024),(390,844)):
                         page.set_viewport_size(dict(width=w,height=h))
                         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), w+1)
@@ -192,10 +219,15 @@ class CommandCenterBrowser(unittest.TestCase):
                 finally:
                     browser.close()
                     with fixture.app.app_context():
-                        SortDateMission.query.filter_by(sort_date_operation_id=op_id, flight_number="UPS1361").one().eta_datetime_utc = start_utc + timedelta(minutes=50)
+                        arriving = SortDateMission.query.filter_by(sort_date_operation_id=op_id, flight_number="UPS1361").one()
+                        arriving.eta_datetime_utc = start_utc + timedelta(minutes=50)
+                        arriving.late_metrics_included_override = None
                         other = SortDateMission.query.filter_by(sort_date_operation_id=op_id, flight_number="UPS0927").one()
-                        other.arrival_status, other.eta_datetime_utc = None, None
-                        NeoErmacDoorPull.query.filter_by(sort_date_mission_id=mission_id, door="D4").one().actual_pure_pull_time_local = time(0, 2)
+                        other.arrival_status = other.eta_datetime_utc = other.wave = None
+                        doors = NeoErmacDoorPull.query.filter_by(sort_date_mission_id=mission_id)
+                        west, east = doors.filter_by(door="D4").one(), doors.filter_by(door="D1").one()
+                        west.actual_pure_pull_time_local, west.no_pure_pull = time(0, 2), False
+                        east.actual_mix_pull_time_local, east.no_pure_pull, east.no_mix_pull = time(0, 57), False, False
                         event = NeoSubZeroDepartureDeiceEvent.query.filter_by(sort_date_mission_id=mission_id).one()
                         event.status = "configured"
                         event.clear_outcome = event.pass1_ended_at_utc = event.radio_state = None

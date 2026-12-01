@@ -1,4 +1,5 @@
 """Round-trip authority changes using only a disposable loopback PostgreSQL schema."""
+import re
 import unittest
 from unittest.mock import patch
 
@@ -12,7 +13,7 @@ from app.models import (
 from app.services import neosektor_sheets_compat as sheets
 from app.services.neosektor_live_counts import native_uld_summary
 from tests import test_gateway_shell as fixtures
-from tests.neoraiden_fixtures import busy_sort, record_attendance, record_counts
+from tests.neoraiden_fixtures import busy_sort, record_attendance, record_counts, record_pull_roster
 from tests import test_neoraiden as raiden
 from tests.test_neoraiden import seed_sort
 from tests.test_sektor_ermac_performance_postgres import URI, postgres
@@ -66,7 +67,55 @@ class SektorRaidenMigrationTest(unittest.TestCase):
         db.session.commit()
         updated = unchanged(attendance.headers['ETag'])
         self.assertEqual(updated.status_code, 200)
-        self.assertIn('E 3 · W 3', updated.json['html'])
+        self.assertRegex(updated.json['html'], r'<tr data-openings>\s*<th[^>]*>Openings</th><td>3</td><td>3</td>')
+
+    def test_pull_timing_reads_plans_in_the_authorized_mission_projection(self):
+        from datetime import datetime, time
+        from app.models import GatewayNodeRole, NeoNode, SortDateMission
+
+        op = seed_sort(self.gateway)
+        record_pull_roster(op)
+        self.app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = datetime.combine(op.sort_date, time(21))
+        self.user.role = "watcher"
+        scorpion = NeoNode.query.filter_by(code="scorpion").one()
+        GatewayNodeRole.query.filter_by(node_id=scorpion.id).update({"is_active": False})
+        mission = SortDateMission.query.filter_by(flight_number="FX101").one()
+        mission.pure_pull_time_local = time(23, 52)
+        mission.mix_pull_time_local = time(0, 51)
+        op.window_minutes = 5
+        db.session.commit()
+        path = f"/neoraiden/state?gateway=RFD&operation_id={op.id}"
+
+        statements = []
+
+        def record(_conn, _cursor, statement, *_):
+            statements.append(statement)
+
+        engine = db.engine
+        event.listen(engine, "before_cursor_execute", record)
+        try:
+            with patch("requests.sessions.Session.request", side_effect=AssertionError("external HTTP")):
+                initial = self.client.get(path)
+        finally:
+            event.remove(engine, "before_cursor_execute", record)
+        self.assertEqual(initial.status_code, 200)
+        self.assertRegex(initial.json["html"], r'data-value-color="on-time">00:02</span>')
+        self.assertRegex(initial.json["html"], r'data-value-color="on-time">00:57</span>')
+        mission_reads = [sql for sql in statements if sql.startswith("SELECT sort_date_missions.")]
+        self.assertEqual(len(mission_reads), 1)
+        for column in ("flight_number", "pure_pull_time_local", "mix_pull_time_local"):
+            self.assertIn(f"sort_date_missions.{column}", mission_reads[0])
+        self.assertEqual(sum("UNION ALL" in sql and "neoermac_door_pulls" in sql for sql in statements), 1)
+        self.assertFalse(any(re.search(r"\b(?:INSERT INTO|UPDATE \w|DELETE FROM|MERGE INTO)\b", sql) for sql in statements))
+
+        op.window_minutes = 4
+        db.session.commit()
+        changed = self.client.get(path, headers={"If-None-Match": initial.headers["ETag"]})
+        self.assertEqual(changed.status_code, 200)
+        self.assertRegex(changed.json["html"], r'data-value-color="late">00:02</span>')
+        self.assertRegex(changed.json["html"], r'data-value-color="late">00:57</span>')
+        unchanged = self.client.get(path, headers={"If-None-Match": changed.headers["ETag"]})
+        self.assertEqual(unchanged.status_code, 304)
 
     def test_cutover_and_rollback_preserve_native_evidence(self):
         op = seed_sort(self.gateway)
@@ -90,5 +139,5 @@ class SektorRaidenMigrationTest(unittest.TestCase):
                 self.assertEqual([w["west"] for w in native["waves"]], [0, 7])
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
-                self.assertIn("E 2 · W 3", response.json["html"])
+                self.assertRegex(response.json["html"], r'<tr data-openings>\s*<th[^>]*>Openings</th><td>2</td><td>3</td>')
                 self.assertEqual(rows(), evidence)

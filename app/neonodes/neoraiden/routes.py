@@ -56,7 +56,7 @@ def _board(gateway, operation, *, conditional=False):
         window = arrival_sort_window(gateway, operation)
         weather = board_weather(gateway, access)
         versions, weather["precipitation"] = postgres_board_versions(gateway, operation, access)
-        revision = _revision(("board-v10", current_app.config.get("STATIC_ASSET_VERSION"),
+        revision = _revision(("board-v11", current_app.config.get("STATIC_ASSET_VERSION"),
             current_user.id, gateway.id, gateway.code, operation.id, str(operation.sort_date), operation.sort_name,
             operation.window_minutes, operation.first_wave_window_minutes, operation.second_wave_window_minutes,
             tuple(map(str, window)), "ermac" in access and usable_pull_lineup(gateway, operation, window),

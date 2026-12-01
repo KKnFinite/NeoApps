@@ -40,7 +40,7 @@ class RaidenTest(unittest.TestCase):
     def test_wave_stats_use_canonical_eligibility_and_weighted_two_wave_total(self):
         from types import SimpleNamespace
         from app.neonodes.neorain.services import _late_summary
-        from app.neonodes.neoraiden.services import _flight_performance, _live_arrival_performance
+        from app.neonodes.neoraiden.services import _flight_performance
 
         sta = datetime(2026, 4, 13, 5)
         def arrival(wave, minutes, *, include=None, status="arrived"):
@@ -51,20 +51,21 @@ class RaidenTest(unittest.TestCase):
 
         pending = arrival("2", None, status="en_route")
         zero = arrival("2", 0)
-        self.assertIsNone(_flight_performance([pending])["combined"])
-        self.assertEqual(_flight_performance([zero])["combined"], dict(aircraft_late=0, late_minutes=0, average="0"))
+        self.assertIsNone(_flight_performance([(pending, None)])[1]["combined"])
+        self.assertEqual(_flight_performance([(zero, 0)])[1]["combined"],
+                         dict(aircraft_late=0, late_minutes=0, average="0", with_removed="0"))
+        self.assertIsNone(_flight_performance([(arrival("1", 12, include=False), 12)])[1]["combined"]["with_removed"])
         rows = [arrival("1", 8), arrival("1", 12), arrival("2", 40),
                 arrival("2", 90, include=False), arrival("1", 65, status="cancelled"),
                 arrival("3", 120, include=True), pending, zero]
-        projection = _flight_performance(rows)
+        comparison, projection = _flight_performance(zip(rows, (8, 12, 40, 90, None, 120, None, 0), strict=True))
         summary = _late_summary(rows)
-        self.assertEqual(projection["first_wave"], summary["first_wave"])
-        self.assertEqual(projection["second_wave"], summary["second_wave"])
-        self.assertEqual(projection["combined"], dict(aircraft_late=3, late_minutes=60, average="20"))
+        self.assertEqual(projection["first_wave"], dict(aircraft_late=2, late_minutes=20, average="10", with_removed="10"))
+        self.assertEqual(projection["second_wave"], dict(aircraft_late=2, late_minutes=130, average="65", with_removed="40"))
+        self.assertEqual(projection["combined"], dict(aircraft_late=4, late_minutes=150, average="37.5", with_removed="20"))
+        self.assertEqual(projection["second_wave"]["with_removed"], summary["second_wave"]["average"])
         self.assertEqual(summary["total"]["aircraft_late"], 4)
-        live_average, live_waves = _live_arrival_performance(zip(rows, (8, 12, 40, 90, None, 120, None, 0), strict=True))
-        self.assertEqual(live_waves, projection)
-        self.assertEqual(live_average, {"overall": 54.0, "included": 45.0})
+        self.assertEqual(comparison, {"overall": 54.0, "included": 45.0})
 
         from flask import render_template
         from app.services.neorain_performance import average_lateness
@@ -74,8 +75,10 @@ class RaidenTest(unittest.TestCase):
                 weather={"allowed": False, "observation": None}, timezone="America/Chicago",
                 wave_performance={"inbound": projection}, performance={"inbound": average_lateness(rows)},
             ))
-        self.assertIn("<dt>Overall</dt><dd>54.0</dd>", html)
-        self.assertIn("<dt>With Removed</dt><dd>45.0</dd>", html)
+        self.assertIn('title="Overall average across all waves is 54.0 min"', html)
+        self.assertIn('title="Overall average with removals across all waves is 45.0 min"', html)
+        self.assertEqual(html.count('aria-label="With Removed"'), 2)
+        self.assertNotIn("<tfoot>", html)
 
     def test_load_complete_mismatch_compares_instants_and_respects_rain_access(self):
         op = seed_sort(self.gateway)
@@ -259,7 +262,8 @@ class RaidenTest(unittest.TestCase):
         flight.eta_datetime_utc = after
         db.session.commit()
         self.assertEqual(read()[:2], (12, {"overall": 9.5, "included": 9.5}))
-        self.assertEqual(read()[2]["combined"], dict(aircraft_late=2, late_minutes=19, average="9.5"))
+        self.assertEqual(read()[2]["combined"],
+                         dict(aircraft_late=2, late_minutes=19, average="9.5", with_removed="9.5"))
         self.assertEqual(read(set()), (None, None, {}))
         self.assertEqual(flight.planned_datetime_utc, sta - timedelta(days=1))
         self.assertEqual(report_context(op)["inbound_late"], baseline_report["inbound_late"])
