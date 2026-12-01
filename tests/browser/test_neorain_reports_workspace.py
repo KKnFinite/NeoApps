@@ -28,7 +28,7 @@ class ReportsWorkspaceBrowserTest(unittest.TestCase):
                 editor.locator("summary").click()
                 fields = page.locator("[data-report-field]")
                 names = fields.evaluate_all("fields => fields.map(field => field.name)")
-                self.assertEqual(len(names), 20)
+                self.assertEqual(len(names), 18)
                 self.assertEqual(len(names), len(set(names)))
                 volume = page.locator("[data-report-field][name=actual_volume]")
                 value = "12345" if engine == "chromium" else "12346"

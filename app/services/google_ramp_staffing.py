@@ -1,4 +1,4 @@
-"""One durable RFD Night receipt for the read-only Raiden Ramp Worked Actual cell."""
+"""One durable RFD Night receipt for the read-only Raiden Load/Unload Actual Worked cell."""
 from datetime import datetime, time, timedelta, timezone
 from functools import partial
 from zoneinfo import ZoneInfo
@@ -32,7 +32,7 @@ def runtime_enabled():
 
 def set_reads(gateway, value, actor_id):
     if gateway.code != "RFD" or value not in {"0", "1"}:
-        raise ValueError("Choose ON or OFF for RFD Night Ramp Staffing reads.")
+        raise ValueError("Choose ON or OFF for RFD Night Load/Unload Staffing reads.")
     setting = ensure_google_motherbrain_live_polling_setting(gateway, "night")
     setting = Setting.query.filter_by(id=setting.id).populate_existing().with_for_update().one()
     enabled = value == "1"
@@ -116,7 +116,7 @@ def read_cell(check_slot):
         # retire the source while it is in progress. Check again at dispatch.
         client.http_client.auth.refresh(bounded_auth_request)
         if not check_slot():
-            raise ValueError("Ramp staffing slot closed before the Sheets request.")
+            raise ValueError("Load/Unload staffing slot closed before the Sheets request.")
         response = client.http_client.values_get(RAIDEN_WORKBOOK_ID, CELL, params={"valueRenderOption": "UNFORMATTED_VALUE"})
         values = response.get("values") or []
         return values[0][0] if values and values[0] else None
@@ -165,7 +165,7 @@ def acquire(gateway_id, *, clock=utcnow, reader=None):
         else:
             status = "invalid"
     except Exception as error:
-        current_app.logger.warning("Ramp staffing read failed: %s", type(error).__name__)
+        current_app.logger.warning("Load/Unload staffing read failed: %s", type(error).__name__)
         status = "failed"
     finished = clock()
     scope = _scope(gateway_id, finished, lock=True) if runtime_enabled() else None

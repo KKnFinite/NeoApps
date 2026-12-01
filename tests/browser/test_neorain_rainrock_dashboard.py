@@ -27,6 +27,8 @@ class RainrockDashboardBrowserTest(TestCase):
         case=unit.RainrockDashboardTest();case.setUp();self.addCleanup(case.doCleanups)
         app=case.app;app.config.update(RAINROCK_REFRESH_INTERVAL_MS=1000, SESSION_COOKIE_SECURE=False)
         op=case.operation;actor=case.f.actor
+        # Saved plans remain available in the report after simplifying the editor.
+        case.post(dict(briefing_ramp_staffing_planned='316', briefing_hub_staffing_planned='500'))
         _, start = configure_sort_window(case.f.gateway, op.sort_date)
         app.config['CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE'] = start + timedelta(hours=2)
         for side in ('arrival','departure'):
@@ -73,10 +75,10 @@ class RainrockDashboardBrowserTest(TestCase):
                     self.assertGreater(row[6]['width'],max(c['width'] for c in row[:6]))
                 if width<700:self.assertTrue(table.locator('..').evaluate('e=>e.scrollWidth>e.clientWidth'))
             first=page.locator(f'[data-rainrock-flight="{case.arrival.id}"]')
-            expect(first.locator('td').last).to_have_text('10 RS, 5 GL - '+long_note+'; Second saved remark\nOriginal newline retained')
+            expect(first.locator('td').last).to_have_text('10 RS - '+long_note+'; 5 GL - Second saved remark\nOriginal newline retained')
             self.assertGreater(first.bounding_box()['height'],page.locator('.rainrock-flight-table tbody tr').nth(1).bounding_box()['height']*2)
             expect(page.locator('.rainrock-delay-row')).to_have_count(0)
-            self.assertEqual(page.locator('[data-report-field]').count(),20)
+            self.assertEqual(page.locator('[data-report-field]').count(),18)
             self.assertEqual(page.locator('[data-rainrock-report] input,[data-rainrock-report] button').count(),0)
             self.assertEqual(page.locator('[data-rainrock-flight]').count(),14)
             metrics.append(dict(width=width,summaryTops=page.locator('.rainrock-summary').evaluate_all('es=>es.map(e=>e.getBoundingClientRect().top)'),overflow=False))
@@ -89,7 +91,7 @@ class RainrockDashboardBrowserTest(TestCase):
                     context=browser.new_context(**args);page=context.new_page();page.on('pageerror',lambda e:errors.append(str(e)));login(page);page.clock.set_fixed_time(app.config['CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE'].replace(tzinfo=ZoneInfo('America/Chicago')));page.goto(url)
                     page.locator('[data-sort-inputs] > summary').click()
                     values=dict(planned_volume='119805',actual_volume='117540',smalls_percent='89.4',planned_fph='75000',actual_fph='72850',
-                        briefing_ramp_staffing_planned='316',briefing_ramp_staffing_actual='320',briefing_hub_staffing_planned='500',
+                        shift_actual_worked='20',load_unload_actual_worked='300',
                         briefing_hub_staffing_actual='510',note_1='RFD: All work safely finished.\nComplete notes are visible.')
                     for key,value in values.items():page.locator(f'[data-report-field][name="{key}"]').fill(value)
                     page.locator('h1').click()

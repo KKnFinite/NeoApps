@@ -1,5 +1,6 @@
 """Verify the same acquired count in authenticated Rain, Raiden and TV layouts."""
 from datetime import timedelta
+from pathlib import Path
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock
 
@@ -32,8 +33,8 @@ class RampBrowserTest(TestCase):
                     fixture.ready(page, settings_path)
                     section = page.locator('section[aria-labelledby="ramp-reads-title"]')
                     if not mobile:
-                        section.get_by_role("button", name="ENABLE RAMP STAFFING READS").click()
-                    expect(section.get_by_role("button", name="DISABLE RAMP STAFFING READS")).to_be_visible()
+                        section.get_by_role("button", name="ENABLE LOAD/UNLOAD STAFFING READS").click()
+                    expect(section.get_by_role("button", name="DISABLE LOAD/UNLOAD STAFFING READS")).to_be_visible()
                     with case.app.app_context():
                         setting = Setting.query.filter_by(gateway_code="RFD", sort_name="night").one()
                         self.assertTrue(setting.ramp_staffing_reads_enabled)
@@ -45,9 +46,32 @@ class RampBrowserTest(TestCase):
                         ramp.acquire(setting.gateway_id, clock=lambda:slot, reader=reader)
                     fixture.ready(page, "/neorain/rainrock?operation_id=" + str(case.operation_id))
                     cell = page.locator('[data-rainrock-value="briefing_ramp_staffing_actual"]')
-                    expect(cell).to_have_text("338")
-                    expect(cell).to_have_attribute("title", f"Raiden Display!P23 · final · {slot.astimezone(ramp.CENTRAL):%H:%M %Z}")
+                    page.locator("[data-sort-inputs] > summary").click()
+                    grid = page.get_by_role("table", name="Staffing inputs")
+                    self.assertEqual(grid.get_by_role("rowheader").all_text_contents(), ["Hub", "Shift", "Load/Unload"])
+                    self.assertEqual(grid.get_by_role("columnheader").all_text_contents(), ["Area", "On Payroll", "Actual Worked"])
+                    expect(grid.locator("input")).to_have_count(6)
+                    load = grid.get_by_role("textbox", name="Load/Unload Actual Worked")
+                    expect(load).to_have_attribute("placeholder", "338")
+                    expect(load).to_have_attribute("title", f"Raiden Display!P23 · final · {slot.astimezone(ramp.CENTRAL):%H:%M %Z} · 338")
+                    shift = 22 if mobile else 17
+                    if not mobile:
+                        expect(cell).to_have_text("—")
+                    for label, count in (("Hub On Payroll", 150), ("Hub Actual Worked", 0),
+                                         ("Shift On Payroll", 25), ("Load/Unload On Payroll", 355),
+                                         ("Shift Actual Worked", shift)):
+                        grid.get_by_role("textbox", name=label).fill(str(count))
+                    page.locator("h1").click()
+                    total = str(338 + shift)
+                    expect(cell).to_have_text(total)
+                    expect(page.locator('[data-rainrock-value="ramp_actual_payroll"]')).to_have_text("380")
+                    expect(page.locator('[data-rainrock-value="briefing_hub_staffing_actual"]')).to_have_text("0")
+                    expect(page.locator('[data-report-save-status]')).to_have_text("Auto-saves")
                     self.assertFalse(page.evaluate("document.documentElement.scrollWidth > innerWidth + 1"))
+                    evidence = Path("instance/browser-evidence/issue134")
+                    evidence.mkdir(parents=True, exist_ok=True)
+                    grid.screenshot(path=str(evidence / f"{engine.name}-inputs.png"))
+                    page.locator('[data-rainrock-report]').screenshot(path=str(evidence / f"{engine.name}-report.png"))
                     page.evaluate("""() => {
                         const render = window.html2canvas;
                         window.html2canvas = (report, options) => {
@@ -59,11 +83,12 @@ class RampBrowserTest(TestCase):
                         page.locator("[data-rainrock-download]").click()
                     with Image.open(download.value.path()) as image:
                         self.assertEqual((image.format, image.width), ("PNG", 2400))
-                    self.assertEqual(page.evaluate("window.exportedRamp.trim()"), "338")
+                    self.assertEqual(page.evaluate("window.exportedRamp.trim()"), total)
                     fixture.ready(page, "/neorain/daily-briefing?operation_id=" + str(case.operation_id))
-                    expect(page.locator("#briefing-text")).to_contain_text("Ramp Staffing: 338/UNAVAILABLE")
+                    expect(page.locator("#briefing-text")).to_contain_text(f"Ramp Staffing: {total}/UNAVAILABLE")
                     fixture.ready(page, "/neoraiden?gateway=RFD&operation_id=" + str(case.operation_id))
                     metric = page.locator('[data-metric="ramp-staffing"]')
+                    expect(metric.locator("dt")).to_have_text("Load/Unload")
                     expect(metric.locator("dd")).to_have_text("338")
                     expect(page.locator('[data-metric="shift-staffing"] dd')).to_be_empty()
                     self.assertFalse(page.evaluate("document.documentElement.scrollWidth > innerWidth + 1"))
@@ -74,8 +99,8 @@ class RampBrowserTest(TestCase):
                         expect(metric.locator("dd")).to_have_text("338")
                     else:
                         fixture.ready(page, settings_path)
-                        section.get_by_role("button", name="DISABLE RAMP STAFFING READS").click()
-                        expect(section.get_by_role("button", name="ENABLE RAMP STAFFING READS")).to_be_visible()
+                        section.get_by_role("button", name="DISABLE LOAD/UNLOAD STAFFING READS").click()
+                        expect(section.get_by_role("button", name="ENABLE LOAD/UNLOAD STAFFING READS")).to_be_visible()
                         fixture.ready(page, "/neoraiden?gateway=RFD&operation_id=" + str(case.operation_id))
                         expect(metric.locator("dd")).to_contain_text("Reads off")
                 finally:

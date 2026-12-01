@@ -48,3 +48,10 @@
     .neorain-reports .rainrock-head form { flex: 1 0 100%; }
     .neorain-report-inputs > summary, .neorain-report-tabs button { min-height: 34px; }
 }
+
+.neorain-staffing-inputs { width: 100%; table-layout: fixed; border-spacing: 3px; font-size: 12px; }
+.neorain-staffing-inputs th { text-align: left; }
+.neorain-staffing-inputs th:first-child { width: 27%; }
+.neorain-staffing-inputs label { display: block; }
+.neorain-staffing-inputs input { width: 100%; min-width: 0; box-sizing: border-box; }
+.neorain-staffing-inputs small { color: #ff9ea7; overflow-wrap: anywhere; }

@@ -18,8 +18,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.extensions import db
-from app.models import Gateway, NeoRainReportEntry, SortDateMission, StaffingAttendanceSummary, StaffingUnit
-from app.services.neostaffing import attendance_operation_department_counts
+from app.models import Gateway, NeoRainReportEntry, SortDateMission
+from app.services import neorain_staffing as staffing
 from app.services.google_motherbrain_sheets import (
     _configured_reader_inputs, _create_gspread_client, _google_call,
 )
@@ -143,6 +143,11 @@ def snapshot_current_google(operation):
         sort_date_operation_id=operation.id, data_source="google").all()}
     changed = False
     for index, field in enumerate(REPORT_FIELDS, start=1):
+        # Retain legacy combined observations already on disk. New Sorts use
+        # independent components; refreshing a recap must not create a second
+        # aggregate that would take over when the Sort becomes historical.
+        if field in staffing.COMBINED_ACTUALS:
+            continue
         try:
             value = normalize_report_value(field, _range_first(response, index))
         except ValueError:
@@ -177,85 +182,64 @@ def snapshot_current_google(operation):
     return "Google recap date verified"
 
 
-def _canonical_hub_working(operation, *, current=False):
-    # Finalized summary is stable across transfers and remains authoritative.
-    summaries = (db.session.query(StaffingAttendanceSummary, StaffingUnit)
-                 .join(StaffingUnit, StaffingUnit.id == StaffingAttendanceSummary.scope_unit_id)
-                 .filter(StaffingAttendanceSummary.sort_date_operation_id == operation.id,
-                         StaffingAttendanceSummary.scope_type == "operation").all())
-    for summary, unit in summaries:
-        if str(unit.name or "").strip().casefold() == "hub":
-            return summary.worked_count
-    if current:
-        try:
-            counts = attendance_operation_department_counts(operation)
-        except ValueError:
-            return None
-        for row in counts["scopes"]:
-            if (row["scope"].unit_type == "operation"
-                    and str(row["scope"].name or "").strip().casefold() == "hub"
-                    and row["on_payroll"] > 0 and row["unmarked"] == 0):
-                return row["working"]
-    return None
-
-
-def apply_ramp_observation(operation, field, setting, *, current, saved):
-    """Keep operator entries and previously finalized reports without a slot receipt."""
-    if saved or (not current and field["value"] is not None and not operation.ramp_staffing_observation):
-        return
-    from app.services.google_ramp_staffing import projection, runtime_enabled
-    enabled = bool(setting and setting.gateway_code == operation.gateway_code
-                   and setting.live_polling_enabled and setting.ramp_staffing_reads_enabled)
-    observed = projection(operation, authorized=enabled)
-    if observed["value"] is not None:
-        field.update(value=str(observed["value"]), source=observed["source"], notice=observed.get("notice", ""))
-    elif field["value"] is None or (current and enabled and runtime_enabled()):
-        field.update(value=None, source=observed["source"])
+def report_facts(operation, *, current=False, refresh_recap=False):
+    current = current and not operation.archived_at_utc
+    mode, setting = operation_integration_settings(operation)
+    native = mode in NATIVE_MODES
+    status = "Native NeoRain" if native else "Historical Google snapshot only"
+    if current and refresh_recap and not native:
+        status = snapshot_current_google(operation)
+    entries = NeoRainReportEntry.query.filter_by(sort_date_operation_id=operation.id).all()
+    gateway_id = _report_gateway_id(operation)
+    manual = {row.field_name: row for row in entries if row.data_source == "manual"
+              and row.gateway_id == gateway_id and row.sort_date == operation.sort_date
+              and row.sort_name.casefold() == operation.sort_name.casefold()}
+    google = {row.field_name: row for row in entries if row.data_source == "google"
+              and not native and row.source_report_date == operation.sort_date
+              and row.gateway_id == gateway_id and row.sort_name.casefold() == operation.sort_name.casefold()
+              and operation.gateway_code.upper() == "RFD" and operation.sort_name.casefold() == "night"}
+    specs = {key: (label, kind) for key, (label, _, kind) in REPORT_FIELDS.items()}
+    specs.update({key: specs[target] for key, target in staffing.LEGACY.items()})
+    specs.update(staffing.COMPONENTS)
+    fields = {}
+    for key, (label, kind) in specs.items():
+        old_key = staffing.LEGACY.get(key, key)
+        own = manual.get(key)
+        candidates = (own, manual.get(old_key), google.get(old_key))
+        row = next((entry for entry in candidates if entry and entry.value), None)
+        value = row.value if row else None
+        if value is not None and kind in ("number", "percent"):
+            try:
+                value = normalize_report_value("smalls_percent" if kind == "percent" else "planned_volume", value)
+            except ValueError:
+                value = None
+        fields[key] = dict(label=label, kind=kind, value=value,
+                           source=("NeoRain entry" if row.data_source == "manual" else "Google RFD Recap") if row else "Unavailable",
+                           editable=True, version=own.version if own else 0, manual_value=own.value if own else "")
+    staffing.project(operation, fields, staffing.native_counts(operation, current=current), setting, current=current)
+    for key, target in staffing.LEGACY.items():
+        # Both legacy entry points report the same effective value. Keep each
+        # endpoint's own saved version for optimistic concurrency.
+        for attr in ("value", "source", "editable", "notice"):
+            if attr in fields[key]:
+                fields[target][attr] = fields[key][attr]
+    return fields, manual, status
 
 
 def resolved_report_fields(operation, *, current=False):
-    mode, setting = operation_integration_settings(operation)
-    native = mode in NATIVE_MODES
-    google_status = "Native NeoRain" if native else "Historical Google snapshot only"
-    if current and not native:
-        google_status = snapshot_current_google(operation)
-    rows = NeoRainReportEntry.query.filter_by(sort_date_operation_id=operation.id).all()
-    entries = {(row.field_name, row.data_source): row for row in rows}
-    gateway_id = _report_gateway_id(operation)
-    neo = {"hub_actual_working": _canonical_hub_working(operation, current=current)}
-    result = {}
-    for field, (label, _cell, kind) in REPORT_FIELDS.items():
-        canonical = neo.get(field)
-        if canonical is not None:
-            result[field] = {"label": label, "value": str(canonical), "source": "NeoStaffing", "editable": False, "version": None}
-            continue
-        manual = entries.get((field, "manual"))
-        google = entries.get((field, "google")) if not native else None
-        if google and (google.source_report_date != operation.sort_date
-                       or google.sort_name.casefold() != operation.sort_name.casefold()
-                       or google.gateway_id != gateway_id
-                       or operation.gateway_code.upper() != "RFD"
-                       or operation.sort_name.casefold() != "night"):
-            google = None
-        row = (manual if manual and manual.value else None) or (google if google and google.value else None)
-        result[field] = {
-            "label": label, "value": row.value if row else None,
-            "source": ("NeoRain entry" if row.data_source == "manual" else "Google RFD Recap") if row else "Unavailable",
-            "editable": True, "version": manual.version if manual else 0,
-            "manual_value": manual.value if manual else "",
-            "kind": kind,
-        }
-    manual_ramp = entries.get(("ramp_actual_working", "manual"))
-    apply_ramp_observation(operation, result["ramp_actual_working"], setting, current=current,
-                           saved=manual_ramp and manual_ramp.value)
-    return result, google_status
+    fields, _, status = report_facts(operation, current=current, refresh_recap=True)
+    return {key: fields[key] for key in REPORT_FIELDS}, status
 
 
 def save_report_entry(operation, field, value, expected_version, user_id, *, current=False):
+    if field in staffing.COMBINED_ACTUALS:
+        raise ValueError("Ramp totals are calculated from Shift and Load/Unload.")
     if field not in REPORT_FIELDS:
         raise ValueError("Unknown recap field.")
-    if field == "hub_actual_working" and _canonical_hub_working(operation, current=current) is not None:
-        raise ValueError("NeoStaffing owns this completed working count.")
+    if field in ("hub_actual_working", "hub_actual_payroll") and (
+            "briefing_hub_staffing_actual" if field == "hub_actual_working" else field
+    ) in staffing.native_counts(operation, current=current):
+        raise ValueError("NeoStaffing owns this staffing count.")
     normalized = normalize_report_value(field, value)
     gateway_id = _report_gateway_id(operation)
     if gateway_id is None:
@@ -320,10 +304,11 @@ def _report_row(mission, *, arrival):
         variance="—" if minutes is None else f"+{minutes}" if minutes > 0 else str(minutes))
 
 
-def report_context(operation, *, current=False, missions=None):
+def report_context(operation, *, current=False, missions=None, facts=None):
     from app.neonodes.neorain.services import _inbound_late_summary, _outbound_late_summary
 
-    fields, google_status = resolved_report_fields(operation, current=current)
+    all_fields, _, google_status = facts or report_facts(operation, current=current, refresh_recap=True)
+    fields = {key: all_fields[key] for key in REPORT_FIELDS}
     inbound, outbound = missions if missions is not None else _mission_rows(operation)
     report = {"operation": operation, "fields": fields, "google_status": google_status}
     for side, rows, summary in (("inbound", inbound, _inbound_late_summary),

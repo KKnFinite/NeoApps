@@ -66,10 +66,15 @@ class NeoRainReportTest(TestCase):
         db.session.commit()
         fields, _ = resolved_report_fields(self.operation)
         self.assertEqual(fields["ramp_planned_payroll"]["value"], "610")
-        self.assertEqual(fields["ramp_actual_payroll"]["value"], "534")
+        self.assertIsNone(fields["ramp_actual_payroll"]["value"])
         self.assertEqual(fields["ramp_planned_working"]["value"], "480")
         self.assertIsNone(fields["ramp_actual_working"]["value"])
-        save_report_entry(self.operation, "ramp_actual_working", "0", 0, None)
+        with self.assertRaisesRegex(ValueError, "calculated"):
+            save_report_entry(self.operation, "ramp_actual_working", "9", 0, None)
+        db.session.add(NeoRainReportEntry(gateway_id=self.gateway.id, sort_date_operation_id=self.operation.id,
+            sort_date=self.operation.sort_date, sort_name=self.operation.sort_name,
+            field_name="ramp_actual_working", data_source="manual", value="0"))
+        db.session.commit()
         fields, _ = resolved_report_fields(self.operation)
         self.assertEqual(fields["ramp_actual_working"]["value"], "0")
         self.assertEqual(fields["ramp_actual_working"]["source"], "NeoRain entry")
@@ -184,7 +189,7 @@ class NeoRainReportTest(TestCase):
         backfill_default_gateway_node_roles(user, role="operator")
         db.session.commit()
         self.client.post("/login", data={"username": user.username, "password": "TestPassword123!"})
-        payload = {"operation_id": self.operation.id, "field": "ramp_actual_working",
+        payload = {"operation_id": self.operation.id, "field": "ramp_planned_working",
                    "value": "0", "expected_version": "0"}
         first = self.client.post("/neorain/rainrock/entry", data=payload, follow_redirects=True)
         self.assertEqual(first.status_code, 200)

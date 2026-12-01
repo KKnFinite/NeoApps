@@ -9,19 +9,20 @@ from app.extensions import db
 from app.models import NeoRainReportEntry, SortDateOperation
 from app.services.mission_identity import flight_identity
 from app.services.neorain_delay_info import format_delay_details, mission_delay_entries
-from app.services.neorain_reports import apply_ramp_observation, _mission_rows, _report_gateway_id, normalize_report_value
-from app.services.google_rain_integration_mode import NATIVE_MODES, operation_integration_settings
+from app.services.neorain_reports import report_facts, _mission_rows, _report_gateway_id, normalize_report_value
+from app.services import neorain_staffing as staffing
 from app.services.neorain_performance import completed_actual, completed_variance_minutes, eligible_for_performance, mission_cancelled
 
 
-STAFFING_GROUPS = tuple(
-    (f"{label} staffing", (
-        (f"{side}_planned_payroll", f"{label} Payroll Planned", "number"),
-        (f"{side}_actual_payroll", f"{label} Payroll Actual", "number"),
-        (f"briefing_{side}_staffing_planned", f"{label} Worked Planned", "number"),
-        (f"briefing_{side}_staffing_actual", f"{label} Worked Actual", "number"),
-    )) for side, label in (("ramp", "Ramp"), ("hub", "Hub"))
-)
+LEGACY_INPUTS = {
+    key: (f"{label} {metric}", "number")
+    for side, label in (("ramp", "Ramp"), ("hub", "Hub"))
+    for key, metric in ((f"{side}_planned_payroll", "Payroll Planned"),
+                        (f"{side}_actual_payroll", "Payroll Actual"),
+                        (f"briefing_{side}_staffing_planned", "Worked Planned"),
+                        (f"briefing_{side}_staffing_actual", "Worked Actual"))
+}
+STAFFING_GROUPS = (("Staffing", tuple((key, *spec) for key, spec in staffing.COMPONENTS.items())),)
 VOLUME_INPUTS = (
     ("planned_volume", "HPS Volume", "number"), ("actual_volume", "Actual Volume", "number"),
     ("smalls_percent", "Smalls Processed", "percent"), ("planned_fph", "Planned FPH", "number"),
@@ -44,7 +45,7 @@ INPUT_GROUPS = (
         ('briefing_operational_notes', 'Operational notes', 'note'),
     )),
 )
-INPUTS = {key: (label, kind) for _, fields in INPUT_GROUPS for key, label, kind in fields}
+INPUTS = LEGACY_INPUTS | {key: (label, kind) for _, fields in INPUT_GROUPS for key, label, kind in fields}
 
 
 class BriefingConflict(ValueError):
@@ -72,6 +73,8 @@ def save_inputs(operation, values, versions, user_id, *, current=False, specs=No
     specs = specs or INPUTS
     if not isinstance(values, dict) or not values or set(values) - specs.keys():
         raise ValueError('Choose valid briefing inputs.')
+    if values.keys() & staffing.COMBINED_ACTUALS:
+        raise ValueError("Ramp totals are calculated from Shift and Load/Unload.")
     if not isinstance(versions, dict) or set(versions) != set(values):
         raise ValueError('Provide the saved version of each changed input.')
     normalized = {key: _normalize(key, raw, specs) for key, raw in values.items()}
@@ -80,6 +83,10 @@ def save_inputs(operation, values, versions, user_id, *, current=False, specs=No
     # Serialize first inserts as well as edits, without changing the sort itself.
     db.session.execute(db.select(SortDateOperation.id).where(
         SortDateOperation.id == operation.id).with_for_update()).all()
+    if set(values) & staffing.COMPONENTS.keys():
+        owned = staffing.native_counts(operation, current=current).keys() & values.keys()
+        if owned:
+            raise BriefingConflict(f"NeoStaffing owns {specs[sorted(owned)[0]][0]}. Reload the saved inputs.")
     rows = {row.field_name: row for row in NeoRainReportEntry.query.filter_by(
         sort_date_operation_id=operation.id, data_source='manual')
         .filter(NeoRainReportEntry.field_name.in_(values)).populate_existing().with_for_update().all()}
@@ -136,41 +143,17 @@ def _performance(missions, *, arrival):
         details=details, other=other, cancelled=cancelled)
 
 
-def briefing_context(operation, *, current=False, missions=None):
-    entries = NeoRainReportEntry.query.filter_by(sort_date_operation_id=operation.id).all()
-    rows = {row.field_name: row for row in entries if row.data_source == 'manual'}
-    gateway_id = _report_gateway_id(operation)
-    mode, setting = operation_integration_settings(operation)
-    native = mode in NATIVE_MODES
-    google = {row.field_name: row for row in entries if row.data_source == 'google'
-              and row.source_report_date == operation.sort_date and row.value
-              and row.sort_name.casefold() == operation.sort_name.casefold() and row.gateway_id == gateway_id
-              and operation.gateway_code.upper() == 'RFD' and operation.sort_name.casefold() == 'night'
-              and not native}
+def briefing_context(operation, *, current=False, missions=None, facts=None):
+    resolved, rows, _ = facts or report_facts(operation, current=current)
     fields = {}
-    legacy_staffing = {
-        f'briefing_{side}_staffing_{period}': f'{side}_{period}_working'
-        for side in ('ramp', 'hub') for period in ('planned', 'actual')
-    }
     for key, (label, kind) in INPUTS.items():
-        row = rows.get(key)
-        fallback_key = legacy_staffing.get(key, key)
-        fallback = rows.get(fallback_key) if fallback_key != key else None
-        if not (fallback and fallback.value):
-            fallback = google.get(fallback_key) if key != 'actual_fph' else None
-        raw = row.value if row and row.value else (fallback.value if fallback else None)
-        if raw is not None and kind in ('number', 'percent'):
-            try:
-                raw = normalize_report_value('smalls_percent' if kind == 'percent' else 'planned_volume', raw)
-            except ValueError:
-                raw = None
-        fields[key] = dict(label=label, kind=kind, version=row.version if row else 0,
-            manual_value=row.value if row else '', editable=True, value=raw,
-            source=('Rainrock snapshot' if fallback.data_source == 'google' else 'Previous Rainrock input')
-                if fallback and not (row and row.value) else 'NeoRain entry')
-    ramp_key = 'briefing_ramp_staffing_actual'
-    saved_ramp = any(rows.get(key) and rows[key].value for key in (ramp_key, 'ramp_actual_working'))
-    apply_ramp_observation(operation, fields[ramp_key], setting, current=current, saved=saved_ramp)
+        if key in resolved and key != "actual_fph":
+            fields[key] = dict(resolved[key], label=label)
+        else:
+            row = rows.get(key)
+            fields[key] = dict(label=label, kind=kind, version=row.version if row else 0,
+                manual_value=row.value if row else "", editable=True,
+                value=row.value if row and row.value else None, source="NeoRain entry")
     inbound, outbound = missions if missions is not None else _mission_rows(operation)
     return dict(operation=operation, fields=fields,
         inbound=_performance(inbound, arrival=True), outbound=_performance(outbound, arrival=False),
@@ -247,7 +230,8 @@ def format_briefing(context, *, include_delay_details=False):
         for key in closeout_keys:
             if fields[key]['value'] is not None:
                 suffix = '%' if key == 'smalls_percent' else ''
-                closeout.append(f"{fields[key]['label']}: {value(key)}{suffix}")
+                label = LEGACY_INPUTS[key][0] if key in LEGACY_INPUTS else fields[key]["label"]
+                closeout.append(f"{label}: {value(key)}{suffix}")
         if closeout:
             sections.insert(1, closeout)
     return '\n\n'.join('\n'.join(section) for section in sections)

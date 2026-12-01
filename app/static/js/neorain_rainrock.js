@@ -87,7 +87,7 @@
     editable = payload.can_edit;
     inputs.forEach(input=>{
       const field=payload.fields[input.name];
-      input.readOnly = !editable || !field;
+      input.readOnly = !editable || !field || field.editable === false;
       input.closest('label').hidden = !field && !dirty(input);
       if (!field) return;
       const acknowledged=sent&&Object.hasOwn(sent,input.name);

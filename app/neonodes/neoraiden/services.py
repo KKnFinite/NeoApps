@@ -172,6 +172,7 @@ def _active_precipitation(operation_id):
 
 
 from app.services import google_ramp_staffing
+from app.services.neorain_staffing import recorded_ramp_departments
 
 
 def postgres_board_versions(gateway, operation, access):
@@ -191,7 +192,8 @@ def postgres_board_versions(gateway, operation, access):
         versions(SortDateMission, SortDateMission.sort_date_operation_id == op_id, SortDateMission.master_retirement.is_(None)),
         versions(SortDateParkingAssignment, SortDateParkingAssignment.sort_date_operation_id == op_id),
         versions(StaffingDailyAttendance, StaffingDailyAttendance.sort_date_operation_id == op_id,
-                 StaffingDailyAttendance.attendance_date == operation.sort_date),
+                 StaffingDailyAttendance.attendance_date == operation.sort_date,
+                 StaffingDailyAttendance.department_unit_id.in_(recorded_ramp_departments(operation, "shift"))),
         versions(summary, *summary_scope),
         versions(StaffingUnit, StaffingUnit.id.in_(select(summary.scope_unit_id).where(*summary_scope))),
     ]
@@ -363,7 +365,8 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None, ramp_staff
     if ramp_staffing is None:
         attendance_read = attendance_read.add_columns(google_ramp_staffing.authorized_expression(gateway.id))
     marked, here, *precipitation = attendance_read.filter(
-        attendance.sort_date_operation_id == op_id, attendance.attendance_date == operation.sort_date).one()
+        attendance.sort_date_operation_id == op_id, attendance.attendance_date == operation.sort_date,
+        attendance.department_unit_id.in_(recorded_ramp_departments(operation, "shift"))).one()
     if ramp_staffing is None:
         ramp_staffing = google_ramp_staffing.projection(operation, authorized=precipitation.pop())
     result["ramp_staffing"] = ramp_staffing

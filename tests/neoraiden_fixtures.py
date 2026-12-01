@@ -62,13 +62,15 @@ def record_departure_milestones(operation):
 def record_attendance(operation):
     """Seed one HERE, one call-in and one employee without an attendance mark."""
     unit = StaffingUnit(unit_type="sort", name="Night")
-    db.session.add(unit)
+    ramp = StaffingUnit(unit_type="operation", name="Ramp", parent=unit)
+    shift = StaffingUnit(unit_type="department", name="Shift", parent=ramp)
+    db.session.add(shift)
     for index, status in enumerate(("here", "call_in", None)):
         person = StaffingPerson(employee_id=f"RD-{index}", first_name="Test",
                                 last_name=str(index), classification="seasonal")
         db.session.add(person)
         if status:
-            db.session.add(StaffingDailyAttendance(person=person, sort=unit, status=status,
+            db.session.add(StaffingDailyAttendance(person=person, sort=unit, department=shift, operation=ramp, status=status,
                 attendance_date=operation.sort_date, sort_date_operation=operation))
     db.session.commit()
 
