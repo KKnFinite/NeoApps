@@ -265,7 +265,8 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None, ramp_staff
             m.sort_name, m.origin, m.destination, m.timezone, m.wave, m.planned_datetime_utc, m.planned_datetime_local,
             m.eta_datetime_utc, m.actual_block_in_datetime_utc, m.actual_block_out_datetime_utc,
             m.departure_status, m.arrival_status, m.master_flight_schedule_id, m.late_metrics_included_override,
-            m.ramp_load_completed_at_utc, m.crew_load_completed_at_utc]
+            m.ramp_load_completed_at_utc, m.crew_load_completed_at_utc,
+            m.last_uld_enroute_at_utc, m.departure_status_source]
         if "ermac" in access:
             columns.extend((m.pure_pull_time_local, m.mix_pull_time_local))
         query = query.options(load_only(*columns))
@@ -311,7 +312,7 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None, ramp_staff
                    eta=format_local_hhmm(mission.eta_datetime_utc, mission.timezone) if inbound else None,
                    planned=format_local_hhmm(planned,mission.timezone),
                    actual=format_local_hhmm(actual,mission.timezone),
-                   status=mission.arrival_status if inbound else mission.departure_status,
+                   status=mission.arrival_status if inbound else mission.display_departure_status,
                    variance=None)
         if "rain" in access:
             row["variance"] = (_arrival_variance_minutes(mission, planned, window) if inbound

@@ -50,7 +50,7 @@
     {%- if mobile -%}{%- set short = mobile_deice.get(value, short) -%}{%- endif -%}
     <span class="rd-value rd-deice" data-deice-state="{{ m.deice_state }}" title="{{ value }}"><span class="rd-deice-short" aria-hidden="true">{{ short }}</span><span class="rd-deice-full">{{ value }}</span></span>
   {%- elif key == 'status' -%}
-    {%- set status = value|replace('_', ' ') if value else none -%}
+    {%- set status = value|status_label if value == 'load_complete' else value|replace('_', ' ') if value else none -%}
     <span class="rd-status" data-status="{{ value or '' }}"{% if mobile and value and value in mobile_status %} title="{{ status }}" aria-label="{{ status }}"{% endif %}>{{ val(mobile_status.get(value, status) if mobile else status) }}</span>
   {%- else -%}
     {%- if key == 'fuel' and m.fuel_color -%}{%- set tone = m.fuel_color -%}{%- endif -%}

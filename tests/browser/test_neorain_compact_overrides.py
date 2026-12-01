@@ -138,6 +138,61 @@ class CompactRainBrowserTest(unittest.TestCase):
         if not page.locator(f'.rain-override[data-rain-override-field="{field}"] [data-rain-override-time]:visible').count():
             page.locator('[data-neorain-mobile-row-open]:visible').first.click()
 
+    def test_load_complete_live_and_compact_across_departure_displays(self):
+        mission_id = self.ids['departure']
+        for engine, width in (('chromium', 1440), ('webkit', 390)):
+            with self.subTest(engine=engine), getattr(self.fixture.pw, engine).launch() as browser:
+                page = browser.new_page(viewport={'width': width, 'height': 900})
+                self.login_for_sort(page)
+                for field in ('official_block_out', 'crew_load_complete', 'ramp_load_complete'):
+                    self.clear('departure', field)
+                self.fixture().ready(page, '/neorain/outbound')
+                selector = 'status' if width > 900 else 'mobile_status'
+                rain = page.locator(f'[data-neorain-display="{selector}"]:visible').first
+                self.upstream('departure', 'ramp_load_complete', datetime(2026, 12, 1, 6))
+                expect(rain).to_have_text('Load Complete', timeout=20000)
+                self.upstream('departure', 'crew_load_complete', datetime(2026, 12, 1, 6, 10))
+                self.reveal(page, 'crew_load_complete')
+                expect(self.input(page, 'crew_load_complete')).to_have_value('00:10', timeout=20000)
+                self.assertEqual(rain.inner_text(), 'Load Complete')
+
+                def check_fit(label):
+                    expect(label).to_have_text('Load Complete')
+                    self.assertTrue(label.evaluate("""el => {
+                        const cell = el.closest('td,[role="cell"]');
+                        const range = document.createRange();
+                        range.selectNodeContents(el);
+                        const bounds = cell.getBoundingClientRect();
+                        return [...range.getClientRects()].every(r =>
+                            r.left >= bounds.left - 1 && r.right <= bounds.right + 1 &&
+                            r.top >= bounds.top - 1 && r.bottom <= bounds.bottom + 1);
+                    }"""))
+
+                check_fit(rain)
+                if width > 900:
+                    self.fixture().ready(page, f'/motherbrain/operations/{self.operation_id}/alp/departure')
+                    expect(page.get_by_role('cell', name='Load Complete', exact=True)).to_be_visible()
+                self.fixture().ready(page, f'/motherbrain/operations/{self.operation_id}/missions/{mission_id}')
+                expect(page.get_by_text('Load Complete', exact=True)).to_be_visible()
+                self.fixture().ready(page, f'/neoraiden?gateway=RFD&operation_id={self.operation_id}')
+                if width < 900:
+                    page.get_by_role('button', name='Departures', exact=True).click()
+                raiden = page.locator(f':is([data-mission="{mission_id}"],[data-paired-mission="{mission_id}"]) .rd-status:visible')
+                check_fit(raiden)
+                if width > 900:
+                    page.set_viewport_size({'width': 1280, 'height': 720})
+                    page.get_by_role('button', name='TV Mode', exact=True).click()
+                    expect(page.locator('.rd-tv')).to_be_visible()
+                    check_fit(raiden)
+                self.fixture().ready(page, '/neorain/outbound')
+                self.upstream('departure', 'ramp_load_complete', None)
+                crew_label = 'CREW LOAD COMPLETE' if width > 900 else 'Crew LC'
+                expect(rain).to_have_text(crew_label, timeout=20000)
+                self.save(page, 'ramp_load_complete', '0120')
+                expect(rain).to_have_text('Load Complete')
+                self.reset(page, 'ramp_load_complete')
+                expect(rain).to_have_text(crew_label)
+
     def test_clearing_all_fields_on_blur_persists_across_import_navigation_and_live_refresh(self):
         fields = {'inbound':('sta','block_in'),
                   'outbound':('etd','elmac','ramp_load_complete','crew_load_complete','official_block_out')}

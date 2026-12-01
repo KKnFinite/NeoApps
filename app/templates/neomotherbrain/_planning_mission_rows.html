@@ -50,17 +50,21 @@
 >
     <td>{{ mission.wave|wave_label }}</td>
     <td>{{ mission.flight_number|upper }}</td>
-    <td>{{ mission.assigned_tail_number|upper if mission.assigned_tail_number else "-" }}</td>
+    <td>
+        {% if row.needs_replacement_tail %}
+        <span class="planning-status-badge is-needs-tail">NEEDS TAIL</span>
+        {% else %}
+        {{ mission.assigned_tail_number|upper if mission.assigned_tail_number else "-" }}
+        {% endif %}
+    </td>
     <td>{{ row.destination_label if mission.destination else "-" }}</td>
     <td>{{ timing.adjusted_planned_departure_time.strftime("%H:%M") if timing.adjusted_planned_departure_time else "-" }}</td>
     <td>{{ planning_parking_cell(row, operation) }}</td>
     <td>
         {% if mission.departure_status == "cancelled" %}
         CANCELLED
-        {% elif row.needs_replacement_tail %}
-        <span class="planning-status-badge is-needs-tail">NEEDS TAIL</span>
         {% else %}
-        {{ mission.departure_status|status_label if mission.departure_status else "-" }}
+        {{ row.status_label }}
         {% endif %}
     </td>
     <td class="table-actions planning-mission-actions">

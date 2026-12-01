@@ -576,6 +576,7 @@ def neorain_outbound_revision(gateway, *, operation=_OPERATION_UNSET):
         # totals displayed by Rain. The helper is bounded to this operation and
         # does not create or persist any staffing state.
         "staffing_summary": neorain_outbound_staffing_summary(operation),
+        "departure_status_presentation": 2,
     }
     serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
@@ -878,6 +879,7 @@ def _inbound_arrival_missions(operation):
 
 def _mobile_flight_status(status):
     return {
+        "load_complete": "Load Complete",
         "ramp_load_complete": "Ramp LC",
         "crew_load_complete": "Crew LC",
         "last_uld_enroute": "ULD moving",
@@ -1081,7 +1083,8 @@ def _outbound_row(
     timing = mission_display_timing_data(mission, operation)
     planned = timing.get("adjusted_planned_departure_time") or mission.planned_datetime_local
     timezone_name = mission.timezone or None
-    status = str(mission.departure_status or "scheduled").strip().lower()
+    status = mission.display_departure_status or "scheduled"
+    mobile_status = _mobile_flight_status(status)
     late_metrics = neorain_late_metrics_inclusion(mission)
     planner = effective_neorain_load_planner(
         mission,
@@ -1097,8 +1100,8 @@ def _outbound_row(
         "parking": parking_by_tail.get(_tail_key(mission.assigned_tail_number), ""),
         "planned_time": _time_value(planned),
         "etd": format_local_hhmm(mission.eta_datetime_utc, timezone_name) or _time_value(planned),
-        "status": status.replace("_", " ").upper(),
-        "mobile_status": _mobile_flight_status(status),
+        "status": mobile_status if status == "load_complete" else status.replace("_", " ").upper(),
+        "mobile_status": mobile_status,
         "load_planner": planner.full_name if planner else "UNASSIGNED",
         "load_planner_contact": neorain_load_planner_contact_values(
             (planner_contacts or {}).get(planner.id) if planner else None
@@ -1124,7 +1127,7 @@ def _outbound_row(
         "departure_variance": _departure_variance(mission),
         "late_metrics_included": late_metrics["included"],
         "late_metrics_inclusion_source": late_metrics["source"],
-        "no_return": "NO RETURN" if status == "departed" else "",
+        "no_return": "NO RETURN" if mission.departure_status == "departed" else "",
         "sort_time": planned,
         "mission_id": mission.id,
         "version": entity_version(mission),
