@@ -38,7 +38,7 @@ from app.neonodes.neorain.services import (
     neorain_inbound_revision,
     neorain_inbound_refresh_status,
     neorain_inbound_row,
-    neorain_inbound_late_summary,
+    neorain_inbound_flight_statistics,
     neorain_outbound_late_summary,
     neorain_outbound_row,
     neorain_outbound_refresh_status,
@@ -96,6 +96,7 @@ from app.services.neorain_reports import (
 
 
 NEORAIN_LAST_PAGE_SESSION_KEY = "neorain.last_page"
+FLIGHT_DIRECTIONS = ("neorain.inbound", "neorain.outbound")
 
 
 class _LoadPlannerStaleError(ValueError):
@@ -131,6 +132,7 @@ def inject_neorain_navigation():
         return {'label': 'NEO · '+row.sync_status if row and row.active else 'UPSTREAM',
                 'detail':row.sync_detail or '' if row else '', 'cleared':override_is_cleared(row)}
     return {"neorain_menu_items": _visible_neorain_menu_items, "rain_tail_tools": tail_tools_context,
+            "rain_flight_directions": _flight_directions,
             'can_edit_override_field':can_edit_field, 'rain_override_state':state}
 
 
@@ -144,7 +146,7 @@ def index():
     endpoints = {item["endpoint"] for item in menu}
     remembered = session.get(NEORAIN_LAST_PAGE_SESSION_KEY)
     fallback = remembered if remembered in endpoints else menu[0]["endpoint"]
-    desktop = "neorain.inbound" if "neorain.inbound" in endpoints else fallback
+    desktop = _preferred_flight_direction() or fallback
     return node_landing(
         desktop, splash="neonodes/mobile_splash.html",
         splash_items=[(item["label"], item["endpoint"], None) for item in menu],
@@ -155,6 +157,31 @@ def index():
 @gateway_node_required("rain")
 def index_slash():
     return index()
+
+
+@bp.get("/flights")
+@gateway_node_required("rain")
+def flight_board():
+    direction = _preferred_flight_direction()
+    if direction:
+        return redirect(url_for(direction))
+    flash("Access denied.", "error")
+    return redirect(url_for("neorain.index"))
+
+
+def _flight_directions():
+    return tuple(endpoint for endpoint in FLIGHT_DIRECTIONS if _flight_access(endpoint)["can_view"])
+
+
+def _flight_access(endpoint):
+    _, _, view, edit = _neorain_page(endpoint)
+    return permission_access(view, edit)
+
+
+def _preferred_flight_direction():
+    directions = _flight_directions()
+    remembered = session.get(NEORAIN_LAST_PAGE_SESSION_KEY)
+    return remembered if remembered in directions else next(iter(directions), None)
 
 
 def _selected_report_operation(gateway):
@@ -481,7 +508,7 @@ def daily_briefing_inputs():
 @gateway_node_required("rain")
 def inbound():
     page = _neorain_page("neorain.inbound")
-    access = permission_access(page[2], page[3])
+    access = _flight_access(page[1])
     if not access["can_view"]:
         flash("Access denied.", "error")
         return redirect(url_for("neorain.index"))
@@ -681,6 +708,7 @@ def inbound_late_inclusion():
     row = neorain_inbound_row(mission, operation)
     if not result["changed"]:
         db.session.rollback()
+    late_summary, flight_data = neorain_inbound_flight_statistics(operation)
     return jsonify({
         "ok": True,
         "changed": result["changed"],
@@ -688,7 +716,8 @@ def inbound_late_inclusion():
         "late_metrics_inclusion_source": result["source"],
         "version": entity_version(mission),
         "row": row,
-        "late_summary": neorain_inbound_late_summary(operation),
+        "late_summary": late_summary,
+        "flight_data": flight_data,
         "revision": neorain_inbound_revision(gateway, operation=operation),
     })
 
@@ -704,7 +733,7 @@ def inbound_block_in():
 @gateway_node_required("rain")
 def outbound():
     page = _neorain_page("neorain.outbound")
-    access = permission_access(page[2], page[3])
+    access = _flight_access(page[1])
     if not access["can_view"]:
         flash("Access denied.", "error")
         return redirect(url_for("neorain.index"))
@@ -1303,7 +1332,7 @@ def _json_error(code, message, status_code):
 
 def _visible_neorain_menu_items():
     _preload_neorain_permissions()
-    return [
+    items = [
         {
             "label": label,
             "endpoint": endpoint,
@@ -1311,12 +1340,18 @@ def _visible_neorain_menu_items():
                 and _request_endpoint() in {"neorain.rainrock", "neorain.daily_briefing"}),
         }
         for label, endpoint, view_permission, _edit_permission in NEORAIN_PAGES
+        if endpoint not in FLIGHT_DIRECTIONS
         if (report_tabs() if endpoint == "neorain.reports" else user_can(view_permission))
     ]
+    if _flight_directions():
+        items.insert(0, {"label": "Flight Board", "endpoint": "neorain.flight_board",
+                         "active": _request_endpoint() in FLIGHT_DIRECTIONS})
+    return items
 
 
 def _preload_neorain_permissions():
     preload_permission_rules([page[2] for page in NEORAIN_PAGES if page[2]] +
+                             [page[3] for page in NEORAIN_PAGES if page[1] in FLIGHT_DIRECTIONS] +
                              [permission for _, permission in REPORT_VIEWS.values()])
 
 

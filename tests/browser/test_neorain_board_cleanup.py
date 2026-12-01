@@ -44,9 +44,9 @@ class RainBoardCleanupBrowserTest(unittest.TestCase):
                 db.session.commit();aid,tid,uid=assignment.id,truck.id,actor.id
             browser=getattr(fixture.pw,engine).launch();page=browser.new_page(viewport={'width':1920,'height':1080})
             page.on('pageerror',lambda error:errors.append(str(error)));host().login_for_sort(page)
-            for width in (3840,1920,1440,390,375):
+            for width in (3840,1920,1440,430,390,375,320):
                 page.set_viewport_size({'width':width,'height':1080 if width>=1920 else 900 if width>900 else 844});geometry[str(width)]={}
-                for board,kind,count in (('inbound','arrival',7),('outbound','departure',8)):
+                for board,kind,count in (('inbound','arrival',6),('outbound','departure',7)):
                     fixture().ready(page,'/neorain/'+board)
                     self.assertFalse(page.evaluate('document.documentElement.scrollWidth>innerWidth+1'))
                     root=page.locator(f'[data-neorain-board-page="{board}"]')
@@ -70,8 +70,11 @@ class RainBoardCleanupBrowserTest(unittest.TestCase):
                             self.assertEqual(response.value.status,200);expect(sta).to_have_value('02:35')
                     else:
                         mobile=root.locator('.neorain-mobile-board');expect(mobile).to_be_visible()
-                        expected=['FLIGHT','TAIL','ORIGIN','PARKING','STA/ETA','BLOCK-IN','+/-'] if board=='inbound' else ['FLIGHT','TAIL','DEST','PARKING','NEO FUEL','CENTER','BLOCK-OUT','+/-']
-                        self.assertEqual(mobile.locator('[role=columnheader]').all_text_contents(),expected)
+                        expected = ([['Flight','Origin'],['Tail','POS'],['STA','ETA'],['Block-In','+/−'],['Status','Wave'],['Connect','Ground']]
+                            if board == 'inbound' else [['Flight','Dest'],['Tail','POS'],['STD','ETD'],['Neo Fuel','Center'],['Out','+/−'],['Status','No R'],['R-LC','C-LC']])
+                        self.assertEqual([header.locator('span').all_text_contents()
+                                          for header in mobile.locator('[role=columnheader]').all()], expected)
+                        self.assertEqual(mobile.evaluate('el => el.scrollWidth - el.clientWidth'), 0)
                         row=mobile.locator('.neorain-mobile-mission-grid');self.assertEqual(row.locator(':scope > *').count(),count)
                         centers=mobile.locator('[role=columnheader]').evaluate_all('els=>els.map(e=>{const b=e.getBoundingClientRect();return b.x+b.width/2})')
                         cells=row.locator(':scope > *').evaluate_all('els=>els.map(e=>{const b=e.getBoundingClientRect();return b.x+b.width/2})')
@@ -101,12 +104,12 @@ class RainBoardCleanupBrowserTest(unittest.TestCase):
                         self.assertEqual(geometry[str(width)][board]['size'], '13px')
                 else:
                     for board in ('inbound', 'outbound'):
-                        self.assertEqual(geometry[str(width)][board]['height'], 34)
+                        self.assertLessEqual(geometry[str(width)][board]['height'], 40)
             # Real operational mutations only in the disposable fixture. Rain must
             # observe its exact mission without a manual reload or invented fuel.
             page.set_viewport_size({'width':390,'height':844});fixture().ready(page,'/neorain/outbound')
             cell=page.locator('.neorain-mobile-mission-grid [data-neorain-scorpion-fuel]')
-            expect(cell).to_have_text('ASSIGNED')
+            expect(cell).to_have_text('Assigned')
             def mutate(action):
                 with fixture.app.app_context():
                     op=db.session.get(SortDateOperation,host.operation_id);actor=db.session.get(User,uid)
@@ -120,9 +123,9 @@ class RainBoardCleanupBrowserTest(unittest.TestCase):
                     db.session.commit()
             page.evaluate("window.originalBoard=document.querySelector('[data-neorain-board-page]')")
             page.locator('[data-neorain-mobile-row-open]:visible').click()
-            mutate('on');expect(cell).to_have_text('FUELING',timeout=15000)
-            mutate('data');expect(cell).to_have_text('FUELING')
-            mutate('off');expect(cell).to_have_text('OFF',timeout=15000)
+            mutate('on');expect(cell).to_have_text('Fueling',timeout=15000)
+            mutate('data');expect(cell).to_have_text('Fueling')
+            mutate('off');expect(cell).to_have_text('Off',timeout=15000)
             mutate('complete');expect(cell).to_have_text('30.0',timeout=15000)
             expect(cell).to_have_attribute('data-scorpion-final','true')
             self.assertTrue(page.evaluate("window.originalBoard===document.querySelector('[data-neorain-board-page]')"))

@@ -159,7 +159,7 @@ class NeoRainReportBrowserTest(TestCase):
                                 self.assertTrue(page.locator('[data-neorain-board-support]').evaluate('el => el.hidden'))
                                 page.locator('[data-neorain-board-collapse]').evaluate('el => el.click()')
                                 self.assertTrue(crew.evaluate('el => el.open'))
-                                self.assertEqual(page.locator('[data-neorain-late-summary] > div').count(), 3)
+                                self.assertEqual(page.locator('[data-neorain-late-summary] > table tbody tr').count(), 3)
                                 overflow = page.evaluate('''() => [...document.querySelectorAll('body *')]
                                     .filter(el => el.getBoundingClientRect().right > innerWidth + 1)
                                     .slice(0, 12).map(el => ({tag:el.tagName,cls:el.className,text:el.textContent,

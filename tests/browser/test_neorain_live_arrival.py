@@ -34,7 +34,7 @@ class LiveArrivalTest(TestCase):
                 rain.login_for_sort(page)
                 env.ready(page, "/neorain/inbound")
                 row = page.locator(f'[data-neorain-inbound-row][data-neorain-mission-id="{mid}"]:visible')
-                clock = row.locator(".neorain-eta" if width > 900 else "[data-arrival-mobile-clock]")
+                clock = row.locator(".neorain-eta" if width > 900 else "[data-neorain-display='eta']")
                 block = row.locator('[data-rain-override-field="block_in"] input:visible')
                 page.evaluate("window.testArrivalRow=document.querySelector('[data-neorain-inbound-row]')")
                 expect(clock).to_have_text("01:10")
@@ -44,7 +44,8 @@ class LiveArrivalTest(TestCase):
                 if width > 900:
                     expect(clock).to_be_hidden()
                 else:
-                    expect(clock).to_have_text("01:00")
+                    expect(clock).to_have_text("01:10")
+                    expect(row.locator("[data-neorain-display='sta']")).to_have_text("01:00")
                 with page.expect_response(lambda r: r.url.endswith("/override")):
                     block.fill("")
                     block.press("Tab")
@@ -67,7 +68,8 @@ class LiveArrivalTest(TestCase):
                 if width > 900:
                     expect(clock).to_be_hidden()
                 else:
-                    expect(clock).to_have_text("01:00")
+                    expect(clock).to_have_text("01:10")
+                    expect(row.locator("[data-neorain-display='sta']")).to_have_text("01:00")
                 rain.upstream("arrival", "block_in", None)
                 expect(clock).to_be_visible(timeout=15000)
                 expect(clock).to_have_text("01:10", timeout=15000)

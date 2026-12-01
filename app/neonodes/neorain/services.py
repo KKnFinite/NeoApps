@@ -56,7 +56,10 @@ from app.services.gateway_matrix import (
     current_gateway_local_datetime,
     gateway_timezone,
 )
-from app.services.neorain_performance import completed_variance_minutes, eligible_for_performance, late_inclusion
+from app.services.neorain_performance import (
+    completed_variance_minutes, eligible_for_performance, flight_lateness_comparison,
+    late_average_display as _late_average_display, late_inclusion,
+)
 from app.services.operation_scope import current_operational_sort_operation
 from app.services.sort_date_operations import mission_display_timing_data, normalize_wave
 from app.services.time_display import format_local_hhmm
@@ -134,6 +137,7 @@ def neorain_outbound_context(gateway, *, operation=_OPERATION_UNSET):
             if fuel_source == RAIN_FUEL_SOURCE_NEO else {},
         ),
         "late_summary": _outbound_late_summary(missions),
+        "flight_data": _completed_flight_data(missions),
         "staffing_summary": neorain_outbound_staffing_summary(operation),
         "refresh_status": refresh,
     }
@@ -167,6 +171,7 @@ def neorain_inbound_context(gateway, *, operation=_OPERATION_UNSET):
         "operation": operation,
         "rows": rows,
         "late_summary": _inbound_late_summary(arrivals),
+        "flight_data": _completed_flight_data(arrivals),
         "staffing_summary": neorain_outbound_staffing_summary(operation),
         "ground_time_threshold_minutes": ground_time_threshold,
     }
@@ -871,11 +876,22 @@ def _inbound_arrival_missions(operation):
     ).all()
 
 
+def _mobile_flight_status(status):
+    return {
+        "ramp_load_complete": "Ramp LC",
+        "crew_load_complete": "Crew LC",
+        "last_uld_enroute": "ULD moving",
+        "blocked_out": "Block-Out",
+        "gate_return": "Returned",
+    }.get(status, status.replace("_", " ").capitalize())
+
+
 def _inbound_row(mission, parking_by_tail, departures_by_tail=None, ground_time_threshold_minutes=None):
     effective = mission.eta_datetime_utc or mission.planned_datetime_utc
     arrival_anchor = mission.actual_block_in_datetime_utc or effective
     late_metrics = neorain_late_metrics_inclusion(mission)
     connection = _inbound_connection(mission, arrival_anchor, departures_by_tail or {})
+    status = _normalized_status(mission.arrival_status or "scheduled")
     return {
         "wave": normalize_wave(mission.wave) or "-",
         "flight_number": _text(mission.flight_number),
@@ -885,12 +901,14 @@ def _inbound_row(mission, parking_by_tail, departures_by_tail=None, ground_time_
         "eta_sta": format_local_hhmm(effective, mission.timezone or None),
         "sta": format_local_hhmm(mission.planned_datetime_utc, mission.timezone or None),
         "eta": format_local_hhmm(mission.eta_datetime_utc, mission.timezone or None),
-        "status": _normalized_status(mission.arrival_status or "scheduled").replace("_", " ").upper(),
+        "status": status.replace("_", " ").upper(),
+        "mobile_status": _mobile_flight_status(status),
         "block_in": format_local_hhmm(mission.actual_block_in_datetime_utc, mission.timezone or None),
         "arrival_variance": _arrival_variance(mission),
         "late_metrics_included": late_metrics["included"],
         "late_metrics_inclusion_source": late_metrics["source"],
         "connecting_outbound": connection["display"],
+        "connecting_flight": connection["flight_number"],
         "ground_time": connection["ground_time"],
         "ground_time_warning": bool(
             connection.get("ground_time_minutes") is not None
@@ -971,6 +989,18 @@ def neorain_inbound_late_summary(operation):
     return _late_summary(_inbound_arrival_missions(operation))
 
 
+def neorain_inbound_flight_statistics(operation):
+    missions = _inbound_arrival_missions(operation)
+    return _inbound_late_summary(missions), _completed_flight_data(missions)
+
+
+def _completed_flight_data(missions):
+    _, waves = flight_lateness_comparison(
+        (mission, completed_variance_minutes(mission)) for mission in missions
+    )
+    return waves
+
+
 def _inbound_late_summary(missions):
     return _late_summary(missions)
 
@@ -991,13 +1021,6 @@ def _late_summary(missions):
     for bucket in summary.values():
         bucket["average"] = _late_average_display(bucket["late_minutes"], bucket["aircraft_late"])
     return summary
-
-
-def _late_average_display(minutes, count):
-    if not count:
-        return "0"
-    quotient, remainder = divmod(minutes, count)
-    return str(quotient) if remainder == 0 else f"{minutes / count:.1f}"
 
 
 def neorain_outbound_row(mission, operation):
@@ -1075,6 +1098,7 @@ def _outbound_row(
         "planned_time": _time_value(planned),
         "etd": format_local_hhmm(mission.eta_datetime_utc, timezone_name) or _time_value(planned),
         "status": status.replace("_", " ").upper(),
+        "mobile_status": _mobile_flight_status(status),
         "load_planner": planner.full_name if planner else "UNASSIGNED",
         "load_planner_contact": neorain_load_planner_contact_values(
             (planner_contacts or {}).get(planner.id) if planner else None

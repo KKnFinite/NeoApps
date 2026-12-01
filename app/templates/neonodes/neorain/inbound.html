@@ -10,6 +10,7 @@
         {% if operation and can_edit %}<a class="neorain-add-flight" href="{{ url_for('neorain.mission_new', board='inbound') }}">ADD ARRIVAL</a>{% endif %}
         <button type="button" class="neorain-board-collapse" data-neorain-board-collapse aria-expanded="true" aria-controls="neorain-board-support">HIDE TOP</button>
     </header>
+    {% include "neonodes/neorain/_flight_directions.html" %}
     <output data-neorain-refresh-status role="status" hidden></output>
     <div data-neorain-live-content>
     {% include "neonodes/neorain/_inbound_live.html" %}
@@ -17,6 +18,7 @@
     <script nonce="{{ csp_nonce() }}">
     (() => {
       const panel = document.querySelector('[data-neorain-crew-collapse]');
+      if (!panel) return;
       const key = 'neorain:crew-admin:' + panel.dataset.crewPreference;
       try { panel.open = localStorage.getItem(key) === 'open'; } catch (_) {}
       panel.addEventListener('toggle', () => {
@@ -30,7 +32,7 @@
     })();
     </script>
 </section>
-<script src="{{ url_for('static', filename='js/neorain_board_live.js', v=config.STATIC_ASSET_VERSION, rev='unified-delay-1') }}"></script>
+<script src="{{ url_for('static', filename='js/neorain_board_live.js', v=config.STATIC_ASSET_VERSION, rev='flight-board-122') }}"></script>
 {% include "neonodes/neorain/_delay_panel_shared.html" %}
 {% include "neonodes/neorain/_board_layout_shared.html" %}
 {% include "neonodes/neorain/_override_assets.html" %}
@@ -38,11 +40,6 @@
 (() => {
     const root = document.querySelector("[data-neorain-inbound-live]");
     if (!root || !window.NeoLiveUpdates) return;
-    root.addEventListener("neorain:late-summary", (event) => {
-        Object.entries(event.detail?.lateSummary || {}).forEach(([group, values]) => {
-            Object.entries(values || {}).forEach(([metric, value]) => root.querySelectorAll(`[data-neorain-late-summary-value="${group}.${metric}"]`).forEach((element) => { element.textContent = String(value ?? 0); }));
-        });
-    });
     window.NeoRainBoard.start(root, {{ refresh_status|tojson }});
 })();
 </script>
@@ -76,6 +73,10 @@
         row.classList.toggle("neorain-row--late", Number.parseInt(data.arrival_variance, 10) >= 1);
         row.querySelectorAll("[data-neorain-display='arrival_variance']").forEach((el) => el.textContent = data.arrival_variance || "-");
         row.querySelectorAll("[data-neorain-display='status']").forEach((el) => el.textContent = data.status || "-");
+        row.querySelectorAll("[data-neorain-display='mobile_status']").forEach((el) => {
+            el.textContent = data.mobile_status || data.status || "";
+            el.title = data.status || "";
+        });
         row.querySelectorAll("[data-neorain-display='block_in']").forEach((el) => el.textContent = data.block_in || "-");
         row.querySelectorAll("[data-neorain-display='late_metrics_included']").forEach((el) => el.textContent = data.late_metrics_included ? "INCLUDED" : "EXCLUDED");
         row.querySelectorAll("[data-neorain-late-inclusion-toggle]").forEach((button) => { button.dataset.neorainIncluded = data.late_metrics_included ? "true" : "false"; button.textContent = data.late_metrics_included ? "INCLUDED" : "EXCLUDED"; }); });
@@ -110,7 +111,7 @@
             if (payload.row) applyRow(row.dataset.neorainMissionId, payload.row);
             if (!response.ok) { message.textContent = payload.error || "Unable to save inclusion."; message.hidden = false; return; }
             message.hidden = true;
-            if (payload.late_summary) root.dispatchEvent(new CustomEvent("neorain:late-summary", {detail: {lateSummary: payload.late_summary}}));
+            if (payload.late_summary) root.dispatchEvent(new CustomEvent("neorain:late-summary", {detail: {lateSummary: payload.late_summary, flightData: payload.flight_data}}));
             if (payload.revision) root.dispatchEvent(new CustomEvent("neorain:inbound-revision", { detail: { revision: payload.revision } }));
         } catch (_) { message.textContent = "Unable to save inclusion."; message.hidden = false; }
         finally { delete button.dataset.neorainSaving; delete row.dataset.neorainLateInclusionSaving; }
@@ -137,7 +138,7 @@
             }
             applyRow(row.dataset.neorainMissionId, payload.row);
             if (input.value === submittedValue) { const saved = String(payload.row?.block_in || ""); input.value = saved; input.dataset.neorainSavedValue = saved; input.dataset.neorainDirty = "false"; input.removeAttribute("data-neorain-stale"); setBlockInMessage(input); input.closest("[data-neorain-mobile-time-editor]").hidden = true; }
-            if (payload.late_summary) root.dispatchEvent(new CustomEvent("neorain:late-summary", {detail: {lateSummary: payload.late_summary}}));
+            if (payload.late_summary) root.dispatchEvent(new CustomEvent("neorain:late-summary", {detail: {lateSummary: payload.late_summary, flightData: payload.flight_data}}));
             if (payload.revision) root.dispatchEvent(new CustomEvent("neorain:inbound-revision", { detail: { revision: payload.revision } }));
         } catch (error) { setBlockInMessage(input, error.message || "Unable to save Block-In."); input.focus({preventScroll: true}); }
         finally { input.disabled = false; input.dataset.neorainSaving = "false"; }

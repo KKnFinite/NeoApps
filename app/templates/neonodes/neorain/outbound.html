@@ -25,13 +25,14 @@
         {% if operation and can_edit %}<a class="neorain-add-flight" href="{{ url_for('neorain.mission_new', board='outbound') }}">ADD DEPARTURE</a>{% endif %}
         <button type="button" class="neorain-board-collapse" data-neorain-board-collapse aria-expanded="true" aria-controls="neorain-board-support">HIDE TOP</button>
     </header>
+    {% include "neonodes/neorain/_flight_directions.html" %}
     <output data-neorain-refresh-status role="status" hidden></output>
     <div data-neorain-live-content>
     {% include "neonodes/neorain/_outbound_live.html" %}
     </div>
 
 </section>
-<script src="{{ url_for('static', filename='js/neorain_board_live.js', v=config.STATIC_ASSET_VERSION, rev='unified-delay-1') }}"></script>
+<script src="{{ url_for('static', filename='js/neorain_board_live.js', v=config.STATIC_ASSET_VERSION, rev='flight-board-122') }}"></script>
 {% include "neonodes/neorain/_delay_panel_shared.html" %}
 {% include "neonodes/neorain/_board_layout_shared.html" %}
 {% include "neonodes/neorain/_override_assets.html" %}
@@ -42,17 +43,6 @@
 (() => {
     const root = document.querySelector("[data-neorain-outbound-live]");
     if (!root) return;
-    const updateLateSummary = (summary) => {
-        Object.entries(summary || {}).forEach(([group, values]) => {
-            Object.entries(values || {}).forEach(([metric, value]) => {
-                root.querySelectorAll(`[data-neorain-late-summary-value="${group}.${metric}"]`)
-                    .forEach((element) => { element.textContent = String(value ?? 0); });
-            });
-        });
-    };
-    root.addEventListener("neorain:late-summary", (event) => {
-        updateLateSummary(event.detail?.lateSummary);
-    });
     if (!window.NeoLiveUpdates) return;
     window.NeoRainBoard.start(root, {{ refresh_status|tojson }});
 })();

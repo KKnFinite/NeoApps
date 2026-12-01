@@ -1,11 +1,7 @@
 {% from "neonodes/neorain/_override_controls.html" import rain_time with context %}
     <div id="neorain-board-support" class="neorain-board-support" data-neorain-board-support>
     {% include 'neonodes/neorain/_mission_tools.html' %}
-    <section class="neorain-outbound-late-summary" aria-label="Inbound aircraft statistics" data-neorain-late-summary>
-        <div><strong>1ST WAVE</strong><span>AIRCRAFT LATE <output data-neorain-late-summary-value="first_wave.aircraft_late">{{ late_summary.first_wave.aircraft_late }}</output></span><span>LATE MINUTES <output data-neorain-late-summary-value="first_wave.late_minutes">{{ late_summary.first_wave.late_minutes }}</output></span><span>AVERAGE <output data-neorain-late-summary-value="first_wave.average">{{ late_summary.first_wave.average }}</output></span></div>
-        <div><strong>2ND WAVE</strong><span>AIRCRAFT LATE <output data-neorain-late-summary-value="second_wave.aircraft_late">{{ late_summary.second_wave.aircraft_late }}</output></span><span>LATE MINUTES <output data-neorain-late-summary-value="second_wave.late_minutes">{{ late_summary.second_wave.late_minutes }}</output></span><span>AVERAGE <output data-neorain-late-summary-value="second_wave.average">{{ late_summary.second_wave.average }}</output></span></div>
-        <div data-neorain-summary-total><strong>TOTAL</strong><span>AIRCRAFT LATE <output data-neorain-late-summary-value="total.aircraft_late">{{ late_summary.total.aircraft_late }}</output></span><span>LATE MINUTES <output data-neorain-late-summary-value="total.late_minutes">{{ late_summary.total.late_minutes }}</output></span><span>AVERAGE <output data-neorain-late-summary-value="total.average">{{ late_summary.total.average }}</output></span></div>
-    </section>
+    {% include "neonodes/neorain/_flight_data.html" %}
     <details class="neorain-settings-panel neorain-crew-admin" data-neorain-crew-collapse data-crew-preference="{{ gateway.id }}:{{ current_user.id }}" aria-labelledby="crew-admin-title">
         <summary id="crew-admin-title">CREW ADMIN · {{ crew_admin_assignments|length }} assigned · Show / Hide</summary>
         {% if operation %}

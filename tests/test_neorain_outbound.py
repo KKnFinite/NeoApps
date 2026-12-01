@@ -1,5 +1,5 @@
 from tests.css_contracts import stylesheet_source
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -472,6 +472,34 @@ class NeoRainOutboundTest(unittest.TestCase):
         self.assertNotIn(b">HUB<", response.data)
         self.assertNotIn(b">RAMP<", response.data)
         self.assertIn(b"data-neorain-summary-total", response.data)
+
+    def test_flight_data_keeps_completed_comparison_and_official_populations_distinct(self):
+        from app.neonodes.neorain.services import neorain_inbound_context, neorain_outbound_context
+
+        operation = self._operation()
+        planned = datetime(2026, 8, 30, 6)
+        for kind, context in (("arrival", neorain_inbound_context), ("departure", neorain_outbound_context)):
+            actual_field = "actual_block_in_datetime_utc" if kind == "arrival" else "actual_block_out_datetime_utc"
+            status_field = "arrival_status" if kind == "arrival" else "departure_status"
+            completed = "arrived" if kind == "arrival" else "departed"
+            for index, (wave, minutes, include, status) in enumerate((
+                ("1", 10, None, completed), ("1", 20, False, completed),
+                ("2", 0, None, completed), ("2", 400, True, "scheduled"),
+                (None, 30, True, completed), ("2", 100, True, "cancelled"),
+            )):
+                mission = self._mission(operation, f"X{kind[0]}{index}", "SDF", planned=planned, mission_type=kind)
+                mission.wave = wave
+                mission.late_metrics_included_override = include
+                setattr(mission, actual_field, planned + timedelta(minutes=minutes))
+                setattr(mission, status_field, status)
+            db.session.commit()
+            report = context(self.gateway, operation=operation)
+            self.assertEqual(report["flight_data"], {
+                "first_wave": dict(aircraft_late=2, late_minutes=30, average="15", with_removed="10"),
+                "second_wave": dict(aircraft_late=0, late_minutes=0, average="0", with_removed="0"),
+                "combined": dict(aircraft_late=2, late_minutes=30, average="15", with_removed="10"),
+            })
+            self.assertEqual(report["late_summary"]["total"], dict(aircraft_late=2, late_minutes=40, average="20"))
 
     def test_google_primary_and_viewer_render_timestamp_milestones_read_only(self):
         operation = self._operation()
