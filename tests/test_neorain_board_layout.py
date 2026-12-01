@@ -17,7 +17,7 @@ class NeoRainBoardLayoutTest(unittest.TestCase):
         for template in (inbound, outbound):
             self.assertNotIn("staffing_summary.hub", template)
             self.assertNotIn("staffing_summary.ramp", template)
-            self.assertIn("aircraft statistics", template)
+            self.assertIn('_flight_data.html', template)
         self.assertIn('<details class="neorain-settings-panel neorain-crew-admin"', inbound)
         self.assertIn('data-neorain-crew-collapse', inbound)
         self.assertIn("localStorage.setItem(key", inbound)
@@ -30,10 +30,12 @@ class NeoRainBoardLayoutTest(unittest.TestCase):
         for response in self.rendered().values():
             root=document(response)
             self.assertEqual(len(root.findall(**{'data-neorain-summary-total':None})),1)
+            self.assertEqual(len(root.findall('th', **{'aria-label':'With Removed'})), 1)
+            self.assertTrue(root.findall(cls='neorain-official-flight-data'))
             self.assertTrue(root.findall('button',**{'data-operational-board-toggle':None}))
             self.assertTrue(root.findall('button',**{'data-operational-board-toggle':None,'aria-label':'Exit Board View'}))
             css=asset_source(self,response,'css/neorain_csp_board_layout_shared.css',tag='link')
-            for geometry in ('repeat(3, minmax(0, 1fr))','repeat(6, minmax(0, 1fr))','repeat(2, minmax(0, 1fr))'):
+            for geometry in ('table-layout:fixed','grid-template-rows:subgrid','minmax(0,1fr)'):
                 self.assertIn(geometry,css)
             self.assertIn('body.blueprint-neorain.operational-board-view .operational-board-exit',css)
 
@@ -90,11 +92,11 @@ class NeoRainBoardLayoutTest(unittest.TestCase):
         from tests.presentation_contracts import asset_source
         response=self.rendered()['inbound'];root=document(response)
         mobile=root.one(**{'data-neorain-mobile-board':'inbound'})
-        self.assertEqual([n.text for n in mobile.findall(role='columnheader')],['FLIGHT','TAIL','ORIGIN','PARKING','STA/ETA','BLOCK-IN','+/-'])
+        self.assertEqual([[child.text for child in n.findall('span')] for n in mobile.findall(role='columnheader')],
+            [['Flight','Origin'],['Tail','POS'],['STA','ETA'],['Block-In','+/−'],['Status','Wave'],['Connect','Ground']])
         self.assertIn('UPS0911',mobile.text)
-        css=asset_source(self,response,'css/neorain_csp_delay_panel_shared.css',tag='link')
-        for declaration in ('--neorain-inbound-columns:','grid-template-columns: var(--neorain-inbound-columns)',
-            'white-space: normal;','overflow-wrap: anywhere;','text-overflow: clip;'):
+        css=asset_source(self,response,'css/neorain_csp_board_layout_shared.css',tag='link')
+        for declaration in ('grid-template-rows:subgrid','white-space:normal;','overflow-wrap:anywhere;'):
             self.assertIn(declaration,css)
         self.assertTrue(root.findall(**{'data-neorain-display':'status'}))
 
@@ -105,11 +107,10 @@ class NeoRainBoardLayoutTest(unittest.TestCase):
             mobile=document(response).one(**{'data-neorain-mobile-board':name})
             self.assertIn('UPS0911' if name=='inbound' else 'UPS0910',mobile.text)
             self.assertTrue(mobile.findall(**{'data-neorain-mobile-row-open':None}))
-            self.assertEqual(len(mobile.findall(role='columnheader')),7 if name=='inbound' else 8)
-            css=asset_source(self,response,'css/neorain_csp_delay_panel_shared.css',tag='link')
-            self.assertIn(f'grid-template-columns: var(--neorain-{name}-columns);',css)
-            self.assertIn('place-items: center;',css)
-            self.assertIn('text-overflow: clip;',css)
+            self.assertEqual(len(mobile.findall(role='columnheader')),6 if name=='inbound' else 7)
+            css=asset_source(self,response,'css/neorain_csp_board_layout_shared.css',tag='link')
+            self.assertIn('grid-template-rows:subgrid;',css)
+            self.assertNotIn('overflow-x:auto',css)
 
     def test_inbound_outbound_share_full_width_board_layout(self):
         from tests.html_contracts import document

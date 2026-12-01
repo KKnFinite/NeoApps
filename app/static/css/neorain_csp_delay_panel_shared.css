@@ -130,141 +130,8 @@
     font-weight: 800;
 }
 
-@media (max-width: 1440px) {
-    .neorain-mobile-mission[data-neorain-inbound-row].neorain-row--late .neorain-mobile-mission-grid > :nth-child(-n+7),
-    .neorain-mobile-mission[data-neorain-inbound-row].neorain-row--late .neorain-mobile-mission-grid > :nth-child(-n+7) :is(strong, span, output, button, input),
-    .neorain-mobile-mission[data-neorain-outbound-row].neorain-row--late .neorain-mobile-mission-grid > :nth-child(-n+8),
-    .neorain-mobile-mission[data-neorain-outbound-row].neorain-row--late .neorain-mobile-mission-grid > :nth-child(-n+8) :is(strong, span, output, button, input) {
-        color: #f2a3aa;
-        font-weight: 800;
-    }
-}
 @media (max-width: 900px) {
-    .neorain-delay-line-form {
-        grid-template-columns: 4.5rem 3.5rem minmax(0, 1fr) auto;
-    }
-}
-@media (max-width: 1440px) {
-    .neorain-mobile-column-head {
-        position: sticky;
-        z-index: 16;
-        top: 0;
-        display: grid;
-        grid-template-columns: 1.1fr .9fr 1fr .9fr .55fr 1fr;
-        gap: 1px;
-        min-width: 0;
-        border: 1px solid rgba(var(--node-rgb), .34);
-        border-left: 3px solid var(--node-primary);
-        background: #111a26;
-        box-shadow: 0 4px 10px rgba(0, 0, 0, .32);
-    }
-    /* Outbound flight numbers get priority over compact time and route fields.
-       The fixed header uses exactly the same seven-column grid as each row. */
-    .neorain-mobile-board[data-neorain-mobile-board="outbound"] {
-        --neorain-outbound-columns: minmax(0, 1.6fr) minmax(0, .65fr) minmax(0, .92fr) minmax(0, .92fr) minmax(0, .92fr) minmax(0, .4fr) minmax(0, 1.05fr);
-    }
-    .neorain-mobile-board[data-neorain-mobile-board="outbound"] .neorain-mobile-column-head,
-    .neorain-mobile-board[data-neorain-mobile-board="outbound"] .neorain-mobile-mission-grid {
-        grid-template-columns: var(--neorain-outbound-columns);
-    }
-    /* Inbound header and mission values must share the exact six-column grid.
-       Give status room before shrinking the displayed text or hiding its end. */
-    .neorain-mobile-board[data-neorain-mobile-board="inbound"] {
-        --neorain-inbound-columns: minmax(0, 1.06fr) minmax(0, .69fr) minmax(0, .94fr) minmax(0, 1.44fr) minmax(0, .43fr) minmax(0, 1.04fr);
-    }
-    .neorain-mobile-board[data-neorain-mobile-board="inbound"] .neorain-mobile-column-head,
-    .neorain-mobile-board[data-neorain-mobile-board="inbound"] .neorain-mobile-mission-grid {
-        grid-template-columns: var(--neorain-inbound-columns);
-    }
-    .neorain-mobile-board[data-neorain-mobile-board="inbound"] .neorain-mobile-mission-grid > :nth-child(4) span[data-neorain-display="status"] {
-        display: block;
-        min-width: 0;
-        width: 100%;
-        overflow: visible;
-        white-space: normal;
-        overflow-wrap: anywhere;
-        text-overflow: clip;
-        line-height: 1.15;
-    }
-    .neorain-mobile-column-head span {
-        min-width: 0;
-        padding: 6px 5px;
-        overflow: hidden;
-        border-left: 1px solid rgba(var(--node-rgb), .16);
-        color: #9caaba;
-        font-size: .46rem;
-        font-weight: 800;
-        letter-spacing: .055em;
-        line-height: 1.15;
-        text-overflow: ellipsis;
-        text-transform: uppercase;
-        white-space: nowrap;
-    }
-    .neorain-mobile-column-head span:first-child {
-        border-left: 0;
-    }
-    /* Center every compact column on both boards, including editable time
-       buttons and Include/Exclude, without losing full flight numbers. */
-    .neorain-mobile-board .neorain-mobile-column-head > span {
-        display: grid;
-        place-items: center;
-        padding-inline: 2px;
-        text-align: center;
-        white-space: normal;
-        overflow-wrap: anywhere;
-        text-overflow: clip;
-    }
-    .neorain-mobile-board .neorain-mobile-mission-grid > .neorain-mobile-mission-open,
-    .neorain-mobile-board .neorain-mobile-mission-grid > .neorain-mobile-time .neorain-mobile-time-display {
-        justify-items: center;
-        text-align: center;
-        padding-inline: 2px;
-    }
-    .neorain-mobile-board .neorain-mobile-mission-grid > .neorain-mobile-time {
-        display: grid;
-        align-items: center;
-        text-align: center;
-    }
-    .neorain-mobile-board .neorain-mobile-mission-grid > .neorain-mobile-time .neorain-mobile-time-display {
-        width: 100%;
-    }
-    .neorain-mobile-board .neorain-mobile-mission-grid > .neorain-mobile-time > span {
-        display: block;
-        width: 100%;
-        text-align: center;
-    }
-    .neorain-mobile-board .neorain-mobile-mission-grid > .neorain-mobile-mission-open > :is(strong, span),
-    .neorain-mobile-board .neorain-mobile-mission-grid > .neorain-mobile-time .neorain-mobile-time-display > span {
-        min-width: 0;
-        max-width: 100%;
-        text-align: center;
-    }
-    .neorain-mobile-board .neorain-mobile-mission-grid > :first-child strong {
-        white-space: normal;
-        overflow: visible;
-        overflow-wrap: anywhere;
-        text-overflow: clip;
-        line-height: 1.15;
-    }
-    .neorain-mobile-board .neorain-mobile-mission-grid > .neorain-mobile-inclusion {
-        padding-inline: 2px;
-        text-align: center;
-    }
-    .neorain-mobile-board .neorain-mobile-mission-grid > .neorain-mobile-inclusion > .neorain-late-inclusion-control,
-    .neorain-mobile-board .neorain-mobile-mission-grid > .neorain-mobile-inclusion > .neorain-no-return-control {
-        width: 100%;
-        min-width: 0;
-        text-align: center;
-    }
-    .neorain-mobile-board .neorain-mobile-mission-grid > .neorain-mobile-inclusion > span {
-        display: block;
-        width: 100%;
-        text-align: center;
-    }
-    .neorain-mobile-mission-open,
-    .neorain-mobile-time-display {
-        min-height: 46px;
-    }
+    .neorain-mobile-mission.neorain-row--late .neorain-mobile-mission-grid { color: #f2a3aa; }
     .neorain-mobile-mission.is-expanded {
         border-color: rgba(var(--node-rgb), .58);
         box-shadow: 0 5px 16px rgba(0, 0, 0, .28), inset 0 0 0 1px rgba(var(--node-rgb), .18);
@@ -319,14 +186,6 @@
     font-size: .836rem;
 }
 @media (max-width: 1440px) {
-    .neorain-mobile-mission-grid .neorain-mobile-mission-open strong,
-    .neorain-mobile-mission-grid .neorain-mobile-mission-open span,
-    .neorain-mobile-mission-grid .neorain-mobile-time-display span {
-        font-size: .77rem;
-    }
-    .neorain-mobile-mission-grid .neorain-late-inclusion-control {
-        font-size: .55rem;
-    }
     .neorain-mobile-inline-detail .neorain-mobile-detail-facts dd {
         font-size: .748rem;
     }

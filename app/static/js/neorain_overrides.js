@@ -48,16 +48,37 @@
             const {sta, eta, block_in: actual} = payload.row;
             row.classList.toggle('neorain-inbound-row--blocked-in', Boolean(actual));
             row.querySelectorAll('[data-arrival-eta]').forEach(el => { el.hidden = Boolean(actual); });
-            const clock = row.querySelector('[data-arrival-mobile-clock]');
-            if (clock) {
-              clock.textContent = (actual ? sta : eta) || '\u2014';
-              clock.setAttribute('aria-label', actual ? 'STA' : 'ETA');
-            }
+            row.querySelectorAll('[data-neorain-display="sta"]').forEach(el => { el.textContent = sta || ''; });
+            row.querySelectorAll('[data-neorain-display="eta"]').forEach(el => { el.textContent = eta || ''; });
+            row.querySelectorAll('[data-neorain-display="connecting_flight"]').forEach(el => {
+              el.textContent = payload.row.connecting_flight || '';
+              el.title = payload.row.connecting_outbound || '';
+            });
+            row.querySelectorAll('[data-neorain-display="ground_time"]').forEach(el => {
+              el.textContent = payload.row.ground_time || '';
+              el.classList.toggle('neorain-ground-time-warning', Boolean(payload.row.ground_time_warning));
+            });
             const block = row.querySelector('[data-neorain-display="block_in"]');
             if (block) block.textContent = actual || '\u2014';
+          } else if (row.matches('[data-neorain-outbound-row]')) {
+            for (const field of ['etd', 'ramp_load_complete', 'crew_load_complete', 'official_block_out', 'status', 'no_return']) {
+              row.querySelectorAll(`[data-neorain-display="${field}"]`).forEach(el => {
+                el.textContent = payload.row[field] || '';
+              });
+            }
+            row.dataset.neorainNoReturn = String(Boolean(payload.row.no_return));
+            row.classList.toggle('neorain-outbound-row--no-return', Boolean(payload.row.no_return));
           }
-          const variance = row.querySelector('[data-neorain-display="arrival_variance"], [data-neorain-display="departure_variance"]');
-          if (variance) variance.textContent = payload.row.arrival_variance || payload.row.departure_variance || '-';
+          row.querySelectorAll('[data-neorain-display="mobile_status"]').forEach(el => {
+            el.textContent = payload.row.mobile_status || payload.row.status || '';
+            el.title = payload.row.status || '';
+          });
+          row.querySelectorAll('[data-neorain-display="mobile_no_return"]').forEach(el => {
+            el.textContent = payload.row.no_return ? '✓' : '';
+            el.setAttribute('aria-label', payload.row.no_return ? 'No Return confirmed' : '');
+          });
+          row.querySelectorAll('[data-neorain-display="arrival_variance"], [data-neorain-display="departure_variance"]')
+            .forEach(el => { el.textContent = payload.row.arrival_variance || payload.row.departure_variance || '-'; });
         });
         if (sequence === root._rainSequence) {
           const input = root.querySelector('[data-rain-override-time]');

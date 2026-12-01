@@ -121,15 +121,18 @@ class CompactRainBrowserTest(unittest.TestCase):
         self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'))
         geometry = root.locator('[data-rain-override-time]:visible').evaluate_all('''els => els.map(el => {
             const r=el.getBoundingClientRect(), parent=el.parentElement.getBoundingClientRect();
-            return {width:r.width, parent:parent.width, height:r.height, value:el.value};
+            return {width:r.width, parent:parent.width, height:r.height, value:el.value,
+                compact: !!el.closest('.neorain-mobile-mission-grid')};
         })''')
         self.assertTrue(geometry)
-        self.assertTrue(all(x['width'] <= min(58, x['parent']) + 1 and x['height'] == 26 for x in geometry), geometry)
+        self.assertTrue(all(x['width'] <= min(58, x['parent']) + 1 and
+                            (13 <= x['height'] <= 17 if x['compact'] else x['height'] == 26)
+                            for x in geometry), geometry)
         self.assertTrue(all(not x['value'] or (len(x['value']) == 5 and x['value'][2] == ':' and x['value'].replace(':','').isdigit()) for x in geometry))
 
-    def login_for_sort(self, page):
-        self.fixture().login(page)
+    def login_for_sort(self, page, username="drawer-admin"):
         page.clock.install(time=self.sort_time.replace(tzinfo=ZoneInfo("America/Chicago")))
+        self.fixture().login(page, username)
 
     def reveal(self, page, field):
         if not page.locator(f'.rain-override[data-rain-override-field="{field}"] [data-rain-override-time]:visible').count():

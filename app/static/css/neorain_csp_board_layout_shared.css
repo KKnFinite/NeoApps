@@ -152,95 +152,85 @@
         font-size: .65rem;
     }
 }
-/* Live boards show aircraft facts only; staffing remains in Rainrock. */
-.neorain-outbound-shell[data-neorain-board-page] .neorain-outbound-late-summary {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-    margin: 0 0 10px;
-    border: 0;
-    background: transparent;
+
+[data-neorain-board-page] {
+    --rain-board-line:rgba(var(--node-rgb),.44);
+    --rain-board-surface:#101724;
+    --rain-board-header:#251b3f;
+    --rain-board-ink:#edf2f7;
 }
-.neorain-outbound-shell[data-neorain-board-page] .neorain-outbound-late-summary > div {
-    display: flex;
-    flex-direction: column;
-    flex-wrap: nowrap;
-    align-items: stretch;
-    gap: 6px;
-    min-width: 0;
-    padding: 10px 12px;
-    border: 1px solid rgba(var(--node-rgb), .22);
-    border-radius: 3px;
-    background: #0b1018;
+.neorain-flight-switch {flex:none; margin:0 0 8px;}
+.neorain-flight-directions {
+    display:grid;
+    grid-auto-flow:column;
+    grid-auto-columns:minmax(0,1fr);
+    gap:6px;
+    max-width:20rem;
 }
-.neorain-outbound-shell[data-neorain-board-page] .neorain-outbound-late-summary > div:first-child {
-    border-left: 1px solid rgba(var(--node-rgb), .22);
+.neorain-flight-directions > * {
+    display:grid;
+    place-items:center;
+    box-sizing:border-box;
+    min-width:0;
+    min-height:30px;
+    padding:2px 6px;
+    border:1px solid var(--rain-board-line);
+    border-radius:5px;
+    background:var(--rain-board-surface);
+    color:var(--rain-board-ink);
+    font:400 12px/1.2 system-ui,sans-serif;
+    text-decoration:none;
 }
-.neorain-outbound-shell[data-neorain-board-page] .neorain-outbound-late-summary > div[data-neorain-summary-total] {
-    border-color: rgba(var(--node-rgb), .5);
-    background: #101722;
+.neorain-flight-directions [aria-current],
+.neorain-flight-directions a:hover {
+    background:var(--rain-board-header);
+    color:var(--node-highlight);
 }
-.neorain-outbound-shell[data-neorain-board-page] .neorain-outbound-late-summary > div > strong {
-    margin: 0 0 2px;
-    font-size: 1.035rem;
-    line-height: 1.15;
+.neorain-direction-notice {
+    margin:4px 0 0;
+    color:#ffd166;
+    font:400 12px/1.3 system-ui,sans-serif;
 }
-.neorain-outbound-shell[data-neorain-board-page] .neorain-outbound-late-summary > div > span {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    flex-wrap: nowrap;
-    gap: 6px;
-    min-width: 0;
-    color: #fff;
-    font-size: .9rem;
-    font-weight: 650;
-    letter-spacing: .015em;
-    line-height: 1.2;
+.neorain-direction-notice[hidden] {display:none;}
+.neorain-flight-data {
+    margin:0 0 6px;
+    border:1px solid var(--rain-board-line);
+    border-radius:5px;
+    background:var(--rain-board-surface);
+    color:var(--rain-board-ink);
+    font:400 13px/1.14 system-ui,sans-serif;
+    font-variant-numeric:tabular-nums;
 }
-.neorain-outbound-shell[data-neorain-board-page] .neorain-outbound-late-summary > div > span > output {
-    flex: 0 0 auto;
-    color: #fff;
-    font-size: 1.125rem;
-    font-weight: 800;
-    line-height: 1;
-    font-variant-numeric: tabular-nums;
-    text-align: right;
+.neorain-flight-data h2 {
+    margin:0;
+    padding:3px 6px;
+    border-radius:4px 4px 0 0;
+    background:var(--rain-board-header);
+    color:var(--node-highlight);
+    font:inherit;
+    text-align:center;
 }
-@media (min-width: 901px) and (max-width: 1499px) {
-    .neorain-outbound-shell[data-neorain-board-page] .neorain-outbound-late-summary {
-        grid-template-columns: repeat(6, minmax(0, 1fr));
-    }
-    .neorain-outbound-shell[data-neorain-board-page] .neorain-outbound-late-summary > div {
-        grid-column: span 2;
-    }
-    .neorain-outbound-shell[data-neorain-board-page] .neorain-outbound-late-summary > div:nth-child(n+4) {
-        grid-column: span 3;
-    }
+.neorain-flight-data table {
+    width:100%;
+    table-layout:fixed;
+    border-collapse:collapse;
+    color:inherit;
+    font:inherit;
 }
-@media (max-width: 900px) {
-    .neorain-outbound-shell[data-neorain-board-page] .neorain-outbound-late-summary {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .neorain-outbound-shell[data-neorain-board-page] .neorain-outbound-late-summary > div {
-        padding: 8px 9px;
-        gap: 5px;
-    }
-    .neorain-outbound-shell[data-neorain-board-page] .neorain-outbound-late-summary > div[data-neorain-summary-total] {
-        grid-column: 1 / -1;
-    }
+.neorain-flight-data :is(th,td) {
+    padding:1px 2px;
+    border:0;
+    background:transparent;
+    font:inherit;
+    text-align:center;
+    overflow-wrap:anywhere;
 }
-@media (max-width: 760px) {
-    .neorain-outbound-shell[data-neorain-board-page] .neorain-outbound-late-summary > div > strong {
-        font-size: .9rem;
-    }
-    .neorain-outbound-shell[data-neorain-board-page] .neorain-outbound-late-summary > div > span {
-        font-size: .774rem;
-    }
-    .neorain-outbound-shell[data-neorain-board-page] .neorain-outbound-late-summary > div > span > output {
-        font-size: .936rem;
-    }
-}
+.neorain-flight-data th {font-size:.86em;}
+.neorain-flight-data :is(thead,tbody tr:last-child) {border-block-end:1px solid var(--rain-board-line);}
+.neorain-flight-data td.neorain-flight-removed-total {color:var(--node-highlight);font-weight:700;}
+.neorain-official-flight-data {font-size:11px;}
+.neorain-official-flight-data summary {padding:3px 6px;cursor:pointer;color:var(--node-highlight);}
+.neorain-official-flight-data table {border-block-start:1px solid var(--rain-board-line);}
 
 /* Pure-white neutral typography, scoped only to the two live Rain boards.
    Semantic late red, alert colors and node-accent headings remain unchanged. */
@@ -533,48 +523,128 @@ body.blueprint-neorain [data-neorain-scorpion-fuel] {font:inherit; font-variant-
     .neorain-desktop-board .neorain-delay-toggle {font-size:.68rem; text-transform:none}
     .neorain-desktop-board .neorain-delay-toggle::before {content:none}
 }
+
 @media (max-width:900px) {
+    .neorain-flight-switch {
+        position:sticky;
+        top:var(--operational-mobile-header-height,0px);
+        z-index:24;
+        background:#07090d;
+    }
+    body:is(.operational-mobile-header-hidden,.neo-mobile-header-hidden) .neorain-flight-switch {top:0;}
+    .neorain-flight-directions {max-width:none;}
+    .neorain-flight-data h2 {padding-block:2px;}
     body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] .neorain-mobile-board {
-        display:block; width:100%; max-width:100%; min-width:0; overflow-x:auto; overscroll-behavior-x:contain;
+        display:block;
+        box-sizing:border-box;
+        width:100%;
+        min-width:0;
+        border:1px solid var(--rain-board-line);
+        border-radius:5px;
+        background:var(--rain-board-surface);
+        container-type:inline-size;
     }
-    body.blueprint-neorain .neorain-mobile-board[data-neorain-mobile-board="inbound"] {
-        --neorain-inbound-columns:90px 80px 65px 72px 65px 80px 45px;
+    body.blueprint-neorain .neorain-mobile-board .neorain-mobile-mission-list {
+        display:block;
+        min-width:0;
     }
-    body.blueprint-neorain .neorain-mobile-board[data-neorain-mobile-board="outbound"] {
-        --neorain-outbound-columns:90px 80px 60px 72px 90px 65px 80px 45px;
+    body.blueprint-neorain .neorain-mobile-board .neorain-mobile-mission {
+        border:0;
+        border-block-end:1px solid rgba(var(--node-rgb),.18);
+        scroll-margin-block-start:calc(var(--operational-mobile-header-height,0px) + 38px);
     }
-    body.blueprint-neorain .neorain-mobile-board .neorain-mobile-mission-list {display:block; width:max-content; min-width:100%;}
-    body.blueprint-neorain .neorain-mobile-board .neorain-mobile-mission {border:0; border-bottom:1px solid rgba(var(--node-rgb),.25);}
-    body.blueprint-neorain .neorain-mobile-board .neorain-mobile-column-head,
-    body.blueprint-neorain .neorain-mobile-board .neorain-mobile-mission-grid {
-        gap:0; border:0; align-items:center; font:12px/1.2 NeoFontPlain,Arial,sans-serif;
+    .neorain-mobile-mission:nth-of-type(even) .neorain-mobile-mission-grid {
+        background:rgba(171,151,217,.045);
     }
-    body.blueprint-neorain .neorain-mobile-board .neorain-mobile-mission-grid > * {
-        box-sizing:border-box; display:grid; align-items:center; min-width:0; min-height:34px;
-        padding:3px 5px; font:inherit; white-space:nowrap; text-align:center;
+    body.blueprint-neorain .neorain-mobile-board :is(.neorain-mobile-column-head,.neorain-mobile-mission-grid) {
+        display:grid;
+        grid-template-columns:minmax(0,1.22fr) minmax(0,1fr) minmax(0,.83fr) minmax(0,.85fr) minmax(0,1.05fr) minmax(0,1.05fr);
+        grid-template-rows:repeat(2,minmax(1.2em,auto));
+        align-items:stretch;
+        gap:0;
+        border:0;
+        text-align:center;
+        font:400 clamp(10px,2.6cqw,11.5px)/1.17 system-ui,sans-serif;
+        font-variant-numeric:tabular-nums;
     }
-    body.blueprint-neorain .neorain-mobile-board .neorain-mobile-mission-grid > :first-child {text-align:left;}
-    body.blueprint-neorain .neorain-mobile-board .neorain-mobile-mission-grid [data-neorain-mobile-row-open] {
-        min-height:28px; padding:0; font:inherit;
+    body.blueprint-neorain [data-neorain-mobile-board="outbound"] :is(.neorain-mobile-column-head,.neorain-mobile-mission-grid) {
+        grid-template-columns:minmax(0,1.15fr) minmax(0,.94fr) minmax(0,.80fr) minmax(0,1.1fr) minmax(0,.80fr) minmax(0,1.07fr) minmax(0,.74fr);
     }
-    body.blueprint-neorain .neorain-mobile-board .neorain-mobile-column-head > span {padding:5px; font-size:10px; white-space:nowrap;}
-    body.blueprint-neorain .neorain-mobile-board .neorain-mobile-mission-open strong {font:inherit; font-weight:700;}
+    body.blueprint-neorain .neorain-mobile-board .neorain-mobile-column-head {
+        border-radius:4px 4px 0 0;
+        background:var(--rain-board-header);
+        color:var(--node-highlight);
+    }
+    body.blueprint-neorain .neorain-mobile-board :is(.neorain-mobile-column-head,.neorain-mobile-mission-grid) > * {
+        display:grid;
+        grid-row:span 2;
+        grid-template-rows:subgrid;
+        align-items:center;
+        min-width:0;
+        min-height:0;
+        padding:2px 1px;
+        font:inherit;
+        white-space:normal;
+        overflow-wrap:anywhere;
+    }
+    body.blueprint-neorain .neorain-mobile-board .neorain-mobile-mission-open {
+        display:block;
+        width:100%;
+        min-block-size:0;
+        padding:0;
+        color:inherit;
+        font:inherit;
+        text-align:center;
+        text-decoration:underline;
+        text-underline-offset:2px;
+        white-space:normal;
+        overflow-wrap:anywhere;
+    }
+    .neorain-mobile-mission-grid :is(.rain-override,[data-rain-override-time]) {font:inherit;}
+    .neorain-mobile-mission-grid .rain-override input[data-rain-override-time] {
+        height:1.4em;
+        padding:0 1px;
+        font:inherit;
+    }
+    .neorain-mobile-mission-grid .rain-override.is-error {display:grid;}
+    .neorain-mobile-mission-grid .rain-override.is-error output {
+        position:static;
+        width:auto;
+        max-width:100%;
+    }
+    .neorain-mobile-mission-grid .neorain-fuel-review-cue {color:#ffd166;}
     body.blueprint-neorain .neorain-mobile-board .neorain-mobile-inline-detail {
-        position:sticky; left:0; box-sizing:border-box; width:calc(100vw - 32px); max-width:100%; padding:8px;
+        position:static;
+        box-sizing:border-box;
+        width:100%;
+        min-width:0;
+        max-width:100%;
+        padding:6px;
+        overflow-wrap:anywhere;
     }
-    body.blueprint-neorain .neorain-mobile-board .neorain-mobile-inline-detail .rain-override {justify-content:flex-start;}
+    body.blueprint-neorain .neorain-mobile-inline-detail .rain-override {justify-content:flex-start;}
+    .neorain-mobile-detail-facts dd > small {display:block;}
+    body.blueprint-neorain .neorain-mobile-inline-detail .neorain-delay-line-form {
+        grid-template-columns:repeat(2,minmax(0,1fr));
+    }
+    body.blueprint-neorain .neorain-mobile-inline-detail .neorain-delay-line-form :is(textarea,button) {grid-column:1/-1;}
+    .neorain-mobile-inline-detail .neorain-delay-line-form button {justify-self:start;}
+    [data-neorain-board-page] :is(.neorain-mobile-inline-detail,.neorain-crew-admin,.neorain-mission-tools) :is(input,select,textarea) {
+        box-sizing:border-box;
+        min-width:0;
+        max-width:100%;
+    }
+    body.blueprint-neorain [data-neorain-board-page] .rain-reset-tools > span {
+        overflow:visible;
+        white-space:normal;
+        overflow-wrap:anywhere;
+    }
 }
 
 [data-neorain-live-content] {display:contents;}
 [data-neorain-board-page] [data-arrival-eta][hidden] {display:none;}
 @media (min-width:901px) {
     body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] .neorain-desktop-board tbody > tr > td:is([data-label="Flight #"], [data-label="Tail"], [data-label="Origin"], [data-label="Destination"], [data-label="Parking"]) {
-        font-size:13px;
-    }
-}
-@media (max-width:900px) {
-    body.blueprint-neorain [data-neorain-board-page] .neorain-mobile-mission-grid > :nth-child(-n+4),
-    body.blueprint-neorain [data-neorain-board-page] .neorain-mobile-mission-open {
         font-size:13px;
     }
 }

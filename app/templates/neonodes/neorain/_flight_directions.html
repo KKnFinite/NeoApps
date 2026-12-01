@@ -1,0 +1,15 @@
+{% set directions = rain_flight_directions() %}
+<div class="neorain-flight-switch">
+<nav class="neorain-flight-directions" aria-label="Flight direction" data-neorain-flight-directions>
+    {% for endpoint, label in (('neorain.inbound', 'Arrivals'), ('neorain.outbound', 'Departures')) %}
+    {% if endpoint in directions %}
+        {% if request.endpoint == endpoint %}
+        <span aria-current="page">{{ label }}</span>
+        {% else %}
+        <a href="{{ url_for(endpoint) }}" data-neorain-direction>{{ label }}</a>
+        {% endif %}
+    {% endif %}
+    {% endfor %}
+</nav>
+<p class="neorain-direction-notice" data-neorain-direction-notice role="status" hidden></p>
+</div>

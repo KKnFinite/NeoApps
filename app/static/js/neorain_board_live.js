@@ -92,7 +92,60 @@
         template.innerHTML = html;
         return template.content;
     };
+    function formHasDraft(form) {
+        return Array.from(form.elements).some(control => {
+            if (control.disabled || control.type === "hidden") return false;
+            if (control.type === "checkbox" || control.type === "radio") {
+                return control.checked !== control.defaultChecked;
+            }
+            if (control.tagName === "SELECT") {
+                const initial = Array.from(control.options).find(option => option.defaultSelected) || control.options[0];
+                return initial && control.value !== initial.value;
+            }
+            return control.defaultValue !== undefined && control.value !== control.defaultValue;
+        });
+    }
+    function bindDirectionSwitch(root) {
+        const directions = root.querySelector("[data-neorain-flight-directions]");
+        const notice = root.querySelector("[data-neorain-direction-notice]");
+        if (!directions || !notice) return;
+        const scrollKey = "neorain:direction-scroll:" + root.dataset.neorainBoardPage;
+        if (!location.hash) {
+            try {
+                const lastScroll = Number(sessionStorage.getItem(scrollKey));
+                if (lastScroll > 0) requestAnimationFrame(() => window.scrollTo(0, lastScroll));
+                sessionStorage.removeItem(scrollKey);
+            } catch (_) {}
+        }
+        directions.addEventListener("click", event => {
+            if (!event.target.closest("[data-neorain-direction]")) return;
+            const forms = root.querySelectorAll(".neorain-mission-tools form, [data-neorain-crew-collapse] form");
+            if (root.querySelector(dirty) || Array.from(forms).some(formHasDraft)) {
+                event.preventDefault();
+                notice.textContent = "Finish or clear the current edits before switching directions.";
+                notice.hidden = false;
+                return;
+            }
+            try { sessionStorage.setItem(scrollKey, String(window.scrollY)); } catch (_) {}
+        });
+        root.addEventListener("input", () => { notice.hidden = true; });
+    }
     function start(root, initial) {
+        bindDirectionSwitch(root);
+        root.addEventListener("neorain:late-summary", ({detail}) => {
+            for (const el of root.querySelectorAll("[data-neorain-late-summary-value], [data-neorain-flight-value]")) {
+                const key = el.dataset.neorainFlightValue || el.dataset.neorainLateSummaryValue;
+                const [wave, metric] = key.split(".");
+                const comparison = el.hasAttribute("data-neorain-flight-value");
+                const values = comparison ? detail?.flightData : detail?.lateSummary;
+                if (!values) continue;
+                const value = values[wave]?.[metric];
+                el.textContent = value ?? "";
+                if (comparison && key === "combined.with_removed") {
+                    el.classList.toggle("neorain-flight-removed-total", value != null);
+                }
+            }
+        });
         const board = root.dataset.neorainBoardPage;
         const field = board + "Revision";
         const content = root.querySelector("[data-neorain-live-content]");
@@ -100,6 +153,7 @@
         let refresh = initial;
         let pendingHtml;
         let editGeneration = 0;
+        let active = true;
         const edited = () => { editGeneration++; };
         for (const type of ["input", "change", "submit", "click", "neorain:revision", "neorain:inbound-revision"]) {
             root.addEventListener(type, edited, true);
@@ -109,7 +163,7 @@
             intervalMs: refresh.live_screen_refresh_interval_ms,
             continuousWhileVisible: true,
             poll: async () => {
-                if (!withinSort()) { controller.setEnabled(false); return; }
+                if (!active || !withinSort()) { controller.setEnabled(false); return; }
                 const url = new URL(root.dataset.revisionUrl, location.origin);
                 url.searchParams.set("revision", root.dataset[field]);
                 url.searchParams.set("content", "1");
@@ -119,7 +173,7 @@
                     const response = await (window.NeoLiveRevision?.fetch || fetch)(url, {cache:"no-store", credentials:"same-origin"});
                     if (!response.ok || response.redirected) throw new Error("Refresh unavailable.");
                     const payload = await response.json();
-                    if (!withinSort()) { controller.setEnabled(false); return; }
+                    if (!active || !withinSort()) { controller.setEnabled(false); return; }
                     refresh = payload.refresh || {};
                     controller.setServerStatus({...refresh, auto_refresh_enabled: withinSort()});
                     if (!withinSort() || !refresh.auto_refresh_enabled || before !== editGeneration) return;
@@ -154,7 +208,23 @@
         root.addEventListener("input", event => {
             event.target.closest(".neorain-mission-tools")?.setAttribute("data-tools-edited", "");
         });
-        controller.setServerStatus({...refresh, auto_refresh_enabled: Date.now() < refresh.sort_end_ms});
+        const resume = () => {
+            const beforeOpening = Number.isFinite(refresh.sort_end_ms) && Date.now() < refresh.sort_start_ms;
+            controller.setServerStatus({
+                ...refresh, auto_refresh_enabled: withinSort(),
+                ...(beforeOpening ? {reason: "before_ops_window", resume_at_ms: refresh.sort_start_ms} : {}),
+            });
+        };
+        window.addEventListener("pagehide", () => {
+            active = false;
+            controller.setEnabled(false);
+        });
+        window.addEventListener("pageshow", event => {
+            if (!event.persisted) return;
+            active = true;
+            resume();
+        });
+        resume();
     }
     window.NeoRainBoard = {start, updateReport: (root, html) => children(root, parse(html), () => false)};
 })();

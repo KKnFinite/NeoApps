@@ -24,24 +24,21 @@
 <section class="neorain-mobile-board" data-neorain-mobile-board="inbound" aria-label="Compact inbound list">
     <div class="neorain-mobile-mission-list" role="table" aria-label="Inbound flights">
         <div class="neorain-mobile-column-head" role="row" aria-label="Inbound columns">
-            <span role="columnheader">FLIGHT</span>
-            <span role="columnheader">TAIL</span>
-            <span role="columnheader">ORIGIN</span>
-            <span role="columnheader">PARKING</span>
-            <span role="columnheader">STA/ETA</span>
-            <span role="columnheader">BLOCK-IN</span>
-            <span role="columnheader">+/-</span>
+            {% for upper, lower in (('Flight','Origin'), ('Tail','POS'), ('STA','ETA'), ('Block-In','+/−'), ('Status','Wave'), ('Connect','Ground')) %}
+            <span role="columnheader"><span>{{ upper }}</span><span>{{ lower }}</span></span>
+            {% endfor %}
         </div>
         {% for row in rows %}
         {% set row_state = 'neorain-inbound-row--cancelled' if row.status == 'CANCELLED' else ('neorain-inbound-row--blocked-in' if row.block_in else '') %}
         {% set late_class = 'neorain-row--late' if (row.arrival_variance|int) >= 1 else '' %}
         <article id="mobile-flight-{{ row.mission_id }}" class="neorain-mobile-mission {{ row_state }} {{ late_class }}" data-neorain-inbound-row data-neorain-mission-id="{{ row.mission_id }}" data-mission-version="{{ row.version }}" data-neorain-cancelled="{{ 'true' if row.status == 'CANCELLED' else 'false' }}">
             <div class="neorain-mobile-mission-grid" role="row">
-                <div role="cell"><button type="button" class="neorain-mobile-mission-open" data-neorain-mobile-row-open aria-label="{{ row.flight_number }} DETAILS" aria-expanded="false" aria-controls="mobile-flight-detail-{{ row.mission_id }}"><strong>{{ row.flight_number or '-' }}</strong></button></div>
-                <span role="cell">{{ row.tail or '-' }}</span><span role="cell">{{ row.origin or '-' }}</span>
-                <span role="cell">{{ row.parking or '-' }}</span><span role="cell" data-arrival-mobile-clock aria-label="{{ 'STA' if row.block_in else 'ETA' }}">{{ (row.sta if row.block_in else row.eta) or '—' }}</span>
-                <div role="cell">{{ block_in_control(row) }}</div>
-                <span role="cell" data-neorain-display="arrival_variance">{{ row.arrival_variance }}</span>
+                <div role="cell"><button type="button" class="neorain-mobile-mission-open" data-neorain-mobile-row-open aria-label="{{ row.flight_number }} DETAILS" aria-expanded="false" aria-controls="mobile-flight-detail-{{ row.mission_id }}">{{ row.flight_number }}</button><span>{{ row.origin }}</span></div>
+                <div role="cell"><span>{{ row.tail }}</span><span>{{ row.parking }}</span></div>
+                <div role="cell"><span data-neorain-display="sta">{{ row.sta }}</span><span data-neorain-display="eta">{{ row.eta }}</span></div>
+                <div role="cell">{{ block_in_control(row) }}<span data-neorain-display="arrival_variance">{{ row.arrival_variance }}</span></div>
+                <div role="cell"><span data-neorain-display="mobile_status" title="{{ row.status }}">{{ row.mobile_status }}</span><span>{{ row.wave }}</span></div>
+                <div role="cell"><span data-neorain-display="connecting_flight" title="{{ row.connecting_outbound }}">{{ row.connecting_flight }}</span><span data-neorain-display="ground_time"{% if row.ground_time_warning %} class="neorain-ground-time-warning"{% endif %}>{{ row.ground_time }}</span></div>
             </div>
             <div id="mobile-flight-detail-{{ row.mission_id }}" class="neorain-mobile-inline-detail" data-neorain-mobile-inline-detail hidden>
                 <header class="neorain-mobile-inline-detail-head"><strong>{{ row.flight_number or '-' }} DETAILS</strong><span data-neorain-display="status">{{ row.status }}</span></header>

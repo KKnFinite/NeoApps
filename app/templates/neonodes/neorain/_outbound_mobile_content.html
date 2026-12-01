@@ -14,27 +14,24 @@
 <section class="neorain-mobile-board" data-neorain-mobile-board="outbound" aria-label="Compact outbound list">
     <div class="neorain-mobile-mission-list" role="table" aria-label="Outbound flights">
         <div class="neorain-mobile-column-head neorain-mobile-column-head--outbound" role="row" aria-label="Outbound columns">
-            <span role="columnheader">FLIGHT</span>
-            <span role="columnheader">TAIL</span>
-            <span role="columnheader">DEST</span>
-            <span role="columnheader">PARKING</span>
-            <span role="columnheader">NEO FUEL</span>
-            <span role="columnheader">CENTER</span>
-            <span role="columnheader">BLOCK-OUT</span>
-            <span role="columnheader">+/-</span>
+            {% for upper, lower in (('Flight','Dest'), ('Tail','POS'), ('STD','ETD'), ('Neo Fuel','Center'), ('Out','+/−'), ('Status','No R'), ('R-LC','C-LC')) %}
+            <span role="columnheader"><span>{{ upper }}</span><span>{{ lower }}</span></span>
+            {% endfor %}
         </div>
         {% for row in rows %}
         {% set row_state = 'neorain-outbound-row--cancelled' if row.status == 'CANCELLED' else ('neorain-outbound-row--no-return' if row.no_return else ('neorain-outbound-row--blocked-out' if row.status == 'BLOCKED OUT' else '')) %}
         {% set late_class = 'neorain-row--late' if (row.departure_variance|int) >= 1 else '' %}
         <article id="mobile-flight-{{ row.mission_id }}" class="neorain-mobile-mission {{ row_state }} {{ late_class }}" data-neorain-outbound-row data-neorain-mission-id="{{ row.mission_id }}" data-mission-version="{{ row.version }}" data-neorain-no-return="{{ 'true' if row.no_return else 'false' }}" data-neorain-service-version="{{ row.service_version }}" data-neorain-cancelled="{{ 'true' if row.status == 'CANCELLED' else 'false' }}">
             <div class="neorain-mobile-mission-grid neorain-mobile-mission-grid--outbound" role="row">
-                <div role="cell"><button type="button" class="neorain-mobile-mission-open" data-neorain-mobile-row-open aria-label="{{ row.flight_number }} DETAILS" aria-expanded="false" aria-controls="mobile-flight-detail-{{ row.mission_id }}"><strong>{{ row.flight_number or '-' }}</strong></button></div>
-                <span role="cell">{{ row.tail or '-' }}</span><span role="cell">{{ row.destination_label or row.destination or '-' }}</span>
-                <span role="cell">{{ row.parking or '-' }}</span>
-                <div role="cell">{% include "neonodes/neorain/_scorpion_fuel.html" %}</div>
-                <span role="cell">{{ row.center_fuel_display or '-' }}</span>
-                <div role="cell">{{ milestone_control(row, 'official_block_out', 'Official Block-Out') }}</div>
-                <span role="cell" data-neorain-display="departure_variance">{{ row.departure_variance }}</span>
+                <div role="cell"><button type="button" class="neorain-mobile-mission-open" data-neorain-mobile-row-open aria-label="{{ row.flight_number }} DETAILS" aria-expanded="false" aria-controls="mobile-flight-detail-{{ row.mission_id }}">{{ row.flight_number }}</button><span>{{ row.destination_label or row.destination }}</span></div>
+                <div role="cell"><span>{{ row.tail }}</span><span>{{ row.parking }}</span></div>
+                <div role="cell"><span>{{ row.planned_time }}</span><span data-neorain-display="etd">{{ row.etd }}</span></div>
+                <div role="cell">{% with compact_fuel=true %}{% include "neonodes/neorain/_scorpion_fuel.html" %}{% endwith %}<span{% if row.fuel_review_pending %} class="neorain-fuel-review-cue" title="Fuel data updated, please review"{% endif %}>{{ row.center_fuel_display }}{% if row.fuel_review_pending %} <span aria-label="Fuel review required">!</span>{% endif %}</span></div>
+                <div role="cell">{{ milestone_control(row, 'official_block_out', 'Official Block-Out') }}<span data-neorain-display="departure_variance">{{ row.departure_variance }}</span></div>
+                <div role="cell"><span data-neorain-display="mobile_status" title="{{ row.status }}">{{ row.mobile_status }}</span>
+                    <span data-neorain-display="mobile_no_return" title="No Return" aria-label="{{ 'No Return confirmed' if row.no_return else '' }}">{{ '✓' if row.no_return else '' }}</span>
+                </div>
+                <div role="cell"><span data-neorain-display="ramp_load_complete">{{ row.ramp_load_complete }}</span><span data-neorain-display="crew_load_complete">{{ row.crew_load_complete }}</span></div>
             </div>
             <div id="mobile-flight-detail-{{ row.mission_id }}" class="neorain-mobile-inline-detail" data-neorain-mobile-inline-detail hidden>
                 <header class="neorain-mobile-inline-detail-head"><strong>{{ row.flight_number or '-' }} DETAILS</strong><span data-neorain-display="status">{{ row.status }}</span></header>
@@ -43,8 +40,12 @@
                     <div><dt>TAIL</dt><dd>{{ row.tail or '-' }}</dd></div>
                     <div><dt>DESTINATION</dt><dd>{{ row.destination_label or row.destination or '-' }}</dd></div>
                     <div><dt>PARKING</dt><dd>{{ row.parking or '-' }}</dd></div>
-                    <div><dt>STD/ETD</dt><dd>{{ rain_time(row, 'etd', 'ETD', row.etd) }}</dd></div>
-                    <div><dt>LOAD PLANNER</dt><dd>{{ row.load_planner or 'UNASSIGNED' }}</dd></div>
+                    <div><dt>STD</dt><dd>{{ row.planned_time or '—' }}</dd></div>
+                    <div><dt>ETD</dt><dd>{{ rain_time(row, 'etd', 'ETD', row.etd) }}</dd></div>
+                    <div><dt>LOAD PLANNER</dt><dd>{{ row.load_planner or 'UNASSIGNED' }}
+                        {% if row.load_planner_contact.extension %}<small>EXT {{ row.load_planner_contact.extension }}</small>{% endif %}
+                        {% if row.load_planner_contact.radio_channel %}<small>RADIO {{ row.load_planner_contact.radio_channel }}</small>{% endif %}
+                    </dd></div>
                     <div><dt>MEAL</dt><dd class="neorain-mobile-service-field">
                         {% if can_edit_service_fields %}
                         <label class="neorain-service-check"><input type="checkbox" aria-label="Meal for {{ row.flight_number }}" data-neorain-service-field="meal" data-neorain-service-saved-value="{{ 'true' if row.meal else 'false' }}" {% if row.meal %}checked{% endif %}></label>
