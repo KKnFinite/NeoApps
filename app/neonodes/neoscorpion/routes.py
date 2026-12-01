@@ -12,7 +12,7 @@ from datetime import datetime
 from app.auth.decorators import gateway_node_required
 from app.neonodes.landing import node_landing
 from app.extensions import db
-from app.models import NeoScorpionSettings, SortDateMission
+from app.models import NeoScorpionSettings
 from app.neonodes.neoscorpion import bp
 from app.services.access_control import get_current_gateway
 
@@ -29,6 +29,7 @@ from app.services.neoscorpion import (
     current_sort_operation,
     deactivate_truck,
     fuel_dispatch_context,
+    fuel_dispatch_mission_revision,
     dispatch_neo_fuel_presentation,
     fuel_assignments_live_revision,
     fueling_board_context,
@@ -125,17 +126,6 @@ def revision_session_partition(response):
         from app.services.live_screen_refresh import live_poll_scope
         response.headers['X-Neo-Live-Scope'] = live_poll_scope(get_current_gateway())
     return response
-
-
-def _dispatch_tail_revision(operation_id):
-    """Shared mission tail changes, independent of NeoScorpion's asset revision."""
-    if not operation_id:
-        return ""
-    latest = db.session.query(db.func.max(SortDateMission.tail_updated_at)).filter(
-        SortDateMission.sort_date_operation_id == operation_id,
-        SortDateMission.mission_type == "departure",
-    ).scalar()
-    return latest.isoformat(timespec="microseconds") if latest is not None else ""
 
 
 FUEL_DISPATCH_VIEW_PERMISSION = "neoscorpion.fuel_dispatch.view"
@@ -353,7 +343,7 @@ def fuel_dispatch_live_panel():
         return _json_no_store({'ok': True, 'operation_id': operation.id if operation else None,
             'can_edit': bool(access['can_edit']),
             'revision': int(context.get('nightly_asset_revision') or 0),
-            'tail_revision': _dispatch_tail_revision(operation.id if operation else None),
+            'tail_revision': context.get("tail_revision", ""),
             'spear_plan_token': spear_plan.token if spear_plan else '',
             'spear_automatic_reference': context.get('spear_automatic_reference', ''),
             'spear_automation_enabled': bool(context['spear_settings'].automation_enabled
@@ -366,7 +356,7 @@ def fuel_dispatch_live_panel():
         from app.services.neoscorpion_dispatch_fragments import critical_fragments
         return _json_no_store({"ok": True, "operation_id": operation.id if operation else None,
             "revision": int(context.get("nightly_asset_revision") or 0),
-            "tail_revision": _dispatch_tail_revision(operation.id if operation else None),
+            "tail_revision": context.get("tail_revision", ""),
             "tail_notes_revision": notes_revision,
             **critical_fragments(context, gateway, access,
                 request.headers.get('X-Neo-Dispatch-Fingerprints', request.args.get('fingerprints', '')),
@@ -376,7 +366,7 @@ def fuel_dispatch_live_panel():
             "ok": True,
             "operation_id": operation.id if operation else None,
             "revision": int(context.get("nightly_asset_revision") or 0),
-            "tail_revision": _dispatch_tail_revision(operation.id if operation else None),
+            "tail_revision": context.get("tail_revision", ""),
             "spear_plan_token": spear_plan.token if spear_plan else "",
             "spear_automatic_reference": context.get("spear_automatic_reference", ""),
             "spear_automation_enabled": bool(
@@ -598,7 +588,7 @@ def fuel_dispatch_pending_uplift():
         return _json_no_store({'ok':False,'error':str(exc) if isinstance(exc,ValueError) else 'Pending uplift changed; refresh and review.'},
             409 if isinstance(exc,(PendingUpliftConflict,IntegrityError)) else 400)
     return _json_no_store({'ok':True,'changed':result.changed,'revision':result.revision,
-        'operation_id':result.pending.sort_date_operation_id,'tail_revision':_dispatch_tail_revision(result.pending.sort_date_operation_id),
+        'operation_id':result.pending.sort_date_operation_id,'tail_revision':fuel_dispatch_mission_revision(result.pending.sort_date_operation_id),
         'pending_status':result.pending.status,'pending_version':result.pending.version})
 
 
@@ -651,7 +641,7 @@ def fuel_dispatch_complete():
     if json_response:
         return _json_no_store({"ok":True,"changed":result.changed,
             **fuel_assignments_live_revision(gateway),
-            "tail_revision":_dispatch_tail_revision(result.assignment.sort_date_operation_id)})
+            "tail_revision":fuel_dispatch_mission_revision(result.assignment.sort_date_operation_id)})
     return redirect(url_for("neoscorpion.fuel_dispatch"))
 
 
@@ -1573,7 +1563,7 @@ def fuel_dispatch_revision():
         return response, 403
 
     fingerprint = fuel_assignments_live_revision(gateway)
-    fingerprint["tail_revision"] = _dispatch_tail_revision(fingerprint["operation_id"])
+    fingerprint["tail_revision"] = fuel_dispatch_mission_revision(fingerprint["operation_id"])
     fingerprint["tail_notes_revision"] = tail_notes_revision(gateway)
     fingerprint['can_edit'] = bool(access['can_edit'])
     response = jsonify(

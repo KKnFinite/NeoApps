@@ -22,6 +22,7 @@
     data-check-url="{{ url_for('neoscorpion.fuel_dispatch_check') }}"
     data-operation-id="{{ operation.id if operation else '' }}"
     data-revision="{{ nightly_asset_revision }}"
+    data-tail-revision="{{ tail_revision|default('') }}"
     data-refresh-interval-ms="{{ fuel_dispatch_refresh.effective_interval_ms }}"
     data-refresh-source="{{ fuel_dispatch_refresh.source }}"
     data-spear-automation-enabled="{{ 'true' if spear_settings.automation_enabled and spear_automatic_available else 'false' }}"

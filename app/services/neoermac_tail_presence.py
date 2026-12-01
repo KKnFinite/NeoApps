@@ -117,6 +117,7 @@ def departure_tail_presence(mission, arrivals_by_tail=None):
         is_present=is_present,
         has_matching_arrival=True,
         has_actual_block_in=has_actual_block_in,
+        arrival_mission_id=arrival.get("mission_id"),
     )
 
 
@@ -197,9 +198,9 @@ def _arrival_evidence_before_departure(mission, arrival):
 
 def _mission_chronology_at(mission, *, arrival):
     attributes = (
-        ("actual_block_in_datetime_utc", "estimated_datetime_utc", "planned_datetime_utc")
+        ("actual_block_in_datetime_utc", "eta_datetime_utc", "estimated_datetime_utc", "planned_datetime_utc")
         if arrival
-        else ("actual_block_out_datetime_utc", "estimated_datetime_utc", "planned_datetime_utc")
+        else ("actual_block_out_datetime_utc", "eta_datetime_utc", "estimated_datetime_utc", "planned_datetime_utc")
     )
     for attribute in attributes:
         value = _utc_naive(getattr(mission, attribute, None))
@@ -250,6 +251,7 @@ def _presence_payload(
     is_present,
     has_matching_arrival,
     has_actual_block_in,
+    arrival_mission_id=None,
 ):
     return {
         "state": state,
@@ -257,5 +259,6 @@ def _presence_payload(
         "is_present": is_present,
         "has_matching_arrival": has_matching_arrival,
         "has_actual_block_in": has_actual_block_in,
+        "arrival_mission_id": arrival_mission_id,
         "show_door_parking": is_present,
     }
