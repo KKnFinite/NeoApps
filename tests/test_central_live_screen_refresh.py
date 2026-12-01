@@ -259,6 +259,36 @@ class CentralLiveScreenRefreshTest(unittest.TestCase):
         self.assertEqual(second.get_json()["error"], "Live refresh is cooling down.")
         self.assertIn("Retry-After", second.headers)
 
+    def test_raiden_slots_share_saturated_capacity_without_relaxing_account_limit(self):
+        app = Flask(__name__)
+        app.config.update(TESTING=True, TEST_LIVE_REFRESH_RATE_LIMIT_ENABLED=True)
+        app.before_request(enforce_live_refresh_request_cadence)
+        app.add_url_rule("/state", "neoraiden.state", lambda: {"ok": True})
+        reset_live_refresh_guard_for_testing()
+        self.addCleanup(reset_live_refresh_guard_for_testing)
+        due = [0.0] * 3
+        admitted = [0] * 3
+        client = app.test_client()
+        headers = {"X-Raiden-Automatic": "1", "X-Raiden-Cadence": "5"}
+        last = None
+        with patch("app.services.live_refresh_guard.monotonic") as clock:
+            for _ in range(24):
+                viewer = due.index(min(due))
+                now = due[viewer]
+                clock.return_value = now
+                response = client.get("/state", headers=headers)
+                if response.status_code == 200:
+                    self.assertTrue(last is None or now - last >= 5)
+                    admitted[viewer] += 1
+                    last = now
+                else:
+                    self.assertEqual(response.status_code, 429)
+                delay = int(response.headers.get("X-Raiden-Next-Ms", 5000))
+                self.assertGreaterEqual(delay, 5000)
+                due[viewer] = now + delay / 1000
+            self.assertGreaterEqual(min(admitted), 6)
+            self.assertLessEqual(max(admitted) - min(admitted), 1)
+
     def _login(self, role):
         username = f"central_refresh_{role}"
         user = User(

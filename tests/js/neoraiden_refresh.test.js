@@ -17,7 +17,7 @@ test("refresh serializes requests, skips hidden tabs, and honors Retry-After", a
             replaceChildren() {this.innerHTML="";}
         };
     }
-    const root={ dataset:{revision:"initial",state:"/neoraiden/state",windows:"[[0,130000]]",intervalMs:"15000"}, querySelector:s=>element(s.slice(6,-1)) };
+    const root={ dataset:{revision:"initial",state:"/neoraiden/state",windows:"[[0,145000]]",intervalMs:"15000"}, querySelector:s=>element(s.slice(6,-1)) };
     const document={hidden:false,querySelector:()=>root,addEventListener(event,listener){this[event]=listener;}};
     const fetch = (_url, args) => {
         calls++;
@@ -25,10 +25,14 @@ test("refresh serializes requests, skips hidden tabs, and honors Retry-After", a
         assert.equal(args.headers["X-Raiden-Automatic"], "1");
         return new Promise(resolve=>{pending=resolve;});
     };
-    class Clock extends Date { static now() {return now;} }
+    class Clock extends Date {
+        constructor(...args) { super(...(args.length ? args : [now])); }
+        static now() {return now;}
+    }
     const window = {addEventListener(event, listener) { this[event] = listener; }};
     const flush = () => new Promise(resolve => setImmediate(resolve));
     vm.runInNewContext(source, {document, window, fetch,
+        Math: Object.assign(Object.create(Math), {random: () => 0.5}),
         Date:Clock, setTimeout(fn, ms){timers.set(fn,ms);return fn;}, clearTimeout(fn){timers.delete(fn);}, AbortController});
     assert.equal(elements.countdown,undefined);
     assert.equal(elements.refresh, undefined);
@@ -43,10 +47,12 @@ test("refresh serializes requests, skips hidden tabs, and honors Retry-After", a
     assert.equal(calls,1);
     pending({status:429,ok:false,headers:{get:key=>key==="Retry-After"?"90":null}});
     await flush();
+    assert.match(element("stale").textContent, /rate limited/);
+    assert.equal(Date.parse(element("success").dateTime), 0);
     now=104999;
     tick();
     assert.equal(calls,1);
-    now=105000;
+    now=112500;
     document.hidden=true;
     tick();
     assert.equal(calls,1);
@@ -56,10 +62,21 @@ test("refresh serializes requests, skips hidden tabs, and honors Retry-After", a
     pending({status:304,headers:{get:key=>key==="ETag"?'"initial"':null}});
     await flush();
     assert.equal(element("stale").hidden,true);
-    now = 150000;
+    assert.equal(Date.parse(element("success").dateTime), 112500);
+    now = 127500;
+    tick();
+    pending({status:503,ok:false,headers:{get:()=>null}});
+    await flush();
+    assert.match(element("stale").textContent, /unavailable/);
+    assert.equal(Date.parse(element("success").dateTime), 112500);
+    now = 142500;
+    tick();
+    pending({status:429,ok:false,headers:{get:key=>key==="Retry-After"?"90":null}});
+    await flush();
+    now = 245000;
     tick();
     document.visibilitychange();
-    assert.equal(calls, 2);
+    assert.equal(calls, 4);
     assert.equal(element("refresh-status").textContent, "Outside Sort hours");
     assert.equal(timers.size,0);
 });
