@@ -154,6 +154,9 @@ from app.services.operation_lifecycle import (
     manual_current_sort_creation_status,
 )
 from app.services.operation_scope import current_operational_sort_operation, operation_by_id
+from app.services.mission_removal import (
+    current_removal_scope, has_removal_permission, MissionRemovalConflict, remove_unused_mission,
+)
 from app.services.live_collaboration import (
     changed_field_conflicts,
     entity_version,
@@ -2844,6 +2847,7 @@ def alp_import(operation_id, mission_type):
         mission_rows=collections["mission_rows"],
         tail_swap_options=collections["tail_swap_options"],
         can_edit=_planning_can_edit(mission_type),
+        can_delete=_can_show_mission_delete(operation, gateway, mission_type),
         sort_timeline_settings=settings,
         flight_api_operational_time=flight_api_operational_time_utc,
         format_flight_api_time=format_flight_api_local_time,
@@ -2919,6 +2923,7 @@ def planning_live_state(operation_id, mission_type):
         "mission_rows": collections["mission_rows"],
         "tail_swap_options": collections["tail_swap_options"],
         "can_edit": _planning_can_edit(mission_type),
+        "can_delete": _can_show_mission_delete(operation, gateway, mission_type),
         "compact_tail_options": mission_type == "departure" and request.args.get("compact_tail_options") == "1",
         "wave_options": WAVE_OPTIONS,
     }
@@ -3415,6 +3420,7 @@ def mission_detail(operation_id, mission_id):
         "neomotherbrain/mission_detail.html",
         operation=operation,
         mission=mission,
+        can_delete=_can_show_mission_delete(operation, gateway, mission.mission_type),
         timing=mission_display_timing_data(mission, operation),
         crew_covered=is_mission_crew_covered(mission.crew_assignments),
         **_flight_api_auto_poll_timer_context(gateway, operation=operation),
@@ -3493,21 +3499,48 @@ def edit_mission(operation_id, mission_id):
 
 @bp.route(
     "/motherbrain/operations/<int:operation_id>/missions/<int:mission_id>/delete",
-    methods=["POST"],
+    methods=["GET", "POST"],
 )
 @gateway_node_required("motherbrain")
 def delete_mission(operation_id, mission_id):
-    denied = _permission_guard(MANAGE_SORT_EDIT_PERMISSION)
-    if denied:
-        return denied
+    gateway = get_current_gateway()
     operation = _operation_or_404(operation_id)
-    mission = _mission_or_404(operation, mission_id, for_update=True)
+    mission = _mission_or_404(operation, mission_id)
+    direction = mission.mission_type
+    if operation.gateway_id not in (None, gateway.id):
+        abort(404)
+    if not has_removal_permission(current_user, gateway, direction):
+        abort(403)
+    if not current_removal_scope(operation, gateway):
+        abort(409, description="Missions can only be removed from the current unlocked Sort.")
+    if request.method == "GET":
+        if _is_cancelled_mission(mission):
+            return render_template("neomotherbrain/confirm_mission_removal.html", operation=operation,
+                error="This planned mission was cancelled and is retained in Sort history.",
+                planning_url=_planning_url(operation.id, direction)), 409
+        return render_template("neomotherbrain/confirm_mission_removal.html", operation=operation,
+            mission=mission, expected_version=entity_version(mission), planning_url=_planning_url(operation.id, direction))
 
-    SortDateCrewAssignment.query.filter_by(sort_date_mission_id=mission.id).delete()
-    db.session.delete(mission)
-    db.session.commit()
-    flash("Mission deleted.", "info")
-    return redirect(url_for("neomotherbrain.operation_detail", operation_id=operation.id))
+    flight = mission.flight_number
+    try:
+        remove_unused_mission(operation, mission_id, current_user, gateway,
+            confirmed_id=request.form.get("confirm_mission_id"), expected_version=request.form.get("expected_version"))
+        db.session.commit()
+    except PermissionError:
+        db.session.rollback()
+        abort(403)
+    except (MissionRemovalConflict, IntegrityError) as exc:
+        db.session.rollback()
+        message = str(exc) if isinstance(exc, MissionRemovalConflict) else "Related work changed. Reload planning and review the mission."
+        if _planning_json_requested():
+            return jsonify(ok=False, error=message), 409
+        return render_template("neomotherbrain/confirm_mission_removal.html", operation=operation,
+            error=message, planning_url=_planning_url(operation.id, direction)), 409
+    return _planning_action_response(operation, direction, f"{flight} removed from this Sort.")
+
+
+def _can_show_mission_delete(operation, gateway, direction):
+    return has_removal_permission(current_user, gateway, direction) and current_removal_scope(operation, gateway)
 
 
 @bp.route(

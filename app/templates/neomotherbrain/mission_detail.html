@@ -10,9 +10,9 @@
     <div class="action-row mb-actions">
         {% if user_can('neomotherbrain.manage_sort.edit') %}
         <a class="action-button" href="{{ url_for('neomotherbrain.edit_mission', operation_id=operation.id, mission_id=mission.id) }}">EDIT MISSION</a>
-        <form class="inline-button-form" method="post" action="{{ url_for('neomotherbrain.delete_mission', operation_id=operation.id, mission_id=mission.id) }}">
-            <button class="action-button" type="submit">DELETE MISSION</button>
-        </form>
+        {% endif %}
+        {% if can_delete and not mission.master_retirement and mission.arrival_status != "cancelled" and mission.departure_status != "cancelled" %}
+        <a class="action-button destructive-action" href="{{ url_for('neomotherbrain.delete_mission', operation_id=operation.id, mission_id=mission.id) }}">DELETE MISSION</a>
         {% endif %}
         <a class="action-button action-button-secondary" href="{{ url_for('neomotherbrain.operation_detail', operation_id=operation.id) }}">BACK TO OPERATION</a>
     </div>

@@ -139,3 +139,7 @@
     .mb-missions .planning-review-table:has([data-live-empty-row]) thead { display: none; }
     .mb-missions .planning-spare-create-form .inline-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+@media (max-width: 760px) {
+    .mb-missions [data-live-row] > .planning-delete { grid-column: 1 / -1; justify-self: end; padding: .25rem .55rem; white-space: nowrap; }
+}

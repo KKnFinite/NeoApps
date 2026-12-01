@@ -47,6 +47,8 @@ class SortDateOperation(db.Model):
     sort_date = db.Column(db.Date, nullable=False, index=True)
     gateway_code = db.Column(db.String(8), nullable=False, index=True)
     sort_name = db.Column(db.String(32), nullable=False, index=True)
+    # Per-Sort operator removals survive regeneration and physical row deletion.
+    mission_removals = db.Column(db.JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"), nullable=True)
     ramp_staffing_observation = db.Column(db.JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), 'postgresql'), nullable=True)
     window_minutes = db.Column(db.Integer, nullable=True)
     first_wave_window_minutes = db.Column(db.Integer, nullable=True)

@@ -28,3 +28,7 @@
     </select>
 </label>
 {%- endmacro %}
+
+{% macro delete_mission_link(operation, mission) -%}
+<a class="table-row-button table-row-delete-button planning-delete" href="{{ url_for('neomotherbrain.delete_mission', operation_id=operation.id, mission_id=mission.id) }}" aria-label="Delete {{ mission.mission_type }} {{ mission.flight_number|upper }}">DELETE</a>
+{%- endmacro %}

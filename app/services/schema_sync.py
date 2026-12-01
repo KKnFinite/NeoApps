@@ -99,6 +99,7 @@ LOCAL_SQLITE_OPTIONAL_COLUMNS = {
         "load_planner_person_id": "INTEGER",
     },
     "sort_date_operations": {
+        "mission_removals": "JSON",
         "ramp_staffing_observation": "JSON",
         "first_wave_window_minutes": "INTEGER",
         "second_wave_window_minutes": "INTEGER",
@@ -412,6 +413,7 @@ POSTGRES_OPTIONAL_COLUMNS = {
         "load_planner_person_id": "INTEGER",
     },
     "sort_date_operations": {
+        "mission_removals": "JSONB",
         "ramp_staffing_observation": "JSONB",
         "first_wave_window_minutes": "INTEGER",
         "second_wave_window_minutes": "INTEGER",

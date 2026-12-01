@@ -47,6 +47,7 @@ from app.services.neoermac_tail_presence import (
 from app.services.neoermac_pull_aggregation import (
     recompute_current_sort_door_pull_aggregates,
 )
+from app.services.mission_removal import removed_master
 from app.services.sort_date_operations import master_schedule_runs_on_date, mission_display_timing_data
 from app.services.uld_requests import (
     ULD_TYPES,
@@ -220,6 +221,8 @@ class DoorViewOperationalStateBundle:
             master_id = slot.get("master_flight_schedule_id")
             master = self.masters_by_id.get(master_id)
             if not master or master_id in retired:
+                continue
+            if master_id not in present and self.operation and removed_master(self.operation.mission_removals or (), master):
                 continue
             if master_id not in present and (not master.active or self.operation and
                     (self.operation.sort_name != master.sort_name or not master_schedule_runs_on_date(master, self.operation.sort_date))):

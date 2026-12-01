@@ -45,6 +45,7 @@ from app.services.neoermac_tail_presence import (
 )
 from app.services.operation_lifecycle import resolved_operational_sort_setting
 from app.services.operation_scope import current_operational_sort_operation
+from app.services.mission_removal import removed_master
 from app.services.sort_date_operations import master_schedule_runs_on_date, mission_display_timing_data
 
 
@@ -114,7 +115,8 @@ def view_outbound_context(
     missing = set(assignments_by_master) - seen_masters
     if missing:
         missing.intersection_update(master.id for master in get_lineup_departures(gateway)
-                                    if not operation or (master.sort_name == operation.sort_name and
+                                    if not operation or (not removed_master(operation.mission_removals or (), master) and
+                                    master.sort_name == operation.sort_name and
                                     master_schedule_runs_on_date(master, operation.sort_date)))
     for master_id in sorted(missing):
         rows.append(

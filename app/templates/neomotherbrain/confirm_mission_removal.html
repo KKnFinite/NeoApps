@@ -1,0 +1,19 @@
+{% extends 'base.html' %}
+{% block title %}Remove mission | MotherBrain{% endblock %}
+{% block content %}
+<section class="panel mb-planning">
+    <h1>{{ 'Mission retained' if error else 'Delete mission from this Sort?' }}</h1>
+    {% if error %}
+    <p role="alert">{{ error }}</p>
+    {% else %}
+    <p><strong>{{ mission.mission_type|title }} {{ mission.flight_number|upper }}</strong> · {{ mission.origin }} → {{ mission.destination }} · Tail {{ mission.assigned_tail_number or 'unassigned' }}</p>
+    <p>{{ operation.gateway_code }} · {{ operation.sort_name|title }} Sort · {{ operation.sort_date }} · Mission #{{ mission.id }}</p>
+    <p>Confirm that this mission was entered in error. Deleting it removes it from this Sort and prevents automatic reimport. Use Cancel for a planned flight that was called off.</p>
+    <form method="post">
+        <input type="hidden" name="expected_version" value="{{ expected_version }}">
+        <button type="submit" class="action-button destructive-action" name="confirm_mission_id" value="{{ mission.id }}">Confirm deletion</button>
+    </form>
+    {% endif %}
+    <a class="action-button action-button-secondary" href="{{ planning_url }}">Back to planning</a>
+</section>
+{% endblock %}

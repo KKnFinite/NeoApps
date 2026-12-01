@@ -7,6 +7,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from app.services.bounded_http import ExternalResponseError, read_json
+from app.services.mission_identity import flight_identity
+from app.services.mission_removal import lock_removals, removed_flight
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import and_, or_
@@ -472,6 +474,7 @@ def process_api_flights_for_operation(
 ):
     settings = settings or ensure_sort_timeline_settings(gateway)
     now_utc = _utc_naive(now)
+    receipts = lock_removals(operation) if apply else operation.mission_removals or ()
     missions = SortDateMission.query.filter_by(sort_date_operation_id=operation.id).all()
     matched = []
     review_items = []
@@ -496,6 +499,14 @@ def process_api_flights_for_operation(
 
         _increment_count(diagnostics, "ups", mission_type)
         normalized_type = normalized.get("mission_type") or mission_type
+        airport_field = "origin" if normalized_type == "arrival" else "destination"
+        flight_key = normalized.get("provider_flight_key") or normalized.get("call_sign_key")
+        airport = normalized.get(airport_field)
+        if removed_flight(receipts, normalized_type, flight_key, airport):
+            if not any(m.mission_type == normalized_type and flight_identity(m.flight_number) == flight_identity(flight_key)
+                       and (not airport or getattr(m, airport_field) == airport) for m in missions):
+                ignored_count += 1
+                continue
         if normalized_type == "departure":
             ups_departure_candidates.append(normalized)
         mission, match_detail = match_api_flight_to_mission_with_reason(
