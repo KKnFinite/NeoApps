@@ -13,6 +13,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from app.extensions import db
 from app.models import NeoScorpionSettings, NeoScorpionSpearAuditEntry
 from app.services.neoscorpion_dispatch_planning import assignment_mission_timing, _assignment_finished
+from app.services.neoscorpion_fueling_status import aircraft_arrival_ready
 from app.services.neoscorpion_spear_forecasts import physical_off_forecast
 from app.services.neoscorpion_learning_vault import require_learning_vault
 from app.services.neoscorpion_spear_calibration import calibrated_planning_settings
@@ -967,9 +968,7 @@ def _readiness_reasons(row, *, spear_settings, now_utc):
         reasons.append("parking")
 
     arrival = row.get("arrival_mission")
-    arrival_ready = (
-        str(row.get("arrival_status") or "").strip().casefold() in {"on ground", "arrived"}
-    )
+    arrival_ready = aircraft_arrival_ready(row)
     if not arrival_ready and arrival is not None:
         actual_block_in = _utc_naive(
             getattr(arrival, "actual_block_in_datetime_utc", None)

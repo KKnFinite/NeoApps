@@ -2,6 +2,7 @@
 from datetime import date, datetime, timedelta
 import unittest
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from playwright.sync_api import expect
 from app.extensions import db
@@ -11,9 +12,144 @@ from app.models import (SortDateOperation, SortDateMission, SortDateParkingAssig
 from app.services import neoscorpion as fuel
 from app.services.access_control import ensure_default_gateway_and_nodes
 from tests.browser import test_mobile_drawer as fixtures
+from tests.test_neorain_sort_refresh import configure_sort_window
 
 
 class StatusBrowserTest(unittest.TestCase):
+    def test_canonical_presence_and_in_sort_live_readiness(self):
+        fixture = fixtures.MobileDrawerBrowserTest
+        fixture.setUpClass()
+        self.addCleanup(fixture.tearDownClass)
+        app = fixture.app
+        app.config["LIVE_SCREEN_REFRESH_INTERVAL_MS"] = 5000
+        sort_date = date(2026, 11, 30)
+        zone = ZoneInfo("America/Chicago")
+        with app.app_context():
+            gateway = ensure_default_gateway_and_nodes()
+            user = User.query.filter_by(username="drawer-admin").one()
+            _, start = configure_sort_window(gateway, sort_date)
+            now = start + timedelta(hours=1)
+            app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = now
+            operation = SortDateOperation(
+                generated_by_user_id=user.id, gateway_id=gateway.id, gateway_code=gateway.code,
+                sort_date=sort_date, sort_name="night", window_minutes=480,
+            )
+            db.session.add(operation)
+            db.session.flush()
+            op_id, user_id, gateway_id = operation.id, user.id, gateway.id
+            db.session.add(NeoScorpionSortFueler(sort_date_operation_id=op_id, user_id=user_id))
+            truck = NeoScorpionFuelTruck(gateway_id=gateway_id, truck_number="128", capacity_gallons=10000)
+            db.session.add(truck)
+            db.session.flush()
+            truck_id = truck.id
+            db.session.add(NeoScorpionSortTruck(
+                sort_date_operation_id=op_id, fuel_truck_id=truck_id, status="available",
+                starting_gallons=9000, current_gallons=9000,
+            ))
+            rows = []
+            for index, tail in enumerate(("N498UP", "N499UP")):
+                outbound = SortDateMission(
+                    sort_date_operation_id=op_id, sort_date=sort_date, gateway_code=gateway.code,
+                    sort_name="night", mission_type="departure", mission_source="manual",
+                    flight_number=f"UPS12{8 + index}", origin=gateway.code, destination="ONT",
+                    timezone=zone.key, assigned_tail_number=tail, planned_fuel_load=25000,
+                    planned_datetime_utc=now + timedelta(hours=8, minutes=index),
+                )
+                db.session.add(outbound)
+                db.session.flush()
+                rows.append(outbound.id)
+                db.session.add_all([
+                    SortDateParkingAssignment(sort_date_operation_id=op_id, tail_number=tail,
+                                              ramp_code="C", position_code=f"{9 + index:02}", lane_number=1),
+                    NeoScorpionTailFuelState(sort_date_operation_id=op_id, tail_number=tail,
+                                            inbound_fuel_lbs=12000),
+                ])
+            arrival = SortDateMission(
+                sort_date_operation_id=op_id, sort_date=sort_date, gateway_code=gateway.code,
+                sort_name="night", mission_type="arrival", mission_source="manual", flight_number="UPS130",
+                origin="ONT", destination=gateway.code, timezone=zone.key, assigned_tail_number="N499UP",
+                planned_datetime_utc=now + timedelta(hours=7), arrival_status="scheduled",
+            )
+            db.session.add(arrival)
+            db.session.flush()
+            arrival_id = arrival.id
+            db.session.commit()
+
+        for engine, mobile in ((fixture.pw.chromium, False), (fixture.pw.webkit, True)):
+            with self.subTest(engine=engine.name):
+                with app.app_context():
+                    db.session.get(SortDateMission, arrival_id).arrival_status = "scheduled"
+                    db.session.commit()
+                app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = now
+                browser = engine.launch()
+                try:
+                    page = browser.new_page(
+                        viewport={"width": 390 if mobile else 1440, "height": 844},
+                        is_mobile=mobile, has_touch=mobile, timezone_id=zone.key,
+                        service_workers="block",
+                    )
+                    page.clock.install(time=now.replace(tzinfo=zone))
+                    fixture().login(page)
+                    page.evaluate("localStorage.setItem('neoapps.neoscorpion.spear-splash.v1','seen')")
+                    fixture().ready(page, "/neoscorpion/fuel-dispatch")
+                    assumed, incoming = [
+                        page.locator(f'[data-dispatch-mission-id="{mission_id}"]') for mission_id in rows
+                    ]
+                    expect(assumed.locator("[data-fuel-status]")).to_have_attribute("data-fuel-status", "ready")
+                    arrival_status = ".neoscorpion-dispatch-arrival .neoscorpion-dispatch-arrival-secondary"
+                    expect(assumed.locator(arrival_status)).to_have_text("Assumed Here")
+                    expect(assumed).to_have_attribute("data-ready-pulse-arrived", "0")
+                    expect(incoming.locator("[data-fuel-status]")).to_have_attribute("data-fuel-status", "pending")
+                    expect(incoming.locator("[data-fuel-status-secondary]")).to_have_text("AWAITING ARRIVAL")
+                    if not mobile:
+                        page.locator("[data-operational-board-toggle]:visible").click()
+                        expect(assumed.locator(arrival_status)).to_be_visible()
+                        expect(assumed.locator("[data-fuel-status]")).to_have_attribute("data-fuel-status", "ready")
+                    with app.app_context():
+                        db.session.get(SortDateMission, arrival_id).arrival_status = "on_ground"
+                        db.session.commit()
+                    page.clock.fast_forward(15000)
+                    expect(incoming.locator("[data-fuel-status]")).to_have_attribute("data-fuel-status", "ready",
+                                                                                   timeout=15000)
+                    expect(incoming.locator(arrival_status)).to_have_text("On Ground")
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"))
+                    page.screenshot(path=str(fixture.evidence / f"assumed-here-{engine.name}.png"))
+
+                    with app.app_context():
+                        assignment = NeoScorpionFuelAssignment.query.filter_by(sort_date_mission_id=rows[0]).first()
+                        if assignment is None:
+                            assignment = NeoScorpionFuelAssignment(
+                                sort_date_operation_id=op_id, sort_date_mission_id=rows[0],
+                                confirmed_tail_number="N498UP",
+                            )
+                            db.session.add(assignment)
+                        assignment.assigned_fueler_user_id = user_id
+                        assignment.assigned_truck_id = truck_id
+                        db.session.commit()
+                        assignment_id = assignment.id
+                    fixture().ready(page, "/neoscorpion/fueling-board")
+                    board_card = page.locator(f'[data-board-assignment-id="{assignment_id}"]')
+                    expect(board_card.locator("[data-fueler-status-chip]")).to_have_text("ASSIGNED")
+                    expect(board_card.locator(".neoscorpion-board-facts")).to_contain_text("N498UP")
+                    fixture().ready(page, "/neoscorpion/fueler")
+                    card = page.locator(f'[data-fuel-assignment-id="{assignment_id}"]')
+                    expect(card.locator("[data-fuel-header]")).to_contain_text("N498UP")
+                    expect(card.locator("[data-truck-on-form]")).to_have_count(1)
+
+                    before_sort = start - timedelta(minutes=15)
+                    app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = before_sort
+                    page.clock.set_system_time(before_sort.replace(tzinfo=zone))
+                    requests = []
+                    page.on("request", lambda request: requests.append(request.url))
+                    fixture().ready(page, "/neoscorpion/fuel-dispatch")
+                    page.clock.run_for(20000)
+                    self.assertFalse(any("/revision" in url or "/live-panel" in url for url in requests), requests)
+                finally:
+                    browser.close()
+                with app.app_context():
+                    NeoScorpionFuelAssignment.query.filter_by(sort_date_mission_id=rows[0]).delete()
+                    db.session.commit()
+
     def test_chromium_webkit_pending_ready_assigned_and_live_waiting(self):
         F=fixtures.MobileDrawerBrowserTest;F.setUpClass();F.app.config['LIVE_SCREEN_REFRESH_INTERVAL_MS']=5000
         try:
@@ -70,7 +206,7 @@ class StatusBrowserTest(unittest.TestCase):
                         expect(status(ready)).to_have_attribute('data-fuel-status','pending',timeout=12000)
                         expect(status(ready).locator('[data-fuel-status-secondary]')).to_have_text('NEEDS FUEL LOAD')
                         self.assertFalse(ready.evaluate("r=>r.classList.contains('is-ready-to-assign')"))
-                        ready.locator('[name="required_fuel"]').fill('25')
+                        ready.locator('[name="required_fuel"]').fill('25.0')
                         ready.locator('[name="required_fuel"]').press('Tab')
                         expect(status(ready)).to_have_attribute('data-fuel-status','ready',timeout=12000)
                         expect(ready).to_have_class(__import__('re').compile('is-ready-to-assign'))
@@ -107,7 +243,7 @@ class StatusBrowserTest(unittest.TestCase):
                         pending.scroll_into_view_if_needed()
                         page.screenshot(path=str(F.evidence/f'status-{engine.name}-missing-mobile.png'),full_page=False)
                         page.set_viewport_size({'width':1440,'height':900})
-                        pending.locator('[name="required_fuel"]').fill('25');pending.locator('[name="required_fuel"]').press('Tab')
+                        pending.locator('[name="required_fuel"]').fill('25.0');pending.locator('[name="required_fuel"]').press('Tab')
                         try:
                             expect(pending.locator('[name="required_fuel"]')).to_have_attribute('data-saved-value','25.0',timeout=12000)
                             expect(status(pending).locator('[data-fuel-status-secondary]')).to_have_text('WAITING FOR TRUCK',timeout=12000)

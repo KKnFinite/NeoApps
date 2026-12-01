@@ -1,3 +1,4 @@
+import hashlib
 import json
 from math import ceil, isfinite
 from dataclasses import dataclass, replace
@@ -65,6 +66,7 @@ from app.services.neoscorpion_fueler_names import (
 )
 from app.services.neoscorpion_fuel_planning import plan_fuel_by_tank
 from app.services.neoermac_tail_presence import (
+    TAIL_PRESENCE_ASSUMED_HERE,
     arrival_presence_by_tail,
     departure_tail_presence,
 )
@@ -398,6 +400,43 @@ def _fuel_revision_query(operation):
     return db.select(NeoScorpionSortAssetState.revision).where(
         NeoScorpionSortAssetState.sort_date_operation_id == operation.id
     )
+
+
+def fuel_dispatch_mission_revision(operation_id):
+    """Detect inbound evidence changes in the existing scoped mission revision read."""
+    if not operation_id:
+        return ""
+    mission = SortDateMission
+    evidence = db.session.query(
+        *_fuel_arrival_columns(), mission.mission_type, mission.tail_updated_at,
+    ).filter(
+        mission.sort_date_operation_id == operation_id,
+        db.or_(
+            _fuel_arrival_filter(),
+            db.and_(_eligible_departure(), mission.tail_updated_at.isnot(None)),
+        ),
+    ).all()
+    return _dispatch_presence_revision(
+        (row for row in evidence if row.mission_type == "departure"),
+        (row for row in evidence if row.mission_type == "arrival"),
+    )
+
+
+def _dispatch_presence_revision(departures, arrivals):
+    latest_tail_change = max(
+        (row.tail_updated_at for row in departures if row.tail_updated_at is not None),
+        default=None,
+    )
+    tail_revision = latest_tail_change.isoformat(timespec="microseconds") if latest_tail_change else ""
+    columns = _fuel_arrival_columns()
+    inbound_evidence = [
+        [getattr(row, column.key) for column in columns]
+        for row in sorted(arrivals, key=lambda row: row.id)
+    ]
+    if not inbound_evidence:
+        return tail_revision
+    digest = hashlib.sha256(json.dumps(inbound_evidence, default=str).encode()).hexdigest()
+    return f"{tail_revision}/{digest}"
 
 
 def _fueler_sort_snapshot(operation):
@@ -775,11 +814,12 @@ def _manual_fuel_dispatch_context(gateway, *, include_asset_choices=False, compa
     }
     parking = _parking_by_tail(operation)
     start_evidence = {}
+    arrival_missions = _fuel_arrival_missions(operation, compact=compact_arrivals)
     rows = _fuel_rows(
         operation,
         missions,
         departure_ranks=departure_occurrences(missions, operation),
-        compact_arrivals=compact_arrivals,
+        arrival_missions=arrival_missions,
         parking_by_tail=parking,
         start_evidence=start_evidence,
         fuel_trucks=trucks,
@@ -854,6 +894,7 @@ def _manual_fuel_dispatch_context(gateway, *, include_asset_choices=False, compa
     context = {
         "operation": operation,
         "rows": rows,
+        "tail_revision": _dispatch_presence_revision(missions, arrival_missions),
         "sort_fuel_totals": _sort_fuel_totals(rows, fueling_events, fuel_density),
         "truck_visuals": truck_visuals,
         "fuelers": fuelers,
@@ -6559,7 +6600,7 @@ def _fuel_rows(
     now_utc=None,
     projection_sources=(),
     departure_ranks=None,
-    compact_arrivals=False,
+    arrival_missions=None,
     tail_swap_sources=None,
 ):
     if departure_ranks is None:
@@ -6580,19 +6621,9 @@ def _fuel_rows(
     if start_selections is None:
         start_selections = {selection.fuel_truck_id: selection for selection in
             NeoScorpionSortTruck.query.filter_by(sort_date_operation_id=operation.id).all()}
-    mission = SortDateMission
-    arrival_query = mission.query.filter_by(sort_date_operation_id=operation.id, mission_type="arrival")
-    if compact_arrivals:
-        # Manual Dispatch needs arrival status, time and same-tail presence. SPEAR
-        # fingerprints the full mission model and keeps its ordinary projection.
-        arrival_query = arrival_query.filter(mission.assigned_tail_number.isnot(None)).with_entities(
-            mission.id, mission.assigned_tail_number, mission.arrival_status, mission.api_status,
-            mission.api_status_raw, mission.actual_block_in_datetime_utc, mission.api_assumed_arrived_time_utc,
-            mission.eta_datetime_utc, mission.planned_datetime_utc, mission.timezone,
-        )
-    arrival_missions = arrival_query.order_by(mission.eta_datetime_utc.is_(None),
-        mission.eta_datetime_utc, mission.planned_datetime_utc, mission.flight_number).all()
-    arrivals = _arrivals_by_tail(operation, missions=arrival_missions)
+    if arrival_missions is None:
+        arrival_missions = _fuel_arrival_missions(operation)
+    arrivals_by_id = {arrival.id: arrival for arrival in arrival_missions}
     arrival_presence = arrival_presence_by_tail(operation, arrivals=arrival_missions)
     if fuel_trucks is None:
         fuel_trucks = _fuel_trucks(operation.gateway or _gateway_stub(operation))
@@ -6622,8 +6653,18 @@ def _fuel_rows(
         tail_state = tail_states.get(tail_number)
         tail_fuel_state = tail_fuel_states.get(tail_number)
         assignment = source_assignment or assignments.get(mission.id)
-        arrival = arrivals.get(tail_number)
         tail_presence = departure_tail_presence(mission, arrival_presence)
+        arrival = arrivals_by_id.get(tail_presence["arrival_mission_id"])
+        arrival_status = _arrival_status_display(arrival)
+        if tail_presence["state"] == TAIL_PRESENCE_ASSUMED_HERE:
+            arrival_status = "Assumed Here"
+        elif tail_presence["has_actual_block_in"] and arrival_status in {"-", "Scheduled", "En Route"}:
+            arrival_status = "Arrived"
+        # A cancellation without recorded Block-In supplies neither an ETA for
+        # staging nor a physical arrival time. Canonical presence still sees it.
+        arrival_for_timing = arrival
+        if arrival and arrival.arrival_status == "cancelled" and not tail_presence["has_actual_block_in"]:
+            arrival_for_timing = None
         truck = trucks.get(assignment.assigned_truck_id) if assignment else None
         if truck is None and assignment is not None:
             truck = assignment.assigned_truck
@@ -7021,7 +7062,8 @@ def _fuel_rows(
                 "mission": mission,
                 "gateway_code": operation.gateway_code,
                 "assignment": assignment,
-                "arrival_mission": arrival,
+                "arrival_mission": arrival_for_timing,
+                "tail_presence_state": tail_presence["state"],
                 "tail_number": tail_number or "-",
                 "confirmed_tail_number": confirmed_tail_number or "-",
                 "work_tail_number": work_tail_number or "-",
@@ -7229,17 +7271,8 @@ def _fuel_rows(
                     and not administratively_complete
                 ),
                 "destination": display_destination or "-",
-                "arrival_eta": _arrival_eta_display(arrival),
-                "arrival_status": (
-                    "Arrived"
-                    if (
-                        str(
-                            getattr(tail_state, "operational_status", "") or ""
-                        ).strip().lower() == "hot"
-                        and tail_presence["is_present"]
-                    )
-                    else _arrival_status_display(arrival)
-                ),
+                "arrival_eta": _arrival_eta_display(arrival_for_timing),
+                "arrival_status": arrival_status,
                 "departure_time": format_local_hhmm(
                     mission.eta_datetime_utc or mission.planned_datetime_utc,
                     mission.timezone,
@@ -7997,6 +8030,12 @@ def _attach_dispatch_load_planners(rows):
 def departure_mission_query(operation):
     return SortDateMission.query.filter(
         SortDateMission.sort_date_operation_id == operation.id,
+        _eligible_departure(),
+    )
+
+
+def _eligible_departure():
+    return db.and_(
         SortDateMission.mission_type == "departure",
         SortDateMission.master_retirement.is_(None),
         db.or_(
@@ -8019,6 +8058,27 @@ def _departure_missions(operation, *, include_load_planners=False):
         query.order_by(SortDateMission.planned_datetime_utc, SortDateMission.flight_number)
         .all()
     )
+
+
+def _fuel_arrival_filter():
+    mission = SortDateMission
+    return db.and_(mission.mission_type == "arrival", mission.assigned_tail_number.isnot(None))
+
+
+def _fuel_arrival_columns():
+    mission = SortDateMission
+    return (
+        mission.id, mission.assigned_tail_number, mission.arrival_status, mission.api_status,
+        mission.api_status_raw, mission.actual_block_in_datetime_utc, mission.api_assumed_arrived_time_utc,
+        mission.eta_datetime_utc, mission.planned_datetime_utc, mission.timezone,
+    )
+
+
+def _fuel_arrival_missions(operation, *, compact=False):
+    mission = SortDateMission
+    query = mission.query.filter(mission.sort_date_operation_id == operation.id, _fuel_arrival_filter())
+    # Critical views project only arrival evidence. SPEAR uses the full model.
+    return (query.with_entities(*_fuel_arrival_columns()) if compact else query).all()
 
 
 def _arrivals_by_tail(operation, *, missions=None):

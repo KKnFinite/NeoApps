@@ -1,6 +1,8 @@
 """Private mission deltas and independent readers in loopback PostgreSQL."""
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from threading import Barrier, Event
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 import os
@@ -11,7 +13,12 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 from app import create_app
 from app.extensions import db
-from app.models import NeoScorpionFuelingEvent, NeoScorpionFuelWorkState, NeoScorpionSortTruck, SortDateMission
+from app.models import (
+    NeoScorpionFuelingEvent, NeoScorpionFuelWorkState, NeoScorpionSortTruck,
+    NeoScorpionTailFuelState, SortDateMission, SortDateParkingAssignment, SortDateTailState,
+)
+from app.services import neoscorpion as fuel
+from app.services.neoscorpion_spear import _readiness_reasons
 from tests import test_neoscorpion_dispatch_delta as cases
 from tests import test_neoscorpion_dispatch_planning as fixtures
 
@@ -37,6 +44,136 @@ class DispatchDeltaPostgresTest(cases.DispatchDeltaTest):
                     f'-csearch_path={schema} -clock_timeout=3000 -cstatement_timeout=10000'}})))
         with patch.object(fixtures,'create_app',local): super().setUp()
 
+    def _departure_with_parking_and_fuel(self, flight, tail, offset, position):
+        case = self.case
+        mission = case.fixture._mission(flight, tail, 25000, offset, destination="ONT")
+        parking = SortDateParkingAssignment(
+            sort_date_operation_id=case.operation.id, tail_number=tail,
+            ramp_code="C", position_code=position, lane_number=1,
+        )
+        inbound = NeoScorpionTailFuelState(
+            sort_date_operation_id=case.operation.id, tail_number=tail, inbound_fuel_lbs=12000,
+        )
+        db.session.add_all([parking, inbound])
+        return mission, parking, inbound
+
+    def _dispatch_rows(self):
+        case = self.case
+        with case.client.application.test_request_context():
+            return {
+                row["mission"].id: row
+                for row in fuel.fuel_dispatch_context(case.gateway, include_spear=False)["rows"]
+            }
+
+    def test_assumed_here_satisfies_only_aircraft_readiness(self):
+        mission, parking, inbound = self._departure_with_parking_and_fuel("UPS128", "N498UP", 240, "09")
+        db.session.add(SortDateTailState(
+            sort_date=mission.sort_date, gateway_code=mission.gateway_code, sort_name=mission.sort_name,
+            tail_number="N497UP", operational_status="spare",
+        ))
+        db.session.commit()
+
+        rows = self._dispatch_rows()
+        self.assertNotIn("N497UP", {row["tail_number"] for row in rows.values()})
+        row = rows[mission.id]
+        self.assertEqual(row["tail_presence_state"], "assumed_here")
+        self.assertEqual(row["arrival_status"], "Assumed Here")
+        self.assertEqual(row["arrival_eta"], "-")
+        self.assertIsNone(row["arrival_mission"])
+        self.assertIsNone(row["fuel_work_state"])
+        self.assertTrue(row["ready_to_assign"])
+        self.assertEqual(row["dispatch_status_key"], "ready")
+        self.assertEqual(
+            _readiness_reasons(row, spear_settings=SimpleNamespace(incoming_early_staging_minutes=10),
+                               now_utc=mission.planned_datetime_utc - timedelta(hours=1)),
+            (),
+        )
+
+        for record, attribute, missing in (
+            (mission, "planned_fuel_load", "Required Fuel Load"),
+            (inbound, "inbound_fuel_lbs", "Inbound Fuel / verified measurement"),
+            (parking, "position_code", "Parking"),
+        ):
+            with self.subTest(missing=missing):
+                previous = getattr(record, attribute)
+                if record is parking:
+                    db.session.delete(parking)
+                else:
+                    setattr(record, attribute, None)
+                db.session.commit()
+                row = self._dispatch_rows()[mission.id]
+                self.assertEqual(row["tail_presence_state"], "assumed_here")
+                self.assertEqual(row["dispatch_status_key"], "pending")
+                self.assertEqual(row["mission_data_missing"], (missing,))
+                if record is not parking:
+                    setattr(record, attribute, previous)
+                    db.session.commit()
+
+        mission.assigned_tail_number = None
+        db.session.commit()
+        row = self._dispatch_rows()[mission.id]
+        self.assertEqual(row["tail_presence_state"], "tail_tbd")
+        self.assertEqual(row["dispatch_status_key"], "pending")
+        self.assertIn("Tail", row["mission_data_missing"])
+
+    def test_return_applies_only_to_its_later_departure_and_tail(self):
+        first, _, _ = self._departure_with_parking_and_fuel("UPS128", "N498UP", 120, "09")
+        second, _, _ = self._departure_with_parking_and_fuel("UPS129", "N499UP", 240, "10")
+        second.assigned_tail_number = first.assigned_tail_number
+        arrival = SortDateMission(
+            sort_date_operation_id=first.sort_date_operation_id, sort_date=first.sort_date,
+            gateway_code=first.gateway_code, sort_name=first.sort_name, mission_type="arrival",
+            mission_source="manual", flight_number="UPS130", origin="ONT",
+            destination=first.gateway_code, timezone=first.timezone,
+            assigned_tail_number=first.assigned_tail_number, arrival_status="scheduled",
+            planned_datetime_utc=first.planned_datetime_utc - timedelta(minutes=15),
+            eta_datetime_utc=first.planned_datetime_utc + timedelta(minutes=45),
+        )
+        db.session.add(arrival)
+        db.session.commit()
+
+        rows = self._dispatch_rows()
+        self.assertEqual(rows[first.id]["dispatch_status_key"], "ready")
+        self.assertIsNone(rows[first.id]["arrival_mission"])
+        self.assertEqual(rows[second.id]["dispatch_status_key"], "pending")
+        self.assertEqual(rows[second.id]["dispatch_status_detail"], "AWAITING ARRIVAL")
+        self.assertEqual(rows[second.id]["arrival_mission"].id, arrival.id)
+
+        arrival.arrival_status = "on_ground"
+        db.session.commit()
+        row = self._dispatch_rows()[second.id]
+        self.assertEqual(row["dispatch_status_key"], "ready")
+        self.assertEqual(row["arrival_status"], "On Ground")
+        self.assertIsNone(row["arrival_mission"].actual_block_in_datetime_utc)
+        arrival.arrival_status = "cancelled"
+        db.session.commit()
+        row = self._dispatch_rows()[second.id]
+        self.assertEqual(row["dispatch_status_key"], "pending")
+        self.assertIsNone(row["arrival_mission"])
+        self.assertEqual(row["arrival_eta"], "-")
+
+        arrival.arrival_status = "arrived"
+        arrival.actual_block_in_datetime_utc = arrival.eta_datetime_utc + timedelta(minutes=10)
+        db.session.commit()
+        rows = self._dispatch_rows()
+        self.assertEqual(rows[first.id]["arrival_status"], "Assumed Here")
+        self.assertEqual(rows[second.id]["tail_presence_state"], "arrived")
+        self.assertEqual(rows[second.id]["arrival_status"], "Arrived")
+        self.assertEqual(rows[second.id]["dispatch_status_key"], "ready")
+        self.assertEqual(rows[second.id]["arrival_mission"].actual_block_in_datetime_utc,
+                         arrival.actual_block_in_datetime_utc)
+
+        second.assigned_tail_number = "N499UP"
+        db.session.commit()
+        row = self._dispatch_rows()[second.id]
+        self.assertEqual(row["tail_number"], "N499UP")
+        self.assertEqual(row["arrival_status"], "Assumed Here")
+        self.assertIsNone(row["arrival_mission"])
+        self.assertEqual(row["dispatch_status_key"], "ready")
+        second.departure_status = "cancelled"
+        db.session.commit()
+        self.assertNotIn(second.id, self._dispatch_rows())
+
     def test_arrival_changes_reach_critical_rows_without_full_arrival_hydration(self):
         case = self.case
         app = case.client.application
@@ -44,7 +181,9 @@ class DispatchDeltaPostgresTest(cases.DispatchDeltaTest):
         revision = case.client.get('/neoscorpion/fuel-dispatch/revision').json
         case.arrival.arrival_status = 'unloaded'
         db.session.commit()
-        self.assertEqual(case.client.get('/neoscorpion/fuel-dispatch/revision').json, revision)
+        updated_revision = case.client.get('/neoscorpion/fuel-dispatch/revision').json
+        self.assertNotEqual(updated_revision["tail_revision"], revision["tail_revision"])
+        self.assertEqual(updated_revision["revision"], revision["revision"])
 
         arrivals, selects = [], []
         def loaded(session, item):
@@ -64,6 +203,7 @@ class DispatchDeltaPostgresTest(cases.DispatchDeltaTest):
                 event.remove(engine, 'before_cursor_execute', record)
                 event.remove(Session, 'loaded_as_persistent', loaded)
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["tail_revision"], updated_revision["tail_revision"])
         self.assertIn('Unloaded', response.json['html'])
         self.assertIn('>COMPLETE</button>', response.json['html'])
         self.assertEqual(arrivals, [])

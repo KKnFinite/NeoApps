@@ -36,7 +36,7 @@ def inputs(context,calibrations):
             fueler=p.proposed_fueler_user_id,target=p.required_fuel_lbs,parent=p.parent_work_state_id)
             for p in row.get('pending_truck_plans',[])])
         rows.append([row['mission'].id,objects,*[row.get(k) for k in (
-            'parking_position','arrival_status','required_fuel_lbs','inbound_fuel_lbs',
+            'parking_position','arrival_status','tail_presence_state','required_fuel_lbs','inbound_fuel_lbs',
             'planning_demand_gallons','actual_total_lbs','actual_complete','cycle_type',
             'fueling_on_trusted','fueling_effective_on_utc','is_off','detailed_aircraft_type')]])
     trucks=[]

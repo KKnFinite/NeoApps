@@ -1,6 +1,7 @@
 """Read-only, shared fueling progress. Urgency never changes workflow state."""
 from datetime import datetime, timedelta, timezone
 
+from app.services.neoermac_tail_presence import TAIL_PRESENCE_ARRIVED, TAIL_PRESENCE_ASSUMED_HERE
 
 STAGE_COLORS = {
     "pending": "gray", "ready": "amber", "assigned": "orange",
@@ -63,7 +64,9 @@ def mission_data_summary(missing):
 
 
 def aircraft_arrival_ready(row):
-    """Only the canonical ON GROUND/ARRIVED status establishes arrival readiness."""
+    """Use same-tail presence or reported ground status for the arrival gate."""
+    if row.get("tail_presence_state") in {TAIL_PRESENCE_ASSUMED_HERE, TAIL_PRESENCE_ARRIVED}:
+        return True
     return str(row.get("arrival_status") or "").strip().casefold().replace("_", " ") in {
         "on ground", "arrived",
     }
