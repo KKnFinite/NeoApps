@@ -6,10 +6,10 @@
     </div></section>
     <section class="rainrock-summary"><h3>♟ STAFFING</h3>
       <table class="rainrock-matrix rainrock-staffing-matrix" aria-label="Ramp and Hub staffing">
-        <thead><tr><th>Staffing</th><th>On Payroll</th><th>Actual Worked</th></tr></thead>
+        <thead><tr><th>Staffing</th><th>On Payroll</th><th>Planned to Work</th><th>Actual Worked</th></tr></thead>
         <tbody>{% for prefix,label in (('ramp','Ramp'),('hub','Hub')) %}
           <tr><th scope="row">{{ label }}</th>
-            {% for key in (prefix ~ '_actual_payroll', 'briefing_' ~ prefix ~ '_staffing_actual') %}
+            {% for key in (prefix ~ '_actual_payroll', 'briefing_' ~ prefix ~ '_staffing_planned', 'briefing_' ~ prefix ~ '_staffing_actual') %}
             <td data-rainrock-value="{{ key }}" title="{{ report.inputs[key].source }}">{{ report.inputs[key].display }}{% if report.inputs[key].notice %} <small>{{ report.inputs[key].notice }}</small>{% endif %}</td>
             {% endfor %}
           </tr>{% endfor %}

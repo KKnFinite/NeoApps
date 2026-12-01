@@ -51,14 +51,14 @@ class RampBrowserTest(TestCase):
                         ramp.acquire(setting.gateway_id, clock=lambda:slot, reader=reader)
                     fixture.ready(page, "/neorain/rainrock?operation_id=" + str(case.operation_id))
                     table = page.get_by_role("table", name="Ramp and Hub staffing")
-                    self.assertEqual(table.get_by_role("columnheader").all_text_contents(), ["Staffing", "On Payroll", "Actual Worked"])
+                    self.assertEqual(table.get_by_role("columnheader").all_text_contents(), ["Staffing", "On Payroll", "Planned to Work", "Actual Worked"])
                     self.assertEqual(table.get_by_role("rowheader").all_text_contents(), ["Ramp", "Hub"])
                     cell = page.locator('[data-rainrock-value="briefing_ramp_staffing_actual"]')
                     page.locator("[data-sort-inputs] > summary").click()
                     grid = page.get_by_role("table", name="Staffing inputs")
                     self.assertEqual(grid.get_by_role("rowheader").all_text_contents(), ["Hub", "Shift", "Load/Unload"])
-                    self.assertEqual(grid.get_by_role("columnheader").all_text_contents(), ["Area", "On Payroll", "Actual Worked"])
-                    expect(grid.locator("input")).to_have_count(6)
+                    self.assertEqual(grid.get_by_role("columnheader").all_text_contents(), ["Area", "On Payroll", "Planned to Work", "Actual Worked"])
+                    expect(grid.locator("input")).to_have_count(9)
                     load = grid.get_by_role("textbox", name="Load/Unload Actual Worked")
                     expect(load).to_have_attribute("placeholder", "338")
                     expect(load).to_have_attribute("title", f"Raiden Display!P23 · final · {slot.astimezone(ramp.CENTRAL):%H:%M %Z} · 338")
@@ -69,7 +69,8 @@ class RampBrowserTest(TestCase):
                         expect(cell).to_have_text("—")
                     for label, count in (("Hub On Payroll", 150), ("Hub Actual Worked", 0),
                                          ("Shift On Payroll", 25), ("Load/Unload On Payroll", 355),
-                                         ("Shift Actual Worked", shift)):
+                                         ("Hub Planned to Work", 145), ("Shift Planned to Work", 20),
+                                         ("Load/Unload Planned to Work", 315), ("Shift Actual Worked", shift)):
                         grid.get_by_role("textbox", name=label).fill(str(count))
                     page.locator("h1").click()
                     total = str(338 + shift)
@@ -77,6 +78,17 @@ class RampBrowserTest(TestCase):
                     expect(page.locator('[data-rainrock-value="ramp_actual_payroll"]')).to_have_text("380")
                     expect(page.locator('[data-rainrock-value="briefing_hub_staffing_actual"]')).to_have_text("0")
                     expect(page.locator('[data-report-save-status]')).to_have_text("Auto-saves")
+                    expect(page.locator('[data-rainrock-value="briefing_ramp_staffing_planned"]')).to_have_text("335")
+                    if mobile:
+                        for width in (320, 375, 430, 390):
+                            page.set_viewport_size({"width": width, "height": 844})
+                            self.assertTrue(grid.evaluate("""table => {
+                                const rect = table.getBoundingClientRect();
+                                return rect.left >= 0 && rect.right <= innerWidth + 1 &&
+                                  [...table.querySelectorAll('input,th')].every(el =>
+                                    el.getBoundingClientRect().right <= rect.right + 1 &&
+                                    el.scrollWidth <= el.clientWidth + 1);
+                            }"""), width)
                     self.assertFalse(page.evaluate("document.documentElement.scrollWidth > innerWidth + 1"))
                     evidence = Path("instance/browser-evidence/issue137")
                     evidence.mkdir(parents=True, exist_ok=True)
@@ -87,6 +99,7 @@ class RampBrowserTest(TestCase):
                         window.html2canvas = (report, options) => {
                             window.exportedStaffing = [...report.querySelectorAll('.rainrock-staffing-matrix thead th')].map(th => th.textContent);
                             window.exportedRamp = report.querySelector('[data-rainrock-value="briefing_ramp_staffing_actual"]').textContent;
+                            window.exportedPlan = report.querySelector('[data-rainrock-value="briefing_ramp_staffing_planned"]').textContent;
                             return render(report, options);
                         };
                     }""")
@@ -96,10 +109,18 @@ class RampBrowserTest(TestCase):
                     download.value.save_as(png)
                     with Image.open(png) as image:
                         self.assertEqual((image.format, image.width), ("PNG", 2400))
-                    self.assertEqual(page.evaluate("window.exportedStaffing"), ["Staffing", "On Payroll", "Actual Worked"])
+                    self.assertEqual(page.evaluate("window.exportedStaffing"), ["Staffing", "On Payroll", "Planned to Work", "Actual Worked"])
                     self.assertEqual(page.evaluate("window.exportedRamp.trim()"), total)
+                    self.assertEqual(page.evaluate("window.exportedPlan.trim()"), "335")
                     fixture.ready(page, "/neorain/daily-briefing?operation_id=" + str(case.operation_id))
-                    expect(page.locator("#briefing-text")).to_contain_text(f"Ramp Staffing: {total}/UNAVAILABLE")
+                    briefing = page.locator("#briefing-text")
+                    page.evaluate("navigator.clipboard.writeText = async value => { window.copiedBriefing = value; }")
+                    for detailed in (False, True):
+                        page.locator("#briefing-delay-details").set_checked(detailed)
+                        expect(briefing).to_contain_text(f"Ramp Staffing: 335/{total}")
+                        expect(briefing).to_contain_text("Hub Staffing: 145/0")
+                        page.locator("#copy-briefing").click()
+                        self.assertEqual(page.evaluate("window.copiedBriefing"), briefing.inner_text())
                     fixture.ready(page, "/neoraiden?gateway=RFD&operation_id=" + str(case.operation_id))
                     metric = page.locator('[data-metric="ramp-staffing"]')
                     expect(metric.locator("dt")).to_have_text("Load/Unload")

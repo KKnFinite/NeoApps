@@ -67,7 +67,9 @@ class NeoRainReportTest(TestCase):
         fields, _ = resolved_report_fields(self.operation)
         self.assertEqual(fields["ramp_planned_payroll"]["value"], "610")
         self.assertIsNone(fields["ramp_actual_payroll"]["value"])
-        self.assertEqual(fields["ramp_planned_working"]["value"], "480")
+        self.assertEqual(NeoRainReportEntry.query.filter_by(sort_date_operation_id=self.operation.id,
+            field_name="ramp_planned_working", data_source="google").one().value, "480")
+        self.assertIsNone(fields["ramp_planned_working"]["value"])
         self.assertIsNone(fields["ramp_actual_working"]["value"])
         with self.assertRaisesRegex(ValueError, "calculated"):
             save_report_entry(self.operation, "ramp_actual_working", "9", 0, None)
@@ -191,6 +193,9 @@ class NeoRainReportTest(TestCase):
         self.client.post("/login", data={"username": user.username, "password": "TestPassword123!"})
         payload = {"operation_id": self.operation.id, "field": "ramp_planned_working",
                    "value": "0", "expected_version": "0"}
+        aggregate = self.client.post("/neorain/rainrock/entry", data=payload, follow_redirects=True)
+        self.assertIn(b"calculated from Shift and Load/Unload", aggregate.data)
+        payload["field"] = "planned_volume"
         first = self.client.post("/neorain/rainrock/entry", data=payload, follow_redirects=True)
         self.assertEqual(first.status_code, 200)
         self.assertEqual(NeoRainReportEntry.query.filter_by(data_source="manual").one().value, "0")

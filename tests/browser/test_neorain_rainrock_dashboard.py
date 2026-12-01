@@ -28,7 +28,7 @@ class RainrockDashboardBrowserTest(TestCase):
         app=case.app;app.config.update(RAINROCK_REFRESH_INTERVAL_MS=1000, SESSION_COOKIE_SECURE=False)
         op=case.operation;actor=case.f.actor
         # Saved plans remain available in the report after simplifying the editor.
-        case.post(dict(briefing_ramp_staffing_planned='316', briefing_hub_staffing_planned='500'))
+        case.post(dict(shift_planned_to_work='16', load_unload_planned_to_work='300', briefing_hub_staffing_planned='500'))
         _, start = configure_sort_window(case.f.gateway, op.sort_date)
         app.config['CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE'] = start + timedelta(hours=2)
         for side in ('arrival','departure'):
@@ -78,7 +78,7 @@ class RainrockDashboardBrowserTest(TestCase):
             expect(first.locator('td').last).to_have_text('10 RS - '+long_note+'; 5 GL - Second saved remark\nOriginal newline retained')
             self.assertGreater(first.bounding_box()['height'],page.locator('.rainrock-flight-table tbody tr').nth(1).bounding_box()['height']*2)
             expect(page.locator('.rainrock-delay-row')).to_have_count(0)
-            self.assertEqual(page.locator('[data-report-field]').count(),18)
+            self.assertEqual(page.locator('[data-report-field]').count(),21)
             self.assertEqual(page.locator('[data-rainrock-report] input,[data-rainrock-report] button').count(),0)
             self.assertEqual(page.locator('[data-rainrock-flight]').count(),14)
             metrics.append(dict(width=width,summaryTops=page.locator('.rainrock-summary').evaluate_all('es=>es.map(e=>e.getBoundingClientRect().top)'),overflow=False))
@@ -100,7 +100,7 @@ class RainrockDashboardBrowserTest(TestCase):
                     # Cross-session canonical values, not a duplicated Rainrock record.
                     other=browser.new_context(service_workers='block',**({'permissions':['clipboard-read','clipboard-write']} if engine=='chromium' else {}));brief=other.new_page();login(brief);brief.clock.set_fixed_time(app.config['CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE'].replace(tzinfo=ZoneInfo('America/Chicago')))
                     brief.goto(origin+'/neorain/daily-briefing?operation_id='+str(operation_id))
-                    expect(brief.locator('#briefing-text')).to_contain_text('Ramp Staffing: 320/316')
+                    expect(brief.locator('#briefing-text')).to_contain_text('Ramp Staffing: 316/320')
                     expect(brief.locator('#briefing-text')).to_contain_text('Volume Actual: 117,540')
                     if engine=='chromium':
                         brief.locator('#copy-briefing').click()

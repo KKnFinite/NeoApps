@@ -45,7 +45,7 @@ from app.models.neorain_load_planner_contact import NeoRainLoadPlannerContact
 from app.models.neorain_crew_admin_assignment import NeoRainCrewAdminAssignment
 from app.models.neorain_delay_info import NeoRainDelayInfo
 from app.models.neorain_mission_note import NeoRainMissionNote
-from app.models.neorain_report_entry import NeoRainReportEntry
+from app.models.neorain_report_entry import NeoRainReportEntry, NeoRainStaffingPlan
 from app.models.neorain_google_rollover_state import NeoRainGoogleRolloverState
 from app.models.neorain_outbound_service_state import NeoRainOutboundServiceState
 from app.models.neorain_fuel_review_acknowledgement import NeoRainFuelReviewAcknowledgement
@@ -211,6 +211,7 @@ __all__ = [
     "NeoRainDelayInfo",
     "NeoRainMissionNote",
     "NeoRainReportEntry",
+    "NeoRainStaffingPlan",
     "NeoRainGoogleRolloverState",
     "NeoRainOutboundServiceState",
     "NeoRainFuelReviewAcknowledgement",

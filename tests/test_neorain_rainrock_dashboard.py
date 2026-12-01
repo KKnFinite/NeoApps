@@ -25,12 +25,12 @@ class RainrockDashboardTest(TestCase):
 
     def test_component_inputs_autosave_to_existing_records_and_share_daily_briefing(self):
         values=dict(planned_volume='119,805',actual_volume='117540',smalls_percent='89.4',planned_fph='75000',actual_fph='72850',
-            briefing_ramp_staffing_planned='316',shift_actual_worked='20',load_unload_actual_worked='300',
+            shift_planned_to_work='16',load_unload_planned_to_work='300',shift_actual_worked='20',load_unload_actual_worked='300',
             briefing_hub_staffing_planned='500',briefing_hub_staffing_actual='510',note_1='Ops note\nComplete second line')
         result=self.post(values);self.assertEqual(result.status_code,200,result.json)
-        self.assertEqual(NeoRainReportEntry.query.filter_by(data_source='manual').count(),len(values))
+        self.assertEqual(NeoRainReportEntry.query.filter_by(data_source='manual').count(),len(values) - 3)
         text=self.client.get('/neorain/daily-briefing/state?operation_id='+str(self.operation.id)).json['briefing']
-        for line in ('Volume Plan: 119,805','Volume Actual: 117,540','Ramp Staffing: 320/316','Hub Staffing: 510/500'):
+        for line in ('Volume Plan: 119,805','Volume Actual: 117,540','Ramp Staffing: 316/320','Hub Staffing: 500/510'):
             self.assertIn(line,text)
         shared=self.client.post('/neorain/daily-briefing/inputs?operation_id='+str(self.operation.id),
             json={'values':{'planned_volume':'123456','briefing_hub_staffing_actual':'520'},
@@ -161,6 +161,6 @@ class RainrockDashboardTest(TestCase):
         self.assertIsNone(self.state()['fields']['briefing_ramp_staffing_planned']['value'])
         briefing=self.client.get('/neorain/daily-briefing/state?operation_id='+str(self.operation.id)).json
         self.assertIn('Ramp Staffing: UNAVAILABLE/UNAVAILABLE',briefing['briefing'])
-        self.assertEqual(self.post({'briefing_ramp_staffing_planned':'320'}).status_code,200)
+        self.assertEqual(self.post({'briefing_ramp_staffing_planned':'320'}).status_code,400)
         self.assertEqual(row.value,'315')
-        self.assertEqual(self.state()['fields']['briefing_ramp_staffing_planned']['value'],'320')
+        self.assertIsNone(self.state()['fields']['briefing_ramp_staffing_planned']['value'])
