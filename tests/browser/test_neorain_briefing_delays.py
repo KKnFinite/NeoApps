@@ -38,6 +38,16 @@ class BriefingDelayBrowserTest(TestCase):
                                         tail=case.departure.assigned_tail_number)
         other.departure_status = 'departed'
         other.actual_block_out_datetime_utc = other.planned_datetime_utc+timedelta(minutes=7)
+        for number, status, notes in (
+            ('UPS778', 'departed', 'On-time delay note'),
+            ('UPS779', 'cancelled', 'Replacement assigned'),
+        ):
+            flight = case.f.fixture._mission(op, number, 'DEN', planned=other.planned_datetime_utc,
+                                             tail=other.assigned_tail_number)
+            flight.departure_status = status
+            if status == 'departed':
+                flight.actual_block_out_datetime_utc = flight.planned_datetime_utc
+            db.session.add(NeoRainDelayInfo(sort_date_mission_id=flight.id, notes=notes))
         old = SortDateOperation(gateway_id=case.f.gateway.id, gateway_code='RFD',
             sort_date=op.sort_date-timedelta(days=1), sort_name='night')
         db.session.add(old); db.session.flush()
@@ -47,6 +57,8 @@ class BriefingDelayBrowserTest(TestCase):
         previous.actual_block_out_datetime_utc = previous.planned_datetime_utc+timedelta(minutes=9)
         db.session.add(NeoRainDelayInfo(sort_date_mission_id=previous.id, minutes=9, code='MX', notes='OTHER SORT ONLY'))
         db.session.commit()
+        saved = case.post(unit.CLOSEOUT_INPUTS)
+        self.assertEqual(saved.status_code, 200, saved.json)
         opid, oldid, departure_id = op.id, old.id, case.departure.id
         context = briefing_context(op)
         concise = format_briefing(context)
@@ -89,6 +101,9 @@ class BriefingDelayBrowserTest(TestCase):
                         page.locator('#copy-briefing').click()
                         expect(page.locator('#copy-briefing-status')).to_have_text('Copied.')
                         shown = preview.text_content()
+                        self.assertNotRegex(shown, r'(?im)^(.*FPH|Smalls Processed|(?:Ramp|Hub) Payroll (?:Planned|Actual)):')
+                        self.assertIn('UPS779 — CANCELLED — Replacement assigned', shown)
+                        self.assertEqual('On-time delay note' in shown, toggle.is_checked())
                         if fallback:
                             self.assertEqual(page.evaluate('window.fallbackCopies.at(-1)'), shown)
                             self.assertEqual(page.locator('textarea').count(), textareas_before)
@@ -111,7 +126,7 @@ class BriefingDelayBrowserTest(TestCase):
                         toggle.check(); page.evaluate('document.fonts.ready')
                         page.screenshot(path=str(evidence/f'{engine}-{width}.png'), full_page=True)
                     self.assertFalse(any(method != 'GET' for method, _ in requests), requests)
-                    self.assertEqual(NeoRainReportEntry.query.count(), 0)
+                    self.assertEqual(NeoRainReportEntry.query.count(), len(unit.CLOSEOUT_INPUTS))
                     self.assertNotIn('OTHER SORT ONLY', preview.text_content())
                     self.assertIn('RFD-DEN UPS777 N948UP +7\n', preview.text_content())
                     # Actual state endpoint refresh retains selected ON and
@@ -121,6 +136,14 @@ class BriefingDelayBrowserTest(TestCase):
                     expect(preview).to_contain_text('11 RS - Late inbound; 5 GL - Complete', timeout=10000)
                     expect(preview).to_contain_text('LIVE NEW ENTRY')
                     expect(toggle).to_be_checked(); copy_and_check()
+                    page.locator('[data-sort-inputs] > summary').click()
+                    page.locator('[name=briefing_safety]').fill('Autosaved safety note')
+                    page.locator('h1').click()
+                    expect(preview).to_contain_text('Safety: Autosaved safety note')
+                    for enabled in (True, False):
+                        toggle.set_checked(enabled)
+                        self.assertIn('Safety: Autosaved safety note', preview.text_content())
+                        copy_and_check()
                     # Force the API-unavailable path; execCommand itself is
                     # real and must acknowledge a successful plain-text copy.
                     page.evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:undefined})")

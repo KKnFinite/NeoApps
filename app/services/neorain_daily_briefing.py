@@ -220,18 +220,4 @@ def format_briefing(context, *, include_delay_details=False):
         ['SERVICE:', value('briefing_service')],
         [notes],
     ]
-    if include_delay_details:
-        closeout_keys = (
-            "smalls_percent", "planned_fph", "actual_fph",
-            "ramp_planned_payroll", "ramp_actual_payroll",
-            "hub_planned_payroll", "hub_actual_payroll",
-        )
-        closeout = []
-        for key in closeout_keys:
-            if fields[key]['value'] is not None:
-                suffix = '%' if key == 'smalls_percent' else ''
-                label = LEGACY_INPUTS[key][0] if key in LEGACY_INPUTS else fields[key]["label"]
-                closeout.append(f"{label}: {value(key)}{suffix}")
-        if closeout:
-            sections.insert(1, closeout)
     return '\n\n'.join('\n'.join(section) for section in sections)
