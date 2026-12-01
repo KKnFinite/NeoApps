@@ -294,3 +294,7 @@
         overscroll-behavior-y: contain;
     }
 }
+
+.mb-planning [data-mission-parking][hidden] {
+    display: none;
+}
