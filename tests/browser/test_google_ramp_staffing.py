@@ -3,6 +3,7 @@ from datetime import timedelta
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock
 
+from PIL import Image
 from playwright.sync_api import expect
 from app.extensions import db
 from app.models import MotherBrainGoogleIntegrationSetting as Setting
@@ -47,6 +48,18 @@ class RampBrowserTest(TestCase):
                     expect(cell).to_have_text("338")
                     expect(cell).to_have_attribute("title", f"Raiden Display!P23 · final · {slot.astimezone(ramp.CENTRAL):%H:%M %Z}")
                     self.assertFalse(page.evaluate("document.documentElement.scrollWidth > innerWidth + 1"))
+                    page.evaluate("""() => {
+                        const render = window.html2canvas;
+                        window.html2canvas = (report, options) => {
+                            window.exportedRamp = report.querySelector('[data-rainrock-value="briefing_ramp_staffing_actual"]').textContent;
+                            return render(report, options);
+                        };
+                    }""")
+                    with page.expect_download() as download:
+                        page.locator("[data-rainrock-download]").click()
+                    with Image.open(download.value.path()) as image:
+                        self.assertEqual((image.format, image.width), ("PNG", 2400))
+                    self.assertEqual(page.evaluate("window.exportedRamp.trim()"), "338")
                     fixture.ready(page, "/neorain/daily-briefing?operation_id=" + str(case.operation_id))
                     expect(page.locator("#briefing-text")).to_contain_text("Ramp Staffing: 338/UNAVAILABLE")
                     fixture.ready(page, "/neoraiden?gateway=RFD&operation_id=" + str(case.operation_id))
