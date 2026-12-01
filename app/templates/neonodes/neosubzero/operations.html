@@ -9,6 +9,9 @@
         <div class="ops-modes" aria-label="Operational mode">{% for choice in modes %}<button type="button" data-ops-mode="{{ choice }}" aria-pressed="{{ 'true' if mode == choice else 'false' }}">{{ choice|upper }}</button>{% endfor %}</div>
         {% if mode == "outbound" %}<div class="ops-layouts" aria-label="Display layout"><button type="button" data-ops-layout="list" aria-pressed="{{ 'true' if preferences.layout == 'list' else 'false' }}">DISPATCH LIST</button><button type="button" data-ops-layout="visual" aria-pressed="{{ 'true' if preferences.layout == 'visual' else 'false' }}">RAMP COLUMNS</button></div>{% endif %}
         <label class="ops-ramp-filter">RAMP<select data-ops-ramp aria-label="Ramp filter"><option value="All">ALL RAMPS</option>{% for ramp in ramps %}<option value="{{ ramp }}" {% if preferences.ramp == ramp %}selected{% endif %}>{{ ramp|upper }}</option>{% endfor %}</select></label>
+        {% if mode == 'outbound' and can_edit and operation and not operation.locked_at_utc and not operation.archived_at_utc %}
+        <button type="button" data-ops-plan-all="{{ url_for('neosubzero.operations_plan_all') }}">PLAN ALL</button>
+        {% endif %}
         {% if mode == 'pretreat' %}
         <div class="ops-pretreat-search" role="search" aria-label="Locate Pretreat missions">
             <input type="search" data-ops-search aria-label="Search Pretreat missions" placeholder="Search tail, flight, destination or parking" autocomplete="off" spellcheck="false">
@@ -17,6 +20,7 @@
         {% endif %}
     </nav>
     <p class="ops-feedback" data-ops-feedback role="status" hidden></p>
+    {% if mode == 'outbound' %}<details data-ops-plan-skips hidden><summary></summary><ul></ul></details>{% endif %}
     {% if not operation %}<p class="neosubzero-empty">No current sort.</p>{% endif %}
     {% if mode == 'pretreat' %}<div class="ops-pretreat-scroll" role="region" aria-label="Pretreat aircraft grid" tabindex="0">{% endif %}
     <div class="ops-aircraft-board" data-ops-board>
@@ -42,5 +46,5 @@
     {% if mode == 'pretreat' %}<p class="neosubzero-empty" data-ops-search-empty role="status" hidden>No Pretreat missions match your search.</p>{% endif %}
 </section>
 <script src="{{ url_for('static',live='20261101-poll-v1', filename='js/neosubzero_departure.js', hours='20261121',ops='20261117-outbound-v1') }}" defer></script>
-<script src="{{ url_for('static',live='20261101-poll-v1', filename='js/neosubzero_operations.js',v='20261124-mobile-details') }}" defer></script>
+<script src="{{ url_for('static',live='20261101-poll-v1', filename='js/neosubzero_operations.js',v='20261201-plan-all') }}" defer></script>
 {% endblock %}

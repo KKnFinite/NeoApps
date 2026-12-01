@@ -127,6 +127,42 @@ def operations_preferences_mutate():
         return jsonify(ok=False, error=str(exc)), 400
 
 
+@bp.route('/operations/plan-all', methods=['GET', 'POST'])
+@gateway_node_required('subzero')
+def operations_plan_all():
+    from sqlalchemy.exc import IntegrityError
+    from app.neonodes.neosubzero.release2_routes import can_manage_operations
+    from app.services.neosubzero_plan_all import persist_plans, review_plans
+
+    if not legacy.can_view_outbound() or not can_manage_operations():
+        return jsonify(error='Access denied.'), 403
+    apply = request.method == 'POST'
+    gateway = legacy.get_current_gateway()
+    operation = legacy.current_neosubzero_operation(gateway)
+    values = request.form if apply else request.args
+    if not operation or operation.id != values.get('operation_id', type=int):
+        return jsonify(error='The current Sort changed. Reopen Dispatch.'), 409
+    if apply:
+        operation = SortDateOperation.query.filter_by(id=operation.id, gateway_code=gateway.code
+            ).populate_existing().with_for_update().one_or_none()
+    if not operation or operation.locked_at_utc or operation.archived_at_utc:
+        return jsonify(error='This Sort is locked or archived.'), 409
+    try:
+        eligible, preview = review_plans(operation, actor_id=current_user.id, lock=apply)
+        if apply:
+            if preview['revision'] != values.get('revision'):
+                db.session.rollback()
+                return jsonify(error='The selection changed. Review PLAN ALL again before applying.'), 409
+            persist_plans(operation, eligible, current_user.id)
+            db.session.commit()
+        response = jsonify(preview)
+        response.headers['Cache-Control'] = 'no-store'
+        return response
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify(error='Planning conflicted with another save. Review PLAN ALL again.'), 409
+
+
 @bp.route('/operations/mutate', methods=['POST'])
 @gateway_node_required('subzero')
 def operations_mutate():

@@ -62,10 +62,12 @@ def evidence_values(entity):
     return {column.name:value(getattr(entity,column.name)) for column in entity.__table__.columns} if entity is not None else None
 
 
-def audit_change(operation, action, *, actor_id=None, mission=None, event=None, record=None, tail=None, reason=None, before=None, after=None):
+def audit_change(operation, action, *, actor_id=None, mission=None, event=None, record=None, tail=None,
+                 reason=None, before=None, after=None, parents_flushed=False):
     if len(str(reason or '').strip())>500:
         raise NeoSubZeroEvidenceError('Correction reason must be 500 characters or fewer.')
-    db.session.flush()
+    if not parents_flushed:
+        db.session.flush()
     entry=NeoSubZeroAuditEntry(sort_date_operation_id=operation.id,mission_id=getattr(mission,'id',None),
         tail_number=normalized_tail(tail or getattr(event,'tail_number',None) or getattr(record,'tail_number_snapshot',None)) or None,
         event_id=getattr(event,'id',None),spray_record_id=getattr(record,'id',None),actor_user_id=actor_id,

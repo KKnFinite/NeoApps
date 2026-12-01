@@ -856,6 +856,14 @@ def _sync_tail_deice_status(operation, mission, event):
         .with_for_update()
         .one_or_none()
     )
+    if event.reset_at_utc:
+        from app.services.neosubzero_evidence import departure_event_for_tail
+        db.session.flush()
+        event = departure_event_for_tail(operation, mission, lock=True)
+    _apply_tail_deice_status(operation, tail, row, event)
+
+
+def _apply_tail_deice_status(operation, tail, row, event):
     if row is None:
         row = SortDateTailState(
             sort_date=operation.sort_date,
@@ -864,10 +872,6 @@ def _sync_tail_deice_status(operation, mission, event):
             tail_number=tail,
         )
         db.session.add(row)
-    if event.reset_at_utc:
-        from app.services.neosubzero_evidence import departure_event_for_tail
-        db.session.flush()
-        event = departure_event_for_tail(operation, mission, lock=True)
     row.deice_status = 'unknown' if event is None else {
         "deice_planned": "required",
         "configured": "configured",

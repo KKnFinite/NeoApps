@@ -433,6 +433,13 @@
         reconcilingPretreat = true;
         if (next.dataset.operationId === root.dataset.operationId) reconcileInline(currentBoard, nextBoard, activeRowField, saved);
         currentBoard.replaceWith(nextBoard);
+        const previousButton = root.querySelector('[data-ops-plan-all]');
+        const nextButton = next.querySelector('[data-ops-plan-all]');
+        if (previousButton && !nextButton) previousButton.remove();
+        if (!previousButton && nextButton) root.querySelector('.ops-toolbar').append(nextButton);
+        if (next.dataset.operationId !== root.dataset.operationId && !isPretreat) {
+            root.querySelector('[data-ops-plan-skips]').hidden = true;
+        }
         ['operationId','ramp','rampOverride'].forEach(key => { root.dataset[key] = next.dataset[key]; });
         root.dataset.desktopLayout = next.dataset.layout;
         {
@@ -560,6 +567,48 @@
         }
     };
     root.addEventListener('click', async event => {
+        const planAll = event.target.closest('[data-ops-plan-all]');
+        if (planAll) {
+            if (busy || preferenceBusy) return;
+            if (dirty()) { notify('Save or discard your pending aircraft edits before using PLAN ALL.', true); return; }
+            busy = true;
+            planAll.disabled = true;
+            ++epoch;
+            let committed = false;
+            try {
+                const params = new URLSearchParams({operation_id: root.dataset.operationId});
+                const preview = await fetch(planAll.dataset.opsPlanAll + '?' + params, {cache:'no-store'});
+                const result = await preview.json();
+                if (!preview.ok) throw new Error(result.error || 'Unable to review departures.');
+                const skips = root.querySelector('[data-ops-plan-skips]');
+                skips.querySelector('summary').textContent = 'Skipped departures (' + result.skipped.length + ')';
+                skips.querySelector('ul').replaceChildren(...result.skipped.map(item => {
+                    const li = document.createElement('li');
+                    li.textContent = [item.flight || 'Mission ' + item.mission_id, item.tail, item.reason].filter(Boolean).join(' · ');
+                    return li;
+                }));
+                skips.hidden = !result.skipped.length;
+                if (!result.count) { notify('No eligible departures to plan for ' + result.scope + '.'); return; }
+                if (dirty()) { notify('Save or discard your pending aircraft edits before using PLAN ALL.', true); return; }
+                const scope = result.scope + ' · ALL RAMPS';
+                if (!window.confirm(scope + '\nPlan ' + result.count + ' eligible departure(s)? ' +
+                    result.skipped.length + ' skipped.\nPass 1: Type I — Wings + Tail\nPass 2: Type IV — Wings + Tail')) return;
+                params.set('revision', result.revision);
+                const response = await fetch(planAll.dataset.opsPlanAll, {method:'POST', body:params});
+                const receipt = await response.json();
+                if (!response.ok) throw new Error(receipt.error || 'Unable to confirm planning.');
+                committed = true;
+                notify('PLANNED ' + receipt.count + ' · ' + scope + ' · ' + receipt.skipped.length + ' skipped.');
+                await fetchPage(selected, null, true);
+            } catch (error) {
+                notify(committed ? 'Plans saved. Reload Dispatch to see current values.' : error.message, true);
+            } finally {
+                planAll.disabled = false;
+                busy = false;
+                drainPretreat();
+            }
+            return;
+        }
         const chevron = event.target.closest('[data-ops-ramp-chevron]');
         if (chevron) {
             event.preventDefault();
