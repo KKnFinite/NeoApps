@@ -23,12 +23,12 @@ class RainrockDashboardTest(TestCase):
             result=self.client.get('/neorain/rainrock/state?operation_id='+str((operation or self.operation).id))
         self.assertEqual(result.status_code,200,result.get_data(as_text=True));return result.json
 
-    def test_all_ten_inputs_autosave_to_existing_records_and_share_daily_briefing(self):
+    def test_component_inputs_autosave_to_existing_records_and_share_daily_briefing(self):
         values=dict(planned_volume='119,805',actual_volume='117540',smalls_percent='89.4',planned_fph='75000',actual_fph='72850',
-            briefing_ramp_staffing_planned='316',briefing_ramp_staffing_actual='320',
+            briefing_ramp_staffing_planned='316',shift_actual_worked='20',load_unload_actual_worked='300',
             briefing_hub_staffing_planned='500',briefing_hub_staffing_actual='510',note_1='Ops note\nComplete second line')
         result=self.post(values);self.assertEqual(result.status_code,200,result.json)
-        self.assertEqual(NeoRainReportEntry.query.filter_by(data_source='manual').count(),10)
+        self.assertEqual(NeoRainReportEntry.query.filter_by(data_source='manual').count(),len(values))
         text=self.client.get('/neorain/daily-briefing/state?operation_id='+str(self.operation.id)).json['briefing']
         for line in ('Volume Plan: 119,805','Volume Actual: 117,540','Ramp Staffing: 320/316','Hub Staffing: 510/500'):
             self.assertIn(line,text)

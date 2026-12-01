@@ -51,8 +51,7 @@ class FullNativeRainTest(TestCase):
         for key in ("eligible_inbound", "eligible_outbound", "recorded_inbound", "recorded_outbound"):
             self.assertEqual(context[key], 0)
         state = self.client.get(f"/neorain/daily-briefing/state?operation_id={self.operation.id}").json
-        self.assertIn("UPS948 — CANCELLED\n", state["briefing"])
-        self.assertNotIn("Mechanical issue", state["briefing"])
+        self.assertIn("UPS948 — CANCELLED — Mechanical issue", state["briefing"])
         self.assertIn("UPS948 — CANCELLED — Mechanical issue", state["briefing_detailed"])
         self.assertNotIn("N948UP", state["briefing_detailed"])
         self.assertNotIn("Mission Notes", state["briefing_detailed"])
@@ -114,8 +113,8 @@ class FullNativeRainTest(TestCase):
 
     def test_staffing_payroll_and_worked_keep_distinct_values_both_directions(self):
         url = f"?operation_id={self.operation.id}"
-        values = {"ramp_planned_payroll": "610", "ramp_actual_payroll": "0",
-                  "briefing_ramp_staffing_planned": "480", "briefing_ramp_staffing_actual": "427",
+        values = {"ramp_planned_payroll": "610", "shift_on_payroll": "0", "load_unload_on_payroll": "0",
+                  "briefing_ramp_staffing_planned": "480", "shift_actual_worked": "107", "load_unload_actual_worked": "320",
                   "hub_planned_payroll": "781", "hub_actual_payroll": "796",
                   "briefing_hub_staffing_planned": "650", "briefing_hub_staffing_actual": "599"}
         response = self.client.post("/neorain/rainrock/inputs" + url,
@@ -127,7 +126,7 @@ class FullNativeRainTest(TestCase):
         for key, value in values.items():
             self.assertEqual(state["fields"][key]["value"], value)
         response = self.client.post("/neorain/daily-briefing/inputs" + url,
-            json={"values": {"ramp_actual_payroll": "668"}, "versions": {"ramp_actual_payroll": 1}})
+            json={"values": {"load_unload_on_payroll": "668"}, "versions": {"load_unload_on_payroll": 1}})
         self.assertEqual(response.status_code, 200)
         state = self.client.get("/neorain/rainrock/state" + url).json
         self.assertEqual(state["fields"]["ramp_actual_payroll"]["value"], "668")

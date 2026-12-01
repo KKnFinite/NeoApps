@@ -6,10 +6,10 @@ from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 
 from app.extensions import db
-from app.models import Gateway, MotherBrainGoogleIntegrationSetting as Setting, SortDateOperation
+from app.models import Gateway, MotherBrainGoogleIntegrationSetting as Setting, NeoRainReportEntry, SortDateOperation
 from app.services import google_ramp_staffing as ramp
 from app.services.neorain_daily_briefing import briefing_context
-from app.services.neorain_reports import resolved_report_fields, save_report_entry
+from app.services.neorain_reports import resolved_report_fields
 from tests import test_neorain_overrides_postgres as fixture
 from tests.test_neorain_sort_refresh import configure_sort_window
 
@@ -51,6 +51,12 @@ class RampStaffingTest(TestCase):
         self.setting.updated_at = self.slots[0].replace(tzinfo=None) - timedelta(hours=1)
         db.session.commit()
 
+    def legacy_combined(self, operation, value):
+        db.session.add(NeoRainReportEntry(gateway_id=self.gid, sort_date_operation_id=operation.id,
+            sort_name=operation.sort_name, sort_date=operation.sort_date,
+            field_name="ramp_actual_working", data_source="manual", value=value))
+        db.session.commit()
+
     def acquire(self, at, reader):
         ramp.acquire(self.gid, clock=lambda: at, reader=reader)
 
@@ -80,16 +86,98 @@ class RampStaffingTest(TestCase):
         self.assertEqual(reader.call_count, 12)
         self.assertIn("final", ramp.projection(row, authorized=True, now=slot+timedelta(hours=6))["source"])
         with patch("app.services.neorain_reports.snapshot_current_google", return_value="fixture"):
-            self.assertEqual(resolved_report_fields(row, current=True)[0]["ramp_actual_working"]["value"], "338")
+            self.assertIsNone(resolved_report_fields(row, current=True)[0]["ramp_actual_working"]["value"])
         fields = briefing_context(row)["fields"]
-        self.assertEqual(fields["briefing_ramp_staffing_actual"]["value"], "338")
+        self.assertIsNone(fields["briefing_ramp_staffing_actual"]["value"])
+        self.assertEqual(fields["load_unload_actual_worked"]["value"], "338")
         self.assertIsNone(fields["briefing_ramp_staffing_planned"]["value"])
-        save_report_entry(row, "ramp_actual_working", "18", 0, self.actor_id)
+        self.legacy_combined(row, "18")
         self.assertEqual(briefing_context(row)["fields"]["briefing_ramp_staffing_actual"]["value"], "18")
         self.assertEqual(resolved_report_fields(row)[0]["ramp_actual_working"]["value"], "18")
         following = SortDateOperation(gateway_id=self.gid, gateway_code="RFD",sort_name="night",
                                       sort_date=row.sort_date+timedelta(days=1))
         self.assertIsNone(ramp.projection(following, authorized=True)["value"])
+
+    def test_component_authority_scope_and_archive(self):
+        from app.models import (StaffingUnit, StaffingPerson, StaffingWorkAssignment,
+                                StaffingDailyAttendance, StaffingAttendanceSummary)
+        from app.services.neorain_daily_briefing import save_inputs, BriefingConflict
+        from app.services.neorain_rainrock import report_projections
+        from app.services.neorain_staffing import native_counts
+        from app.neonodes.neoraiden.services import snapshot
+
+        sort = StaffingUnit(unit_type="sort", name="Night")
+        area = StaffingUnit(unit_type="operation", name="Ramp", parent=sort)
+        hub = StaffingUnit(unit_type="operation", name="Hub", parent=sort)
+        shift = StaffingUnit(unit_type="department", name="Shift", parent=area)
+        load = StaffingUnit(unit_type="department", name="Unload/Load", parent=area)
+        other = StaffingUnit(unit_type="department", name="Shift", parent=hub)
+        for department, statuses in ((shift, ("here", "call_in", None)), (other, ("here",))):
+            work = StaffingUnit(unit_type="work_area", name="Work", parent=department)
+            for index, status in enumerate(statuses):
+                person = StaffingPerson(employee_id=f"{department.parent.name}-{index}", first_name="Test",
+                                        last_name=str(index), classification="seasonal")
+                db.session.add(StaffingWorkAssignment(work_area=work, person=person))
+                if status:
+                    db.session.add(StaffingDailyAttendance(person=person, sort=sort, operation=department.parent,
+                        department=department, work_area=work, attendance_date=self.op.sort_date,
+                        sort_date_operation=self.op, status=status))
+        db.session.add(load)
+        db.session.commit()
+        self.setting.rain_integration_mode = "neo_only"
+        self.setting.updated_at = self.slots[0].replace(tzinfo=None) - timedelta(minutes=1)
+        db.session.commit()
+        self.acquire(self.slots[-1], lambda: 338)
+        counts = native_counts(self.op, current=True)
+        self.assertEqual(counts, {"shift_on_payroll": 3, "shift_actual_worked": 1,
+                                 "hub_actual_payroll": 1, "briefing_hub_staffing_actual": 1})
+        with self.app.test_request_context():
+            from app.models import User
+            board = snapshot(db.session.get(User, self.actor_id), self.gateway, self.op)
+            self.assertEqual(board["marked_here"], 1)
+            self.assertEqual(board["ramp_staffing"]["value"], 338)
+        with self.assertRaises(BriefingConflict):
+            save_inputs(self.op, {"shift_on_payroll": "90", "load_unload_on_payroll": "12"},
+                        {"shift_on_payroll": 0, "load_unload_on_payroll": 0}, self.actor_id, current=True)
+        self.assertFalse(NeoRainReportEntry.query.filter_by(field_name="load_unload_on_payroll").count())
+        inputs = {"load_unload_on_payroll": "0", "briefing_ramp_staffing_planned": "400"}
+        save_inputs(self.op, inputs, dict.fromkeys(inputs, 0), self.actor_id, current=True)
+        report, briefing = report_projections(self.op, current=True)
+        self.assertEqual(report["fields"]["ramp_actual_payroll"]["value"], "3")
+        self.assertEqual(report["fields"]["ramp_actual_working"]["value"], "339")
+        self.assertEqual(briefing["fields"]["briefing_ramp_staffing_actual"]["value"], "339")
+        self.assertFalse(briefing["fields"]["shift_actual_worked"]["editable"])
+        self.assertTrue(briefing["fields"]["load_unload_actual_worked"]["editable"])
+        save_inputs(self.op, {"load_unload_actual_worked": "0"}, {"load_unload_actual_worked": 0},
+                    self.actor_id, current=True)
+        self.assertEqual(briefing_context(self.op, current=True)["fields"]["briefing_ramp_staffing_actual"]["value"], "1")
+        save_inputs(self.op, {"load_unload_actual_worked": ""}, {"load_unload_actual_worked": 1},
+                    self.actor_id, current=True)
+        self.setting.ramp_staffing_reads_enabled = False
+        db.session.commit()
+        self.assertEqual(briefing_context(self.op)["fields"]["briefing_ramp_staffing_actual"]["notice"], "Reads off")
+        self.assertNotIn("shift_on_payroll", native_counts(self.op, current=False))
+        for unit, payroll, worked in ((shift, 3, 0), (load, 0, 0), (other, 40, 38)):
+            db.session.add(StaffingAttendanceSummary(scope_unit=unit, scope_type="department",
+                sort_date_operation=self.op, attendance_date=self.op.sort_date,
+                on_payroll_count=payroll, worked_count=worked))
+        db.session.commit()
+        archived = briefing_context(self.op)["fields"]
+        self.assertEqual(archived["briefing_ramp_staffing_actual"]["value"], "338")
+        self.assertEqual(archived["ramp_actual_payroll"]["value"], "3")
+        load_summary = StaffingAttendanceSummary.query.filter_by(scope_unit_id=load.id).one()
+        load_summary.on_payroll_count, load_summary.worked_count = 25, 22
+        db.session.commit()
+        native = briefing_context(self.op)["fields"]
+        self.assertEqual(native["ramp_actual_payroll"]["value"], "28")
+        self.assertEqual(native["briefing_ramp_staffing_actual"]["value"], "22")
+        with self.assertRaisesRegex(ValueError, "calculated"):
+            save_inputs(self.op, {"ramp_actual_payroll": "99"}, {"ramp_actual_payroll": 0}, self.actor_id)
+        # A retained combined value is never an operand, even with Shift evidence.
+        self.legacy_combined(self.op, "415")
+        archived = briefing_context(self.op)["fields"]
+        self.assertEqual(archived["briefing_ramp_staffing_actual"]["value"], "415")
+        self.assertEqual(archived["briefing_ramp_staffing_planned"]["value"], "400")
 
     def test_archive_worker_schedules_only_inside_the_physical_window(self):
         from app.services.background_deadlines import plan

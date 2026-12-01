@@ -264,7 +264,7 @@ def _workspace_report_content(operation, current, tabs):
         fields.update(rainrock_report["inputs"])
     if "daily-briefing" in tabs:
         fields.update({
-            key: {**field, "input_value": field["manual_value"]}
+            key: {**field, "input_value": field["manual_value"] if field["editable"] else field["value"]}
             for key, field in briefing["fields"].items()
         })
     return rainrock_report, briefing_payload(briefing) if "daily-briefing" in tabs else None, fields
@@ -272,6 +272,7 @@ def _workspace_report_content(operation, current, tabs):
 
 def _render_reports(legacy_tab=None):
     from app.services.neorain_daily_briefing import VOLUME_INPUTS, STAFFING_GROUPS
+    from app.services.neorain_staffing import AREAS
 
     tabs = report_tabs()
     if not tabs or (legacy_tab and legacy_tab not in tabs):
@@ -297,7 +298,7 @@ def _render_reports(legacy_tab=None):
         operations=_report_choices(gateway), tabs=tabs,
         selected_tab=explicit_tab if explicit_tab in tabs else next(iter(tabs)),
         explicit_tab=explicit_tab in tabs, rainrock_report=rainrock_report, briefing=briefing, fields=fields,
-        input_specs=_workspace_report_specs(tabs), groups=groups, can_edit=user_can("neorain.rainrock.edit"),
+        input_specs=_workspace_report_specs(tabs), groups=groups, staffing_areas=AREAS, can_edit=user_can("neorain.rainrock.edit"),
         is_current=bool(operation and current and current.id == operation.id),
         refresh_status=_report_refresh_status(gateway, operation, current),
         refresh_interval_ms=min((interval for interval in refresh_intervals if interval > 0), default=0),
@@ -359,7 +360,8 @@ def reports_inputs():
         if not isinstance(payload, dict) or set(payload) != {"values", "versions"}:
             raise ValueError("Provide report inputs and their saved versions.")
         specs = _workspace_report_specs(tabs)
-        save_inputs(operation, payload["values"], payload["versions"], current_user.id, specs=specs)
+        save_inputs(operation, payload["values"], payload["versions"], current_user.id, specs=specs,
+                    current=bool(current and current.id == operation.id))
         db.session.commit()
     except (ValueError, IntegrityError) as exc:
         db.session.rollback()
@@ -409,7 +411,8 @@ def rainrock_inputs():
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict) or set(payload) != {'values', 'versions'}:
             raise ValueError('Provide report inputs and their saved versions.')
-        save_dashboard_inputs(operation, payload['values'], payload['versions'], current_user.id)
+        save_dashboard_inputs(operation, payload['values'], payload['versions'], current_user.id,
+                              current=bool(current and current.id == operation.id))
         db.session.commit()
     except (ValueError, IntegrityError) as exc:
         db.session.rollback()

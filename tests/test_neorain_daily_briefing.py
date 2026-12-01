@@ -73,7 +73,7 @@ class DailyBriefingTest(TestCase):
 
     def test_exact_west_zone_copy_layout_and_issue_totals(self):
         values=dict(briefing_safety='None',briefing_incident='None',planned_volume='119,805',
-            actual_volume='117540',briefing_ramp_staffing_actual='316',briefing_ramp_staffing_planned='320',
+            actual_volume='117540',shift_actual_worked='16',load_unload_actual_worked='300',briefing_ramp_staffing_planned='320',
             briefing_hub_staffing_actual='500',briefing_hub_staffing_planned='520',
             briefing_inbound_missorts='252',briefing_libs='54',briefing_service='No service failures reported.',
             briefing_operational_notes='RFD: Recovery completed.\nFinal checks complete.')

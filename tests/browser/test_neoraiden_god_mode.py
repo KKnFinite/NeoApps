@@ -46,7 +46,7 @@ class GodModeBrowser(unittest.TestCase):
         ramp = overview.locator('[data-metric="ramp-staffing"]')
         expect(shift.locator("dt")).to_have_text("Shift Staffing")
         expect(shift.locator("dd")).to_have_text("1")
-        expect(ramp.locator("dt")).to_have_text("Ramp Staffing")
+        expect(ramp.locator("dt")).to_have_text("Load/Unload")
         expect(ramp.locator("dd")).to_be_empty()
         expect(overview.get_by_role("table", name="CAN / ULD counts").locator("thead th")).to_have_text(
             ["Wave", "East", "West", "Left to arrive", "Left to unload"])

@@ -2,9 +2,9 @@
 from decimal import Decimal
 
 from app.extensions import db
-from app.models import Gateway, NeoRainOperationalSetting, NeoRainReportEntry
-from app.services.neorain_daily_briefing import STAFFING_GROUPS, VOLUME_INPUTS, briefing_context, save_inputs
-from app.services.neorain_reports import _mission_rows, report_context, normalize_report_value
+from app.models import Gateway, NeoRainOperationalSetting
+from app.services.neorain_daily_briefing import LEGACY_INPUTS, STAFFING_GROUPS, VOLUME_INPUTS, briefing_context, save_inputs
+from app.services.neorain_reports import _mission_rows, report_context, report_facts, normalize_report_value
 from app.services.neorain_ground_time_settings import default_planned_fph
 
 
@@ -13,7 +13,7 @@ INPUT_GROUPS = (
     ('Staffing', tuple(field for _, group in STAFFING_GROUPS for field in group)),
     ('Additional Notes', (('note_1', 'Additional Notes', 'note'),)),
 )
-INPUTS = {key: (label, kind) for _, group in INPUT_GROUPS for key, label, kind in group}
+INPUTS = LEGACY_INPUTS | {key: (label, kind) for _, group in INPUT_GROUPS for key, label, kind in group}
 
 
 def set_default_planned_fph(gateway, raw):
@@ -34,15 +34,15 @@ def dashboard_context(operation, *, current=False):
 
 def report_projections(operation, *, current=False):
     missions = _mission_rows(operation)
-    report = report_context(operation, current=current, missions=missions)
-    briefing = briefing_context(operation, current=current, missions=missions)
+    facts = report_facts(operation, current=current, refresh_recap=True)
+    report = report_context(operation, current=current, missions=missions, facts=facts)
+    briefing = briefing_context(operation, current=current, missions=missions, facts=facts)
     shared = briefing['fields']
     # Only scheduled, included flights participate in the lateness denominator.
     # Still display every flight and its actual/delays in the tables below.
     for side in ('inbound', 'outbound'):
         report['recorded_' + side] = briefing[side]['recorded']
-    manual = {row.field_name: row for row in NeoRainReportEntry.query.filter_by(
-        sort_date_operation_id=operation.id, data_source='manual').all()}
+    _, manual, _ = facts
     inputs = {}
     for key, (label, kind) in INPUTS.items():
         item = dict(shared.get(key) or report['fields'][key])
@@ -55,10 +55,10 @@ def report_projections(operation, *, current=False):
             display = (f'{int(Decimal(raw)):,}' if kind == 'number' else raw + '%' if kind == 'percent' else raw) if raw is not None else '—'
         except (ValueError, ArithmeticError):
             raw = None; display = '—'
-        item.update(label=label, kind=kind, value=raw, display=display, editable=True,
+        item.update(label=label, kind=kind, value=raw, display=display,
                     version=manual[key].version if key in manual else 0,
                     input_value=raw if raw is not None else '')
-        if key == 'briefing_ramp_staffing_actual':
+        if item.get('editable') and key == 'load_unload_actual_worked':
             item['input_value'] = item['manual_value']
         if key == 'planned_fph' and key in manual and manual[key].updated_by_user_id is None:
             item['source'] = 'Saved sort value'
@@ -73,5 +73,5 @@ def report_projections(operation, *, current=False):
     return report, briefing
 
 
-def save_dashboard_inputs(operation, values, versions, user_id):
-    return save_inputs(operation, values, versions, user_id, specs=INPUTS)
+def save_dashboard_inputs(operation, values, versions, user_id, *, current=False):
+    return save_inputs(operation, values, versions, user_id, specs=INPUTS, current=current)
