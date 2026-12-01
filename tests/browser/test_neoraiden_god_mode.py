@@ -369,6 +369,7 @@ class GodModeBrowser(unittest.TestCase):
                     tail_number=tail, ramp_code="D", position_code=position, lane_number=lane))
             departures = SortDateMission.query.filter_by(sort_date_operation_id=operation.id)
             departures.filter_by(flight_number="UPS0702").one().departure_status = "crew_load_complete"
+            departures.filter_by(flight_number="UPS0704").one().ramp_load_completed_at_utc = start
             departures.filter_by(flight_number="UPS0403").one().wave = "2nd Wave"
             complete = departures.filter_by(flight_number="FX101").one()
             complete.pure_pull_time_local = time(23, 57)
@@ -453,6 +454,7 @@ class GodModeBrowser(unittest.TestCase):
                                 expect(neutral.locator('[data-field="route"] .rd-value')).to_have_css("color", blue)
                                 expect(neutral.locator('[data-field="status"] .rd-status')).to_have_css("color", blue)
                                 expect(table.get_by_text("crew lc", exact=False)).to_have_css("color", ready)
+                                expect(table.get_by_text("Load Complete", exact=True)).to_have_css("color", ready)
                                 expect(row.locator(".rd-deice-short")).to_have_css("color", ink)
                                 expect(table.locator('[data-deice-state="pretreated"] .rd-deice-short')).to_have_text("Pre 23:55")
                                 self.check_pulse(page, table.locator('[data-deice-state="deicing"]'))

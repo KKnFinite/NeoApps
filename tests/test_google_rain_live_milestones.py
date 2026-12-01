@@ -203,8 +203,17 @@ class GoogleRainLiveMilestonesTest(unittest.TestCase):
         self._apply(self._row("UPS0948", crew_load_complete="2:24"))
 
         self.assertEqual(ramp.departure_status, "ramp_load_complete")
+        self.assertEqual(ramp.display_departure_status, "load_complete")
         self.assertIsNone(crew.ramp_load_completed_at_utc)
         self.assertEqual(crew.departure_status, "crew_load_complete")
+        self.assertEqual(crew.display_departure_status, "crew_load_complete")
+
+        ramp_time = ramp.ramp_load_completed_at_utc
+        self._apply(self._row("UPS0910", ramp_load_complete="2:22", crew_load_complete="2:24"))
+        self.assertEqual(ramp.departure_status, "crew_load_complete")
+        self.assertEqual(ramp.display_departure_status, "load_complete")
+        self.assertEqual(ramp.ramp_load_completed_at_utc, ramp_time)
+        self.assertIsNotNone(ramp.crew_load_completed_at_utc)
 
     def test_official_block_out_sets_blocked_out_without_fabricating_earlier_events(self):
         mission = self._mission("UPS0910", "LAX")

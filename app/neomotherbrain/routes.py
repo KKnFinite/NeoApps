@@ -6173,6 +6173,7 @@ def _departure_row(
 ):
     row = {
         "mission": mission,
+        "status_label": _status_label(mission.display_departure_status) or "-",
         "is_cancelled": _is_cancelled_mission(mission),
         "needs_replacement_tail": _mission_needs_replacement_tail(mission),
         "timing": mission_display_timing_data(mission, operation),

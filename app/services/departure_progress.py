@@ -12,6 +12,25 @@ DEPARTURE_STATUS_RANK = {
 }
 
 
+def departure_display_status(mission):
+    """Read-only board key. Load Complete describes recorded R-LC, including after C-LC."""
+    status = mission.departure_status
+    if mission.mission_type == "arrival" or status in {"cancelled", "departed", "blocked_out", "gate_return"}:
+        return status
+    if mission.actual_block_out_datetime_utc is not None:
+        return "blocked_out"
+    if mission.ramp_load_completed_at_utc is not None:
+        return "load_complete"
+    if mission.crew_load_completed_at_utc is not None:
+        return "crew_load_complete"
+    # Removing a Rain time override can leave the old derived status in history.
+    # A manually selected mission status is independent of those timestamps.
+    if (status in {"ramp_load_complete", "crew_load_complete"}
+            and mission.departure_status_source in {"neorain", "google_rain"}):
+        return _strongest_factual_departure_status(mission, status)
+    return status
+
+
 def recompute_departure_status_after_external_clear(mission, cleared_status):
     """Recompute status after an externally owned milestone is removed.
 

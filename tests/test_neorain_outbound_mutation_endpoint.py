@@ -140,14 +140,21 @@ class NeoRainOutboundMutationEndpointTest(unittest.TestCase):
         self.mission.planned_datetime_utc = datetime(2026, 6, 19, 7, 30)
         db.session.commit()
         with self._current_operation():
-            self.assertEqual(self._post('ramp_load_complete', '0220').status_code, 200)
-            self.assertEqual(self._post('crew_load_complete', '0225').status_code, 200)
+            for field, value in (('ramp_load_complete', '0219'), ('ramp_load_complete', '0220'),
+                                 ('crew_load_complete', '0225')):
+                response = self._post(field, value)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json['row']['status'], 'Load Complete')
+                self.assertEqual(response.json['row']['mobile_status'], 'Load Complete')
+            self.assertEqual(response.json['row']['departure_status'], 'crew_load_complete')
             response = self._post('official_block_out', '0237')
             self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json['row']['status'], 'BLOCKED OUT')
             self.assertEqual(response.json['row']['departure_variance'], '-')
             self.assertEqual(neorain_outbound_late_summary(self.operation)['total']['aircraft_late'], 0)
             response = self._post('no_return', True)
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json['row']['status'], 'DEPARTED')
         self.assertEqual(response.json['row']['departure_variance'], '+7')
         summary = neorain_outbound_late_summary(self.operation)
         self.assertEqual(summary['first_wave']['late_minutes'], 7)

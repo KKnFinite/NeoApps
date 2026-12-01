@@ -123,6 +123,11 @@ class SortDateMission(db.Model):
         from app.services.departure_labels import mission_destination_label
         return mission_destination_label(self)
 
+    @property
+    def display_departure_status(self):
+        from app.services.departure_progress import departure_display_status
+        return departure_display_status(self)
+
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
     updated_at = db.Column(
         db.DateTime,

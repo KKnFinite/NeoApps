@@ -54,6 +54,7 @@
     const mutationUrl = root?.dataset.mutationUrl;
     const displayFields = [
         "status",
+        "mobile_status",
         "ramp_load_complete",
         "crew_load_complete",
         "official_block_out",
@@ -116,7 +117,10 @@
             displayFields.forEach((field) => {
                 const value = nextRow[field] || "-";
                 view.querySelectorAll(`[data-neorain-display="${field}"]`)
-                    .forEach((display) => { display.textContent = value; });
+                    .forEach((display) => {
+                        display.textContent = value;
+                        if (field === "mobile_status") display.title = nextRow.status;
+                    });
                 const input = view.querySelector(`[data-neorain-hhmm][data-neorain-field="${field}"]`);
                 if (input) {
                     if (input === protectedInput || input.dataset.neorainDirty === "true" || input.dataset.neorainSaving === "true") {
