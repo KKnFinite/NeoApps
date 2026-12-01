@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from playwright.sync_api import expect
 
 from app.extensions import db
-from app.models import Gateway, SortDateMission, SortDateOperation, SortDateParkingAssignment, User
+from app.models import Gateway, LiveScreenRefreshSetting, SortDateMission, SortDateOperation, SortDateParkingAssignment, User
 from tests.browser import test_mobile_drawer as fixtures
 from tests.test_motherbrain_block_out_authority_postgres import URI, postgres_setup
 from tests.test_neorain_sort_refresh import configure_sort_window
@@ -30,7 +30,9 @@ class DepartureParkingBrowserTest(TestCase):
                 generated_by_user_id=administrator.id, gateway_id=gateway.id, gateway_code="RFD",
                 sort_date=sort_date, sort_name="night", window_minutes=60,
             )
-            db.session.add(operation)
+            db.session.add_all((operation, LiveScreenRefreshSetting(
+                gateway_id=gateway.id, screen_key="neoraiden.index", interval_seconds=15,
+            )))
             db.session.commit()
             operation_id = operation.id
 
@@ -49,6 +51,7 @@ class DepartureParkingBrowserTest(TestCase):
                     if not mobile:
                         raiden = context.new_page()
                         raiden.clock.install(time=inside)
+                        raiden.clock.pause_at(inside + timedelta(seconds=1))
                         env().ready(raiden, f"/neoraiden?gateway=RFD&operation_id={operation_id}")
                         expect(raiden.locator("[data-mission-group=departures]")).not_to_contain_text(flight)
                     env().ready(page, f"/motherbrain/operations/{operation_id}/alp/departure")
@@ -82,9 +85,13 @@ class DepartureParkingBrowserTest(TestCase):
                         ).one()
                         self.assertEqual((mission.destination, assignment.position_code), ("SDF", parking))
                     if not mobile:
-                        raiden.bring_to_front()
+                        with raiden.expect_response(lambda response: "/neoraiden/state" in response.url, timeout=10000) as refreshed:
+                            raiden.bring_to_front()
+                            raiden.clock.fast_forward(15000)
+                        self.assertEqual(refreshed.value.status, 200)
+                        self.assertEqual(refreshed.value.request.headers["x-raiden-automatic"], "1")
                         departures = raiden.locator("[data-mission-group=departures]")
-                        expect(departures).to_contain_text(flight, timeout=15000)
+                        expect(departures).to_contain_text(flight)
                         expect(departures).to_contain_text(parking)
                 finally:
                     browser.close()
