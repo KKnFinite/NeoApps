@@ -35,6 +35,10 @@
     const newerDrafts = (fields, baseline, snapshot, submitted, conflict) => fields.filter(c=>
         c.value!==snapshot.get(c.name) || (conflict && c.value!==baseline(c))
         || (!submitted.has(c.name) && c.value!==baseline(c))).map(c=>[c.name,c.value]);
+    const fuelReading = value => {
+        const text = value.trim().replace(/^(\d+)\.$/, "$1");
+        return text === "" || /^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(text) ? text : null;
+    };
     const directReceipt = (response, payload) => {
         if (!response.ok || !payload.ok) throw new Error(payload.error || 'Completion failed. Draft retained.');
         if (!payload.direct_entry_receipt?.id || !payload.direct_entry_receipt.completed_at)
@@ -42,11 +46,12 @@
         return payload;
     };
     if (typeof module !== "undefined" && module.exports) {
-        module.exports = {createRefreshGate, acceptSaveResponse, entryChanges, newerDrafts, directReceipt};
+        module.exports = {createRefreshGate, acceptSaveResponse, entryChanges, newerDrafts, fuelReading, directReceipt};
     }
     if (typeof document === "undefined") return;
 
     const baselines = new WeakMap();
+    const draftReviews = new WeakMap();
     const dialog = document.querySelector("[data-fuel-data-dialog]");
     const content = dialog?.querySelector("[data-fuel-data-content]");
     let panelUrl = null;
@@ -58,6 +63,7 @@
         && !["csrf_token", "expected", "assignment_id", "apu_override_present", "direct_entry_token"].includes(control.name));
     const hasDirty = (scope) => Boolean(scope && (
         scope.matches?.('[data-fuel-data-busy="true"]') || scope.querySelector('[data-fuel-data-busy="true"]')
+        || scope.querySelector("[data-fuel-draft-review]:not([hidden])")
         || controls(scope).some(control => baselines.has(control) && control.value !== baselines.get(control))
     ));
     const initialize = (scope) => {
@@ -116,9 +122,88 @@
         if (!autoStates.has(card)) autoStates.set(card,{timer:null,busy:false,again:false,apu:false,action:null});
         return autoStates.get(card);
     };
+
+    const entryForms = "[data-fuel-planning-form], [data-apu-editor-form]";
+    const entryControls = card => controls(card).filter(input => input.closest(entryForms));
+    const currentState = card => JSON.parse(card.dataset.editBaseline);
+    const sameVisit = (previous, current) =>
+        ["operation_id", "mission_id", "cycle", "tail", "assigned_fueler_user_id", "assigned_truck_id"]
+            .every(key => previous[key] === current[key])
+        && ((previous.work_ref === current.work_ref && previous.physical_sequence === current.physical_sequence)
+            || (previous.work_ref === null && previous.physical_sequence === null && current.physical_sequence === 1));
+    const draftFieldsUnchanged = (values, baseline, current) =>
+        values.every(([name]) => baseline[name] === current[name]);
+    const fieldLabel = input => input.getAttribute("aria-label") || input.labels?.[0]?.textContent.trim()
+        || input.name.replaceAll("_", " ");
+    const captureDraft = card => ({
+        origin: currentState(card),
+        values: entryControls(card).filter(input => input.value !== baselines.get(input))
+            .map(input => [input.name, input.value]),
+        apu: autoState(card).apu,
+    });
+    const restoreDraft = (card, values, apu) => {
+        autoState(card).apu ||= apu;
+        const restored = [];
+        for (const input of entryControls(card)) {
+            if (!values.has(input.name)) continue;
+            input.value = values.get(input.name);
+            restored.push(input);
+        }
+        restored.forEach(input => input.dispatchEvent(new Event("input", {bubbles: true})));
+    };
+    const showDraft = (card, draft, hasCurrent) => {
+        const panel = card.querySelector("[data-fuel-draft-review]");
+        const form = card.querySelector(entryForms);
+        const inputs = new Map(entryControls(card).map(input => [input.name, input]));
+        const canApply = Boolean(hasCurrent && form && sameVisit(draft.origin, currentState(card))
+            && draft.values.every(([name]) => inputs.has(name)));
+        const disabled = draftReviews.get(card)?.disabled
+            || Array.from(form?.elements || []).filter(input => !input.disabled);
+        disabled.forEach(input => { input.disabled = true; });
+        draftReviews.set(card, {...draft, hasCurrent, canApply, disabled});
+        panel.querySelector("[data-fuel-draft-message]").textContent = canApply
+            ? "Compare your draft with the saved values before applying it."
+            : "This draft belongs to an earlier assignment state. Keep a copy of any verified readings before discarding it.";
+        const items = draft.values.map(([name, value]) => {
+            const item = document.createElement("li");
+            const input = inputs.get(name);
+            item.textContent = (input ? fieldLabel(input) : name.replaceAll("_", " "))
+                + " · Draft: " + (value || "blank")
+                + (canApply ? " · Saved: " + (input.value || "blank") : "");
+            return item;
+        });
+        panel.querySelector("[data-fuel-draft-values]").replaceChildren(...items);
+        if (!canApply) panel.querySelector("[data-fuel-draft-apply]")?.remove();
+        panel.hidden = false;
+    };
+    const reconcileConflict = (card, payload, draft) => {
+        const holder = document.createElement("div");
+        holder.innerHTML = payload.html || "";
+        const incoming = holder.querySelector("[data-fuel-data-card]");
+        const latest = incoming && currentState(incoming);
+        const hasCurrent = Boolean(incoming && incoming.dataset.fuelAssignmentId === card.dataset.fuelAssignmentId
+            && latest.operation_id === draft.origin.operation_id && latest.mission_id === draft.origin.mission_id);
+        if (hasCurrent) {
+            initialize(holder);
+            if (content?.contains(card)) {
+                generation += 1;
+                panelRevision = payload.operation_id + ":" + payload.revision;
+            }
+            card.replaceWith(incoming);
+            card = incoming;
+        }
+        if (draft.values.length) {
+            showDraft(card, draft, hasCurrent);
+            card.querySelector("[data-fuel-draft-review]").focus();
+        }
+        status(card, hasCurrent
+            ? "Fuel data changed. Review the latest visit before trying the action again."
+            : "This visit is unavailable. Review any retained draft, then reload Fueler Assignments.");
+        return card;
+    };
     const scheduleEntrySave = (form, delay=650) => {
         const card=form?.closest('[data-fuel-data-card]');
-        if (!card?.isConnected || !form.matches('[data-fuel-autosave]')) return;
+        if (!card?.isConnected || draftReviews.has(card) || !form.matches('[data-fuel-autosave]')) return;
         const state=autoState(card);
         clearTimeout(state.timer);
         if(state.busy || card.dataset.fuelDataBusy==='true') { state.again=true; return; }
@@ -127,7 +212,7 @@
     };
     const saveEntryAutomatically = async form => {
         const card=form.closest('[data-fuel-data-card]');
-        if(!card?.isConnected) return;
+        if(!card?.isConnected || draftReviews.has(card)) return;
         const state=autoState(card);
         if(state.busy || card.dataset.fuelDataBusy==='true') { state.again=true; return; }
         if(!form.checkValidity()) { status(card,'Autosave pending · complete the indicated APU source / input.'); return; }
@@ -135,55 +220,76 @@
         const body=new FormData(); body.set('expected',card.dataset.editBaseline);
         body.set('assignment_id',form.elements.assignment_id.value);
         const apuIntent=state.apu;
-        entryChanges(fields,c=>baselines.get(c),apuIntent,form.elements.apu_running.value)
-            .forEach(c=>body.set(c.name,c.value));
+        for (const input of entryChanges(fields, c => baselines.get(c), apuIntent, form.elements.apu_running.value)) {
+            const isReading = input.matches("[data-fuel-reading], [data-apu-override-value]");
+            const value = isReading ? fuelReading(input.value) : input.value;
+            if (value === null) {
+                status(card, fieldLabel(input) + " · Use a nonnegative K-LB value with up to two decimal places (e.g. 6.25). Draft retained.");
+                return;
+            }
+            if (isReading && document.activeElement === input && (value === "" || input.value.trim().endsWith("."))) {
+                // A pause while replacing a reading must not commit a transient blank.
+                status(card, "Finish editing " + fieldLabel(input) + " before autosave.");
+                return;
+            }
+            body.set(input.name, value);
+        }
         if(body.has('apu_override_enabled') || body.has('apu_override_allowance')) body.set('apu_override_present','1');
         if(Array.from(body.keys()).length===2) { status(card,hasDirty(form)?'Manual APU draft · press APPLY to use it.':'Saved'); return; }
         state.busy=true;state.again=false;state.apu=false;
         card.dataset.fuelDataBusy='true';status(card,'Saving…');
         const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),30000);
-        let currentCard=card, accepted=false;
+        let currentCard=card, accepted=false, conflict=false;
         try {
             const response=await fetch(form.getAttribute('action'),{method:'POST',body,signal:abort.signal,
                 cache:'no-store',credentials:'same-origin',headers:headers()});
             const payload=await response.json();
-            if(response.status!==409 && (!response.ok || payload.ok!==true)) throw new Error(payload.error || 'Autosave failed.');
-            const holder=document.createElement('div');holder.innerHTML=payload.html || '';
-            const incoming=holder.querySelector('[data-fuel-data-card]');
-            const original=JSON.parse(card.dataset.editBaseline), latest=incoming && JSON.parse(incoming.dataset.editBaseline);
-            if(!incoming || ['operation_id','mission_id','cycle','tail','assigned_fueler_user_id','assigned_truck_id'].some(k=>original[k]!==latest[k])
-                    || (original.work_ref && original.work_ref!==latest.work_ref))
-                throw new Error('Assignment / visit changed. Draft retained; review the current assignment before continuing.');
-            const drafts=newerDrafts(fields,c=>baselines.get(c),snapshot,body,response.status===409);
+            const holder = document.createElement("div");
+            holder.innerHTML = payload.html || "";
+            const incoming = holder.querySelector("[data-fuel-data-card]");
+            if (response.status !== 409 && (!response.ok || payload.ok !== true))
+                throw new Error(payload.error || "Autosave failed.");
+            if (response.status === 409 || !incoming || !sameVisit(currentState(card), currentState(incoming))) {
+                conflict = true;
+                const draft = captureDraft(card);
+                draft.apu ||= apuIntent;
+                currentCard = reconcileConflict(card, payload, draft);
+                return;
+            }
+            const drafts = newerDrafts(fields, input => baselines.get(input), snapshot, body, false);
+            const saved = payload.saved_edit_state || currentState(card);
+            if (!draftFieldsUnchanged(drafts, saved, currentState(incoming))) {
+                conflict = true;
+                currentCard = reconcileConflict(card, payload, {origin: saved, values: drafts, apu: state.apu});
+                return;
+            }
             const active=document.activeElement, focus=card.contains(active)?{name:active.name,start:active.selectionStart,end:active.selectionEnd}:null;
             const scroll={x:window.scrollX,y:window.scrollY};
             const disclosures=Array.from(card.querySelectorAll('details')).map(d=>d.open);
             initialize(holder);
             card.replaceWith(incoming);currentCard=incoming;
-            for(const [name,value] of drafts) {
-                const control=controls(incoming).find(c=>c.name===name);
-                if(control) {control.value=value;control.dispatchEvent(new Event('input',{bubbles:true}));}
-            }
+            restoreDraft(incoming, new Map(drafts), state.apu);
             Array.from(incoming.querySelectorAll('details')).forEach((d,i)=>d.open=disclosures[i] || false);
             const next=focus && controls(incoming).find(c=>c.name===focus.name);
             if(next) {next.focus({preventScroll:true});if(focus.start!==null && next.setSelectionRange) next.setSelectionRange(focus.start,focus.end);}
             window.scrollTo(scroll.x,scroll.y);
-            accepted=response.ok;
-            status(incoming,accepted ? (drafts.length?'Saved · newer draft retained':'Saved')
-                : 'DATA CHANGED · draft retained. Review current values before editing again.');
+            accepted = true;
+            status(incoming, drafts.length ? "Saved · newer draft retained" : "Saved");
             document.dispatchEvent(new CustomEvent('neoscorpion:fuel-data-saved',{detail:payload}));
         } catch(error) {
             status(card,`Autosave failed · ${error.name==='AbortError'?'result unknown; check current readings before retrying':error.message}. Draft retained; edit to retry.`);
         } finally {
             clearTimeout(timer);state.busy=false;card.dataset.fuelDataBusy='false';
-            const nextState=autoState(currentCard);nextState.apu ||= state.apu;
-            if(!accepted) {clearTimeout(nextState.timer);nextState.timer=null;}
-            const action=state.action;
+            const nextState = autoState(currentCard);
+            nextState.apu ||= state.apu || (!accepted && !conflict && apuIntent);
+            if (!accepted) { clearTimeout(nextState.timer); nextState.timer = null; }
+            const action = state.action;
+            state.action = null;
             // Never retry a rejected/uncertain save or overwrite a concurrent
             // operator automatically. A new intentional edit can try again.
             if(accepted && (state.again || hasDirty(currentCard.querySelector('[data-fuel-autosave]'))))
                 scheduleEntrySave(currentCard.querySelector('[data-fuel-autosave]'));
-            if(action && currentCard.isConnected) currentCard.querySelector(action)?.requestSubmit();
+            if (action && !conflict && currentCard.isConnected) currentCard.querySelector(action)?.requestSubmit();
         }
     };
     ['input','change'].forEach(name=>document.addEventListener(name,event=>{
@@ -191,7 +297,38 @@
         if(form && !event.target.matches('[data-apu-override-value]')) scheduleEntrySave(form);
     }));
 
+    document.addEventListener("focusout", event => {
+        if (!event.target.matches("[data-fuel-reading], [data-apu-override-value]")) return;
+        const form = event.target.closest("[data-fuel-autosave]");
+        const value = event.target.value.trim();
+        if (form && event.target.value !== baselines.get(event.target) && (value === "" || value.endsWith(".")))
+            scheduleEntrySave(form, 0);
+    });
+
     document.addEventListener("click", async (event) => {
+        const reviewAction = event.target.closest("[data-fuel-draft-apply], [data-fuel-draft-discard]");
+        if (reviewAction) {
+            const card = reviewAction.closest("[data-fuel-data-card]");
+            const draft = draftReviews.get(card);
+            const apply = reviewAction.matches("[data-fuel-draft-apply]");
+            if (!draft || (apply && !draft.canApply)) return;
+            draftReviews.delete(card);
+            draft.disabled.forEach(input => { input.disabled = false; });
+            reviewAction.closest("[data-fuel-draft-review]").hidden = true;
+            if (apply) {
+                restoreDraft(card, new Map(draft.values), draft.apu);
+                const form = card.querySelector("[data-fuel-autosave]");
+                scheduleEntrySave(form, 0);
+                status(card, form ? "Reviewed draft ready to save." : "Reviewed draft restored. Save Fuel Entry to record it.");
+            } else {
+                if (!draft.hasCurrent) {
+                    for (const input of entryControls(card)) input.value = baselines.get(input);
+                }
+                status(card, draft.hasCurrent ? "Draft discarded. Saved values shown." : "Draft discarded. Reload Fueler Assignments.");
+                card.dispatchEvent(new Event("change", {bubbles: true}));
+            }
+            return;
+        }
         const apu=event.target.closest('[data-apu-use-manual], [data-apu-use-recommended]');
         const auto=apu?.closest('[data-fuel-autosave]');
         if(auto) { autoState(auto.closest('[data-fuel-data-card]')).apu=true;scheduleEntrySave(auto,0); }
@@ -206,7 +343,11 @@
             window.NeoScorpionFuelData.revisionChanged(-1);
             return;
         }
-        if (event.target.closest("[data-fuel-data-close]")) dialog.close();
+        if (event.target.closest("[data-fuel-data-close]")) {
+            if (content.querySelector("[data-fuel-draft-review]:not([hidden])"))
+                status(content, "Review or discard the retained draft before closing.");
+            else dialog.close();
+        }
         const cancel = event.target.closest("[data-apu-editor-cancel]");
         if (cancel) {
             const form = cancel.closest("form");
@@ -215,6 +356,11 @@
         }
         // APU buttons update hidden fields as part of the existing planner.
         if (event.target.closest("[data-fuel-data-card]")) refreshGate.resume().catch(() => {});
+    });
+    dialog?.addEventListener("cancel", event => {
+        if (!content.querySelector("[data-fuel-draft-review]:not([hidden])")) return;
+        event.preventDefault();
+        status(content, "Review or discard the retained draft before closing.");
     });
     dialog?.addEventListener("close", () => {
         generation += 1;
@@ -271,22 +417,37 @@
         if(form.matches('[data-fuel-autosave]')) { scheduleEntrySave(form,0);return; }
         if (card.dataset.fuelDataBusy === "true") {
             const state=autoState(card);
-            if(state.busy) state.action=form.matches('.neoscorpion-fueler-off-form')?'.neoscorpion-fueler-off-form'
-                :form.matches('[data-truck-on-form]')?'[data-truck-on-form]':null;
-            status(card,'Saving current entry · physical action queued.');return;
+            const action = form.matches(".neoscorpion-fueler-off-form") ? ".neoscorpion-fueler-off-form"
+                : form.matches("[data-truck-on-form]") ? "[data-truck-on-form]" : null;
+            if (state.busy && action) {
+                state.action = action;
+                status(card, "Saving current entry · physical action queued.");
+            } else {
+                status(card, "Wait for the current save before continuing.");
+            }
+            return;
         }
         if (form.matches("[data-new-visit-form], [data-fueler-submit-form]") && hasDirty(card)) {
             status(card, form.matches("[data-fueler-submit-form]") ? "Wait for autosave, or resolve its error / APPLY the manual APU draft before COMPLETE ASSIGNMENT." : "Finish autosaving the existing fuel entry before starting another visit.");
             return;
         }
         const physicalAction = form.matches(".neoscorpion-fueler-off-form, [data-truck-on-form]");
-        const unsaved = physicalAction ? controls(card).filter(control => baselines.has(control)
-            && control.value !== baselines.get(control)).map(control => ({name: control.name, value: control.value,
-                scope: control.closest("[data-apu-editor-form]") ? "[data-apu-editor-form]" : "[data-fuel-planning-form]"})) : [];
-        const restoreUnsaved = scope => unsaved.forEach(item => {
-            const input = scope.querySelector(`${item.scope} [name="${item.name}"]`);
-            if (input) { input.value = item.value; input.dispatchEvent(new Event("input", {bubbles: true})); }
-        });
+        const reviewed = draftReviews.get(card);
+        if (reviewed && (!physicalAction || !reviewed.hasCurrent)) {
+            status(card, "Review the retained draft and current visit before continuing.");
+            return;
+        }
+        const draft = reviewed || captureDraft(card);
+        const restoreUnsaved = incoming => {
+            if (!physicalAction || !draft.values.length || !incoming) return;
+            const latest = currentState(incoming);
+            if (!reviewed && sameVisit(draft.origin, latest)
+                && draftFieldsUnchanged(draft.values, draft.origin, latest)) {
+                restoreDraft(incoming, new Map(draft.values), draft.apu);
+            } else {
+                showDraft(incoming, draft, true);
+            }
+        };
         const apuEditor = card.querySelector("[data-apu-editor-form]");
         if (form.matches("[data-fuel-planning-form]") && apuEditor && hasDirty(apuEditor)) {
             status(card, "Save or cancel the APU edit first.");
@@ -306,16 +467,10 @@
         }
         const body = new FormData();
         body.set("expected", card.dataset.editBaseline);
-        if (form.matches(".neoscorpion-fueler-off-form") && unsaved.length) body.set("completion_deferred", "1");
+        if (form.matches(".neoscorpion-fueler-off-form") && draft.values.length) body.set("completion_deferred", "1");
         controls(form).forEach(control => {
             if (control.value !== baselines.get(control)) body.set(control.name, control.value);
         });
-        if (form.matches("[data-fuel-planning-form]")) {
-            // Save measurements only. Physical ON/OFF are separate actions.
-            form.querySelectorAll('[data-fuel-reading="remaining"]').forEach(control => {
-                body.set(control.name, control.value);
-            });
-        }
         if (form.matches("[data-truck-on-form]")) {
             ["expected_cycle", "expected_tail", "expected_truck_id", "expected_work_ref"].forEach(name => {
                 body.set(name, form.elements[name].value);
@@ -333,6 +488,19 @@
                 method: "POST", body, cache: "no-store", credentials: "same-origin", headers: headers(),
             });
             const payload = await response.json().catch(() => ({ok: false, error: "Unable to load Fueler Data. Reload and try again."}));
+            if (response.status === 409) {
+                enabled.forEach(control => { control.disabled = false; });
+                reconcileConflict(card, payload, draft);
+                clearTimeout(autoState(card).timer);
+                autoState(card).again = false;
+                return;
+            }
+            if (response.ok && physicalAction && !payload.html && draft.values.length) {
+                enabled.forEach(control => { control.disabled = false; });
+                showDraft(card, draft, false);
+                status(card, "Physical action recorded. Copy your retained draft before reloading.");
+                return;
+            }
             if (response.ok && form.matches("[data-fueler-submit-form]") && !payload.submission_receipt) {
                 throw new Error("Submission not confirmed. Review this visit and try again; do not assume it was submitted.");
             }
@@ -340,27 +508,29 @@
                 if (response.ok && form.matches("[data-fueler-submit-form]")) message = state.next_visit_activated
                     ? "PREVIOUS TRUCK SUBMITTED · NEXT TRUCK ACTIVATED · FRESH ON REQUIRED"
                     : "SUBMITTED · READY FOR DISPATCHER COMPLETE";
-                if (response.ok && physicalAction) message = `${form.matches(".neoscorpion-fueler-off-form") ? "TRUCK OFF" : "TRUCK ON"} recorded${unsaved.length ? " · Unsaved Fuel Entry kept" : ""}`;
+                if (response.ok && physicalAction) message = `${form.matches(".neoscorpion-fueler-off-form") ? "TRUCK OFF" : "TRUCK ON"} recorded${draft.values.length ? " · Unsaved Fuel Entry kept" : ""}`;
                 if (dialog?.open && content.contains(card)) {
                     generation += 1; // Discard any older GET still in flight.
                     renderPanel(state, message);
-                    if (response.ok) restoreUnsaved(content);
+                    if (response.ok) restoreUnsaved(content.querySelector("[data-fuel-data-card]"));
                     refreshGate.reset();
                 } else if (card.isConnected) {
                     const holder = document.createElement("div");
                     holder.innerHTML = state.html || "";
                     initialize(holder);
-                    if (response.ok) restoreUnsaved(holder);
                     status(holder, message);
                     if (!state.html) holder.textContent = "Assignment is no longer active.";
+                    const incoming = holder.querySelector("[data-fuel-data-card]");
                     card.replaceWith(...holder.childNodes);
+                    if (response.ok) restoreUnsaved(incoming);
                 }
                 document.dispatchEvent(new CustomEvent("neoscorpion:fuel-data-saved", {detail: state}));
             });
         } catch (error) { status(card, error.message || "Save failed."); }
         finally {
             card.dataset.fuelDataBusy = "false";
-            enabled.forEach(control => { control.disabled = false; });
+            const heldControls = draftReviews.get(card)?.disabled || [];
+            enabled.filter(control => !heldControls.includes(control)).forEach(control => { control.disabled = false; });
             if(autoState(card).again && card.isConnected) scheduleEntrySave(card.querySelector('[data-fuel-autosave]'));
         }
     });

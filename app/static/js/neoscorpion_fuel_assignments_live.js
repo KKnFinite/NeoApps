@@ -225,7 +225,7 @@
     const refreshForChange = async (nextOperationId, nextRevision) => {
         pendingOperationId = nextOperationId;
         pendingRevision = nextRevision;
-        if (refreshing || hasUnsavedFuelEntry()) {
+        if (!window.NeoLiveUpdates.insidePhysicalSort() || refreshing || hasUnsavedFuelEntry()) {
             return false;
         }
 
@@ -244,7 +244,7 @@
             }
             // A successful ON/OFF/save/submission may have committed while
             // this GET was in flight. It must not be replaced by older markup.
-            if (requestGeneration !== stateGeneration || (String(payload.operation_id ?? "none") === operationId
+            if (!window.NeoLiveUpdates.insidePhysicalSort() || requestGeneration !== stateGeneration || (String(payload.operation_id ?? "none") === operationId
                     && Number(payload.revision || 0) < revision)) return false;
             if (hasUnsavedFuelEntry()) {
                 pendingOperationId = payload.operation_id === null

@@ -215,7 +215,10 @@
         if (input.hasAttribute("data-k-lb-input")) return;
         input.setAttribute("data-k-lb-input", "");
         input.inputMode = "decimal";
-        input.addEventListener("input", () => { input.value = sanitizeKlb(input.value); });
+        // Fueler autosave validates the complete draft before sending it.
+        if (!input.closest("[data-fuel-autosave]")) {
+            input.addEventListener("input", () => { input.value = sanitizeKlb(input.value); });
+        }
     });
 
     const numberOrNull = (value) => {

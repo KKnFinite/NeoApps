@@ -1127,10 +1127,12 @@ def _fuel_data_permissions(dispatcher):
     )
 
 
-def _fuel_data_payload(gateway, assignment_id, dispatcher, *, error=None, status=200, submission_receipt=None):
+def _fuel_data_payload(gateway, assignment_id, dispatcher, *, error=None, status=200,
+                       submission_receipt=None, work_identity=None, saved_edit_state=None):
     _can_view, can_edit = _fuel_data_permissions(dispatcher)
-    physical_work_id=request.args.get("physical_work_id")
-    physical_sequence=request.args.get("physical_sequence")
+    physical_work_id, physical_sequence = work_identity or (
+        request.args.get("physical_work_id"), request.args.get("physical_sequence")
+    )
     if submission_receipt and error is None:
         # Source-addressed submission must show the next visit only when an
         # exact recorded handoff proves the relationship (not a tail lookup).
@@ -1153,6 +1155,7 @@ def _fuel_data_payload(gateway, assignment_id, dispatcher, *, error=None, status
         "operation_id": context["operation"].id if context["operation"] else None,
         "closed": row is None,
         "submission_receipt": submission_receipt,
+        "saved_edit_state": saved_edit_state,
         "next_visit_activated": bool(submission_receipt and row and row['physical_work_id'] != submission_receipt['work_id']),
         "html": render_template("neonodes/neoscorpion/_fueler_card.html", row=row,
                                 can_edit=can_edit, dispatcher_panel=dispatcher) if row else "",
@@ -1244,7 +1247,13 @@ def _fuel_data_request(assignment_id, *, dispatcher=False, off=False, truck_on=F
         getattr(logged_work,"id",None), getattr(logged_work,"physical_cycle_number",None),
         getattr(logged_work,"physical_sequence_number",None), getattr(logged_work,"tail_number",None),
         getattr(logged_work,"physical_truck_id",None), result.revision, result.changed)
-    return _fuel_data_payload(gateway, assignment_id, dispatcher, submission_receipt=receipt)
+    # Render the same visit that accepted the mutation, even if another
+    # operator advances the assignment between commit and rendering.
+    identity = None
+    if not submit and logged_work and logged_work.physical_sequence_number is not None:
+        identity = (logged_work.id, logged_work.physical_sequence_number)
+    return _fuel_data_payload(gateway, assignment_id, dispatcher, submission_receipt=receipt,
+                              work_identity=identity, saved_edit_state=getattr(result, "saved_edit_state", None))
 
 
 @bp.route("/fueler/assignments/<int:assignment_id>", methods=["GET", "POST"])
