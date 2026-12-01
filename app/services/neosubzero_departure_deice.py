@@ -10,6 +10,7 @@ from sqlalchemy import func, literal, or_, select, union_all
 from app.extensions import db
 from app.models import (
     Gateway,
+    NeoRainMissionOverride,
     NeoSubZeroAuditEntry,
     NeoSubZeroDepartureDeiceEvent,
     NeoSubZeroPretreatState,
@@ -131,7 +132,7 @@ def departure_deice_context(gateway, operation, *, now_utc=None):
     if operation is None:
         return {"operation": None, "rows": [], "fluid_settings": settings, "reason_options": reason_options}
 
-    missions = (
+    mission_rows = (
         SortDateMission.query.filter_by(
             sort_date_operation_id=operation.id,
             mission_type="departure", master_retirement=None,
@@ -142,8 +143,10 @@ def departure_deice_context(gateway, operation, *, now_utc=None):
                 SortDateMission.departure_status != "cancelled",
             )
         )
+        .add_columns(_no_return_override().label('no_return'))
         .all()
     )
+    missions = [mission for mission, _ in mission_rows]
     parking_rows = SortDateParkingAssignment.query.filter_by(
         sort_date_operation_id=operation.id
     ).all()
@@ -195,8 +198,9 @@ def departure_deice_context(gateway, operation, *, now_utc=None):
             settings,
             now_utc,
             display_destination=destination_label(mission.destination, ranks.get(mission.id)),
+            flight_departed=flight_departure_confirmed(mission, no_return=no_return),
         )
-        for mission in missions
+        for mission, no_return in mission_rows
     ]
     recorded_sprays = db.session.query(
         NeoSubZeroSprayRecord.departure_deice_event_id,
@@ -289,7 +293,7 @@ def _save_mobile_departure_evidence(operation, mission, event, action, values, a
         if notes == prior.get('notes', ''):
             return event
     else:
-        if mission.departure_status == 'departed' or event.status in TERMINAL_STATUSES | {'finished'}:
+        if event.status in TERMINAL_STATUSES | {'finished'}:
             raise NeoSubZeroDepartureDeiceError('This treatment is closed to new observations.')
         observation = MOBILE_OBSERVATIONS[action]
         if prior.get('frost_observation') == observation:
@@ -317,12 +321,67 @@ def _save_mobile_departure_evidence(operation, mission, event, action, values, a
     return event
 
 
+def _no_return_override():
+    return db.exists().where(
+        SortDateMission.departure_status == 'departed',
+        NeoRainMissionOverride.sort_date_mission_id == SortDateMission.id,
+        NeoRainMissionOverride.field == 'no_return', NeoRainMissionOverride.active.is_(True),
+        NeoRainMissionOverride.value['departure_status'].as_string() == 'departed',
+    )
+
+
+def flight_departure_confirmed(mission, *, no_return=False):
+    # MotherBrain may publish `departed` from Block-Out alone. A separate
+    # No Return or airborne report, or a departure without Block-Out, still closes entry.
+    return mission.api_status == 'In Air' or (
+        mission.departure_status == 'departed' and (
+            mission.actual_block_out_datetime_utc is None
+            or no_return or mission.departure_status_source == 'google_rain'
+            or (mission.departure_status_source == 'neorain' and mission.actual_block_out_source != 'google_motherbrain')
+        )
+    )
+
+
+def outbound_work_open(mission, event, *, flight_departed, required):
+    if mission.departure_status == 'cancelled':
+        return False
+    if event and event.status == 'cleared':
+        return radio_pending(event)
+    return not flight_departed and bool(
+        event or required or mission.actual_block_out_datetime_utc is None
+    )
+
+
+def _validate_departure_action(operation, mission, event, action):
+    if mission.departure_status == 'cancelled':
+        raise NeoSubZeroDepartureDeiceError('This flight is cancelled. Refresh the aircraft list.')
+    confirmed = flight_departure_confirmed(mission)
+    if not (mission.actual_block_out_datetime_utc or confirmed):
+        return
+    if not confirmed and mission.departure_status == 'departed':
+        confirmed = db.session.query(_no_return_override()).filter(SortDateMission.id == mission.id).scalar()
+    required = False
+    if event is None and not confirmed:
+        required = db.session.query(SortDateTailState.id).filter_by(
+            sort_date=operation.sort_date, gateway_code=operation.gateway_code,
+            sort_name=operation.sort_name, tail_number=_tail(mission.assigned_tail_number),
+        ).filter(SortDateTailState.deice_status.in_(('required', 'configured'))).first() is not None
+    if outbound_work_open(mission, event, flight_departed=confirmed, required=required):
+        return
+    if event and (action in {'reset', 'save_notes'} or (
+        event.status in {'finished', 'cleared'} and action in {'clear', 'save_treatment', 'radio_complete', 'undo_clear'}
+    )):
+        return  # Existing closeout and audited correction paths still validate their evidence below.
+    raise NeoSubZeroDepartureDeiceError('This aircraft is closed to new deicing activity.')
+
+
 def mutate_departure_deice(operation, mission, action, values, *, event=None, actor_id=None):
     _validate_mission(operation, mission)
     from app.services.neosubzero_evidence import audit_change, evidence_values, departure_event_for_tail, require_event_mission
     from app.models import SortDateOperation
     SortDateOperation.query.filter_by(id=operation.id).with_for_update().one()
-    db.session.refresh(mission, attribute_names=['master_retirement', 'assigned_tail_number'])
+    db.session.refresh(mission, attribute_names=['master_retirement', 'assigned_tail_number', 'departure_status',
+        'departure_status_source', 'actual_block_out_datetime_utc', 'actual_block_out_source', 'api_status'])
     if mission.master_retirement:
         raise NeoSubZeroDepartureDeiceError('This departure was retired from the current Sort. Refresh the aircraft list.')
     if event is not None and event.id is not None:
@@ -337,6 +396,7 @@ def mutate_departure_deice(operation, mission, action, values, *, event=None, ac
         raise NeoSubZeroDepartureDeiceError('This initiation was already reset. Reload current aircraft.')
     before=evidence_values(event)
     action = str(action or "").strip().lower()
+    _validate_departure_action(operation, mission, event, action)
     if action in MOBILE_OBSERVATIONS or action == 'save_notes':
         return _save_mobile_departure_evidence(operation, mission, event, action, values, actor_id)
     if radio_pending(event) and action in {'initial_contact','move_to_planned'}:
@@ -558,6 +618,7 @@ def _departure_row(
     settings,
     now_utc,
     display_destination=None,
+    flight_departed=False,
 ):
     from app.neonodes.neosubzero.services import pretreat_complete as has_complete_pretreat
 
@@ -649,6 +710,7 @@ def _departure_row(
         ),
         "block_out": format_local_hhmm(block_out, mission.timezone or None),
         "block_out_at_utc": block_out,
+        "flight_departure_confirmed": flight_departed,
         "block_out_variance": _variance(mission.planned_datetime_utc, block_out),
         "pretreat_complete": pretreat_complete,
         "pretreat_milestones_complete": has_complete_pretreat(pretreat),

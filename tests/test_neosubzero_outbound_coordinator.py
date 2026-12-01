@@ -248,6 +248,9 @@ class NeoSubZeroOutboundCoordinatorTest(unittest.TestCase):
         self.assertEqual(rows[1]["collapse_state"], "gone")
         self.assertTrue(rows[1]['gone_without_deice'])
         self.assertIsNone(rows[1]['event'])  # Automatic sorting is not spray evidence.
+        db.session.add(SortDateTailState(sort_date=self.operation.sort_date, gateway_code='RFD',
+                                      sort_name='night', tail_number=self.second.assigned_tail_number,
+                                      deice_status='required'))
         event = mutate_departure_deice(
             self.operation, self.second, "set_negative", {}, event=None
         )
