@@ -51,8 +51,7 @@ class FullNativeRainTest(TestCase):
         for key in ("eligible_inbound", "eligible_outbound", "recorded_inbound", "recorded_outbound"):
             self.assertEqual(context[key], 0)
         state = self.client.get(f"/neorain/daily-briefing/state?operation_id={self.operation.id}").json
-        self.assertIn("UPS948 — CANCELLED\n", state["briefing"])
-        self.assertNotIn("Mechanical issue", state["briefing"])
+        self.assertIn("UPS948 — CANCELLED — Mechanical issue", state["briefing"])
         self.assertIn("UPS948 — CANCELLED — Mechanical issue", state["briefing_detailed"])
         self.assertNotIn("N948UP", state["briefing_detailed"])
         self.assertNotIn("Mission Notes", state["briefing_detailed"])
