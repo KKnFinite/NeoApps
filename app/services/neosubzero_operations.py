@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from app.models import NeoSubZeroSprayRecord, SortDateMission, SortDateTailState
 from app.services.live_collaboration import entity_version
 from app.neonodes.neosubzero.services import PRETREAT_SURFACE, pretreat_context, SURFACE_LABELS
-from app.services.neosubzero_departure_deice import departure_deice_context, mobile_departure_evidence
+from app.services.neosubzero_departure_deice import departure_deice_context, mobile_departure_evidence, outbound_work_open
 from app.services.neosubzero_participation import confirmed_participant
 from app.services.neosubzero_spray import _decimal_display
 from app.services.sort_date_operations import mission_display_timing_data
@@ -80,15 +80,14 @@ def operations_context(gateway, operation, mode):
             row['mission_departure_status'] = mission.departure_status
             row['block_out_source'] = mission.actual_block_out_source
             row['mobile_evidence'] = evidence.get(getattr(event, 'id', None), {})
-            row['mobile_open'] = (not row['identity_conflict'] and row['tail'] != '-' and
-                                  mission.departure_status != 'cancelled' and
-                                  (mission.departure_status != 'departed' or row.get('radio_pending')) and not row['terminal'])
+            row['mobile_open'] = (not row['identity_conflict'] and row['tail'] != '-' and not row['terminal'] and
+                                  outbound_work_open(mission, event, flight_departed=row['flight_departure_confirmed'],
+                                                     required=row['canonical_departure_required']))
             types = row['pass_types'] if not row['identity_conflict'] else ()
             surfaces = [row['pass1_surface'], row['pass2_surface']]
             row['visual_state'], row['visual_label'] = departure_presentation(row,tail_states.get(row['tail']))
-            # Departure closes entry to new treatment, while FIN still needs
-            # its own explicit CLEAR and pilot readback in desktop Dispatch.
-            row['desktop_clear'] = (mission.departure_status == 'departed' and row['visual_state'] == 'fin'
+            # A confirmed departure still permits closeout of an already completed pass.
+            row['desktop_clear'] = (row['flight_departure_confirmed'] and row['visual_state'] == 'fin'
                                     and not row['identity_conflict'] and row['tail'] != '-')
             if row['visual_state'] == 'untreated':
                 row['visual_state'], row['visual_label'] = (

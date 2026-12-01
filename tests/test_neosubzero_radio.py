@@ -104,9 +104,10 @@ class RadioCompletionTest(unittest.TestCase):
         self.assertTrue(row['pretreat_complete']);self.assertEqual(counts,(Event.query.count(),Audit.query.count(),Spray.query.count()))
         from app.services.frost_operational_evidence import payloads
         self.assertEqual(payloads(self.f.operation),{})
-        self.mutate(m,'initial_contact')
-        row=next(r for r in operations_context(self.f.gateway,self.f.operation,'outbound')['rows'] if r['mission_id']==m.id)
-        self.assertEqual(row['visual_state'],'planned');self.assertFalse(row['gone_without_deice'])
+        with self.assertRaisesRegex(ValueError, 'closed to new deicing'):
+            self.mutate(m,'initial_contact')
+        db.session.rollback()
+        self.assertEqual(counts,(Event.query.count(),Audit.query.count(),Spray.query.count()))
 
     def test_pilot_required_without_a_plan_and_explicit_negative_remain_active(self):
         m=self.f._departure('UPS-REQ','N-REQ','DEN',1);m.actual_block_out_datetime_utc=datetime.utcnow()

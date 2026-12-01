@@ -953,6 +953,7 @@ def _is_unverified_finish(row):
 def _is_waiting_for_deice(row):
     return (
         not row.get("pad_evidence_review")
+        and not row.get("flight_departure_confirmed")
         and row.get("block_out_at_utc") is not None
         and _departure_event_status(row) in {"deice_planned", "configured"}
     )

@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from app.extensions import db
-from app.models import Gateway, SortDateOperation, SortDateMission, SortDateParkingAssignment, NeoSubZeroAuditEntry as Audit, NeoSubZeroDepartureDeiceEvent as Event, NeoSubZeroSprayRecord as Spray
+from app.models import Gateway, NeoRainMissionOverride, SortDateOperation, SortDateMission, SortDateParkingAssignment, NeoSubZeroAuditEntry as Audit, NeoSubZeroDepartureDeiceEvent as Event, NeoSubZeroSprayRecord as Spray
 from app.services.neosubzero_evidence import evidence_values
 from app.services.neosubzero_operations import operations_context
 from app.services.neosubzero_reporting import actual_passes
@@ -22,6 +22,110 @@ class DispatchResetTest(unittest.TestCase):
     def row(self):
         rows = operations_context(self.case.f.gateway, self.operation, 'outbound')['rows']
         return next(row for row in rows if row['mission_id'] == self.flight.id)
+
+    def test_google_block_out_preserves_two_pass_dispatch_through_readback(self):
+        case = self.case
+        event = self.row()['event']
+        baseline = self.row()['quick_actions']
+        self.flight.departure_status = 'departed'
+        self.flight.actual_block_out_source = 'google_motherbrain'
+        self.flight.departure_status_source = 'neorain'  # An earlier load milestone can leave this source behind.
+        block_out = self.flight.actual_block_out_datetime_utc
+        db.session.commit()
+        self.assertIn(('toggle_configured', 'CONFIGURED'), baseline)
+        self.assertEqual(self.row()['quick_actions'], baseline)
+        self.assertEqual(case.ramp()['pad']['mission_id'], self.flight.id)
+
+        def save(action, **values):
+            response = case.post(event, action, **values)
+            self.assertEqual(response.status_code, 200, response.json)
+            db.session.expire_all()
+
+        save('frost_present')
+        save('toggle_configured')
+        plan = dict(treatment_plan='type_i_type_iv', pass1_surface_area='wings_only',
+                    pass2_surface_area='wings_tail')
+        save('save_treatment', **plan)
+        for field, label, value in (
+            ('pass1_start', 'START PASS 1', '22:10'), ('pass1_end', 'END PASS 1', '22:15'),
+            ('pass2_start', 'START PASS 2', '22:16'), ('pass2_end', 'END PASS 2', '22:20'),
+        ):
+            self.assertEqual(self.row()['quick_clock'], (field, label))
+            plan[field] = value
+            save('save_treatment', **plan)
+        self.assertEqual(self.row()['visual_state'], 'fin')
+        self.assertEqual(self.row()['quick_actions'], (('clear', 'CLEAR'),))
+        save('clear')
+        self.assertEqual(self.row()['visual_state'], 'radio-pending')
+        self.assertEqual(case.ramp()['pad']['mission_id'], self.flight.id)
+        save('radio_complete')
+        self.assertEqual(self.row()['visual_state'], 'gone')
+        self.assertEqual(self.row()['quick_actions'], ())
+        self.assertEqual(case.ramp()['pad']['mission_id'], case.second.id)
+        self.assertEqual((self.flight.actual_block_out_datetime_utc, self.flight.departure_status), (block_out, 'departed'))
+        self.assertEqual({r.pass_number for r in Spray.query.filter_by(departure_deice_event_id=event.id)}, {1, 2})
+        from app.neonodes.neoraiden.deice import treatment_by_tail, treatment_label
+        (projected, review) = treatment_by_tail(self.operation.id)[0][self.flight.assigned_tail_number]
+        self.assertEqual(treatment_label(self.flight, self.flight.assigned_tail_number, projected,
+                                         review, None, (), shared_tail=False), ('fin', 'Completed 22:20'))
+
+    def test_blocked_out_negative_and_completed_aircraft_cannot_restart(self):
+        self.flight.departure_status = 'departed'
+        db.session.commit()
+        event = self.row()['event']
+        self.assertEqual(self.case.post(event, 'set_negative').status_code, 200)
+        db.session.expire_all()
+        self.assertEqual(self.row()['visual_state'], 'negative')
+        self.assertEqual(self.case.post(event, 'clear').status_code, 200)
+        db.session.expire_all()
+        self.assertEqual(self.row()['visual_state'], 'gone')
+        self.assertEqual(event.clear_outcome, 'negative')
+        for action in ('initial_contact', 'move_to_planned', 'toggle_configured', 'frost_present'):
+            self.assertEqual(self.case.post(event, action).status_code, 409, action)
+        self.assertEqual(Event.query.filter_by(sort_date_mission_id=self.flight.id).count(), 1)
+        self.assertEqual(Spray.query.count(), 0)
+
+    def test_no_return_closes_pending_plan_and_repeated_tail_cannot_use_its_event(self):
+        case = self.case
+        event = self.row()['event']
+        tail = self.flight.assigned_tail_number
+        repeated = case.f._departure('UPS-REPEAT', tail, 'PDX', 3)
+        self.flight.departure_status = 'departed'
+        self.flight.actual_block_out_source = 'google_motherbrain'
+        db.session.commit()
+        response = case.post(event, 'toggle_configured', mission_id=repeated.id, physical_tail=tail)
+        self.assertEqual(response.status_code, 409)
+        self.assertIn('multiple departures', response.json['error'])
+        db.session.add(NeoRainMissionOverride(gateway_id=case.f.gateway.id, sort_date_operation_id=self.operation.id,
+            sort_date_mission_id=self.flight.id, field='no_return', active=True,
+            value={'departure_status': 'departed'}, modified_by_user_id=case.actor.id))
+        db.session.commit()
+        self.assertFalse(self.row()['mobile_open'])
+        self.assertEqual(case.post(event, 'toggle_configured').status_code, 409)
+        self.assertFalse(event.configured_at_utc)
+
+    def test_block_out_does_not_bypass_authorization_or_pad_locks(self):
+        case = self.case
+        for mission in (self.flight, case.second):
+            mission.departure_status = 'departed'
+        db.session.commit()
+        event, other = (Event.query.filter_by(sort_date_mission_id=m.id).one() for m in (self.flight, case.second))
+        plan = dict(treatment_plan='one_type_i', pass1_surface_area='wings_only', pass1_start='22:10')
+        rejected = case.client.post('/neosubzero/operations/mutate', data=case.data(other, case.second, 'save_treatment', **plan))
+        self.assertEqual(rejected.status_code, 409)
+        self.assertIn('deice pad', rejected.json['error'].lower())
+        watcher = case.f._user('issue140-watcher', 'watcher')
+        client = case.f.app.test_client()
+        request = case.data(event, self.flight, 'save_treatment', **plan)
+        with case.f.app.app_context():
+            case.f._login(client, watcher)
+        with case.f.app.app_context():
+            response = client.post('/neosubzero/operations/mutate', data=request)
+            self.assertEqual(response.status_code, 403, response.location or response.json)
+        peer = case.data(other, case.second, 'save_treatment', **plan)
+        self.assertEqual(case.race(request, peer), [200, 409])
+        db.session.expire_all()
+        self.assertEqual(Event.query.filter(Event.pass1_started_at_utc.is_not(None)).count(), 1)
 
     def check_stage(self, stage):
         self.flight.actual_block_out_datetime_utc = None
@@ -116,6 +220,9 @@ class DispatchResetTest(unittest.TestCase):
         self.check_stage('not_sprayed')
 
     def test_new_mistake_does_not_reopen_prior_legitimate_clear(self):
+        # Explicitly starting a fresh treatment before Block-Out remains supported.
+        self.flight.actual_block_out_datetime_utc = None
+        db.session.commit()
         prior = self.case.mutate(self.flight, 'clear')
         replacement = self.case.mutate(self.flight, 'initial_contact')
         self.assertNotEqual(prior.id, replacement.id)
