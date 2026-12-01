@@ -1612,7 +1612,7 @@
             // Concurrent autosaves can adopt a revision while its critical GET
             // is busy/discarded. A dirty form must not suppress the next read
             // merely because that revision is already known locally.
-            window.NeoScorpionFuelData?.revisionChanged(nextRevision, nextOperationId);
+            window.NeoScorpionFuelData?.revisionChanged(nextRevision, nextOperationId, manual);
             await handleChangedFingerprint(nextOperationId, nextRevision, nextTailRevision, !manual);
         } else if (Number(payload.tail_notes_revision || 0) !== tailNotesRevision) {
             pendingFuelDataRefresh = true;

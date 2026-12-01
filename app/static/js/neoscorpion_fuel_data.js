@@ -2,20 +2,20 @@
     "use strict";
 
     // A single pending revision survives dirty editing, without another poller.
-    const createRefreshGate = ({isDirty, refresh}) => {
+    const createRefreshGate = ({isDirty, refresh, insideSort = () => true}) => {
         let pending = null;
         let busy = false;
         return {
-            async changed(revision) {
-                pending = {revision};
+            async changed(revision, manual = false) {
+                pending = {revision, manual};
                 return this.resume();
             },
             async resume() {
-                if (pending === null || busy || isDirty()) return;
+                if (pending === null || busy || isDirty() || (!pending.manual && !insideSort())) return;
                 const request = pending;
                 busy = true;
                 try {
-                    if (await refresh(request.revision) !== false && pending === request) pending = null;
+                    if (await refresh(request.revision, request.manual) !== false && pending === request) pending = null;
                 } finally { busy = false; }
                 if (pending !== null && pending !== request) return this.resume();
             },
@@ -91,12 +91,14 @@
     };
     const refreshGate = createRefreshGate({
         isDirty: () => !dialog?.open || hasDirty(content),
-        async refresh(revision) {
+        insideSort: () => Boolean(window.NeoLiveUpdates?.insidePhysicalSort()),
+        async refresh(revision, manual) {
             if (revision === panelRevision) return;
             const requestGeneration = generation;
             const response = await fetch(panelUrl, {cache: "no-store", credentials: "same-origin", headers: headers()});
             const payload = await response.json().catch(() => ({ok: false, error: "Unable to load Fueler Data. Reload and try again."}));
             if (requestGeneration !== generation || !dialog.open) return;
+            if (!manual && !window.NeoLiveUpdates.insidePhysicalSort()) return false;
             // Typing may have started while the request was in flight.
             if (hasDirty(content)) return false;
             if (response.status === 404) {
@@ -111,7 +113,7 @@
         isOpen: () => Boolean(dialog?.open),
         hasDirty,
         initialize,
-        revisionChanged: (revision, operationId) => refreshGate.changed(`${operationId}:${revision}`).catch(error => status(content, error.message)),
+        revisionChanged: (revision, operationId, manual = false) => refreshGate.changed(`${operationId}:${revision}`, manual).catch(error => status(content, error.message)),
     };
     initialize(document);
 
@@ -340,7 +342,7 @@
             refreshGate.reset();
             content.textContent = "Loading Fueler Data…";
             dialog.showModal();
-            window.NeoScorpionFuelData.revisionChanged(-1);
+            window.NeoScorpionFuelData.revisionChanged(-1, undefined, true);
             return;
         }
         if (event.target.closest("[data-fuel-data-close]")) {

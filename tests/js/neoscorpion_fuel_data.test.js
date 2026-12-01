@@ -62,3 +62,19 @@ test('closing and reopening during an old refresh does not swallow the new load'
     await old;
     assert.deepEqual(reads, [-1, -1]);
 });
+
+test("a deferred automatic panel refresh cannot resume after the physical Sort closes", async () => {
+    let dirty = true;
+    let inside = true;
+    const reads = [];
+    const gate = createRefreshGate({
+        isDirty: () => dirty, insideSort: () => inside, refresh: revision => reads.push(revision),
+    });
+    await gate.changed(2);
+    dirty = false;
+    inside = false;
+    await gate.resume();
+    assert.deepEqual(reads, []);
+    await gate.changed(-1, true);
+    assert.deepEqual(reads, [-1]);
+});
