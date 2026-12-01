@@ -92,6 +92,10 @@ class BlockOutBrowserTest(unittest.TestCase):
             expect(pad).to_have_count(0, timeout=15000)
             expect(row.get_by_role('button', name='CONFIGURED', exact=True)).to_have_count(0)
             self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth - innerWidth'), 1)
+            raiden = context.new_page()
+            ucc.UccBrowserTest.ready(case, raiden, f'/neoraiden?gateway=RFD&operation_id={case.operation_id}')
+            badge = raiden.locator(f'#rd-mission-{case.flow_id} .rd-deice')
+            expect(badge).to_have_attribute('title', 'Completed 22:20')
         with case.app.app_context():
             mission = db.session.get(SortDateMission, case.flow_id)
             event = NeoSubZeroDepartureDeiceEvent.query.filter_by(sort_date_mission_id=case.flow_id).one()
