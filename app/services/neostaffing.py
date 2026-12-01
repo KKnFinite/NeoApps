@@ -1686,9 +1686,8 @@ def attendance_operation_department_counts(operation):
         operation,
         staffing_sort,
     )
-    assignments_by_scope = {
-        (unit.unit_type, unit.id): [] for unit in scope_units
-    }
+    # A person can have multiple active work areas within the same scope.
+    assignments_by_scope = {(unit.unit_type, unit.id): {} for unit in scope_units}
     for assignment in assignments:
         work_area = hierarchy["by_id"].get(assignment.work_area_unit_id)
         department, operation_unit, _row_sort = _daily_attendance_placement(
@@ -1696,15 +1695,9 @@ def attendance_operation_department_counts(operation):
             hierarchy,
         )
         if operation_unit:
-            assignments_by_scope.setdefault(
-                ("operation", operation_unit.id),
-                [],
-            ).append(assignment)
+            assignments_by_scope[("operation", operation_unit.id)][assignment.person_id] = assignment
         if department:
-            assignments_by_scope.setdefault(
-                ("department", department.id),
-                [],
-            ).append(assignment)
+            assignments_by_scope[("department", department.id)][assignment.person_id] = assignment
 
     return {
         "staffing_sort": staffing_sort,
@@ -1712,7 +1705,7 @@ def attendance_operation_department_counts(operation):
             {
                 "scope": unit,
                 **_attendance_staffing_count_totals(
-                    assignments_by_scope.get((unit.unit_type, unit.id), ()),
+                    assignments_by_scope[(unit.unit_type, unit.id)].values(),
                     records,
                 ),
             }

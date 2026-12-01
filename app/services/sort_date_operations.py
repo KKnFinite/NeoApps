@@ -41,6 +41,10 @@ def create_sort_date_operation(
         window_minutes=window_minutes,
         generated_by_user_id=generated_by_user_id,
     )
+    if gateway and gateway_code == "RFD" and sort_name == "night":
+        # Enqueue only on construction. Reconciliation and historical Sorts
+        # cannot acquire today's payroll by reading or loading an existing row.
+        operation.ramp_staffing_observation = {"payroll": {"status": "queued"}}
     if gateway:
         from app.models import NeoRainReportEntry
         from app.services.neorain_ground_time_settings import default_planned_fph

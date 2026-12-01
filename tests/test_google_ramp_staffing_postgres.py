@@ -1,6 +1,6 @@
 """Real slot receipts, restart, concurrency, authorities and report ownership."""
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from threading import Event
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
@@ -22,13 +22,18 @@ class SourceTest(TestCase):
         with Flask(__name__).app_context(), patch.object(ramp, "_configured_reader_inputs", return_value=({}, "")), \
                 patch.object(ramp, "_create_gspread_client", return_value=client):
             self.assertEqual(ramp.read_cell(lambda: True), 0)
+            self.assertEqual(ramp.read_cell(lambda: True, payroll=True), 0)
             with self.assertRaises(ValueError):
                 ramp.read_cell(lambda: False)
-        client.http_client.values_get.assert_called_once_with(ramp.RAIDEN_WORKBOOK_ID, "'Display'!P23",
-                                                             params={"valueRenderOption": "UNFORMATTED_VALUE"})
+        self.assertEqual([call.args for call in client.http_client.values_get.call_args_list], [
+            ("1geZ6x1fJUPu7cDF9LDlFmX6FhwE25NqrXkqe5Ire-qM", "'Display'!P23"),
+            ("1ZSJbPrfv_EwkpmFmNuSgvK_RE6gp8yzR2iqn-xgnjeo", "'STATS'!J3"),
+        ])
+        for call in client.http_client.values_get.call_args_list:
+            self.assertEqual(call.kwargs["params"], {"valueRenderOption": "UNFORMATTED_VALUE"})
 
     def test_dst(self):
-        for day, count in ((date(2026, 3, 8), 8), (date(2026, 11, 1), 12)):
+        for day, count in ((date(2026, 3, 8), 2), (date(2026, 11, 1), 3)):
             slots = list(ramp.slots(day))
             self.assertEqual(len(set(slots)), count)
             self.assertEqual(len({slot.astimezone(ramp.CENTRAL).strftime('%H:%M') for slot in slots}), count)
@@ -62,28 +67,28 @@ class RampStaffingTest(TestCase):
 
     def test_slots_failures_zero_restart_shared_projections_and_history(self):
         self.assertEqual([s.astimezone(ramp.CENTRAL).strftime("%H:%M") for s in self.slots],
-                         ["00:15","00:30","00:45","01:00","01:15","01:30","01:45","02:00","02:15","02:30","02:45","03:00"])
-        responses = [0, "", -1, RuntimeError(), False, "23", 2.5, 1, 2, 3, 4, 338]
+                         ["00:30", "01:30", "02:30"])
+        responses = [0, "", 338]
         reader = Mock(side_effect=responses)
         for i, slot in enumerate(self.slots):
             self.acquire(slot - timedelta(minutes=1), reader)
             naive = slot.replace(tzinfo=None)
-            self.assertEqual(ramp.next_deadline(self.gid, naive - timedelta(minutes=2), naive), naive)
+            self.assertEqual(ramp.deadlines(self.gid, naive - timedelta(minutes=2), naive).get("ramp_staffing"), naive)
             self.acquire(slot, reader)
             db.session.remove()
             self.acquire(slot + timedelta(seconds=9), reader)
-            self.assertIsNone(ramp.next_deadline(self.gid, naive, naive))
+            self.assertIsNone(ramp.deadlines(self.gid, naive, naive).get("ramp_staffing"))
             row = SortDateOperation.query.filter_by(gateway_id=self.gid).one()
             receipt = row.ramp_staffing_observation
             self.assertEqual(receipt["attempts"], i+1)
             self.assertEqual(reader.call_count, i+1)
-            if i in range(7):
+            if i < 2:
                 self.assertEqual(receipt["value"], 0)
-                self.assertEqual(receipt["status"], ["valid","missing","invalid","failed","invalid","invalid","invalid"][i])
+                self.assertEqual(receipt["status"], ["valid", "missing"][i])
                 if i:
                     self.assertIn("stale", ramp.projection(row, authorized=True, now=slot)["source"])
         self.acquire(slot + timedelta(minutes=15), reader)
-        self.assertEqual(reader.call_count, 12)
+        self.assertEqual(reader.call_count, 3)
         self.assertIn("final", ramp.projection(row, authorized=True, now=slot+timedelta(hours=6))["source"])
         with patch("app.services.neorain_reports.snapshot_current_google", return_value="fixture"):
             self.assertIsNone(resolved_report_fields(row, current=True)[0]["ramp_actual_working"]["value"])
@@ -97,6 +102,123 @@ class RampStaffingTest(TestCase):
         following = SortDateOperation(gateway_id=self.gid, gateway_code="RFD",sort_name="night",
                                       sort_date=row.sort_date+timedelta(days=1))
         self.assertIsNone(ramp.projection(following, authorized=True)["value"])
+
+    def new_night(self, weeks, created_offset):
+        from app.services.sort_date_operations import create_sort_date_operation
+        day = self.op.sort_date + timedelta(weeks=weeks)
+        opening = datetime.combine(day, time(21), ramp.CENTRAL).astimezone(ramp.UTC)
+        operation = create_sort_date_operation(day, "RFD", "night")
+        operation.generated_at_utc = (opening + created_offset).replace(tzinfo=None)
+        db.session.add(operation)
+        db.session.commit()
+        return operation, opening
+
+    def test_creation_deferral_four_acquisitions_and_no_old_slots(self):
+        op, opening = self.new_night(1, -timedelta(hours=2))
+        payroll, worked = Mock(return_value=473), Mock(return_value=338)
+        before = opening - timedelta(seconds=30)
+        self.assertEqual(ramp.deadlines(self.gid, before.replace(tzinfo=None), opening.replace(tzinfo=None)),
+                         {"load_unload_payroll": opening.replace(tzinfo=None)})
+        ramp.acquire(self.gid, payroll=True, clock=lambda: before, reader=payroll)
+        payroll.assert_not_called()
+        for _ in range(2):
+            ramp.acquire(self.gid, payroll=True, clock=lambda: opening, reader=payroll)
+            db.session.expire_all()
+        midnight = opening + timedelta(hours=3)
+        for minute in range(0, 196, 15):
+            at = midnight + timedelta(minutes=minute)
+            self.acquire(at, worked)
+            ramp.acquire(self.gid, payroll=True, clock=lambda: at, reader=payroll)
+        payroll.assert_called_once_with()
+        self.assertEqual(worked.call_count, 3)
+        self.assertEqual(op.ramp_staffing_observation["attempts"], 3)
+        self.assertEqual(op.ramp_staffing_observation["payroll"]["attempts"], 1)
+        self.assertEqual(op.ramp_staffing_observation["payroll"]["observed_at"], opening.isoformat())
+        projected = briefing_context(op)["fields"]
+        self.assertEqual(projected["load_unload_on_payroll"]["value"], "473")
+        self.assertEqual(projected["load_unload_actual_worked"]["value"], "338")
+        self.assertIsNone(projected["ramp_actual_payroll"]["value"])
+
+    def test_concurrent_creation_time_payroll_and_worked_claims_merge(self):
+        op, opening = self.new_night(1, timedelta(hours=3, minutes=30))
+        at = opening + timedelta(hours=3, minutes=30)
+        started, release = Event(), Event()
+        def read_payroll():
+            started.set()
+            self.assertTrue(release.wait(8))
+            return 0
+        def worker():
+            with self.app.app_context():
+                ramp.acquire(self.gid, payroll=True, clock=lambda: at, reader=read_payroll)
+        with ThreadPoolExecutor(1) as pool:
+            future = pool.submit(worker)
+            try:
+                self.assertTrue(started.wait(8))
+                duplicate = Mock()
+                ramp.acquire(self.gid, payroll=True, clock=lambda: at, reader=duplicate)
+                duplicate.assert_not_called()
+                self.acquire(at, lambda: 338)
+            finally:
+                release.set()
+            future.result(timeout=8)
+        db.session.refresh(op)
+        self.assertEqual((op.ramp_staffing_observation["value"], op.ramp_staffing_observation["payroll"]["value"]),
+                         (338, 0))
+
+    def test_payroll_dispatch_and_result_obey_the_shared_switch(self):
+        op, opening = self.new_night(1, timedelta())
+        reader = Mock()
+        self.app.config["GOOGLE_MOTHERBRAIN_READER_ENABLED"] = False
+        ramp.acquire(self.gid, payroll=True, clock=lambda: opening, reader=reader)
+        reader.assert_not_called()
+        self.app.config["GOOGLE_MOTHERBRAIN_READER_ENABLED"] = True
+
+        def disable_at_token_refresh(check, *, payroll):
+            self.assertTrue(payroll)
+            self.assertTrue(check())
+            ramp.set_reads(self.gateway, "0", self.actor_id)
+            db.session.commit()
+            self.assertFalse(check())
+            return 473
+
+        with patch.object(ramp, "read_cell", side_effect=disable_at_token_refresh):
+            ramp.acquire(self.gid, payroll=True, clock=lambda: opening)
+        db.session.refresh(op)
+        self.assertNotIn("value", op.ramp_staffing_observation["payroll"])
+        self.assertEqual(op.ramp_staffing_observation["payroll"]["attempts"], 1)
+        ramp.set_reads(self.gateway, "1", self.actor_id)
+        db.session.commit()
+        ramp.acquire(self.gid, payroll=True, clock=lambda: opening, reader=reader)
+        reader.assert_not_called()
+
+    def test_payroll_missed_disabled_legacy_and_failed_attempts(self):
+        original = Mock()
+        # Existing production Sorts have no creation marker.
+        ramp.acquire(self.gid, payroll=True, clock=lambda: self.slots[0], reader=original)
+        for i, (value, status) in enumerate([(None, "missing"), (-7, "invalid"), (RuntimeError(), "failed")], 1):
+            op, opening = self.new_night(i, timedelta(minutes=30))
+            at = opening + timedelta(minutes=30)
+            ramp.acquire(self.gid, payroll=True, clock=lambda: opening, reader=original)
+            reader = Mock(side_effect=[value])
+            for _ in range(2):
+                ramp.acquire(self.gid, payroll=True, clock=lambda: at, reader=reader)
+            reader.assert_called_once_with()
+            self.assertEqual(op.ramp_staffing_observation["payroll"]["status"], status)
+            self.assertNotIn("value", op.ramp_staffing_observation["payroll"])
+        _, opening = self.new_night(4, -timedelta(hours=1))
+        self.setting.ramp_staffing_reads_enabled = False
+        db.session.commit()
+        ramp.acquire(self.gid, payroll=True, clock=lambda: opening, reader=original)
+        self.setting.ramp_staffing_reads_enabled = True
+        self.setting.updated_at = (opening + timedelta(seconds=20)).replace(tzinfo=None)
+        db.session.commit()
+        ramp.acquire(self.gid, payroll=True, clock=lambda: opening + timedelta(minutes=2), reader=original)
+        ramp.acquire(self.gid, payroll=True, clock=lambda: opening + timedelta(hours=8), reader=original)
+        missed, opening = self.new_night(5, -timedelta(hours=1))
+        ramp.acquire(self.gid, payroll=True, clock=lambda: opening + timedelta(minutes=4), reader=original)
+        self.assertEqual(missed.ramp_staffing_observation["payroll"]["status"], "missed")
+        self.assertEqual(missed.ramp_staffing_observation["payroll"]["attempts"], 0)
+        original.assert_not_called()
 
     def test_component_authority_scope_and_archive(self):
         from app.models import (StaffingUnit, StaffingPerson, StaffingWorkAssignment,
@@ -118,6 +240,9 @@ class RampStaffingTest(TestCase):
                 person = StaffingPerson(employee_id=f"{department.parent.name}-{index}", first_name="Test",
                                         last_name=str(index), classification="seasonal")
                 db.session.add(StaffingWorkAssignment(work_area=work, person=person))
+                if department is shift and index == 0:
+                    second_area = StaffingUnit(unit_type="work_area", name="Second", parent=shift)
+                    db.session.add(StaffingWorkAssignment(work_area=second_area, person=person))
                 if status:
                     db.session.add(StaffingDailyAttendance(person=person, sort=sort, operation=department.parent,
                         department=department, work_area=work, attendance_date=self.op.sort_date,

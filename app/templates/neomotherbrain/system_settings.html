@@ -237,7 +237,7 @@
         <section class="mb-section" aria-labelledby="ramp-reads-title">
             <div class="mb-section-title admin-heading">
                 <div><h2 id="ramp-reads-title">GOOGLE LOAD/UNLOAD STAFFING READS</h2>
-                <p>Read Load/Unload Actual Worked from Raiden Display!P23 for RFD Night every 15 minutes from 00:15 through 03:00 Central during the physical Sort. Requires Google live polling.</p></div>
+                <p>Read Load/Unload On Payroll once from RFD RAMP HOURS LOG, STATS!J3, at Sort creation or physical opening. Read Load/Unload Actual Worked from Raiden Display!P23 at 00:30, 01:30 and 02:30 Central during the RFD Night Sort. Requires Google live polling.</p></div>
                 <strong class="google-live-polling-badge {{ 'is-on' if google_live_polling_status.ramp_reads else 'is-off' }}">{{ 'ON' if google_live_polling_status.ramp_reads else 'OFF' }}</strong>
             </div>
             {% if can_edit_system_settings %}

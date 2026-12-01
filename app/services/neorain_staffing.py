@@ -113,13 +113,15 @@ def project(operation, fields, counts, setting, *, current):
     """Apply authority once to the shared report facts. Never add to a saved total."""
     for key, value in counts.items():
         fields[key].update(value=str(value), editable=False, source="NeoStaffing")
-    load = fields["load_unload_actual_worked"]
-    if load["value"] is None:
-        authorized = bool(setting and setting.gateway_code == operation.gateway_code
-                          and setting.live_polling_enabled and setting.ramp_staffing_reads_enabled)
-        receipt = google_ramp_staffing.projection(operation, authorized=authorized)
-        load.update(value=str(receipt["value"]) if receipt["value"] is not None else None,
-                    source=receipt["source"], notice=receipt.get("notice"))
+    authorized = bool(setting and setting.gateway_code == operation.gateway_code
+                      and setting.live_polling_enabled and setting.ramp_staffing_reads_enabled)
+    for key in ("load_unload_actual_worked", "load_unload_on_payroll"):
+        field = fields[key]
+        if field["value"] is None:
+            receipt = google_ramp_staffing.projection(operation, authorized=authorized, payroll=key == "load_unload_on_payroll",
+                                                      current=current)
+            field.update(value=str(receipt["value"]) if receipt["value"] is not None else None,
+                         source=receipt["source"], notice=receipt.get("notice"))
     for key, shift_key, load_key in (
         ("ramp_actual_payroll", "shift_on_payroll", "load_unload_on_payroll"),
         ("briefing_ramp_staffing_actual", "shift_actual_worked", "load_unload_actual_worked"),
