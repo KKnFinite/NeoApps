@@ -116,6 +116,9 @@ class StatusBrowserTest(unittest.TestCase):
                     for item in (arrived, assumed):
                         expect(item).to_have_attribute("data-ready-pulse-arrived", "1")
                         expect(item.locator(arrival_status)).to_have_css("color", "rgb(143, 255, 168)")
+                        accent = item.locator("td.neoscorpion-dispatch-flight").evaluate(
+                            "cell => getComputedStyle(cell, '::after').animationName")
+                        self.assertEqual(accent, "neoscorpion-assignment-accent-pulse")
                     ordered((0, 2, 1))
                     page.locator('[data-dispatch-arrived-first="0"]').click()
                     ordered((1, 0, 2))
