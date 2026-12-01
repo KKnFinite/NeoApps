@@ -6,6 +6,7 @@ Sleeping timers hold no SQLAlchemy sessions or PostgreSQL LISTEN connections.
 """
 from datetime import datetime, timedelta, timezone
 from itertools import chain
+from functools import partial
 from threading import Lock
 
 from flask import current_app, g, has_app_context
@@ -51,7 +52,10 @@ def plan(at=None, *, safety=False, hinted=False, expedite=()):
     gateway_query = select(Gateway.id, Gateway.code, Gateway.is_active)
     ramp_enabled = google_ramp_staffing.runtime_enabled()
     if ramp_enabled:
-        gateway_query = gateway_query.add_columns(google_ramp_staffing.authorized_expression(Gateway.id).label("ramp_reads"))
+        gateway_query = gateway_query.add_columns(
+            google_ramp_staffing.authorized_expression(Gateway.id).label("ramp_reads"),
+            google_ramp_staffing.queued_payroll_expression(Gateway.id, at).label("payroll_queued"),
+        )
     gateways = db.session.execute(gateway_query).all()
     latest_audit = db.session.scalar(select(func.max(Audit.id))) or 0
     def add(gateway, kind, deadline):
@@ -73,7 +77,10 @@ def plan(at=None, *, safety=False, hinted=False, expedite=()):
                 add(gateway_id, "staffing_history_purge", at)
         if code.upper() == 'RFD':
             if ramp_enabled and gateway.is_active and gateway.ramp_reads:
-                add(gateway_id, 'ramp_staffing', google_ramp_staffing.next_deadline(gateway_id, at, deadlines[0]))
+                for kind, deadline in google_ramp_staffing.deadlines(
+                    gateway_id, at, deadlines[0], payroll_queued=gateway.payroll_queued
+                ).items():
+                    add(gateway_id, kind, deadline)
             from app.services.neostaffing_sheet_sync import next_deadline
             add(gateway_id, 'staffing_sheet', next_deadline(at))
             from app.services.neostaffing_raiden_sync import next_deadline as raiden_next_deadline
@@ -169,7 +176,7 @@ def perform(gateway_id, kinds):
     from app.services.neostaffing_historical_records import discover_and_seal
     from app.services.neostaffing_history_retention import purge_expired_history
     from app.services.google_ramp_staffing import acquire
-    jobs = [('ramp_staffing', acquire), ('auto', frost_auto.tick), ('spear', spear.drain),
+    jobs = [('ramp_staffing', acquire), ('load_unload_payroll', partial(acquire, payroll=True)), ('auto', frost_auto.tick), ('spear', spear.drain),
         ('documents', frost_documents.drain), ('staffing_sheet', staffing_sheet_drain),
         ('staffing_raiden', staffing_raiden_drain), ('staffing_history', discover_and_seal),
         ('staffing_history_purge', purge_expired_history)]

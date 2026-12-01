@@ -18,7 +18,7 @@ class RainrockPostgresTest(TestCase):
             dashboard.RainrockDashboardTest.setUp(self)
     post=dashboard.RainrockDashboardTest.post
     state=dashboard.RainrockDashboardTest.state
-    test_shared_facts=dashboard.RainrockDashboardTest.test_all_ten_inputs_autosave_to_existing_records_and_share_daily_briefing
+    test_shared_facts=dashboard.RainrockDashboardTest.test_component_inputs_autosave_to_existing_records_and_share_daily_briefing
     test_default_snapshot=dashboard.RainrockDashboardTest.test_default_snapshot_only_new_sorts_and_per_sort_override_is_immutable_from_setting
     test_atomic_stale=dashboard.RainrockDashboardTest.test_invalid_and_stale_saves_are_atomic_zero_and_percent_are_real
     test_history_scope=dashboard.RainrockDashboardTest.test_historical_scope_gateway_and_permissions

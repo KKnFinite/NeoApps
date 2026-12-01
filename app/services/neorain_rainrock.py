@@ -58,7 +58,7 @@ def report_projections(operation, *, current=False):
         item.update(label=label, kind=kind, value=raw, display=display,
                     version=manual[key].version if key in manual else 0,
                     input_value=raw if raw is not None else '')
-        if item.get('editable') and key == 'load_unload_actual_worked':
+        if item.get('editable') and key in ('load_unload_actual_worked', 'load_unload_on_payroll'):
             item['input_value'] = item['manual_value']
         if key == 'planned_fph' and key in manual and manual[key].updated_by_user_id is None:
             item['source'] = 'Saved sort value'

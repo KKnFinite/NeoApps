@@ -7,7 +7,7 @@ from unittest.mock import Mock
 from PIL import Image
 from playwright.sync_api import expect
 from app.extensions import db
-from app.models import MotherBrainGoogleIntegrationSetting as Setting
+from app.models import SortDateOperation, MotherBrainGoogleIntegrationSetting as Setting
 from app.services import google_ramp_staffing as ramp
 from tests.browser import test_neoscorpion_fuel_entry_postgres as pg
 
@@ -23,6 +23,7 @@ class RampBrowserTest(TestCase):
         settings_path = "/motherbrain/system-settings/integrations"
         slot = list(ramp.slots(case.inside.date() + timedelta(days=1)))[-1]
         reader = Mock(return_value=338)
+        payroll_reader = Mock(return_value=473)
         for engine, mobile in ((fixture.pw.chromium, False), (fixture.pw.webkit, True)):
             with self.subTest(engine=engine.name):
                 browser = engine.launch()
@@ -42,9 +43,16 @@ class RampBrowserTest(TestCase):
                             setting.live_polling_enabled = True
                             setting.rain_integration_mode = "neo_only"
                             setting.updated_at = slot.replace(tzinfo=None) - timedelta(hours=1)
+                            op = db.session.get(SortDateOperation, case.operation_id)
+                            op.generated_at_utc = slot.replace(tzinfo=None)
+                            op.ramp_staffing_observation = {"payroll": {"status": "queued"}}
                             db.session.commit()
+                        ramp.acquire(setting.gateway_id, payroll=True, clock=lambda:slot, reader=payroll_reader)
                         ramp.acquire(setting.gateway_id, clock=lambda:slot, reader=reader)
                     fixture.ready(page, "/neorain/rainrock?operation_id=" + str(case.operation_id))
+                    table = page.get_by_role("table", name="Ramp and Hub staffing")
+                    self.assertEqual(table.get_by_role("columnheader").all_text_contents(), ["Staffing", "On Payroll", "Actual Worked"])
+                    self.assertEqual(table.get_by_role("rowheader").all_text_contents(), ["Ramp", "Hub"])
                     cell = page.locator('[data-rainrock-value="briefing_ramp_staffing_actual"]')
                     page.locator("[data-sort-inputs] > summary").click()
                     grid = page.get_by_role("table", name="Staffing inputs")
@@ -54,6 +62,8 @@ class RampBrowserTest(TestCase):
                     load = grid.get_by_role("textbox", name="Load/Unload Actual Worked")
                     expect(load).to_have_attribute("placeholder", "338")
                     expect(load).to_have_attribute("title", f"Raiden Display!P23 · final · {slot.astimezone(ramp.CENTRAL):%H:%M %Z} · 338")
+                    if not mobile:
+                        expect(grid.get_by_role("textbox", name="Load/Unload On Payroll")).to_have_attribute("placeholder", "473")
                     shift = 22 if mobile else 17
                     if not mobile:
                         expect(cell).to_have_text("—")
@@ -68,21 +78,25 @@ class RampBrowserTest(TestCase):
                     expect(page.locator('[data-rainrock-value="briefing_hub_staffing_actual"]')).to_have_text("0")
                     expect(page.locator('[data-report-save-status]')).to_have_text("Auto-saves")
                     self.assertFalse(page.evaluate("document.documentElement.scrollWidth > innerWidth + 1"))
-                    evidence = Path("instance/browser-evidence/issue134")
+                    evidence = Path("instance/browser-evidence/issue137")
                     evidence.mkdir(parents=True, exist_ok=True)
                     grid.screenshot(path=str(evidence / f"{engine.name}-inputs.png"))
                     page.locator('[data-rainrock-report]').screenshot(path=str(evidence / f"{engine.name}-report.png"))
                     page.evaluate("""() => {
                         const render = window.html2canvas;
                         window.html2canvas = (report, options) => {
+                            window.exportedStaffing = [...report.querySelectorAll('.rainrock-staffing-matrix thead th')].map(th => th.textContent);
                             window.exportedRamp = report.querySelector('[data-rainrock-value="briefing_ramp_staffing_actual"]').textContent;
                             return render(report, options);
                         };
                     }""")
                     with page.expect_download() as download:
                         page.locator("[data-rainrock-download]").click()
-                    with Image.open(download.value.path()) as image:
+                    png = evidence / f"{engine.name}-export.png"
+                    download.value.save_as(png)
+                    with Image.open(png) as image:
                         self.assertEqual((image.format, image.width), ("PNG", 2400))
+                    self.assertEqual(page.evaluate("window.exportedStaffing"), ["Staffing", "On Payroll", "Actual Worked"])
                     self.assertEqual(page.evaluate("window.exportedRamp.trim()"), total)
                     fixture.ready(page, "/neorain/daily-briefing?operation_id=" + str(case.operation_id))
                     expect(page.locator("#briefing-text")).to_contain_text(f"Ramp Staffing: {total}/UNAVAILABLE")
@@ -106,3 +120,4 @@ class RampBrowserTest(TestCase):
                 finally:
                     browser.close()
         reader.assert_called_once_with()
+        payroll_reader.assert_called_once_with()
