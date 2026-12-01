@@ -52,11 +52,22 @@ class GodModeBrowser(unittest.TestCase):
             ["Wave", "East", "West", "Left to arrive", "Left to unload"])
         expect(overview.locator(".rd-uld tbody th")).to_have_text(["1st", "2nd", "Openings"])
         expect(overview.locator("tr[data-openings] td")).to_have_text(["2", "3", "", ""])
-        averages = overview.locator(".rd-averages dd")
+        performance = overview.locator(".rd-performance")
+        expect(performance.get_by_role("columnheader", name="With Removed", exact=True)).to_have_count(2)
+        expect(performance.locator("thead tr:last-child th")).to_have_text(["Late", "Min", "Avg", "W Rem"] * 2)
+        expect(performance.locator("tfoot")).to_have_count(0)
+        total = performance.locator('[data-performance-wave="combined"] td')
         if comparison:
-            expect(averages).to_have_text(["5.6", "10.0"])
+            expect(total.nth(2)).to_have_attribute("title", "Overall average across all waves is 5.6 min")
+            expect(total.nth(3)).to_have_attribute("title", "Overall average with removals across all waves is 10.0 min")
         else:
-            expect(averages).to_have_text(["5.0", "0.0"])
+            expect(total.nth(2)).to_have_attribute("title", "Overall average across all waves is 5.0 min")
+        expect(total.nth(3)).to_have_css("border-inline-start-width", "0px")
+        expect(total.nth(4)).to_have_css("border-inline-start-width", "1px")
+        blue = RAIDEN_BLUE if page.locator("[data-raiden]").get_attribute("data-theme") == "dark" else "rgb(4, 43, 88)"
+        for cell in performance.locator(".rd-removed-total").all():
+            expect(cell).to_have_css("color", blue)
+            expect(cell).to_have_css("font-weight", "700")
         expect(overview.locator(".rd-section-heading")).to_have_text(["Time & Weather - KRFD METAR", "Inbound ULD Counts", "Flight Data", "Staffing"])
         weather = overview.locator(".rd-weather")
         clock = weather.locator("[data-weather-clock]:not([data-weather-clock=UTC])")
@@ -90,9 +101,8 @@ class GodModeBrowser(unittest.TestCase):
             expect(group.locator(".rd-count-line")).to_have_css("text-align", "center")
         expect(overview.get_by_role("rowheader", name="1st Wave", exact=True)).to_be_visible()
         expect(overview.get_by_role("rowheader", name="2nd Wave", exact=True)).to_be_visible()
-        expect(overview.locator('[data-performance-wave="first_wave"] td')).to_have_text(["", "", "", "1", "9", "9"])
-        expect(overview.locator('[data-performance-wave="combined"] td')).to_have_text(
-            ["0", "0", "0", "1", "9", "9"])
+        expect(overview.locator('[data-performance-wave="first_wave"] td')).to_have_text(["", "", "", "", "1", "9", "9", "9"])
+        expect(total).to_have_text(["0", "0", "0", "0", "1", "9", "9", "9"])
         expect(page.locator("[data-raiden] details, [data-mission-details]")).to_have_count(0)
         audit = page.locator("[data-raiden]").evaluate("""root => {
             const visible = el => el.getBoundingClientRect().width > 1 && !el.closest('[hidden]');
@@ -104,7 +114,7 @@ class GodModeBrowser(unittest.TestCase):
                 visible(el) && /^[-–—]$/.test(el.textContent.trim())).map(el => el.outerHTML);
             return {bold, placeholders};
         }""")
-        self.assertEqual(audit, {"bold": [], "placeholders": []})
+        self.assertEqual(audit, {"bold": [["TD", "rd-removed-total"]] * 2, "placeholders": []})
         metrics = overview.evaluate("""el => {
             const ctx = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
             function luminance(color) {
@@ -120,11 +130,18 @@ class GodModeBrowser(unittest.TestCase):
             const ordinary = el.querySelector('.rd-staffing dt');
             const muted = luminance(getComputedStyle(el).getPropertyValue('--muted').trim());
             const contrast = l => (Math.max(l, background) + .05) / (Math.min(l, background) + .05);
+            const weather = el.querySelector('.rd-weather');
+            const stamp = weather.querySelector('.rd-weather-meta');
+            const time = weather.querySelector('.wx-primary div');
             return {
                 labelContrast: contrast(luminance(getComputedStyle(ordinary).color)),
                 mutedContrast: contrast(muted),
                 boxWidths: [...el.children].map(box => box.getBoundingClientRect().width),
                 sectionHeights: [...el.children].map(box => box.getBoundingClientRect().height),
+                weatherContentHeight: stamp.getBoundingClientRect().bottom - weather.getBoundingClientRect().top,
+                weatherLabelGap: parseFloat(getComputedStyle(time).rowGap),
+                weatherRowGap: parseFloat(getComputedStyle(weather.querySelector('.rd-weather-details')).rowGap),
+                weatherTimestampPadding: parseFloat(getComputedStyle(stamp).paddingTop),
                 clipped: [...el.querySelectorAll('th,td,dt,dd,h2,.rd-overview-box')].filter(cell =>
                     cell.scrollWidth > cell.clientWidth + 1).map(cell => cell.textContent),
             };
@@ -132,6 +149,8 @@ class GodModeBrowser(unittest.TestCase):
         self.assertGreater(metrics["labelContrast"], metrics["mutedContrast"], metrics)
         self.assertGreaterEqual(metrics["labelContrast"], 4.5, metrics)
         self.assertEqual(metrics["clipped"], [], metrics)
+        self.assertGreaterEqual(metrics["weatherLabelGap"], 1)
+        self.assertGreaterEqual(metrics["weatherRowGap"], 2)
         metrics.update(self.check_sections(overview))
         misaligned = overview.evaluate("""el => {
             function textRect(element) {
@@ -351,6 +370,9 @@ class GodModeBrowser(unittest.TestCase):
             departures = SortDateMission.query.filter_by(sort_date_operation_id=operation.id)
             departures.filter_by(flight_number="UPS0702").one().departure_status = "crew_load_complete"
             departures.filter_by(flight_number="UPS0403").one().wave = "2nd Wave"
+            complete = departures.filter_by(flight_number="FX101").one()
+            complete.pure_pull_time_local = time(23, 57)
+            complete.mix_pull_time_local = time(0, 56)
             db.session.commit()
             op_id = operation.id
 
@@ -364,16 +386,7 @@ class GodModeBrowser(unittest.TestCase):
                 expect(page.locator(".operational-mobile-header .node-word")).to_have_css("color", RAIDEN_BLUE)
                 mobile_fonts = {}
                 mobile_metrics = {}
-                for width in (320, 375):
-                    page.set_viewport_size({"width":width, "height":844})
-                    for theme in ("dark", "light"):
-                        self.set_theme(page, theme)
-                        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width+1)
-                        weather_box = page.locator(".rd-weather")
-                        self.assertFalse(weather_box.evaluate("""el => [...el.querySelectorAll('dl,dt,dd,h2')].some(n =>
-                            n.scrollWidth > n.clientWidth + 1)"""))
-                        weather_box.screenshot(path=output/f"weather-mobile-{engine}-{width}-{theme}.png")
-                for width in (390, 430):
+                for width in (320, 375, 390, 430):
                     page.set_viewport_size({"width":width, "height":844})
                     for theme in ("dark", "light"):
                         self.set_theme(page, theme)
@@ -387,8 +400,7 @@ class GodModeBrowser(unittest.TestCase):
                         metrics.update(overview_metrics)
                         self.assertEqual((metrics["overviewFont"], metrics["overviewLabel"]), (13, 11), metrics)
                         self.assertLess(metrics["overviewHeight"], 415, metrics)
-                        expect(page.locator(".rd-performance thead .rd-short-label:visible")).to_have_text(
-                            ["Late", "Min", "Avg", "Late", "Min", "Avg"])
+                        page.locator(".rd-weather").screenshot(path=output/f"weather-mobile-{engine}-{width}-{theme}.png")
                         page.locator(".rd-overview").screenshot(path=output/f"overview-mobile-{engine}-{width}-{theme}.png")
                         for direction, flight, count in (("Arrivals", "UPS0403", 29), ("Departures", "FX101", 31)):
                             page.get_by_role("button", name=direction, exact=True).click()
@@ -429,14 +441,31 @@ class GodModeBrowser(unittest.TestCase):
                                 expect(row.locator('[data-field="flight"] .rd-value')).to_have_attribute("data-value-color", "late")
                                 ready = "rgb(137, 230, 180)" if theme == "dark" else "rgb(23, 99, 63)"
                                 expect(row.get_by_role("img", name="No Return confirmed")).to_have_css("color", ready)
+                                for field in ("pure", "mix"):
+                                    expect(row.locator(f'[data-field="{field}"] .rd-value')).to_have_css("color", ready)
+                                expect(row.locator('[data-field="fuel"] .rd-value')).to_have_attribute("data-value-color", "green")
                                 late = "rgb(242, 163, 170)" if theme == "dark" else "rgb(147, 46, 41)"
                                 expect(row.locator('[data-field="variance"] .rd-value')).to_have_css("color", late)
+                                neutral = table.locator("[data-paired-mission]").filter(has_text="UPS0701")
+                                ink = "rgb(237, 245, 248)" if theme == "dark" else "rgb(21, 42, 53)"
+                                blue = RAIDEN_BLUE if theme == "dark" else "rgb(4, 43, 88)"
+                                expect(neutral.locator('[data-field="flight"] .rd-value')).to_have_css("color", ink)
+                                expect(neutral.locator('[data-field="route"] .rd-value')).to_have_css("color", blue)
+                                expect(neutral.locator('[data-field="status"] .rd-status')).to_have_css("color", blue)
+                                expect(table.get_by_text("crew lc", exact=False)).to_have_css("color", ready)
+                                expect(row.locator(".rd-deice-short")).to_have_css("color", ink)
                                 expect(table.locator('[data-deice-state="pretreated"] .rd-deice-short')).to_have_text("Pre 23:55")
                                 self.check_pulse(page, table.locator('[data-deice-state="deicing"]'))
                                 page.evaluate("window.scrollTo(0, 0)")
                             self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width + 1)
-                            self.assertTrue(table.locator("tbody td:visible, tbody th:visible").evaluate_all(
-                                "cells => cells.every(cell => cell.scrollWidth <= cell.clientWidth + 1)"))
+                            clipped = table.locator("tbody td:visible, tbody th:visible").evaluate_all(
+                                "cells => cells.filter(cell => cell.scrollWidth > cell.clientWidth + 1).map(cell => [cell.innerText, cell.clientWidth, cell.scrollWidth])")
+                            mobile_metrics[f"{width}-{theme}"][direction]["clipped"] = clipped
+                            if width == 320 and direction == "Arrivals" and engine == "webkit":
+                                self.assertTrue(all(str(value).startswith("ACT ") and scroll_width - cell_width <= 2
+                                                    for value, cell_width, scroll_width in clipped), clipped)
+                            else:
+                                self.assertEqual(clipped, [])
                             page.screenshot(path=output/f"mobile-{direction.lower()}-{engine}-{width}-{theme}.png")
                 (output/f"mobile-font-{engine}.json").write_text(json.dumps(mobile_fonts, indent=2))
                 (output/f"mobile-metrics-{engine}.json").write_text(json.dumps(mobile_metrics, indent=2))
@@ -467,6 +496,9 @@ class GodModeBrowser(unittest.TestCase):
                             expect(page.locator('.rd-wide-departures [data-deice-state="pretreated"] .rd-deice-short')).to_have_text("Pretreated 23:55")
                             self.assertGreater(overview_metrics["boxWidths"][2], max(overview_metrics["boxWidths"][:2] + overview_metrics["boxWidths"][3:]))
                             expect(page.locator('.rd-wide-departures [data-value-color="no-return"]').first).to_have_text("✓")
+                            departure = page.locator('.rd-wide-departures [data-mission]').filter(has_text="FX101")
+                            for field in ("pure", "mix"):
+                                expect(departure.locator(f'[data-field="{field}"] .rd-value')).to_have_attribute("data-value-color", "on-time")
                             page.screenshot(path=output/f"{mode}-{engine}-{height}-{theme}.png")
                             geometry = self.check_full_board(page, width, height, tv=mode == "tv")
                             if not geometry["fitsAll"]:

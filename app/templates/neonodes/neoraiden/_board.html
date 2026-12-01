@@ -21,7 +21,6 @@
   <p class="rd-empty" data-empty {% if rows %}hidden{% endif %}>{{ 'No matching flights.' if rows else 'No ' ~ key ~ ' recorded.' }}</p>
 </section>
 {% endmacro %}
-{% macro average(value) -%}{{ '%.1f'|format(value) if value is not none else '' }}{%- endmacro %}
 <div class="rd-overview"{% if board.operation_id %} data-sort-context="{{ board.sort_label }}"{% endif %}>
   {% include "neonodes/neoraiden/_weather.html" %}
   {% if board.operation_id %}
@@ -43,41 +42,36 @@
     {% set sides = (('inbound','Inbound','Arrivals',board.arrivals|length), ('outbound','Outbound','Departures',board.departures|length)) %}
     {% set waves = board.wave_performance|default({}) %}
     <table aria-label="Flight lateness by wave. Inbound includes ETA projections until Block-In. Outbound uses completed flights.">
-      <colgroup span="1"></colgroup><colgroup span="3"></colgroup><colgroup span="3"></colgroup>
+      <colgroup span="1"></colgroup><colgroup span="4"></colgroup><colgroup span="4"></colgroup>
       <thead>
         <tr><th rowspan="2" scope="col">Wave</th>{% for side, heading, label, count in sides %}
-          <th scope="colgroup" colspan="3" data-performance="{{ side }}"><span class="rd-direction"{% if side == 'inbound' %} title="Includes ETA projections until Block-In"{% endif %}>{{ heading }}</span><span class="rd-count-line"><span class="rd-mission-count">{{ count }}</span> <span class="rd-count-label">{{ label }}</span></span></th>
+          <th scope="colgroup" colspan="4" data-performance="{{ side }}"><span class="rd-direction"{% if side == 'inbound' %} title="Includes ETA projections until Block-In"{% endif %}>{{ heading }}</span><span class="rd-count-line"><span class="rd-mission-count">{{ count }}</span> <span class="rd-count-label">{{ label }}</span></span></th>
         {% endfor %}</tr>
-        <tr>{% for side in sides %}{% for label, short in (('# Late','Late'),('Late Minutes','Min'),('Average Late','Avg')) %}<th scope="col" aria-label="{{ label }}"><span class="rd-full-label" aria-hidden="true">{{ label }}</span><span class="rd-short-label" aria-hidden="true">{{ short }}</span></th>{% endfor %}{% endfor %}</tr>
+        <tr>{% for side in sides %}
+          <th scope="col" aria-label="Number Late">Late</th>
+          <th scope="col" aria-label="Late Minutes">Min</th>
+          <th scope="col" aria-label="Average Late" title="Average across all late flights in this wave">Avg</th>
+          <th scope="col" aria-label="With Removed" title="Average after applying lateness exclusions">W Rem</th>
+        {% endfor %}</tr>
       </thead>
       <tbody>
-        {% for key, label, short in (('first_wave','1st Wave','1st'),('second_wave','2nd Wave','2nd'),('combined','Total','Total')) %}
-        <tr data-performance-wave="{{ key }}"><th scope="row" aria-label="{{ 'Total, both waves combined' if key == 'combined' else label }}"{% if key == 'combined' %} title="Both waves combined"{% endif %}><span class="rd-full-label" aria-hidden="true">{{ label }}</span><span class="rd-short-label" aria-hidden="true">{{ short }}</span></th>
+        {% for key, label, short in (('first_wave','1st Wave','1st'),('second_wave','2nd Wave','2nd'),('combined','Total, both waves combined','Total')) %}
+        <tr data-performance-wave="{{ key }}"><th scope="row" aria-label="{{ label }}"{% if key == 'combined' %} title="Both waves combined"{% endif %}>{{ short }}</th>
           {% for side, heading, count_label, count in sides %}
           {% set data = waves.get(side, {}).get(key) %}
-          <td>{{ val(data.aircraft_late if data else none) }}</td><td>{{ val(data.late_minutes if data else none) }}</td><td>{{ val(data.average if data else none) }}</td>
+          {% set comparison = board.performance.get(side, {}) if key == 'combined' else {} %}
+          <td>{{ val(data.aircraft_late if data else none) }}</td>
+          <td>{{ val(data.late_minutes if data else none) }}</td>
+          {% for field, overall_key, description in (('average','overall','Overall average'), ('with_removed','included','Overall average with removals')) %}
+          {% set value = data.get(field) if data else none %}
+          {% set overall = comparison.get(overall_key) %}
+          {% set detail = description ~ ' across all waves is ' ~ ('%.1f'|format(overall)) ~ ' min' if overall is not none and (value is none or '%.1f'|format(overall) != '%.1f'|format(value|float)) else '' %}
+          <td{% if key == 'combined' and field == 'with_removed' and value is not none %} class="rd-removed-total"{% endif %}{% if detail %} title="{{ detail }}" aria-description="{{ detail }}"{% endif %}>{{ val(value) }}</td>
+          {% endfor %}
           {% endfor %}
         </tr>
         {% endfor %}
       </tbody>
-      {% set comparison = namespace(averages=[]) %}
-      {% for side, heading, label, count in sides %}
-        {% set values = board.performance.get(side, {}) %}
-        {% set combined = waves.get(side, {}).get('combined') %}
-        {% set total_average = average(combined.average|float if combined else none) %}
-        {% set overall, removed = average(values.get('overall')), average(values.get('included')) %}
-        {% set comparison.averages = comparison.averages + [(overall, removed) if overall != total_average or removed != total_average else none] %}
-      {% endfor %}
-      {% if comparison.averages|reject('none')|list %}
-      <tfoot>
-        <tr><th scope="row">Avg.</th>{% for averages in comparison.averages %}
-          <td colspan="3">{% if averages %}<dl class="rd-averages">
-            <div><dt>Overall</dt><dd>{{ averages[0] }}</dd></div>
-            <div><dt>With Removed</dt><dd>{{ averages[1] }}</dd></div>
-          </dl>{% endif %}</td>
-        {% endfor %}</tr>
-      </tfoot>
-      {% endif %}
     </table>
   </section>
   <section class="rd-overview-box rd-staffing" aria-labelledby="rd-staffing-heading">

@@ -21,8 +21,7 @@ from app.services.account_scope_runtime import authority
 from app.services.gateway_matrix import configured_sort_window_utc, current_gateway_local_datetime, gateway_timezone
 from app.services.neorain_fuel_authority import scorpion_board_fuel_by_mission
 from app.services.neorain_performance import (
-    ARRIVAL_COMPLETE, average_lateness, completed_actual, completed_variance_minutes,
-    eligible_for_performance, late_inclusion, mission_status,
+    ARRIVAL_COMPLETE, completed_variance_minutes, late_inclusion, mission_status,
 )
 from app.services.neoscorpion_fueling_status import STAGE_COLORS
 from app.services.neosektor_live_counts import native_uld_summary
@@ -233,49 +232,33 @@ def postgres_board_versions(gateway, operation, access):
     return tuple(map(str, versions)), active_precipitation
 
 
-def _flight_performance(missions):
-    from app.neonodes.neorain.services import _late_average_display, _late_summary
-
-    summary = _late_summary(missions)
-    recorded_waves = {
-        normalize_wave(mission.wave) for mission in missions
-        if eligible_for_performance(mission) and completed_actual(mission) is not None
-    }
-    first, second = summary["first_wave"], summary["second_wave"]
-    count = first["aircraft_late"] + second["aircraft_late"]
-    minutes = first["late_minutes"] + second["late_minutes"]
-    combined = dict(aircraft_late=count, late_minutes=minutes, average=_late_average_display(minutes, count))
-    return {
-        "first_wave": first if "1" in recorded_waves else None,
-        "second_wave": second if "2" in recorded_waves else None,
-        "combined": combined if recorded_waves & {"1", "2"} else None,
-    }
-
-
-def _live_arrival_performance(evidence):
+def _flight_performance(evidence):
+    """Compare the standard and included averages for the same recorded wave evidence."""
     from app.neonodes.neorain.services import _late_average_display
 
-    overall, included = [], []
     waves = {"1": [], "2": []}
+    all_waves = []
     for mission, minutes in evidence:
         if minutes is None:
             continue
-        overall.append(minutes)
-        if late_inclusion(mission)["included"]:
-            included.append(minutes)
-            wave = normalize_wave(mission.wave)
-            if wave in waves:
-                waves[wave].append(minutes)
+        entry = (minutes, late_inclusion(mission)["included"])
+        all_waves.append(entry)
+        wave = normalize_wave(mission.wave)
+        if wave in waves:
+            waves[wave].append(entry)
 
     def late_totals(values):
         late = [value for value in values if value > 0]
         return len(late), sum(late)
 
-    def wave_summary(values):
-        if not values:
+    def wave_summary(entries):
+        if not entries:
             return None
-        count, minutes = late_totals(values)
-        return dict(aircraft_late=count, late_minutes=minutes, average=_late_average_display(minutes, count))
+        count, minutes = late_totals(value for value, _ in entries)
+        included = [value for value, keep in entries if keep]
+        kept_count, kept_minutes = late_totals(included)
+        return dict(aircraft_late=count, late_minutes=minutes, average=_late_average_display(minutes, count),
+                    with_removed=_late_average_display(kept_minutes, kept_count) if included else None)
 
     def comparison_average(values):
         if not values:
@@ -284,7 +267,8 @@ def _live_arrival_performance(evidence):
         return minutes / count if count else 0.0
 
     return (
-        dict(overall=comparison_average(overall), included=comparison_average(included)),
+        dict(overall=comparison_average([value for value, _ in all_waves]),
+             included=comparison_average([value for value, keep in all_waves if keep])),
         dict(first_wave=wave_summary(waves["1"]), second_wave=wave_summary(waves["2"]),
              combined=wave_summary(waves["1"] + waves["2"])),
     )
@@ -311,11 +295,14 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None):
     ).filter(m.master_retirement.is_(None))
     # Scorpion can project detached visits from the full mission row.
     if "scorpion" not in access:
-        query = query.options(load_only(m.id, m.mission_type, m.flight_number, m.assigned_tail_number,
+        columns = [m.id, m.mission_type, m.flight_number, m.assigned_tail_number,
             m.sort_name, m.origin, m.destination, m.timezone, m.wave, m.planned_datetime_utc, m.planned_datetime_local,
             m.eta_datetime_utc, m.actual_block_in_datetime_utc, m.actual_block_out_datetime_utc,
             m.departure_status, m.arrival_status, m.master_flight_schedule_id, m.late_metrics_included_override,
-            m.ramp_load_completed_at_utc, m.crew_load_completed_at_utc))
+            m.ramp_load_completed_at_utc, m.crew_load_completed_at_utc]
+        if "ermac" in access:
+            columns.extend((m.pure_pull_time_local, m.mix_pull_time_local))
+        query = query.options(load_only(*columns))
     missions = query.all()
     positions = {normalized_tail(tail): (position if str(position).startswith(str(ramp)) else f"{ramp or ''}{position}")
                  + (f" · Lane {lane}" if lane and lane != 1 else "")
@@ -326,7 +313,7 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None):
     inbound_missions = [m for m in missions if m.mission_type == "arrival"]
     departures = [m for m in missions if m.mission_type == "departure"]
     window = arrival_sort_window(gateway, operation)
-    arrival_evidence = []
+    arrival_evidence, departure_evidence = [], []
     pulls = {}
     if "ermac" in access and usable_pull_lineup(gateway, operation, window):
         result["pull_roster"], pulls = completed_pulls(gateway, operation, departures)
@@ -363,9 +350,8 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None):
         if "rain" in access:
             row["variance"] = (_arrival_variance_minutes(mission, planned, window) if inbound
                                else completed_variance_minutes(mission))
+            (arrival_evidence if inbound else departure_evidence).append((mission, row["variance"]))
         if inbound:
-            if "rain" in access:
-                arrival_evidence.append((mission, row["variance"]))
             row["wave"] = normalize_wave(mission.wave)
             instant = _arrival_sort_time(mission, planned, window)
             arrivals.append(((instant is None, instant, mission.id), row))
@@ -389,19 +375,20 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None):
         if tail:
             deice_state, deice = treatment_label(mission, tail, event, review, tail_state,
                                                 pretreats.get(tail, ()), shared_tail=tails[tail] > 1)
-        pure, mix = pulls.get(mission.id, (None, None))
         row.update(fuel_status=mission.fuel_status if "scorpion" in access else None,
                    planned_fuel=mission.planned_fuel_load if "scorpion" in access else None,
                    neo_fuel=fuel_row.get("scorpion_fuel_display"),
                    fuel_color=STAGE_COLORS.get(fuel_row.get("scorpion_fuel_status")),
                    etd=format_local_hhmm(effective_departure_utc(mission, operation), mission.timezone),
-                   pure=pure, mix=mix, deice=deice, deice_state=deice_state)
+                   pure=None, mix=None, deice=deice, deice_state=deice_state)
+        row.update(pulls.get(mission.id, {}))
         result["departures"].append(row)
     result["arrivals"] = [row for _, row in sorted(arrivals, key=lambda arrival: arrival[0])]
     if "rain" in access:
-        averages, waves = _live_arrival_performance(arrival_evidence)
-        result["performance"] = dict(inbound=averages, outbound=average_lateness(departures))
-        result["wave_performance"] = dict(inbound=waves, outbound=_flight_performance(departures))
+        inbound_averages, inbound_waves = _flight_performance(arrival_evidence)
+        outbound_averages, outbound_waves = _flight_performance(departure_evidence)
+        result["performance"] = dict(inbound=inbound_averages, outbound=outbound_averages)
+        result["wave_performance"] = dict(inbound=inbound_waves, outbound=outbound_waves)
     # Attendance marks are distinct people, independent of the finalized payroll summary.
     attendance = StaffingDailyAttendance
     attendance_read = db.session.query(db.func.count(db.distinct(attendance.person_id)),

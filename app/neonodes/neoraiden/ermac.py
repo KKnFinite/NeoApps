@@ -10,7 +10,9 @@ from app.services.neoermac_building_lineup import (
 )
 from app.services.neoermac_pull_aggregation import (
     PULL_AGGREGATION_FIELDS, _door_pulls_by_mission_and_door, complete_pull_roster, completed_door_pull,
+    pull_timing_state,
 )
+from app.services.sort_date_operations import mission_display_timing_data
 
 
 def _evidence_rows(gateway, operation):
@@ -48,17 +50,18 @@ def completed_pulls(gateway, operation, departures):
     roster = complete_pull_roster(gateway, departures, assignments)
     pulls = _door_pulls_by_mission_and_door(gateway, operation, departures, rows=records)
     values = {}
-    for mission_id, doors in roster.items():
-        door_records = [pulls.get((mission_id, door)) for door in doors]
-        values[mission_id] = tuple(
-            _completed_kind(operation, door_records, actual, no_pull, label)
-            for (_, actual, no_pull), label in zip(PULL_AGGREGATION_FIELDS, ("PURE", "MIX"))
-        )
+    for mission in departures:
+        doors = roster.get(mission.id)
+        if not doors:
+            continue
+        door_records = [pulls.get((mission.id, door)) for door in doors]
+        timing = mission_display_timing_data(mission, operation)
+        values[mission.id] = {}
+        for (_, actual, no_pull), key in zip(PULL_AGGREGATION_FIELDS, ("pure", "mix"), strict=True):
+            latest, all_no_pull = completed_door_pull(operation, door_records, actual, no_pull)
+            display = f"NO {key.upper()}" if all_no_pull else latest.strftime("%H:%M") if latest else None
+            values[mission.id][key] = display
+            values[mission.id][f"{key}_tone"] = pull_timing_state(
+                timing[f"adjusted_{key}_pull_time"], latest, key
+            )
     return roster, values
-
-
-def _completed_kind(operation, records, actual_attr, no_attr, label):
-    latest, all_no_pull = completed_door_pull(operation, records, actual_attr, no_attr)
-    if all_no_pull:
-        return f"NO {label}"
-    return latest.strftime("%H:%M") if latest is not None else None

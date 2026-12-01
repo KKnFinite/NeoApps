@@ -9,7 +9,8 @@ from unittest.mock import patch
 from flask import Flask
 
 from app.services.neoermac_transport import outbound_snapshot
-from app.services.neoermac_view_outbound import _pull_timing_state, _row_for_destination
+from app.services.neoermac_pull_aggregation import pull_timing_state
+from app.services.neoermac_view_outbound import _row_for_destination
 
 
 class OutboundPresentationTest(unittest.TestCase):
@@ -30,11 +31,10 @@ class OutboundPresentationTest(unittest.TestCase):
         )
         for key, planned, actual, expected in cases:
             with self.subTest(key=key, planned=planned, actual=actual):
-                self.assertEqual(_pull_timing_state(planned, actual, key), expected)
+                self.assertEqual(pull_timing_state(planned, actual, key), expected)
         for key in ("pure", "mix"):
-            self.assertEqual(_pull_timing_state(time(1), None, key), "")
-            self.assertEqual(_pull_timing_state(None, time(1), key), "")
-            self.assertEqual(_pull_timing_state(time(1), time(2), key, no_pull=True), "")
+            self.assertEqual(pull_timing_state(time(1), None, key), "")
+            self.assertEqual(pull_timing_state(None, time(1), key), "")
 
     def row(self, *, missing=False, no_pull=False, incomplete=False):
         mission = None if missing else SimpleNamespace(

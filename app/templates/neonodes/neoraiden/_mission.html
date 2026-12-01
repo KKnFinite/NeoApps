@@ -54,6 +54,7 @@
     <span class="rd-status" data-status="{{ value or '' }}"{% if mobile and value and value in mobile_status %} title="{{ status }}" aria-label="{{ status }}"{% endif %}>{{ val(mobile_status.get(value, status) if mobile else status) }}</span>
   {%- else -%}
     {%- if key == 'fuel' and m.fuel_color -%}{%- set tone = m.fuel_color -%}{%- endif -%}
+    {%- if key in ('pure','mix') -%}{%- set tone = m[key ~ '_tone']|default('') -%}{%- endif -%}
     {%- if key in ('ramp','crew') and m.load_mismatch -%}{%- set tone = 'load-mismatch' -%}{%- endif -%}
     {%- set display = val(value) -%}
     <span class="rd-value{% if key == 'flight' %} rd-flight{% endif %}"{% if display and tone %} data-value-color="{{ tone }}"{% endif %}>{{ display }}</span>
@@ -77,7 +78,7 @@
     {% set bottom = 'variance' if block else lower %}
     <{{ 'th' if loop.first else 'td' }} role="{{ 'rowheader' if loop.first else 'cell' }}"{% if loop.first %} scope="row"{% endif %} data-pair="{{ upper }}">
       <span class="rd-pair-value" data-field="{{ top }}"{% if upper == 'time' and val(values[top]) %} aria-label="{{ 'Block' if block else 'ETD' }} {{ val(values[top]) }}"{% endif %}>{% if block %}<small class="rd-time-kind" aria-hidden="true">B</small> {% endif %}{{ cell_value(m, top, values[top], true) }}</span>
-      {% if bottom %}<span class="rd-pair-value" data-field="{{ bottom }}">{{ cell_value(m, bottom, values[bottom], true) }}</span>{% endif %}
+      {% if bottom %}<span class="rd-pair-value rd-pair-secondary" data-field="{{ bottom }}">{{ cell_value(m, bottom, values[bottom], true) }}</span>{% endif %}
     </{{ 'th' if loop.first else 'td' }}>
   {% endfor %}
 </tr>

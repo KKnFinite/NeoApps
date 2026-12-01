@@ -35,6 +35,7 @@ from app.services.neoermac_pull_aggregation import (
     _door_pulls_by_mission_and_door,
     complete_pull_roster,
     completed_door_pull,
+    pull_timing_state,
 )
 from app.services.neoermac_tail_presence import (
     arrival_presence_by_tail,
@@ -295,14 +296,14 @@ def _row_for_destination(
 
     for key, _label, planned_attr, actual_attr, no_attr in PULL_KEYS:
         base_value = getattr(mission, planned_attr, None) if mission else None
-        adjusted_value = _adjusted_pull_value(timing_data, key) or base_value
+        adjusted_value = timing_data.get(f"adjusted_{key}_pull_time") or base_value
         actual_value, no_pull = completed_door_pull(operation, completion_records, actual_attr, no_attr)
 
         planned_pulls[key] = _time_value(base_value)
         adjusted_pulls[key] = _time_value(adjusted_value)
         actual_pulls[key] = _time_value(actual_value)
         no_pulls[key] = no_pull
-        pull_timing[key] = _pull_timing_state(adjusted_value, actual_value, key, no_pull=no_pull)
+        pull_timing[key] = pull_timing_state(adjusted_value, actual_value, key)
         if sort_pull is None:
             sort_pull = adjusted_value or base_value
 
@@ -342,18 +343,6 @@ def _row_for_destination(
             or getattr(mission, "planned_datetime_local", None)
         ),
     }
-
-
-def _pull_timing_state(planned, actual, pull_key, *, no_pull=False):
-    """Color the displayed HH:MM values using the nearest signed day offset."""
-    if planned is None or actual is None or no_pull:
-        return ""
-    planned_minutes = planned.hour * 60 + planned.minute
-    actual_minutes = actual.hour * 60 + actual.minute
-    # Nearest-day comparison handles both late and early midnight crossings.
-    lateness = (actual_minutes - planned_minutes + 720) % 1440 - 720
-    allowance = 5 if pull_key == "pure" else 1
-    return "late" if lateness > allowance else "on-time"
 
 
 def _lineup_assignments_by_master(slots):
@@ -441,15 +430,6 @@ def _departure_missions(operation):
 
 def _current_operation(gateway):
     return current_operational_sort_operation(gateway)
-
-
-def _adjusted_pull_value(timing_data, pull_key):
-    return timing_data.get(
-        {
-            "pure": "adjusted_pure_pull_time",
-            "mix": "adjusted_mix_pull_time",
-        }[pull_key]
-    )
 
 
 def _row_sort_key(row):

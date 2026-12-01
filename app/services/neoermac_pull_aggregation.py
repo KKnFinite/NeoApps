@@ -244,6 +244,17 @@ def completed_door_pull(operation, records, actual_attr, no_attr):
     return _latest_actual_time(operation, actuals), not actuals
 
 
+def pull_timing_state(planned, actual, pull_key):
+    """Grade the displayed HH:MM values using the nearest signed day offset."""
+    if planned is None or actual is None:
+        return ""
+    planned_minutes = planned.hour * 60 + planned.minute
+    actual_minutes = actual.hour * 60 + actual.minute
+    lateness = (actual_minutes - planned_minutes + 720) % 1440 - 720
+    allowance = 5 if pull_key == "pure" else 1
+    return "late" if lateness > allowance else "on-time"
+
+
 def _door_pulls_by_mission_and_door(gateway, operation, missions, *, rows=None):
     if rows is None:
         rows = (

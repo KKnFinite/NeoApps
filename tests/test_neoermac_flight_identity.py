@@ -255,6 +255,9 @@ class FlightIdentityTest(unittest.TestCase):
         )
         self.assign(self.b, self.row, "east_destination_1")  # D29, also assigned to UPS202.
         self.assign(self.a, self.row, "west_destination_2")  # D32, shared with UPS202.
+        self.b.pure_pull_time_local = time(23, 54)
+        self.b.mix_pull_time_local = time(0, 14)
+        self.operation.window_minutes = 5
 
         def record(door, mission=None, **evidence):
             row = NeoErmacDoorPull(
@@ -270,15 +273,18 @@ class FlightIdentityTest(unittest.TestCase):
             departures = [self.a, self.b] if extra is None else [self.a, self.b, extra]
             _, raiden = completed_pulls(self.gateway, self.operation, departures)
             ermac = {
-                row["mission_id"]: tuple(
-                    "NO " + key.upper() if row["no_pulls"][key] else row["actual_pulls"][key] or None
-                    for key in ("pure", "mix")
-                )
+                row["mission_id"]: row
                 for row in view_outbound_context(self.gateway, operation=self.operation)["rows"]
             }
             for mission, expected in ((self.a, first), (self.b, second)):
-                self.assertEqual(ermac[mission.id], expected)
-                self.assertEqual(raiden.get(mission.id, (None, None)), expected)
+                ermac_row = ermac[mission.id]
+                raiden_row = raiden.get(mission.id, {})
+                for key, display in zip(("pure", "mix"), expected, strict=True):
+                    ermac_display = (f"NO {key.upper()}" if ermac_row["no_pulls"][key]
+                                     else ermac_row["actual_pulls"][key] or None)
+                    self.assertEqual(ermac_display, display)
+                    self.assertEqual(raiden_row.get(key), display)
+                    self.assertEqual(raiden_row.get(f"{key}_tone", ""), ermac_row["pull_timing"][key])
 
         west = record("D32", self.b, actual_pure_pull_time_local=time(23, 59), no_mix_pull=True)
         record("D29", actual_pure_pull_time_local=time(0, 45), no_mix_pull=True)
