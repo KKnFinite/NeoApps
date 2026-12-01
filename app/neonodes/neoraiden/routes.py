@@ -55,15 +55,15 @@ def _board(gateway, operation, *, conditional=False):
         access, uld = sources
         window = arrival_sort_window(gateway, operation)
         weather = board_weather(gateway, access)
-        versions, weather["precipitation"] = postgres_board_versions(gateway, operation, access)
-        revision = _revision(("board-v11", current_app.config.get("STATIC_ASSET_VERSION"),
+        versions, weather["precipitation"], ramp_staffing = postgres_board_versions(gateway, operation, access)
+        revision = _revision(("board-v12", ramp_staffing, current_app.config.get("STATIC_ASSET_VERSION"),
             current_user.id, gateway.id, gateway.code, operation.id, str(operation.sort_date), operation.sort_name,
             operation.window_minutes, operation.first_wave_window_minutes, operation.second_wave_window_minutes,
             tuple(map(str, window)), "ermac" in access and usable_pull_lineup(gateway, operation, window),
             sorted(access), uld, gateway_timezone(gateway), weather, versions))
         if conditional and request.if_none_match.contains(revision):
             return None, revision
-        return snapshot(current_user, gateway, operation, sources=sources, weather=weather), revision
+        return snapshot(current_user, gateway, operation, sources=sources, weather=weather, ramp_staffing=ramp_staffing), revision
     board = snapshot(current_user, gateway, operation)
     revision = _revision(board)
     return (None if conditional and request.if_none_match.contains(revision) else board), revision

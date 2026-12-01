@@ -77,7 +77,8 @@
   <section class="rd-overview-box rd-staffing" aria-labelledby="rd-staffing-heading">
     <h2 class="rd-section-heading" id="rd-staffing-heading">Staffing</h2>
     <dl class="rd-totals">
-      {{ metric('shift-staffing','Shift Staffing',board.marked_here) }}{{ metric('ramp-staffing','Ramp Staffing',none) }}
+      {% set ramp = board.ramp_staffing|default({}) %}
+      {{ metric('shift-staffing','Shift Staffing',board.marked_here) }}{{ metric('ramp-staffing','Ramp Staffing',ramp.value,ramp.source,ramp.notice) }}
     </dl>
   </section>
   {% endif %}

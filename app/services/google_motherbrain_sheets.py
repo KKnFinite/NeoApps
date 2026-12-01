@@ -400,8 +400,8 @@ def _clear_google_motherbrain_reset_ranges(
     return normalized_ranges
 
 
-def _create_gspread_client(credentials, config=None):
-    return _create_gspread(credentials, GOOGLE_MOTHERBRAIN_READONLY_SCOPES, config)
+def _create_gspread_client(credentials, config=None, *, http_client=None):
+    return _create_gspread(credentials, GOOGLE_MOTHERBRAIN_READONLY_SCOPES, config, http_client=http_client)
 
 
 def _create_gspread_writer(credentials, config=None, *, http_client=None):

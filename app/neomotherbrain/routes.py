@@ -605,6 +605,11 @@ def _handle_integration_settings(gateway, can_edit):
                     f"NeoRain Fuel Data Source is now {setting.rain_fuel_data_source.upper()}.",
                     "success",
                 )
+            elif action == "set_ramp_staffing_reads":
+                from app.services.google_ramp_staffing import set_reads
+                set_reads(gateway, request.form.get("enabled"), current_user.id)
+                db.session.commit()
+                flash("Google Ramp Staffing read preference saved.", "success")
             elif action in {"enable_google_live_polling", "disable_google_live_polling"}:
                 enabled = action == "enable_google_live_polling"
                 set_google_motherbrain_live_polling_enabled(

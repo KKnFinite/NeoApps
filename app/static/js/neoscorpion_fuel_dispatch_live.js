@@ -275,7 +275,7 @@
             if (row.matches(".neoscorpion-dispatch-primary-row")) {
                 group.rank = Number(row.dataset[dispatchSortMode === "etd" ? "dispatchEtdRank" : "dispatchArrivalRank"]);
                 group.completed = row.classList.contains("is-complete");
-                group.present = row.classList.contains("is-arrived") || row.classList.contains("is-on-ground");
+                group.present = row.dataset.arrivalPresent === "1";
             }
         });
         const focused = document.activeElement;
@@ -1067,10 +1067,15 @@
                 currentRow.classList?.toggle('is-assignment-alert-red', nextRow.classList?.contains('is-assignment-alert-red') || false);
                 // Arrival gates only the accent. Refresh it even while a draft
                 // prevents replacing the row; keep warning/color rules intact.
+                regrouped ||= currentRow.dataset.arrivalPresent !== nextRow.dataset.arrivalPresent;
+                currentRow.dataset.arrivalPresent = nextRow.dataset.arrivalPresent;
+                for (const name of ['is-arrived', 'is-on-ground']) {
+                    currentRow.classList?.toggle(name, nextRow.classList?.contains(name) || false);
+                }
                 currentRow.dataset.readyPulseArrived = nextRow.dataset.readyPulseArrived === '1' ? '1' : '0';
                 if (nextRow.dataset.etdUtc) currentRow.dataset.etdUtc = nextRow.dataset.etdUtc;
                 else delete currentRow.dataset.etdUtc;
-                ['[data-dispatch-neo-fuel]', '[data-dispatch-mobile-neo-fuel]', '[data-dispatch-mobile-required-fuel]',
+                ['.neoscorpion-dispatch-arrival .neoscorpion-dispatch-arrival-secondary', '.neoscorpion-dispatch-arrival strong', '[data-dispatch-neo-fuel]', '[data-dispatch-mobile-neo-fuel]', '[data-dispatch-mobile-required-fuel]',
                     '[data-dispatch-actual]', '[data-dispatch-apu-effective]', '.neoscorpion-dispatch-center-fuel'].forEach(selector => {
                     const oldValue = currentRow.querySelector(selector), newValue = nextRow.querySelector(selector);
                     if (oldValue && newValue) { oldValue.textContent = newValue.textContent; oldValue.className = newValue.className; }

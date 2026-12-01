@@ -17,8 +17,8 @@
 } %}
 
 {% macro val(v) -%}{{ v if v is defined and v is not none and v not in ('', '-', '—', '–') else '' }}{%- endmacro %}
-{% macro metric(key,label,value) %}
-<div class="rd-metric" data-metric="{{ key }}"><dt>{{ label }}</dt><dd>{{ val(value) }}</dd></div>
+{% macro metric(key,label,value,source=none,notice=none) %}
+<div class="rd-metric" data-metric="{{ key }}"{% if source %} title="{{ source }}" aria-label="{{ label }} · {{ source }}"{% endif %}><dt>{{ label }}</dt><dd>{{ val(value) }}{% if notice %} <small>{{ notice }}</small>{% endif %}</dd></div>
 {% endmacro %}
 
 {% set fuel_labels = {

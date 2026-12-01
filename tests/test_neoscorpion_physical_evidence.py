@@ -115,7 +115,7 @@ class PhysicalEvidenceTest(unittest.TestCase):
         snapshots = [fuel._fuel_rollback_values(t) for t in event.tank_snapshots]
         for kind in ('uplift', 'defuel'):
             with self.subTest(kind=kind):
-                work = self.start_followup(kind, '40' if kind=='uplift' else '20')
+                work = self.start_followup(kind, '40.0' if kind=='uplift' else '20.0')
                 self.on_current()
                 fuel.mark_fueler_off(self.gateway,self.fueler,self.assignment.id)
                 db.session.commit()

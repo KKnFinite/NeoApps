@@ -29,7 +29,7 @@ class LifecycleAuditTest(unittest.TestCase):
         db.session.commit()
         return result
 
-    def start_followup(self, kind='uplift', target='40'):
+    def start_followup(self, kind='uplift', target='40.0'):
         result=fuel.start_follow_up_fuel_cycle(self.gateway,self.dispatcher,self.assignment.id,kind,target,
             self.fueler.id,self.truck.id,expected_cycle=self.assignment.current_cycle_number,
             expected_tail=self.mission.assigned_tail_number)
@@ -57,7 +57,7 @@ class LifecycleAuditTest(unittest.TestCase):
         old_ids={original.fuel_work_state_id}
         for cycle in range(2,5):
             with self.subTest(cycle=cycle):
-                work=self.start_followup(target=str(30+cycle*5))
+                work=self.start_followup(target=f'{30+cycle*5:.1f}')
                 self.assertNotIn(work.id,old_ids);old_ids.add(work.id)
                 self.assertTrue(all(t.actual_lbs is None for t in work.tank_states))
                 self.assertTrue(all(t.remaining_lbs is not None for t in work.tank_states))
@@ -119,7 +119,7 @@ class LifecycleAuditTest(unittest.TestCase):
         for kind in ('uplift','defuel'):
             for stage in ('preparing','on','off'):
                 with self.subTest(kind=kind,stage=stage):
-                    work=self.start_followup(kind,'40' if kind=='uplift' else '20')
+                    work=self.start_followup(kind,'40.0' if kind=='uplift' else '20.0')
                     if stage!='preparing':self.on_current()
                     if stage=='off':fuel.mark_fueler_off(self.gateway,self.fueler,self.assignment.id);db.session.commit()
                     data=dict(assignment_id=self.assignment.id,apu_running='no',transfer_fuel_gallons='0',notes='Cancel setup only')
@@ -237,7 +237,7 @@ class LifecycleAuditTest(unittest.TestCase):
     def test_changed_departure_target_cannot_accept_old_fueler_screen(self):
         self.prepare();self.save(self.start+timedelta(minutes=10),remaining_left='6',remaining_ctr='0',remaining_right='6',apu_running='no');self.off()
         old=self.baseline()
-        fuel.autosave_dispatch_field(self.gateway,self.mission.id,'required_fuel','26',expected_value='25',user=self.dispatcher);db.session.commit()
+        fuel.autosave_dispatch_field(self.gateway,self.mission.id,'required_fuel','26.0',expected_value='25.0',user=self.dispatcher);db.session.commit()
         with self.assertRaises(fuel.FuelerDataConflict):self.submit(old)
         db.session.rollback();self.assertIsNone(self.work.fueler_submitted_at_utc)
         self.save(self.start+timedelta(minutes=15),**self.final_data());self.submit();self.assertTrue(self.row()['normal_completion_ready'])
@@ -357,7 +357,7 @@ class LifecycleAuditTest(unittest.TestCase):
         db.session.rollback();self.assertIsNone(work.off_at_utc)
 
     def test_defuel_off_does_not_make_received_fuel_dispatchable_before_verification(self):
-        self.prepare();self.finish();work=self.start_followup('defuel','20')
+        self.prepare();self.finish();work=self.start_followup('defuel','20.0')
         self.on_current()
         fuel.save_fueler_entry(self.gateway,self.fueler,dict(assignment_id=self.assignment.id,
             apu_running='no',actual_left='10',actual_ctr='0',actual_right='10',transfer_fuel_gallons='1000'));db.session.commit()
@@ -374,7 +374,7 @@ class LifecycleAuditTest(unittest.TestCase):
         self.assertEqual(self.selection.current_gallons,8000)  # confirmed reading already covers the transfer
 
     def test_unresolved_defuel_off_is_free_physically_but_requires_recovery_before_next_on(self):
-        self.prepare();self.finish();work=self.start_followup('defuel','20');self.on_current()
+        self.prepare();self.finish();work=self.start_followup('defuel','20.0');self.on_current()
         fuel.mark_fueler_off(self.gateway,self.fueler,self.assignment.id);db.session.commit()
         self.assertIsNotNone(work.off_at_utc)
         mission=self.fixture._mission('UPS902','N492UP',25000,2)

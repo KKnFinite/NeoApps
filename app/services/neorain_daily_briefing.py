@@ -9,8 +9,8 @@ from app.extensions import db
 from app.models import NeoRainReportEntry, SortDateOperation
 from app.services.mission_identity import flight_identity
 from app.services.neorain_delay_info import format_delay_details, mission_delay_entries
-from app.services.neorain_reports import _mission_rows, _report_gateway_id, normalize_report_value
-from app.services.google_rain_integration_mode import rain_operation_is_native
+from app.services.neorain_reports import apply_ramp_observation, _mission_rows, _report_gateway_id, normalize_report_value
+from app.services.google_rain_integration_mode import NATIVE_MODES, operation_integration_settings
 from app.services.neorain_performance import completed_actual, completed_variance_minutes, eligible_for_performance, mission_cancelled
 
 
@@ -140,7 +140,8 @@ def briefing_context(operation, *, current=False, missions=None):
     entries = NeoRainReportEntry.query.filter_by(sort_date_operation_id=operation.id).all()
     rows = {row.field_name: row for row in entries if row.data_source == 'manual'}
     gateway_id = _report_gateway_id(operation)
-    native = rain_operation_is_native(operation)
+    mode, setting = operation_integration_settings(operation)
+    native = mode in NATIVE_MODES
     google = {row.field_name: row for row in entries if row.data_source == 'google'
               and row.source_report_date == operation.sort_date and row.value
               and row.sort_name.casefold() == operation.sort_name.casefold() and row.gateway_id == gateway_id
@@ -167,6 +168,9 @@ def briefing_context(operation, *, current=False, missions=None):
             manual_value=row.value if row else '', editable=True, value=raw,
             source=('Rainrock snapshot' if fallback.data_source == 'google' else 'Previous Rainrock input')
                 if fallback and not (row and row.value) else 'NeoRain entry')
+    ramp_key = 'briefing_ramp_staffing_actual'
+    saved_ramp = any(rows.get(key) and rows[key].value for key in (ramp_key, 'ramp_actual_working'))
+    apply_ramp_observation(operation, fields[ramp_key], setting, current=current, saved=saved_ramp)
     inbound, outbound = missions if missions is not None else _mission_rows(operation)
     return dict(operation=operation, fields=fields,
         inbound=_performance(inbound, arrival=True), outbound=_performance(outbound, arrival=False),
@@ -218,12 +222,14 @@ def format_briefing(context, *, include_delay_details=False):
     notes = '\n'.join(notes) if notes else 'UNAVAILABLE'
     if not notes.casefold().startswith(operation.gateway_code.casefold() + ':'):
         notes = f'{operation.gateway_code}: {notes}'
+    ramp_notice = fields['briefing_ramp_staffing_actual'].get('notice')
+    ramp_suffix = f' ({ramp_notice})' if ramp_notice else ''
     sections = [
         ['********************', operation.sort_date.strftime('%m/%d/%Y'),
          f'{operation.gateway_code} {operation.sort_name.title()} Update', '********************',
          f"Safety: {value('briefing_safety')}", f"Incident: {value('briefing_incident')}",
          f"Volume Plan: {value('planned_volume')}", f"Volume Actual: {value('actual_volume')}",
-         f"Ramp Staffing: {value('briefing_ramp_staffing_actual')}/{value('briefing_ramp_staffing_planned')}",
+         f"Ramp Staffing: {value('briefing_ramp_staffing_actual')}/{value('briefing_ramp_staffing_planned')}{ramp_suffix}",
          f"Hub Staffing: {value('briefing_hub_staffing_actual')}/{value('briefing_hub_staffing_planned')}"],
         performance('INBOUND PERFORMANCE', context['inbound']),
         [f'SERVICE ISSUES: {issues}', f"Inbound missorts: {value('briefing_inbound_missorts')}", f"LIB's: {value('briefing_libs')}"],

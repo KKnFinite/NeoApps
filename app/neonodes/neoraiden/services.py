@@ -53,6 +53,7 @@ def gateway_operations(gateway):
         SortDateOperation.id, SortDateOperation.gateway_id, SortDateOperation.gateway_code,
         SortDateOperation.sort_date, SortDateOperation.sort_name, SortDateOperation.archived_at_utc, SortDateOperation.window_minutes,
         SortDateOperation.first_wave_window_minutes, SortDateOperation.second_wave_window_minutes,
+        SortDateOperation.ramp_staffing_observation,
     )).filter(
         SortDateOperation.gateway_code == gateway.code,
         db.or_(SortDateOperation.gateway_id == gateway.id,
@@ -170,6 +171,9 @@ def _active_precipitation(operation_id):
     ).scalar_subquery()
 
 
+from app.services import google_ramp_staffing
+
+
 def postgres_board_versions(gateway, operation, access):
     """One Sort-scoped read. Ordered IDs plus MVCC row versions cover inserts, edits and removals."""
     from sqlalchemy import String, cast, func, literal_column, select
@@ -229,11 +233,12 @@ def postgres_board_versions(gateway, operation, access):
                 SortDateTailState.sort_date == operation.sort_date, SortDateTailState.sort_name == operation.sort_name))
     # Read the human-set value in the existing revision statement, including on 304s.
     precipitation = _active_precipitation(op_id) if "subzero" in access else db.null()
-    *versions, active_precipitation = db.session.execute(select(*columns, precipitation)).one()
-    return tuple(map(str, versions)), active_precipitation
+    ramp_reads = google_ramp_staffing.authorized_expression(gateway.id)
+    *versions, active_precipitation, authorized = db.session.execute(select(*columns, precipitation, ramp_reads)).one()
+    return tuple(map(str, versions)), active_precipitation, google_ramp_staffing.projection(operation, authorized=authorized)
 
 
-def snapshot(user, gateway, operation, *, sources=None, weather=None):
+def snapshot(user, gateway, operation, *, sources=None, weather=None, ramp_staffing=None):
     if operation is not None and (operation.gateway_code != gateway.code or operation.gateway_id not in (None, gateway.id)):
         raise ValueError("Sort does not belong to the selected gateway.")
     access, uld = sources if sources is not None else board_sources(user, gateway, operation)
@@ -241,7 +246,7 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None):
     if not weather_from_revision:
         weather = board_weather(gateway, access)
     result = dict(gateway=gateway.code, operation_id=operation.id if operation else None,
-                  sort_label=None, arrivals=[], departures=[], staffing=[], marked_here=None, window=None,
+                  sort_label=None, arrivals=[], departures=[], staffing=[], marked_here=None, ramp_staffing={'value': None, 'source': 'Unavailable'}, window=None,
                   uld=uld, performance={}, pull_roster={}, weather=weather, timezone=gateway_timezone(gateway))
     if operation is None:
         return result
@@ -355,8 +360,13 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None):
     read_precipitation = not weather_from_revision and weather["allowed"]
     if read_precipitation:
         attendance_read = attendance_read.add_columns(_active_precipitation(op_id))
+    if ramp_staffing is None:
+        attendance_read = attendance_read.add_columns(google_ramp_staffing.authorized_expression(gateway.id))
     marked, here, *precipitation = attendance_read.filter(
         attendance.sort_date_operation_id == op_id, attendance.attendance_date == operation.sort_date).one()
+    if ramp_staffing is None:
+        ramp_staffing = google_ramp_staffing.projection(operation, authorized=precipitation.pop())
+    result["ramp_staffing"] = ramp_staffing
     if read_precipitation:
         weather["precipitation"], = precipitation
     result["marked_here"] = here if marked else None

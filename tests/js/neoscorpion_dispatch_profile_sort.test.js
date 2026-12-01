@@ -10,7 +10,7 @@ function sorted(mode, primary) {
     let children = [];
     for (const [id,arrival,etd,complete,present] of specs) {
         for (const kind of ['history','primary','details']) {
-            children.push({id,kind,dataset:{dispatchSortGroup:String(id),dispatchArrivalRank:arrival,dispatchEtdRank:etd},
+            children.push({id,kind,dataset:{arrivalPresent:present?'1':'0',dispatchSortGroup:String(id),dispatchArrivalRank:arrival,dispatchEtdRank:etd},
                 classList:{contains:c=>c==='is-complete'?complete:c==='is-arrived'?present:false},matches:()=>kind==='primary'});
         }
     }

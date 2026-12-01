@@ -58,6 +58,8 @@ def report_projections(operation, *, current=False):
         item.update(label=label, kind=kind, value=raw, display=display, editable=True,
                     version=manual[key].version if key in manual else 0,
                     input_value=raw if raw is not None else '')
+        if key == 'briefing_ramp_staffing_actual':
+            item['input_value'] = item['manual_value']
         if key == 'planned_fph' and key in manual and manual[key].updated_by_user_id is None:
             item['source'] = 'Saved sort value'
         inputs[key] = item

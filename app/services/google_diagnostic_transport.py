@@ -171,10 +171,11 @@ class DiagnosticHTTPClient(gspread.HTTPClient):
         return response
 
 
-def diagnostic_http_client(auth, session=None, *, maximum=METADATA_MAX_BYTES):
+def diagnostic_http_client(auth, session=None, *, maximum=METADATA_MAX_BYTES, max_refresh_attempts=2):
     """gspread's supported http_client factory; a supplied session is borrowed."""
     owned = session is None
-    session = AuthorizedSession(auth, auth_request=bounded_auth_request) if owned else session
+    session = AuthorizedSession(auth, auth_request=bounded_auth_request,
+                                max_refresh_attempts=max_refresh_attempts) if owned else session
     transport = _Transport(session, maximum=maximum, owned=owned)
     try:
         client = DiagnosticHTTPClient(auth, session=transport)
