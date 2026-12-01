@@ -7145,6 +7145,20 @@ class MotherBrainRoutesTest(unittest.TestCase):
         self.assertEqual(compact.one('input',name='window_minutes').attrs['value'],'18')
         self.assertTrue(compact.findall('form',action=f'/motherbrain/operations/{operation.id}/window'))
 
+    def test_nested_operation_pages_use_document_scrolling(self):
+        operation = self._operation()
+        db.session.add(operation)
+        db.session.commit()
+        base = f"/motherbrain/operations/{operation.id}"
+        for path in ("/motherbrain/operations", "/motherbrain/operations/new",
+                     f"{base}/missions/new?mission_type=arrival",
+                     f"{base}/missions/new?mission_type=departure"):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertNotIn(b"motherbrain-mobile-manage-sort-shell", response.data)
+                self.assertIn(b"<title>Manage Sort | NeoGateway</title>", response.data)
+
     def test_operation_window_form_keeps_blank_and_zero_values_distinct(self):
         operation = self._operation(
             window_minutes=None,

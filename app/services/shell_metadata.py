@@ -164,11 +164,10 @@ def resolve_shell_metadata(
     is_motherbrain_mobile_tile_landing = (
         is_motherbrain_page and path == "/motherbrain/manage-sort"
     )
+    # The operation dashboard owns an internal scroller. Nested pages use
+    # the normal document scroll and still belong to Manage Sort navigation.
     is_motherbrain_manage_sort_detail = (
-        is_motherbrain_page
-        and path.startswith("/motherbrain/operations")
-        and not is_arrival_planning_page
-        and not is_departure_planning_page
+        is_motherbrain_page and endpoint == "neomotherbrain.operation_detail"
     )
     is_gateway_matrix_page = is_motherbrain_page and path.startswith(
         "/motherbrain/gateway-matrix"
