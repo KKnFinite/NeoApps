@@ -3344,20 +3344,45 @@ def new_mission(operation_id):
     form = _mission_form_from_request(operation)
 
     if request.method == "POST":
+        parking = form["parking_position"] if form["mission_type"].strip().lower() == "departure" else ""
+        if parking and not user_can(PARKING_PLAN_EDIT_PERMISSION):
+            abort(403)
+        if parking:
+            gateway = get_current_gateway()
+            # Serialize placement validation with other departure creates and
+            # Rain mission edits, without locking out foreign-key checks.
+            operation = (
+                SortDateOperation.query.filter_by(
+                    id=operation.id, gateway_code=gateway.code, archived_at_utc=None,
+                )
+                .filter(db.or_(SortDateOperation.gateway_id == gateway.id, SortDateOperation.gateway_id.is_(None)))
+                .populate_existing()
+                .with_for_update(key_share=True)
+                .first_or_404()
+            )
         mission = SortDateMission(sort_date_operation=operation)
         try:
             _apply_mission_form(mission, operation, form)
             _raise_for_duplicate_operation_flight_number(operation, mission)
+            db.session.add(mission)
+            db.session.flush()
+            _sync_tail_state_and_crew_slots(mission)
+            if parking:
+                _assign_new_departure_parking(gateway, mission, parking)
+            db.session.commit()
         except ValueError as error:
             db.session.rollback()
             flash(str(error), "error")
             return _render_mission_form(operation, form, "new"), 400
+        except IntegrityError:
+            db.session.rollback()
+            flash("The flight, tail, or parking position changed during the save. Review and try again.", "error")
+            return _render_mission_form(operation, form, "new"), 409
 
-        db.session.add(mission)
-        db.session.flush()
-        _sync_tail_state_and_crew_slots(mission)
-        db.session.commit()
-        flash("Manual mission created.", "info")
+        message = "Manual mission created."
+        if parking:
+            message += f" {mission.assigned_tail_number} parked at {parking}."
+        flash(message, "info")
         return_endpoint = _new_mission_return_endpoint(operation, mission.mission_type)
         if return_endpoint:
             return redirect(url_for(return_endpoint))
@@ -5655,6 +5680,12 @@ def _render_mission_form(operation, form, mode, mission=None, conflict=None):
             sort_keys=True,
         )
     return_endpoint = _new_mission_return_endpoint(operation, form.get("mission_type"))
+    neorain_form = request.endpoint in ("neorain.mission_new", "neorain.mission_edit")
+    departure_parking_options = (
+        PARKING_RAMP_GROUPS
+        if mode == "new" and not neorain_form and user_can(PARKING_PLAN_EDIT_PERMISSION)
+        else ()
+    )
     return render_template(
         "neomotherbrain/mission_form.html",
         arrival_statuses=ARRIVAL_STATUSES,
@@ -5673,7 +5704,8 @@ def _render_mission_form(operation, form, mode, mission=None, conflict=None):
         ),
         original_values=original_values,
         return_endpoint=return_endpoint,
-        neorain_form=request.endpoint in ('neorain.mission_new', 'neorain.mission_edit'),
+        neorain_form=neorain_form,
+        departure_parking_options=departure_parking_options,
     )
 
 
@@ -5705,6 +5737,7 @@ def _mission_form_from_request(operation):
         "origin": request.form.get("origin", ""),
         "destination": request.form.get("destination", ""),
         "assigned_tail_number": request.form.get("assigned_tail_number", ""),
+        "parking_position": request.form.get("parking_position", "").strip().upper(),
         "planned_time_local": _time_value_from_form(request.form, "planned_time_local"),
         "timezone": request.form.get("timezone", "America/Chicago"),
         "eta_datetime_utc": _datetime_value_from_form(request.form, "eta_datetime_utc"),
@@ -5874,6 +5907,29 @@ def _raise_for_duplicate_operation_flight_number(
 ):
     from app.services.mission_identity import reject_duplicate_flight
     reject_duplicate_flight(operation, mission)
+
+
+def _assign_new_departure_parking(gateway, mission, position):
+    tail = mission.assigned_tail_number
+    if not tail:
+        raise ParkingPlanError("Enter an assigned tail number before selecting parking.")
+    ramp = next((code for _name, code, positions in PARKING_RAMP_GROUPS if position in positions), None)
+    if ramp is None:
+        raise ParkingPlanError("Select a valid parking position.")
+
+    operation = mission.sort_date_operation
+    source, target = validate_parking_move_snapshot(
+        operation, tail_number=tail, ramp_code=ramp, position_code=position, lane_number=1,
+        expected={},
+    )
+    # Selecting the aircraft's present stand also preserves an existing Slot 2.
+    if source and source.ramp_code == ramp and source.position_code == position and source.lane_number:
+        return
+    bundle = ParkingPlanOperationalStateBundle.load(gateway, operation)
+    assign_tail_to_lane(
+        operation, tail, ramp, position, 1, user=current_user,
+        bundle=bundle, source_assignment=source, target_assignment=target,
+    )
 
 
 def _sync_tail_state_and_crew_slots(

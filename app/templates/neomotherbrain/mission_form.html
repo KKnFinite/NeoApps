@@ -4,7 +4,7 @@
 {% block title %}{{ "EDIT" if mode == "edit" else "ADD" }} MISSION | NeoApps{% endblock %}
 
 {% block content %}
-{% if not neorain_form %}<link rel="stylesheet" href="{{ url_for('static', filename='css/motherbrain_planning.css', v=config.STATIC_ASSET_VERSION) }}">{% endif %}
+{% if not neorain_form %}<link rel="stylesheet" href="{{ url_for('static', filename='css/motherbrain_planning.css', v=config.STATIC_ASSET_VERSION, rev='departure-parking') }}">{% endif %}
 <section class="{% if not neorain_form %}mb-planning {% endif %}panel compact-panel centered-command-page">
     {% if neorain_form %}
     <div class="section-heading">
@@ -64,6 +64,22 @@
             <span>ASSIGNED TAIL NUMBER</span>
             <input type="text" name="assigned_tail_number" value="{{ form.assigned_tail_number }}" maxlength="32">
         </label>
+        {% if departure_parking_options %}
+        <label data-mission-parking {% if form.mission_type != "departure" %}hidden{% endif %}>
+            <span>PARKING POSITION (OPTIONAL)</span>
+            <select name="parking_position" {% if form.mission_type != "departure" %}disabled{% endif %}>
+                <option value="">Leave parking unchanged</option>
+                {% for name, ramp, positions in departure_parking_options %}
+                <optgroup label="{{ name }}">
+                    {% for position in positions %}
+                    <option value="{{ position }}" {% if form.parking_position == position %}selected{% endif %}>{{ position }}</option>
+                    {% endfor %}
+                </optgroup>
+                {% endfor %}
+            </select>
+            <small>New parking assignments use Slot 1.</small>
+        </label>
+        {% endif %}
         <label>
             <span data-mission-scheduled-label>{{ "STA" if form.mission_type == "arrival" else "STD" }}</span>
             {{ military_time_select("planned_time_local", form.planned_time_local, True) }}
@@ -136,6 +152,7 @@
 (() => {
     const missionType = document.querySelector("[data-mission-type-select]");
     const scheduledLabel = document.querySelector("[data-mission-scheduled-label]");
+    const parkingField = document.querySelector("[data-mission-parking]");
     if (!missionType || !scheduledLabel) {
         return;
     }
@@ -143,6 +160,10 @@
     const updateMissionMode = () => {
         const isArrival = missionType.value === "arrival";
         scheduledLabel.textContent = isArrival ? "STA" : "STD";
+        if (parkingField) {
+            parkingField.hidden = isArrival;
+            parkingField.querySelector("select").disabled = isArrival;
+        }
         document.querySelectorAll("[data-mission-departure-only]").forEach((field) => {
             field.hidden = isArrival;
             if (isArrival) {
