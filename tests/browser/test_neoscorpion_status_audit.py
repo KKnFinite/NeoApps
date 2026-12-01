@@ -206,7 +206,7 @@ class StatusBrowserTest(unittest.TestCase):
                         expect(status(ready)).to_have_attribute('data-fuel-status','pending',timeout=12000)
                         expect(status(ready).locator('[data-fuel-status-secondary]')).to_have_text('NEEDS FUEL LOAD')
                         self.assertFalse(ready.evaluate("r=>r.classList.contains('is-ready-to-assign')"))
-                        ready.locator('[name="required_fuel"]').fill('25.0')
+                        ready.locator('[name="required_fuel"]').fill('25')
                         ready.locator('[name="required_fuel"]').press('Tab')
                         expect(status(ready)).to_have_attribute('data-fuel-status','ready',timeout=12000)
                         expect(ready).to_have_class(__import__('re').compile('is-ready-to-assign'))
@@ -243,7 +243,7 @@ class StatusBrowserTest(unittest.TestCase):
                         pending.scroll_into_view_if_needed()
                         page.screenshot(path=str(F.evidence/f'status-{engine.name}-missing-mobile.png'),full_page=False)
                         page.set_viewport_size({'width':1440,'height':900})
-                        pending.locator('[name="required_fuel"]').fill('25.0');pending.locator('[name="required_fuel"]').press('Tab')
+                        pending.locator('[name="required_fuel"]').fill('25');pending.locator('[name="required_fuel"]').press('Tab')
                         try:
                             expect(pending.locator('[name="required_fuel"]')).to_have_attribute('data-saved-value','25.0',timeout=12000)
                             expect(status(pending).locator('[data-fuel-status-secondary]')).to_have_text('WAITING FOR TRUCK',timeout=12000)
