@@ -873,7 +873,11 @@ class NeoStaffingChangeRequestsTest(unittest.TestCase):
         return person
 
     def _user(self, username, app_role, person=None):
+        if person:
+            person.employee_id = f"{person.id:07d}"
         user = User(
+            first_name=person.first_name if person else username,
+            last_name=person.last_name if person else "Fixture",
             username=username,
             email=f"{username}@example.com",
             employee_id=person.employee_id if person else f"USER-{username}",

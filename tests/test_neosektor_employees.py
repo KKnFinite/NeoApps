@@ -32,7 +32,8 @@ class SektorEmployeesTest(unittest.TestCase):
         # fixture whose first shell render backfills PortalAppAccess.
         if not PortalAppAccess.query.filter_by(user_id=self.user.id, app_code="neogateway").first():
             db.session.add(PortalAppAccess(user_id=self.user.id, app_code="neogateway", status="approved", role="operator", is_active=True))
-        self.user.employee_id = "SUP-1"
+        self.user.employee_id = "0000101"
+        self.user.first_name, self.user.last_name = "0000101", "Fixture"
         self.night = StaffingUnit(name="Night", unit_type="sort")
         self.ramp = StaffingUnit(name="Ramp", unit_type="operation", parent=self.night)
         self.shift = StaffingUnit(name="Shift", unit_type="department", parent=self.ramp)
@@ -43,7 +44,7 @@ class SektorEmployeesTest(unittest.TestCase):
         self.outside = StaffingUnit(name="Outside", unit_type="work_area", parent=self.other)
         db.session.add_all([self.night, self.ramp, self.shift, self.other, self.outside, *self.areas.values()])
         db.session.flush()
-        self.manager = self.person("SUP-1", classification="part_time_supervisor")
+        self.manager = self.person("0000101", classification="part_time_supervisor")
         self.leadership = StaffingLeadershipAssignment(person=self.manager, unit=self.areas["ebm"], leadership_level="work_area")
         db.session.add(self.leadership)
         self.workers = {key: self.person("Worker-" + key, area=area) for key, area in self.areas.items()}

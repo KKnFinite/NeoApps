@@ -103,6 +103,14 @@ def main():
     )
     print("NeoApps bootstrap phase 3/3: schema and seed data ready.", flush=True)
     print("NeoGateway database bootstrap complete.")
+    if identity := result.get("staffing_identity_reconciliation"):
+        outcomes = identity.pop("account_outcomes")
+        print("Staffing identity reconciliation: " + json.dumps(identity, sort_keys=True), flush=True)
+        groups = {}
+        for account, outcome in outcomes.items():
+            groups.setdefault((outcome["identity"], outcome["access"]), []).append(account)
+        for (state, access), accounts in sorted(groups.items()):
+            print(f"Staffing review outcome {state} / {access} / account keys {sorted(accounts)}", flush=True)
     if report := result.get("watcher_reconciliation"):
         print("NeoApps #112 Watcher reconciliation: " + json.dumps(report, sort_keys=True), flush=True)
     if verification := result.get("watcher_verification"):

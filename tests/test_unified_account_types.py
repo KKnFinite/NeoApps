@@ -76,7 +76,7 @@ class UnifiedAccountTypesTest(TestCase):
             if statement.lstrip().upper().startswith(('INSERT','UPDATE','DELETE')):writes.append(statement)
         event.listen(db.engine,'before_cursor_execute',sql)
         try:
-            with patch('app.services.neoscorpion.current_sort_operation',return_value=None):
+            with patch('app.services.neoscorpion.current_sort_operation',return_value=None), patch('app.neonodes.neoscorpion.vendor_routes.vendor_revision_in_sort', return_value=True):
                 page=self.client.get('/neoscorpion/driver/supervisor')
                 self.assertEqual(page.status_code,200)
                 self.assertIn(b'NO ACTIVE SORT',page.data)
@@ -90,7 +90,8 @@ class UnifiedAccountTypesTest(TestCase):
             self.assertEqual(self.client.post('/neoscorpion/driver/'+path,data={}).status_code,403,path)
         self.login(self.admin);self.assertEqual(self.decide('fuel_driver').status_code,302)
         self.login(self.target)
-        self.assertEqual(self.client.get('/neoscorpion/driver/supervisor/revision').status_code,403)
+        with patch('app.neonodes.neoscorpion.vendor_routes.vendor_revision_in_sort', return_value=True):
+            self.assertEqual(self.client.get('/neoscorpion/driver/supervisor/revision').status_code,403)
 
     def test_authority_stale_review_and_unreleased_apps_rollback(self):
         self.login(self.admin);token=self.review(tab='access')

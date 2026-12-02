@@ -8,6 +8,7 @@ from flask import current_app
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy import select, union_all
 
+from app.models.staffing_account_identity import StaffingAccountIdentity
 from app.extensions import db
 from app.models import (
     StaffingLeadershipAssignment,
@@ -80,7 +81,13 @@ class BulkChangeDataBundle:
         self.deice_qualifications = _load_rows(StaffingPersonQualification.query.filter_by(qualification_key='deice').order_by(StaffingPersonQualification.id), lock, fresh)
         self.deice_by_person = {row.person_id: row for row in self.deice_qualifications}
         self.units = _load_rows(StaffingUnit.query.order_by(StaffingUnit.id), lock, fresh)
-        self.people = _load_rows(StaffingPerson.query.order_by(StaffingPerson.id), lock, fresh)
+        linked_account = select(StaffingAccountIdentity.user_id).where(
+            StaffingAccountIdentity.person_id == StaffingPerson.id,
+            StaffingAccountIdentity.state == "linked",
+        ).scalar_subquery()
+        people = _load_rows(StaffingPerson.query.add_columns(linked_account).order_by(StaffingPerson.id), lock, fresh)
+        self.people = [person for person, _ in people]
+        self.account_people = {user_id: person for person, user_id in people if user_id and person.active}
         self.work_assignments = _load_rows(
             StaffingWorkAssignment.query.order_by(StaffingWorkAssignment.id),
             lock, fresh,
@@ -106,9 +113,6 @@ class BulkChangeDataBundle:
 
         self.units_by_id = {row.id: row for row in self.units}
         self.people_by_id = {row.id: row for row in self.people}
-        self.people_by_employee_id = {
-            row.employee_id.strip().lower(): row for row in self.people
-        }
         self.work_rows_by_person = defaultdict(list)
         for row in self.work_assignments:
             if row.active:
@@ -138,8 +142,7 @@ class BulkChangeDataBundle:
         self.revision = _bundle_revision(self)
 
     def person_for_user(self, user):
-        employee_id = str(getattr(user, "employee_id", "") or "").strip().lower()
-        return self.people_by_employee_id.get(employee_id)
+        return self.account_people.get(user.id) if user and user.is_active else None
 
     def unit_path(self, unit_id, parent_overrides=None):
         parent_overrides = parent_overrides or {}

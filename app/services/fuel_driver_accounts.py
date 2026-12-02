@@ -12,7 +12,7 @@ from flask_login import current_user
 from sqlalchemy import text
 
 from app.extensions import db
-from app.models import FuelDriverIdentity, FuelVendorCompany, FuelVendorMembership, User, StaffingPerson, NeoScorpionVendorAccount, NeoScorpionVendorNight, NeoScorpionVendorRequest, NeoScorpionTruckDriver
+from app.models import FuelDriverIdentity, FuelVendorCompany, FuelVendorMembership, User, NeoScorpionVendorAccount, NeoScorpionVendorNight, NeoScorpionVendorRequest, NeoScorpionTruckDriver
 from app.services.account_foundation import atomic_account_change, AccountConflict
 from app.services.account_security import lock_administration, platform_grandmaster, record_security_change
 from app.services.accounts_workspace import verify_review
@@ -23,7 +23,7 @@ from app.services.grandmaster_commissioning import ReauthenticationFailed
 def ups_id(value):
     value = str(value or "").strip()
     if not value or len(value) > 80 or not value.isprintable():
-        raise ValueError("Enter a valid UPS ID (1–80 printable characters). Leading zeros are preserved.")
+        raise ValueError("Enter a valid UPS ID (1-80 printable characters). Leading zeros are preserved.")
     return value
 
 
@@ -35,6 +35,8 @@ def lock_identity_key(value):
 
 
 def guard_identity_unique(value, user_id=None):
+    from app.services.staffing_identity import lock
+    lock(db.session)
     lock_identity_key(value)
     key = value.strip().lower()
     # Exact application normalization, without database-locale approximations.
@@ -91,29 +93,21 @@ def _platform_actor():
 def _reference(value):
     value = str(value or "").strip()
     if not 10 <= len(value) <= 1000:
-        raise ValueError("A verification reference and reason of 10–1000 characters is required.")
+        raise ValueError("A verification reference and reason of 10-1000 characters is required.")
     return value
 
 
 @atomic_account_change
-def verify_ups_id(user_id, token, value, reference, confirmed_person_id=None):
+def verify_ups_id(user_id, token, value, reference, confirmed_person_id=None, *, converting=False):
     actor = _platform_actor()
     user = User.query.filter_by(id=user_id).populate_existing().with_for_update().one()
     verify_review(user, token)
     if user.role == "grandmaster" or user.id == actor.id:
         raise ValueError("A protected administrator identity requires its existing recovery procedure.")
+    if not converting and not user.scorpion_vendor and not requested_driver(user):
+        raise ValueError("Use account identity editing or ID Errors for Full NeoApps accounts.")
     value, reference = ups_id(value), _reference(reference)
     guard_identity_unique(value, user.id)
-    old_key, new_key = str(user.employee_id or "").strip().lower(), value.strip().lower()
-    # Never reattribute a different Staffing person's history or leadership.
-    people = [(id_, employee_id.strip().lower()) for id_, employee_id in db.session.query(StaffingPerson.id,StaffingPerson.employee_id).all()
-              if employee_id.strip().lower() in {old_key, new_key}]
-    old_people = {id_ for id_, key in people if key == old_key}
-    new_people = {id_ for id_, key in people if key == new_key}
-    if old_people and old_people != new_people:
-        raise ValueError("This correction changes a NeoStaffing identity link. Stop for protected person-link review.")
-    if new_people and (len(new_people) != 1 or str(next(iter(new_people))) != str(confirmed_person_id or "")):
-        raise ValueError("Verify and explicitly confirm the linked NeoStaffing Person ID before saving this UPS ID.")
     row = db.session.get(FuelDriverIdentity, user.id)
     if row is None:
         row = FuelDriverIdentity(user_id=user.id)
@@ -128,7 +122,7 @@ def verify_ups_id(user_id, token, value, reference, confirmed_person_id=None):
     row.verification_reference = reference
     rotate_user_session_version(user)
     record_security_change("fuel_driver_identity_verified", user, before=before, after=value,
-        reason=reference, staffing_person_id=next(iter(new_people)) if new_people else None,
+        reason=reference,
         conversion_performed=False)
     db.session.flush()
 

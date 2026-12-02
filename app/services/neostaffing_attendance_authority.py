@@ -1,8 +1,9 @@
 """Node-independent attendance authority; Reports To is never a security grant."""
 from dataclasses import dataclass
 
-from sqlalchemy import and_, func
+from sqlalchemy import and_
 
+from app.models.staffing_account_identity import StaffingAccountIdentity as Identity
 from app.models import StaffingPerson, StaffingLeadershipAssignment
 
 
@@ -23,22 +24,17 @@ class AttendanceAuthority:
 
 
 def attendance_authority(user, hierarchy=None):
-    """Resolve active leadership once, then expand active ancestry in memory.
-
-    Staffing currently links accounts by employee_id, not a user FK. Fail closed
-    on ambiguous normalized IDs. No application role or Reports To fallback.
-    """
+    """Resolve leadership for the reviewed staffing identity."""
     from app.services import neostaffing as staffing
 
-    employee_id = str(getattr(user, "employee_id", "") or "").strip().lower()
-    if not employee_id or not getattr(user, "is_active", False):
+    if not getattr(user, "is_active", False):
         return AttendanceAuthority()
-    rows = StaffingPerson.query.add_columns(StaffingLeadershipAssignment.unit_id).outerjoin(
+    rows = StaffingPerson.query.join(Identity, Identity.person_id == StaffingPerson.id).add_columns(StaffingLeadershipAssignment.unit_id).outerjoin(
         StaffingLeadershipAssignment, and_(
             StaffingLeadershipAssignment.person_id == StaffingPerson.id,
             StaffingLeadershipAssignment.active.is_(True),
         ),
-    ).filter(func.lower(func.trim(StaffingPerson.employee_id)) == employee_id).populate_existing().all()
+    ).filter(Identity.user_id == user.id, Identity.state == "linked", StaffingPerson.active.is_(True)).populate_existing().all()
     if len({person.id for person, _ in rows}) != 1 or not rows[0][0].active:
         return AttendanceAuthority()
     person = rows[0][0]

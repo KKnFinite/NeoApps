@@ -760,7 +760,9 @@ class NeoStaffingManagementReviewTest(unittest.TestCase):
         return relationship
 
     def _linked_user(self, person, username, app_role="watcher"):
+        person.employee_id = f"{person.id:07d}"
         user = User(
+            first_name=person.first_name, last_name=person.last_name,
             username=username,
             email=f"{username}@example.com",
             employee_id=person.employee_id,

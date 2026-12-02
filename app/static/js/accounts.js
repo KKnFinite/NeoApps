@@ -40,6 +40,7 @@
       const restricted = type.value !== "full";
       form.querySelector("[data-conversion-notice]").hidden = !(restricted && form.dataset.currentType === "full");
       identity.value = identity.value.trim();
+      form.querySelector("[data-restricted-verification]").hidden = !restricted;
       identity.required = restricted;
       if (restricted || identity.value !== identity.dataset.original) identity.pattern = "(?:[0-9]{7}|[0-9]{10})";
       else identity.removeAttribute("pattern");

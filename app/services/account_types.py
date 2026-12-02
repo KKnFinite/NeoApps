@@ -52,12 +52,17 @@ def decide(user_id,token,selected,outcome,employee_id,confirmed_identity,person_
         if outcome=='approved':
             if not user.is_active or not user.email_verified_at:raise ValueError('An active account and verified email are required before approval.')
             value=str(employee_id or '').strip()
-            if selected!='full' or value!=str(user.employee_id or '').strip() or confirmed_identity=='yes' or person_id:
+            if selected=='full' and value!=str(user.employee_id or '').strip():
+                from app.services.staffing_identity import valid_id
+                from app.services.fuel_driver_accounts import guard_identity_unique
+                guard_identity_unique(valid_id(value),user.id)
+                user.employee_id=value
+            if selected!='full':
                 import re
                 if not re.fullmatch(r'(?:[0-9]{7}|[0-9]{10})',value):raise ValueError('Employee / UPS ID must contain exactly 7 or 10 digits, numbers only.')
                 if value!=user.employee_id or not identity_verified(user) or person_id:
                     if confirmed_identity!='yes':raise ValueError('Verify and confirm this Employee / UPS ID before approval.')
-                    verify_ups_id(user.id,token,value,reason or 'Identity verified during account approval.',person_id)
+                    verify_ups_id(user.id,token,value,reason or 'Identity verified during account approval.',person_id,converting=True)
         return actor
 
     if outcome=='denied':
@@ -93,4 +98,6 @@ def decide(user_id,token,selected,outcome,employee_id,confirmed_identity,person_
         selected=selected,outcome=outcome,reason=reason,
         supervisor_read_only=selected=='vendor_supervisor',identity_preserved=True)
     db.session.flush()
+    from app.services.staffing_identity import synchronize
+    synchronize(db.session, {target.id}, actor_id=current_user.id)
     return target

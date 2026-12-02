@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy import func
 from sqlalchemy.orm import joinedload
 
+from app.services.staffing_identity import linked_person
 from app.extensions import db
 from app.models import (
     NeoSubZeroDepartureDeiceEvent,
@@ -198,14 +199,8 @@ def spray_gallons_amount(value, *, recorded):
 
 def current_user_ucc_assignment(operation, user):
     """Resolve the linked active person's current UCC slot, if any."""
-    employee_id = str(getattr(user, "employee_id", None) or "").strip().casefold()
-    if operation is None or not employee_id:
-        return None
-    person = StaffingPerson.query.filter(
-        StaffingPerson.active.is_(True),
-        func.lower(func.trim(StaffingPerson.employee_id)) == employee_id,
-    ).one_or_none()
-    if person is None:
+    person = linked_person(user)
+    if operation is None or person is None:
         return None
     eligible_ids = {row["person"].id for row in current_subzero_staffing_pool(operation)}
     if person.id not in eligible_ids:
@@ -220,8 +215,7 @@ def current_user_ucc_assignment(operation, user):
 
 
 def user_staffing_person(user):
-    employee=str(getattr(user,'employee_id',None) or '').strip().casefold()
-    return StaffingPerson.query.filter(StaffingPerson.active.is_(True),func.lower(func.trim(StaffingPerson.employee_id))==employee).one_or_none() if employee else None
+    return linked_person(user)
 
 
 def driver_owns_participation(user, record):

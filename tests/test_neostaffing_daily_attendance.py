@@ -865,6 +865,8 @@ class NeoStaffingDailyAttendanceTest(unittest.TestCase):
         )
         db.session.flush()
         if role != "watcher":
+            user.employee_id = f"{user.id:07d}"
+            user.first_name, user.last_name = "Manager", username
             manager = staffing_service.create_person({
                 "employee_id": user.employee_id, "first_name": "Manager", "last_name": username,
                 "seniority_date": "2020-01-01", "classification": "division_manager",
