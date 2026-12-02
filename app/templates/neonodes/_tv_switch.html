@@ -1,0 +1,6 @@
+<span class="neo-tv-switch" role="group" aria-label="TV displays" data-tv-switch>
+    {% for screen, href in tv_destinations(gateway) %}
+    <a href="{{ href }}" data-tv-destination="{{ screen.endpoint }}" title="Open {{ screen.label }} for the current Sort">{{ screen.label }}</a>
+    {% endfor %}
+    <button type="button" data-tv-fullscreen hidden>Fullscreen</button>
+</span>

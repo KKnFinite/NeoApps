@@ -5,7 +5,7 @@
 {% set ramp_names = ramps|map(attribute='name')|list %}
 {% set requested_ramp = request.args.get('ramp', 'Alpha')|title %}
 {% set mobile_ramp = requested_ramp if requested_ramp in ramp_names else ramp_names|first|default('Alpha') %}
-<div class="ucc-board-viewport"><section class="neosubzero-shell neosubzero-ucc" data-subzero-ucc data-ucc-mobile-view="{{ mobile_view }}" data-ucc-selected-ramp="{{ mobile_ramp }}" data-revision="{{ revision }}" data-revision-url="{{ url_for('neosubzero.ucc_revision_endpoint') }}" data-refresh-interval-ms="{{ refresh_status.live_screen_refresh_interval_ms }}" data-refresh-status="{{ refresh_status|tojson|forceescape }}" data-tv-default-interval-ms="{{ tv_default_interval_ms }}">
+<div class="ucc-board-viewport"><section class="neosubzero-shell neosubzero-ucc" data-subzero-ucc data-ucc-mobile-view="{{ mobile_view }}" data-ucc-selected-ramp="{{ mobile_ramp }}" data-revision="{{ revision }}" data-revision-url="{{ url_for('neosubzero.ucc_revision_endpoint') }}" data-refresh-interval-ms="{{ refresh_status.live_screen_refresh_interval_ms }}" data-refresh-status="{{ refresh_status|tojson|forceescape }}" data-tv-default-interval-ms="{{ tv_default_interval_ms }}"{% if request.args.get('tv') == '1' %} data-tv-on-load{% endif %}>
     <header class="neosubzero-head">
         <div><p>NEOSUB-ZERO</p><h1>DUCC</h1></div>
         <div class="neosubzero-ucc-head-actions">
@@ -15,6 +15,7 @@
         </div>
     </header>
     {% if not live_fragment %}
+    <div hidden data-ucc-tv-toolbar>{% include "neonodes/_tv_switch.html" %}</div>
     <span class="ucc-tv-refresh-status" data-ucc-tv-refresh-status role="status" hidden></span>
     {% include "neonodes/neosubzero/_nav.html" %}
 
@@ -110,9 +111,10 @@
     {% endif %}
 </section></div>
 {% if not live_fragment %}
+{% include "neonodes/_tv_switch_assets.html" %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/observed_weather.css', v='weather-117') }}">
 <script defer src="{{ url_for('static', filename='js/observed_weather.js', v='weather-117') }}"></script>
-<script src="{{ url_for('static', live='weather-117', filename='js/neosubzero_ucc.js', hours='20261121', v=STATIC_ASSET_VERSION, ucc='20261112-mobile-ramp-v1') }}" defer></script>
-<script src="{{ url_for('static', filename='js/neosubzero_board_view.js', v='weather-117') }}" defer></script>
+<script src="{{ url_for('static', filename='js/neosubzero_ucc.js', v=STATIC_ASSET_VERSION, ucc='tv-123') }}" defer></script>
+<script src="{{ url_for('static', filename='js/neosubzero_board_view.js', v='tv-123') }}" defer></script>
 {% endif %}
 {% endblock %}

@@ -44,6 +44,20 @@ class LiveScreenRefreshValue:
             return "Not registered"
         return "Render default"
 
+    def status(self, base_status=None):
+        status = dict(base_status or {})
+        window_enabled = status.get("auto_refresh_enabled", True) is not False
+        status.update(
+            auto_refresh_enabled=bool(window_enabled and self.enabled),
+            live_screen_refresh_interval_ms=self.effective_interval_ms,
+            configured_label=self.configured_label,
+            effective_label=self.effective_label,
+            source_label=self.source_label,
+        )
+        if not self.enabled:
+            status.update(reason="disabled", message="Live updates off", live_status_label="Live updates off")
+        return status
+
 
 @dataclass(frozen=True)
 class LiveScreenRefreshMutationResult:
@@ -62,27 +76,7 @@ def live_screen_refresh_value(gateway, screen_key, *, fallback_ms=None):
 
 def live_screen_refresh_status(gateway, screen_key, base_status=None):
     """Combine registry-backed timing with an operational-window status."""
-    value = live_screen_refresh_value(gateway, screen_key)
-    status = dict(base_status or {})
-    window_enabled = status.get("auto_refresh_enabled", True) is not False
-    status.update(
-        {
-            "auto_refresh_enabled": bool(window_enabled and value.enabled),
-            "live_screen_refresh_interval_ms": value.effective_interval_ms,
-            "configured_label": value.configured_label,
-            "effective_label": value.effective_label,
-            "source_label": value.source_label,
-        }
-    )
-    if not value.enabled:
-        status.update(
-            {
-                "reason": "disabled",
-                "message": "Live updates off",
-                "live_status_label": "Live updates off",
-            }
-        )
-    return status
+    return live_screen_refresh_value(gateway, screen_key).status(base_status)
 
 
 def live_screen_refresh_values(gateway, screen_keys, *, fallback_ms=None):

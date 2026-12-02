@@ -375,7 +375,9 @@ def register_template_helpers(app):
 
     app.jinja_env.filters["local_datetime"] = format_local_datetime
     from app.services.operational_navigation import visit_token
+    from app.services.tv_destinations import tv_destinations
     app.jinja_env.globals["operational_visit_token"] = visit_token
+    app.jinja_env.globals["tv_destinations"] = tv_destinations
     app.jinja_env.filters["local_time"] = format_local_time
     app.jinja_env.filters["motherbrain_alert_severity"] = format_motherbrain_alert_severity
     app.jinja_env.filters["role_label"] = format_role_label

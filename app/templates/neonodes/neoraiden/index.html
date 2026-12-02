@@ -2,7 +2,7 @@
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/observed_weather.css', v='weather-117') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/neoraiden.css', v=config.STATIC_ASSET_VERSION, rev='raiden-119') }}">
-<section class="raiden" data-raiden data-theme="dark" aria-label="NeoRaiden"
+<section class="raiden" data-raiden data-theme="dark" aria-label="NeoRaiden"{% if request.args.get('tv') == '1' %} data-tv-on-load{% endif %}
          data-windows='{{ poll_windows|tojson }}' data-revision="{{ revision }}" data-interval-ms="{{ refresh_interval_ms }}"
          data-state="{{ url_for('neoraiden.state', gateway=gateway.code, operation_id=selected_id) }}">
     <header class="rd-header">
@@ -15,6 +15,7 @@
         <input type="search" data-search aria-label="Find flight, tail or station" placeholder="Find flight, tail or station">
         <div class="rd-refresh"><span>Updated <time data-success></time></span><span data-refresh-status></span></div>
         <div class="rd-controls">
+            {% include "neonodes/_tv_switch.html" %}
             <button type="button" data-tv aria-pressed="false">TV Mode</button>
             <button type="button" data-theme-toggle aria-label="Light theme" aria-pressed="false">Light</button>
         </div>
@@ -24,6 +25,7 @@
     <div data-board>{% include "neonodes/neoraiden/_board.html" %}</div>
 </section>
 <script defer src="{{ url_for('static', filename='js/observed_weather.js', v='weather-117') }}"></script>
-<script defer src="{{ url_for('static', filename='js/neoraiden_workspace.js', v=config.STATIC_ASSET_VERSION, rev='weather-117') }}"></script>
-<script defer src="{{ url_for('static', filename='js/neoraiden.js', v=config.STATIC_ASSET_VERSION, rev='refresh-132') }}"></script>
+{% include "neonodes/_tv_switch_assets.html" %}
+<script defer src="{{ url_for('static', filename='js/neoraiden_workspace.js', v=config.STATIC_ASSET_VERSION, rev='tv-123') }}"></script>
+<script defer src="{{ url_for('static', filename='js/neoraiden.js', v=config.STATIC_ASSET_VERSION, rev='tv-123') }}"></script>
 {% endblock %}

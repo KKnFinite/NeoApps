@@ -13,7 +13,7 @@
     const marker = document.createComment("NeoRaiden workspace");
     const tvButton = one("[data-tv]");
     const fullscreenTarget = document.documentElement;
-    let tv = false, nativeFullscreen = false, entering = false;
+    let tv = false, nativeFullscreen = false, entering = false, leaving = false;
     let normalTheme = pref("theme") || "dark";
     let search = "", mobileView = "arrivals", remembered = null, priorScroll = 0, resizeFrame = 0;
     function applyTheme(theme) {
@@ -78,10 +78,16 @@
     }
     function exitTV(message = "") {
         tv = false;
-        if (nativeFullscreen && document.fullscreenElement === fullscreenTarget) {
+        if (document.fullscreenElement === fullscreenTarget) {
             document.exitFullscreen().catch(() => {});
         }
         nativeFullscreen = false;
+        if (root.hasAttribute("data-tv-on-load")) {
+            const url = new URL(location.href);
+            url.searchParams.delete("tv");
+            history.replaceState(history.state, "", url);
+            root.removeAttribute("data-tv-on-load");
+        }
         document.body.classList.remove("rd-projecting");
         root.classList.remove("rd-tv");
         marker.replaceWith(root);
@@ -146,6 +152,10 @@
             notice("TV Mode requires browser fullscreen. Allow fullscreen and try again.");
             return;
         }
+        showTV();
+        tvButton.focus({preventScroll:true});
+    }
+    function showTV() {
         remembered = capture();
         priorScroll = window.scrollY;
         root.before(marker);
@@ -159,7 +169,6 @@
         notice("");
         entering = false;
         fitTV();
-        tvButton.focus({preventScroll:true});
     }
     root.addEventListener("click", event => {
         const button = event.target.closest("button");
@@ -177,7 +186,17 @@
     });
     document.addEventListener("keydown", event => { if (tv && event.key === "Escape") exitTV(); });
     document.addEventListener("fullscreenchange", () => {
-        if (tv && nativeFullscreen && document.fullscreenElement !== fullscreenTarget) exitTV();
+        if (!tv || leaving) return;
+        if (document.fullscreenElement === fullscreenTarget) nativeFullscreen = true;
+        else if (nativeFullscreen) exitTV();
+    });
+    window.addEventListener("neo-tv:leaving", () => { leaving = true; });
+    window.addEventListener("pageshow", event => {
+        if (event.persisted && leaving) {
+            leaving = false;
+            nativeFullscreen = document.fullscreenElement === fullscreenTarget;
+            scheduleFit();
+        }
     });
     const observer = new ResizeObserver(scheduleFit);
     observer.observe(root);
@@ -191,4 +210,5 @@
     applyTheme(normalTheme);
     updateContext();
     normalView();
+    if (root.hasAttribute("data-tv-on-load")) showTV();
 })();

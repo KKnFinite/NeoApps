@@ -86,6 +86,7 @@
     const tvDesktop = window.matchMedia("(min-width:901px)");
     const cursorIdleMs = 3000;
     let tvMode = false;
+    let leaving = false;
     let cursorTimer = null;
     let syncRefreshMode = () => {};
 
@@ -145,6 +146,12 @@
         requestTvFullscreen();
     });
     tvExit?.addEventListener("click", () => {
+        if (root.hasAttribute("data-tv-on-load")) {
+            const url = new URL(window.location.href);
+            url.searchParams.delete("tv");
+            window.history.replaceState(window.history.state, "", url);
+            root.removeAttribute("data-tv-on-load");
+        }
         applyTvMode(false);
         if (document.fullscreenElement && typeof document.exitFullscreen === "function") {
             document.exitFullscreen().catch(() => {});
@@ -153,14 +160,15 @@
     document.addEventListener("fullscreenchange", () => {
         // Esc/browser exit from the user-initiated native fullscreen restores
         // the ordinary UCC chrome as well.
-        if (tvMode && !document.fullscreenElement) applyTvMode(false);
+        if (tvMode && !leaving && !document.fullscreenElement) tvExit?.click();
     });
     ["pointermove", "pointerdown", "touchstart", "keydown"].forEach((eventName) => {
         document.addEventListener(eventName, () => {
             if (tvMode) scheduleCursorHide();
         }, {passive: eventName !== "keydown"});
     });
-    if (tvDesktop.matches && readTvMode()) applyTvMode(true, {persist: false});
+    const directTv = tvDesktop.matches && root.hasAttribute("data-tv-on-load");
+    if (tvDesktop.matches && (directTv || readTvMode())) applyTvMode(true, {persist: false});
     tvDesktop.addEventListener?.("change", () => {
         if (!tvDesktop.matches && tvMode) applyTvMode(false, {persist: false});
     });
@@ -827,6 +835,7 @@
         statusOnlyOnFailure: true,
         continuousWhileVisible: true,
         staggerOnThrottle: true,
+        immediate: !directTv,
         poll: async () => {
             const pollingTv = tvMode;
             const url = new URL(root.dataset.revisionUrl, window.location.origin);
@@ -834,6 +843,7 @@
             const displayedRevision = editing() && deferredRevision ? deferredRevision : root.dataset.revision;
             url.searchParams.set("revision", pollingTv ? displayedRevision : root.dataset.revision);
             const payload = await fetchLive(url, response => response.json());
+            if (leaving) return;
             if (payload.ok !== true || typeof payload.revision !== "string") throw new Error("DUCC refresh failed");
             if (payload.refresh) {
                 if (pollingTv) tvStatus = payload.refresh;
@@ -842,7 +852,7 @@
             }
             // A deferred fragment remains pending for the management view.
             if (payload.revision !== displayedRevision && window.NeoLiveUpdates.insidePhysicalSort()) await refreshBoard();
-            if (pollingTv === tvMode) controller.setServerStatus(currentStatus());
+            if (!leaving && pollingTv === tvMode) controller.setServerStatus(currentStatus());
         },
     });
     const applyInterval = () => {
@@ -853,8 +863,21 @@
         controller.setServerStatus(currentStatus());
     };
     syncRefreshMode = () => {
+        if (leaving) return;
         applyRefreshStatus();
         controller.refreshNow({force: true});
     };
     applyRefreshStatus();
+    window.addEventListener("neo-tv:leaving", () => {
+        leaving = true;
+        controller.setEnabled(false);
+        clearCursorTimer();
+    });
+    window.addEventListener("pageshow", event => {
+        if (event.persisted && leaving) {
+            leaving = false;
+            applyRefreshStatus();
+            if (tvMode) scheduleCursorHide();
+        }
+    });
 })();

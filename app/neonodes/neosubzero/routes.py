@@ -25,8 +25,8 @@ from app.neonodes.neosubzero.services import (
     current_neosubzero_operation, has_departed_pretreat, mutate_pretreat,
     pretreat_refresh_status, pretreat_revision, subzero_refresh_status,
 )
-from app.services.live_screen_refresh import live_poll_scope, live_screen_refresh_status
-from app.services.live_screen_registry import UCC_TV_REFRESH_KEY, live_screen_definition
+from app.services.live_screen_refresh import live_poll_scope, live_screen_refresh_status, live_screen_refresh_values
+from app.services.live_screen_registry import UCC_TV_REFRESH_KEY
 from app.services.neosubzero_departure_deice import (
     OUTBOUND_REFRESH_KEY,
     PLAN_LABELS,
@@ -283,7 +283,8 @@ def ucc():
     session[LAST_PAGE_KEY] = "neosubzero.ucc"
     gateway = get_current_gateway()
     operation = _ucc_staffing_operation(
-        gateway, initialize=access["can_edit"] and request.method == "GET" and request.args.get("fragment") != "1",
+        gateway, initialize=(access["can_edit"] and request.method == "GET"
+                             and request.args.get("fragment") != "1" and request.args.get("tv") != "1"),
     )
     if request.method == "POST":
         if not access["can_edit"]:
@@ -393,6 +394,7 @@ def ucc():
     if (live_fragment and operation and access["can_edit"]
             and request.args.get("crew_options") == "shared" and request.args.get("staffing_grids") == "1"):
         grid_fragment = _staffing_grid_renderer(gateway, operation)
+    refresh_values = live_screen_refresh_values(gateway, (UCC_REFRESH_KEY, UCC_TV_REFRESH_KEY))
     html = render_template(
         "neonodes/neosubzero/ucc.html",
         gateway=gateway,
@@ -404,8 +406,8 @@ def ucc():
             operation,
             weather_revision=weather["revision"],
         ),
-        refresh_status=_deice_staffing_refresh(gateway, operation, weather_only=True),
-        tv_default_interval_ms=live_screen_definition(UCC_TV_REFRESH_KEY).default_interval_seconds * 1000,
+        refresh_status=refresh_values[UCC_REFRESH_KEY].status(),
+        tv_default_interval_ms=refresh_values[UCC_TV_REFRESH_KEY].effective_interval_ms,
         weather=weather,
         weather_animations_enabled=neosubzero_weather_animations_enabled(
             current_user

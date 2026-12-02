@@ -1,0 +1,23 @@
+.neo-tv-switch { display:none; }
+.rd-tv .neo-tv-switch, .ucc-tv-wallboard .neo-tv-switch, #sektor-tv .neo-tv-switch {
+    display:inline-flex; align-items:center; gap:4px; white-space:nowrap;
+}
+.neo-tv-switch :is(a,button) {
+    display:inline-flex; align-items:center; min-height:22px; padding:2px 6px;
+    background:var(--tv-switch-bg, #0d2232); color:var(--tv-switch-ink, #a8dcfa);
+    border:1px solid var(--tv-switch-border, #4c7894); border-radius:3px;
+    font:inherit; text-decoration:none; cursor:pointer;
+}
+.neo-tv-switch button[hidden] { display:none; }
+.neo-tv-switch :is(a,button):focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
+.rd-tv .neo-tv-switch { --tv-switch-bg:var(--accent-bg); --tv-switch-ink:var(--accent); --tv-switch-border:var(--line); font-size:.9em; }
+.ucc-tv-wallboard .neo-tv-switch { font-size:.74em; --tv-switch-bg:#101f30; --tv-switch-ink:#b5c9db; --tv-switch-border:var(--tv-edge); }
+.ucc-tv-wallboard[data-ucc-tv-theme="light"] .neo-tv-switch { --tv-switch-bg:var(--tv-plane-surface); --tv-switch-ink:var(--tv-muted); }
+.ucc-tv-wallboard .neo-tv-switch :is(a,button) { min-height:0; border-radius:.4em; padding:.22em .62em; }
+.sektor-tv-controls { position:fixed; top:3px; right:10px; z-index:1100; display:flex; align-items:center; gap:6px;
+    font:400 12px/1.3 var(--font-sans); --tv-switch-bg:#0a1117; --tv-switch-ink:#d2dfe8; --tv-switch-border:#354047; }
+.sektor-tv-controls .sektor-tv-exit { position:static; }
+/* DUCC uses its existing mobile management views below the TV breakpoint. */
+@media (max-width:900px) {
+    .neo-tv-switch [data-tv-destination="neosubzero.ucc"] { display:none; }
+}
