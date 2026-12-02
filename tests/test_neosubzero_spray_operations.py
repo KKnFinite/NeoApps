@@ -469,12 +469,15 @@ class NeoSubZeroSprayOperationsTest(unittest.TestCase):
         return person
 
     def _user(self, username, role, employee_id):
+        person = StaffingPerson.query.filter_by(employee_id=employee_id).one_or_none()
+        if person:
+            employee_id = person.employee_id = f"{person.id:07d}"
         user = User(
             username=username,
             email=f"{username}@example.com",
             employee_id=employee_id,
-            first_name="SubZero",
-            last_name="User",
+            first_name=person.first_name if person else "SubZero",
+            last_name=person.last_name if person else "User",
             full_name="SubZero User",
             role=role,
             is_active=True,

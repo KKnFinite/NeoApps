@@ -2322,11 +2322,14 @@ class NeoStaffingVacationSelectionTest(unittest.TestCase):
         return person
 
     def _user(self, username, role, employee_id=None):
+        person = StaffingPerson.query.filter_by(employee_id=employee_id).one_or_none() if employee_id else None
+        if person:
+            employee_id = person.employee_id = f"{person.id:07d}"
         user = User(
             username=username,
             email=f"{username}@example.com",
-            first_name=username.title(),
-            last_name="User",
+            first_name=person.first_name if person else username.title(),
+            last_name=person.last_name if person else "User",
             full_name=f"{username.title()} User",
             employee_id=employee_id or f"EMP-{username}",
             role="watcher",

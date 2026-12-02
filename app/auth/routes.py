@@ -463,6 +463,13 @@ def verify_email(token):
 @bp.route("/access-pending")
 @login_required
 def access_pending():
+    destination = _authenticated_landing_endpoint(current_user)
+    if destination != "auth.access_pending":
+        if destination != "auth.portal_dashboard" or user_can(PORTAL_VIEW_PERMISSION):
+            return redirect(url_for(destination))
+        # A portal policy restriction does not revoke independently approved apps.
+        from app.services.accounts_workspace import authorized_applications
+        return redirect(url_for(authorized_applications(current_user)[0]["endpoint"]))
     gateway = get_current_gateway()
     membership = GatewayMembership.query.filter_by(
         user_id=current_user.id,
@@ -1538,6 +1545,14 @@ def _apply_user_edit_form(user, form):
         if len(form[key]) > limit:
             raise ValueError(f"{key.replace('_',' ').title()} is too long.")
 
+    if employee_id != user.employee_id:
+        from app.services.staffing_identity import valid_id
+        from app.services.fuel_driver_accounts import guard_identity_unique, requested_driver
+        if user.scorpion_vendor or requested_driver(user):
+            raise ValueError("Use verified restricted-account ID correction.")
+        if employee_id:
+            valid_id(employee_id)
+            guard_identity_unique(employee_id, user.id)
     _raise_for_duplicate_identity(email, employee_id, user_id=user.id)
 
     old_email = _normalize_email(user.email)

@@ -7,6 +7,7 @@ from itsdangerous import BadSignature, URLSafeSerializer
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import joinedload
 
+from app.services.staffing_identity import Identity, linked_person
 from app.extensions import db
 from app.services.live_collaboration import entity_version, version_conflict
 from app.services import neostaffing_assignments as assignment_service
@@ -2081,14 +2082,13 @@ def _operational_area_id_set(values):
 
 def neosektor_manage_default_area(user):
     """Use the supervisor's active Staffing assignment, with the EBM fallback."""
-    employee_id = str(getattr(user, "employee_id", "") or "").strip()
-    if not employee_id:
+    if not getattr(user, "is_active", False):
         return "ebm"
     assignment = (
-        StaffingWorkAssignment.query.join(StaffingPerson)
+        StaffingWorkAssignment.query.join(StaffingPerson).join(Identity, Identity.person_id == StaffingPerson.id)
         .options(joinedload(StaffingWorkAssignment.work_area))
         .filter(
-            StaffingPerson.employee_id == employee_id,
+            Identity.user_id == user.id, Identity.state == "linked", StaffingPerson.active.is_(True),
             StaffingWorkAssignment.active.is_(True),
         )
         .first()
@@ -3048,13 +3048,7 @@ def can_user_directly_edit_reporting_relationship(user, app_role):
         return True
     if app_role == "watcher":
         return False
-    employee_id = str(getattr(user, "employee_id", "") or "").strip()
-    if not employee_id:
-        return False
-    person = StaffingPerson.query.filter(
-        StaffingPerson.active.is_(True),
-        func.lower(StaffingPerson.employee_id) == employee_id.lower(),
-    ).first()
+    person = linked_person(user)
     return bool(
         person
         and person.classification in DIRECT_REPORTING_EDITOR_CLASSIFICATIONS
@@ -4460,9 +4454,7 @@ def management_attendance_context_for_user(user):
             "assignments": [],
             "message": "Add an Employee ID to your NeoApps account before assigned staffing scope can resolve.",
         }
-    person = StaffingPerson.query.filter(
-        func.lower(StaffingPerson.employee_id) == employee_id.lower()
-    ).first()
+    person = linked_person(user)
     staffing_is_management = bool(
         person
         and person.active
@@ -6226,12 +6218,11 @@ def reports_context(filters=None, user=None):
 
 
 def linked_user_for_person(person):
-    if not person or not person.employee_id:
+    if not person or not person.active:
         return None
-    return User.query.filter(
-        User.is_active.is_(True),
-        func.lower(func.trim(User.employee_id)) == person.employee_id.strip().lower(),
-    ).first()
+    return User.query.join(Identity, Identity.user_id == User.id).filter(
+        User.is_active.is_(True), Identity.state == "linked", Identity.person_id == person.id,
+    ).one_or_none()
 
 
 def people_query(search=None, classification=None, active=None, employee_status=None):

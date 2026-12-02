@@ -2,7 +2,7 @@
 {% set requested = driver_identity and driver_identity.requested_driver %}
 <section class="aa-section aa-account-type">
 <h3>Account type &amp; identity</h3>
-<p>{{ account_type_labels[current_account_type] }}{% if requested %} · Requested: {{ account_type_labels[selected_account_type] }}{% endif %} · {{ 'ID verified' if ups_verified else 'ID unverified' }}</p>
+<p>{{ account_type_labels[current_account_type] }}{% if requested %} · Requested: {{ account_type_labels[selected_account_type] }}{% endif %}{% if current_account_type != 'full' or requested %} · {{ 'ID verified' if ups_verified else 'ID unverified' }}{% endif %}</p>
 <details{% if requested or error %} open{% endif %}><summary>{{ 'Review account type' if requested else 'Edit account type or identity' }}</summary>
 <form class="aa-form" method="post" action="{{ url_for('auth.account_type_decision',user_id=target_user.id,tab='access') }}" data-account-approval data-current-type="{{ current_account_type }}">
 {{ csrf_field() }}<input type="hidden" name="review_token" value="{{ review }}">
@@ -12,12 +12,11 @@
 </div>
 <p data-conversion-notice hidden>Converting to a restricted account removes staff application and node access.</p>
 <noscript><p>Converting to a restricted account removes staff application and node access.</p></noscript>
-<label class="aa-check"><input name="identity_confirmed" type="checkbox" value="yes"><span>I verified this employee’s identity and Employee / UPS ID.</span></label>
+<label class="aa-check" data-restricted-verification{% if selected_account_type == 'full' %} hidden{% endif %}><input name="identity_confirmed" type="checkbox" value="yes"><span>I verified this employee’s identity and Employee / UPS ID.</span></label>
 <div class="aa-grid">
-<label><span>Linked NeoStaffing Person ID (if required)</span><input name="staffing_person_id" inputmode="numeric"></label>
 <label><span>Decision reason (optional)</span><input name="reason" maxlength="2000"></label>
 </div>
 <div class="aa-actions"><button class="aa-button" name="outcome" value="approved" type="submit">{{ 'Approve account type' if requested else 'Save account type & identity' }}</button>
 {% if requested and app_access_rows|selectattr('app.code','equalto','neogateway')|selectattr('pending')|list %}<button class="aa-button secondary" name="outcome" value="denied" type="submit" formnovalidate>Deny account request</button>{% endif %}</div>
-</form></details></section>
+</form>{% if not requested %}<p class="aa-muted">Approve each requested application in Application access.</p>{% endif %}</details></section>
 {% endif %}

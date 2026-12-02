@@ -72,6 +72,7 @@ def create_app(config_class=Config, auto_bootstrap=False):
 
     Path(app.instance_path).mkdir(parents=True, exist_ok=True)
 
+    from app.services import staffing_identity  # Register transaction-local identity reconciliation.
     db.init_app(app)
     if _is_production_environment(app):
         from app.services.database_transfer import instrument_database_transfer

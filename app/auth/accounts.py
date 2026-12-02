@@ -37,6 +37,10 @@ def _tabs(active):
     choices = [("people", "People", "auth.accounts_people", legacy.USER_MANAGEMENT_VIEW_PERMISSION),
                ("requests", "Requests", "auth.accounts_requests", legacy.ACCESS_REQUESTS_VIEW_PERMISSION)]
     rows = [(key, label, url_for(endpoint)) for key, label, endpoint, permission in choices if user_can(permission)]
+    if administrator(current_user):
+        from app.services.staffing_identity import Identity, ERRORS
+        count = Identity.query.filter(Identity.state.in_(ERRORS)).count()
+        rows.append(("id-errors", f"ID Errors ({count})", url_for("auth.staffing_id_errors")))
     if platform_grandmaster(current_user):
         rows.append(("security", "Security & Permissions", url_for("auth.accounts_security")))
     if administrator(current_user):
@@ -237,7 +241,7 @@ def account_type_decision(user_id):
         db.session.rollback()
         return _profile(user_id,409 if isinstance(error,AccountConflict) else 400 if isinstance(error,ValueError) else 503,
             error=str(error) if isinstance(error,ValueError) else 'No changes saved. Please retry.')
-    flash('Account decision saved. Identity and operational history preserved.','success')
+    flash('Full account type saved. Review each requested application in Application access.' if request.form.get('account_type') == 'full' else 'Account decision saved.', 'success')
     return redirect(url_for('auth.account_profile',user_id=user_id,tab='access'))
 
 

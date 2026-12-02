@@ -113,10 +113,15 @@ def _bootstrap_database_once(app, username, email, password, used_fallback):
     watcher_reconciliation, watcher_verification = reconcile_watcher_nodes(user, gateway)
     if watcher_reconciliation:
         db.session.commit()
+    from app.services.staffing_identity_reconciliation import reconcile_accounts
+    identity_receipt = reconcile_accounts(user, gateway)
+    if identity_receipt:
+        db.session.commit()
     app.logger.info("NeoStaffing Door Final repair: corrected=%s", shift_door_finals_corrected)
 
     return {
         "username": user.username,
+        "staffing_identity_reconciliation": identity_receipt,
         "watcher_reconciliation": watcher_reconciliation,
         "watcher_verification": watcher_verification,
         "shift_door_finals_corrected": shift_door_finals_corrected,

@@ -5,6 +5,7 @@ import json
 
 from sqlalchemy import func, or_, literal
 
+from app.services.staffing_identity import linked_person
 from app.extensions import db
 from app.models import (
     StaffingChangeRequest,
@@ -1556,27 +1557,12 @@ def _require_approver(user):
 
 
 def _staffing_person_for_user(user):
-    employee_id = str(getattr(user, "employee_id", "") or "").strip()
-    if not employee_id:
-        return None
-    return StaffingPerson.query.filter(
-        StaffingPerson.active.is_(True),
-        func.lower(StaffingPerson.employee_id) == employee_id.lower(),
-    ).first()
+    return linked_person(user)
 
 
 def _person_for_user_from_rows(user, people):
-    employee_id = str(getattr(user, "employee_id", "") or "").strip().lower()
-    if not employee_id:
-        return None
-    return next(
-        (
-            person
-            for person in people
-            if person.active and person.employee_id.lower() == employee_id
-        ),
-        None,
-    )
+    person = linked_person(user)
+    return next((row for row in people if person and row.id == person.id), None)
 
 
 def _is_grandmaster(user, app_role):

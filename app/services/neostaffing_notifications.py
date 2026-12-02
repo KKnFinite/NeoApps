@@ -6,6 +6,7 @@ import json
 from sqlalchemy import func, or_, select, and_, cast, String, literal
 from sqlalchemy.orm import joinedload
 
+from app.services.staffing_identity import Identity, linked_person
 from app.extensions import db
 from app.models import (
     PortalAppAccess,
@@ -342,14 +343,7 @@ def _resolve_notification_navigation_state(user):
 
 
 def notification_person(user):
-    employee_id = str(getattr(user, "employee_id", "") or "").strip().lower()
-    if not employee_id:
-        return None
-    return request_cached("staffing.notification_person", user.id, lambda: db.session.query(
-        StaffingPerson.id, StaffingPerson.classification,
-    ).filter(
-        StaffingPerson.active.is_(True), func.lower(StaffingPerson.employee_id) == employee_id,
-    ).first())
+    return request_cached("staffing.notification_person", user.id, lambda: linked_person(user)) if user else None
 
 
 def descendant_unit_ids(roots):
@@ -472,22 +466,18 @@ def _active_people(person_ids, classifications=None):
 
 
 def _linked_user_ids_by_person(people):
-    person_by_employee_id = {
-        str(person.employee_id or "").strip().lower(): person.id
-        for person in people
-        if str(person.employee_id or "").strip()
-    }
-    if not person_by_employee_id:
+    person_ids = {person.id for person in people}
+    if not person_ids:
         return {}
     records = (
-        db.session.query(User.id, User.employee_id)
+        db.session.query(User.id, Identity.person_id).join(Identity, Identity.user_id == User.id)
         .join(
             PortalAppAccess,
             PortalAppAccess.user_id == User.id,
         )
         .filter(
             User.is_active.is_(True),
-            func.lower(User.employee_id).in_(list(person_by_employee_id)),
+            Identity.state == "linked", Identity.person_id.in_(person_ids),
             PortalAppAccess.app_code == "neostaffing",
             PortalAppAccess.status == "approved",
             PortalAppAccess.is_active.is_(True),
@@ -495,10 +485,8 @@ def _linked_user_ids_by_person(people):
         .all()
     )
     user_ids_by_person = {}
-    for user_id, employee_id in records:
-        person_id = person_by_employee_id.get(str(employee_id or "").lower())
-        if person_id:
-            user_ids_by_person.setdefault(person_id, set()).add(user_id)
+    for user_id, person_id in records:
+        user_ids_by_person.setdefault(person_id, set()).add(user_id)
     return user_ids_by_person
 
 

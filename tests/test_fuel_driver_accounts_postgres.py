@@ -25,8 +25,14 @@ class FuelDriverAccountsPostgresTest(unittest.TestCase):
             login_user(db.session.get(User,actor))
             return review_token(db.session.get(User,target))
 
+    def request_driver_identity(self, *ids):
+        with self.app.app_context():
+            db.session.add_all(FuelDriverIdentity(user_id=uid, requested_driver=True) for uid in ids)
+            db.session.commit()
+
     def test_two_accounts_cannot_claim_normalized_same_ups_id(self):
         actor,one=self.prepare();_,two=self.prepare()
+        self.request_driver_identity(one, two)
         tokens=[self.token(actor,id_) for id_ in (one,two)]
         barrier=Barrier(2);value='PG-'+uuid4().hex
         def save(index):
@@ -36,10 +42,12 @@ class FuelDriverAccountsPostgresTest(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool: results=list(pool.map(save,(0,1)))
         self.assertEqual(sum(r is None for r in results),1,results)
         with self.app.app_context():
-            self.assertEqual(FuelDriverIdentity.query.filter(FuelDriverIdentity.user_id.in_([one,two])).count(),1)
+            self.assertEqual(FuelDriverIdentity.query.filter(FuelDriverIdentity.user_id.in_([one,two]), FuelDriverIdentity.verified_at.is_not(None)).count(),1)
 
     def test_same_review_cannot_apply_two_identity_corrections(self):
-        actor,target=self.prepare();token=self.token(actor,target);barrier=Barrier(2)
+        actor,target=self.prepare()
+        self.request_driver_identity(target)
+        token=self.token(actor,target);barrier=Barrier(2)
         def save(index):
             barrier.wait(5)
             return self.run_as(actor,lambda: service.verify_ups_id(target,token,'PG-'+uuid4().hex,'Synthetic stale identity review'))

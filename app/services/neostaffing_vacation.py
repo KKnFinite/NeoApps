@@ -9,6 +9,7 @@ from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 
+from app.services.staffing_identity import Identity, linked_person
 from app.extensions import db
 from app.models import (
     PortalAppAccess,
@@ -353,13 +354,7 @@ def vacation_actor(user, hierarchy=None, leadership_rows=None):
             management_capacity_ids=all_ids,
         )
 
-    employee_id = str(getattr(user, "employee_id", "") or "").strip()
-    person = None
-    if employee_id:
-        person = StaffingPerson.query.filter(
-            StaffingPerson.active.is_(True),
-            func.lower(StaffingPerson.employee_id) == employee_id.casefold(),
-        ).first()
+    person = linked_person(user)
     if not person:
         return VacationActor(
             app_role=app_role,
@@ -488,13 +483,8 @@ def management_vacation_context(vacation_year, user, today=None, *, selected_are
     today = today or date.today()
     hierarchy = vacation_hierarchy()
     leadership = _management_leadership_rows()
-    actor_employee_id = str(getattr(user, "employee_id", "") or "").casefold()
-    actor_rows = [
-        row
-        for row in leadership
-        if str(getattr(row.person, "employee_id", "") or "").casefold()
-        == actor_employee_id
-    ]
+    person = linked_person(user)
+    actor_rows = [row for row in leadership if person and row.person_id == person.id]
     actor = vacation_actor(user, hierarchy, actor_rows)
     capacity_by_area = {
         row.area_unit_id: row
@@ -2219,8 +2209,10 @@ def management_calendar_users(*, hierarchy=None):
     """Load eligible management accounts, people, access, and authority in bounded reads."""
     hierarchy = hierarchy or vacation_hierarchy()
     users = User.query.filter_by(is_active=True).all()
-    people = StaffingPerson.query.filter(
-        StaffingPerson.active.is_(True),
+    people = db.session.query(Identity.user_id, StaffingPerson).join(
+        StaffingPerson, StaffingPerson.id == Identity.person_id,
+    ).filter(
+        Identity.state == "linked", StaffingPerson.active.is_(True),
         StaffingPerson.employee_status == "active",
         StaffingPerson.classification.in_(VACATION_VIEW_CALENDAR_OWNER_CLASSIFICATIONS),
     ).all()
@@ -2228,9 +2220,7 @@ def management_calendar_users(*, hierarchy=None):
         app_code="neostaffing", status="approved", is_active=True
     ).all()
     leadership = StaffingLeadershipAssignment.query.filter_by(active=True).all()
-    person_by_employee = {
-        str(person.employee_id or "").casefold(): person for person in people
-    }
+    person_by_user = dict(people)
     access_by_user = {row.user_id: row for row in access_rows}
     leadership_by_person = {}
     for row in leadership:
@@ -2240,7 +2230,7 @@ def management_calendar_users(*, hierarchy=None):
         access = access_by_user.get(user.id)
         app_role = access.role if access else None
         is_grandmaster = user.role == "grandmaster" or app_role == "grandmaster"
-        person = person_by_employee.get(str(user.employee_id or "").casefold())
+        person = person_by_user.get(user.id)
         if not is_grandmaster and (not access or not person):
             continue
         actor = _loaded_vacation_actor(
