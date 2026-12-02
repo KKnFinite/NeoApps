@@ -17,6 +17,7 @@ from app.extensions import db
 from app.models.neoscorpion_spear_observation import NeoScorpionSpearObservation as Observation
 from app.models.neoscorpion_spear_observation import NeoScorpionSpearFleetObservation as FleetObservation
 from app.services.neoscorpion_learning_vault import learning_vault_status
+from app.services import neoscorpion_spear_expiry as expiry
 from app.services.neoscorpion_spear_learning import SPEAR_ALGORITHM_VERSION, TEACH_SPEAR_REASON_CODES
 
 VERSION = 'spear-decision/v1'
@@ -169,7 +170,11 @@ def classify(evidence, state, fueler_id, truck_id):
     return 'matched' if (fueler_id, truck_id) == (recommendation['fueler_id'], recommendation['truck_id']) else 'different'
 
 
-def _enqueue(kind, assignment, gateway_id, payload, event_key, *, now=None):
+def _enqueue(kind, assignment, gateway_id, payload, event_key, *, now=None, sort_close=None):
+    if sort_close is None:
+        sort_close = expiry.open_operations(gateway_id).get(assignment.sort_date_operation_id)
+    if sort_close is None or expiry.utcnow() >= sort_close:
+        return None
     identifier = uuid4().hex
     record = dict(schema_version=VERSION, record_type=kind, id=identifier, gateway_id=gateway_id,
         operation_id=assignment.sort_date_operation_id, mission_id=assignment.sort_date_mission_id,
@@ -179,6 +184,8 @@ def _enqueue(kind, assignment, gateway_id, payload, event_key, *, now=None):
     existing = db.session.query(Observation.id).filter_by(event_key=event_key).first()
     if existing:
         return existing[0]
+    if expiry.utcnow() >= sort_close:
+        return None
     db.session.add(Observation(id=identifier, kind=kind, gateway_id=gateway_id,
         operation_id=record['operation_id'], mission_id=record['mission_id'], assignment_id=assignment.id,
         cycle_number=record['cycle_number'], payload=record, event_key=event_key,
@@ -228,7 +235,10 @@ def add_reason(gateway, actor, decision_id, reason, note):
         raise ValueError('Decision note must be at most 1000 characters.')
     assignment = db.session.get(NeoScorpionFuelAssignment, original.assignment_id)
     payload = dict(decision_id=original.id, actor_id=actor.id, reason=reason or None, note=note or None)
-    return _enqueue('reason', assignment, gateway.id, payload, _hash([original.id, payload]))
+    identifier = _enqueue('reason', assignment, gateway.id, payload, _hash([original.id, payload]))
+    if identifier is None:
+        raise ValueError('This Sort is closed for SPEAR learning.')
+    return identifier
 
 
 def validate_record(record):
@@ -318,6 +328,9 @@ def observe_fleet(gateway, operation, audit, step, actor, before):
         with db.session.begin_nested():
             if not enabled(gateway.id):
                 return
+            close = expiry.open_operations(gateway.id).get(operation.id)
+            if close is None:
+                return
             sent = db.session.scalars(select(NeoScorpionTopOffEvent).where(
                 NeoScorpionTopOffEvent.sort_date_operation_id == operation.id,
                 NeoScorpionTopOffEvent.fuel_truck_id == step.truck_id, NeoScorpionTopOffEvent.kind == 'sent')
@@ -333,6 +346,8 @@ def observe_fleet(gateway, operation, audit, step, actor, before):
                     reference_state=state,executed_step=asdict(step),
                     predicted_return_at=sent.spear_predicted_return_at_utc,roundtrip_policy=sent.spear_roundtrip_policy)))
             validate_record(record)
+            if expiry.utcnow() >= close:
+                return
             db.session.add(FleetObservation(id=identifier,kind='fleet',audit_id=audit.id,
                 sent_event_id=sent.id,gateway_id=gateway.id,payload=record))
             db.session.flush()
@@ -340,22 +355,30 @@ def observe_fleet(gateway, operation, audit, step, actor, before):
         current_app.logger.exception('SPEAR fleet learning capture deferred safely')
 
 
-def reconcile_fleet(gateway_id):
+def reconcile_fleet(gateway_id, operations=None):
     from sqlalchemy.orm import aliased
     from sqlalchemy import exists
     from app.models import NeoScorpionTopOffEvent
     sent=aliased(NeoScorpionTopOffEvent)
     returned=aliased(NeoScorpionTopOffEvent)
     outcome=aliased(FleetObservation)
+    if operations is None:
+        operations = expiry.open_operations(gateway_id)
+    if not operations:
+        return
     rows=db.session.execute(select(FleetObservation,sent,returned)
         .join(sent,sent.id==FleetObservation.sent_event_id)
         .join(returned,returned.sent_event_id==sent.id)
         .where(FleetObservation.gateway_id==gateway_id,FleetObservation.kind=='fleet',
+            sent.sort_date_operation_id.in_(operations),
+            or_(FleetObservation.attempts == 0, FleetObservation.verified_at.is_not(None)),
             ~exists(select(outcome.id).where(outcome.audit_id==FleetObservation.audit_id,outcome.kind=='fleet_outcome')))
         .order_by(FleetObservation.created_at).limit(20)).all()
     if not rows:
         return  # Let the bounded drain finish this read-only transaction.
     for decision,start,end in rows:
+        if expiry.utcnow() >= operations[start.sort_date_operation_id]:
+            continue
         minutes=(end.occurred_at_utc-start.occurred_at_utc).total_seconds()/60
         if minutes <= 0 or end.gallons is None:
             continue
@@ -407,12 +430,17 @@ def _unresolved_retry_after(created_at, now):
     return now + timedelta(hours=6)
 
 
-def reconcile(gateway_id, *, limit=40):
+def reconcile(gateway_id, *, limit=40, operations=None):
     """Only captured decisions; exact cycle/tail/visit/resource event evidence, no invented history."""
     from app.models import NeoScorpionFuelAssignment, NeoScorpionFuelingEvent, NeoScorpionFuelWorkState
     from app.services.neoscorpion_prof import event_math
     now = datetime.utcnow()
+    if operations is None:
+        operations = expiry.open_operations(gateway_id)
+    if not operations:
+        return
     decisions = db.session.scalars(select(Observation).where(Observation.gateway_id == gateway_id,
+        Observation.operation_id.in_(operations), or_(Observation.attempts == 0, Observation.verified_at.is_not(None)),
         Observation.kind == 'decision', Observation.reconciled_at.is_(None), Observation.reconcile_after <= now)
         .order_by(Observation.reconcile_after, Observation.id).limit(max(0, min(int(limit), 40)))
         .with_for_update(skip_locked=True).execution_options(populate_existing=True)).all()
@@ -451,6 +479,9 @@ def reconcile(gateway_id, *, limit=40):
     participation = participation_cycles(events)
     previous = None
     for item in decisions:
+        close = operations[item.operation_id]
+        if expiry.utcnow() >= close:
+            continue
         assignment = assignments[item.assignment_id]
         payload = item.payload['payload']
         relevant = [e for e in events if e.fuel_assignment_id == item.assignment_id
@@ -491,7 +522,8 @@ def reconcile(gateway_id, *, limit=40):
         proxy = type('Identity', (), dict(id=item.assignment_id, sort_date_operation_id=item.operation_id,
             sort_date_mission_id=item.mission_id, current_cycle_number=item.cycle_number))()
         if not any(_same_outcome(outcome, item, record) for outcome in previous.get(item.id, ())):
-            _enqueue('outcome', proxy, gateway_id, record, _hash(['outcome', item.id, record]))
+            if _enqueue('outcome', proxy, gateway_id, record, _hash(['outcome', item.id, record]), sort_close=close) is None:
+                continue
         # A current assignment can accept late evidence. Only a sealed
         # exact visit, or a closed cycle with every known visit sealed,
         # proves that this physical result cannot gain another event.
@@ -513,35 +545,43 @@ def reconcile(gateway_id, *, limit=40):
 
 
 def drain(gateway_id, *, limit=3):
-    """Bounded retryable delivery; invoked outside the operational request transaction."""
+    """Spend each optional delivery attempt durably before contacting the vault."""
+    from app.models import NeoScorpionTopOffEvent as TopOff
     from app.services.neoscorpion_learning_vault import export_decision_record, export_learning_record
     if not enabled(gateway_id):
         return 0
-    from app.services.neoscorpion_spear_expiry import purge_closed_unmatched
-    purge_closed_unmatched(gateway_id)
-    reconcile(gateway_id)
-    reconcile_fleet(gateway_id)
-    now = datetime.utcnow()
-    rows = db.session.scalars(select(Observation).where(Observation.gateway_id == gateway_id,
-        Observation.delivered_at.is_(None), Observation.retry_at <= now)
+    operations = expiry.open_operations(gateway_id)
+    if not operations:
+        db.session.rollback()
+        return 0
+    reconcile(gateway_id, operations=operations)
+    reconcile_fleet(gateway_id, operations=operations)
+    rows = db.session.scalars(select(Observation).where(*expiry.pending(Observation, gateway_id, operations),
+        Observation.attempts == 0)
         .order_by(Observation.created_at, Observation.id).limit(limit).with_for_update(skip_locked=True)).all()
-    fleet = db.session.scalars(select(FleetObservation).where(FleetObservation.gateway_id == gateway_id,
-        FleetObservation.delivered_at.is_(None), FleetObservation.retry_at <= now)
-        .order_by(FleetObservation.created_at,FleetObservation.id).limit(limit).with_for_update(skip_locked=True)).all()
-    rows = sorted([*rows,*fleet],key=lambda item:(item.created_at,item.id))[:limit]
+    fleet = db.session.execute(select(FleetObservation, TopOff.sort_date_operation_id)
+        .join(TopOff, TopOff.id == FleetObservation.sent_event_id)
+        .where(FleetObservation.gateway_id == gateway_id, TopOff.sort_date_operation_id.in_(operations),
+               FleetObservation.delivered_at.is_(None), FleetObservation.verified_at.is_(None), FleetObservation.attempts == 0)
+        .order_by(FleetObservation.created_at, FleetObservation.id).limit(limit)
+        .with_for_update(of=FleetObservation, skip_locked=True)).all()
+    rows = [(item, item.operation_id) for item in rows] + list(fleet)
+    rows.sort(key=lambda pair: (pair[0].created_at, pair[0].id))
     if not rows:
         db.session.rollback()
         return 0
     claims = []
-    for item in rows:
-        item.attempts += 1
-        item.retry_at = now + timedelta(minutes=5)
+    for item, operation_id in rows[:limit]:
+        item.attempts = 1
         identity = ((item.assignment_id, item.mission_id, item.operation_id, item.event_key)
                     if type(item) is Observation and item.kind in ('completed', 'backfill') else None)
-        claims.append((type(item), item.id, item.attempts, item.kind, json.loads(json.dumps(item.payload)), identity))
-    db.session.commit()  # Claim bounded work before any external I/O; retry leases survive crashes.
+        claims.append((type(item), item.id, item.kind, json.loads(json.dumps(item.payload)), identity, operation_id))
+    db.session.commit()
     delivered = 0
-    for model,identifier,attempt,kind,payload,identity in claims:
+    for model,identifier,kind,payload,identity,operation_id in claims:
+        close = operations[operation_id]
+        if expiry.utcnow() >= close:
+            continue
         try:
             # Frozen JSON is all delivery needs. No transaction spans R2 I/O.
             if identity:
@@ -549,16 +589,17 @@ def drain(gateway_id, *, limit=3):
                     raise ValueError('Completed snapshot identity/checksum differs.')
                 if payload['gateway']['id'] != gateway_id:
                     raise ValueError('Completed snapshot gateway differs.')
-            elif payload.get('id') != identifier or payload.get('record_type') != kind or payload.get('gateway_id') != gateway_id:
+            elif (payload.get('id') != identifier or payload.get('record_type') != kind
+                  or payload.get('gateway_id') != gateway_id or payload.get('operation_id') != operation_id):
                 raise ValueError('SPEAR observation identity differs.')
-            saved = (export_learning_record(payload) if model is Observation and kind in ('completed','backfill')
-                     else export_decision_record(payload))
+            export = export_learning_record if identity else export_decision_record
+            saved = export(payload, sort_close=close)
             if saved.get('verified') is not True:
                 raise ValueError('Archive read-back is not verified.')
-            item = db.session.query(model).filter_by(id=identifier, attempts=attempt, delivered_at=None).with_for_update().first()
+            item = db.session.query(model).filter_by(id=identifier, attempts=1, delivered_at=None).with_for_update().first()
             if item is None:
                 db.session.rollback()
-                continue  # Expired claim was replaced; its worker owns the receipt.
+                continue  # Cleanup may have discarded an unfinished copy at close.
             item.vault_key = saved['key']
             item.delivered_at = datetime.utcnow()
             item.verified_at = item.delivered_at
@@ -566,11 +607,7 @@ def drain(gateway_id, *, limit=3):
             delivered += 1
         except Exception:
             db.session.rollback()
-            db.session.query(model).filter_by(id=identifier, attempts=attempt, delivered_at=None).update({
-                'retry_at': datetime.utcnow() + timedelta(seconds=min(3600, 30 * 2 ** min(attempt, 6))),
-            })
-            db.session.commit()
-            current_app.logger.warning('SPEAR observation delivery deferred: id=%s', identifier)
+            current_app.logger.warning('SPEAR learning copy skipped after one attempt: id=%s', identifier)
     return delivered
 
 

@@ -1,135 +1,146 @@
-"""Bounded local SPEAR cleanup when a configured operational Sort ends.
-
-Only unmatched, non-final SPEAR decision observations and their local derived
-records are pruned. Never touches physical fueling history or R2 archives.
-"""
+"""Scope optional SPEAR learning to the owning operation's physical Sort."""
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.orm import aliased
 
 from app.extensions import db
-from app.models import (NeoScorpionFuelAssignment as Assignment, NeoScorpionFuelWorkState as Work,
-                        NeoScorpionFuelingEvent, SortDateOperation, SortTimelineSortSetting)
-from app.models.neoscorpion_spear_observation import NeoScorpionSpearObservation as Observation
-from app.services.gateway_matrix import gateway_timezone
+from app.models import (Gateway, GatewaySortMatrix, NeoScorpionSpearFleetObservation as Fleet,
+                        NeoScorpionSpearObservation as Observation, NeoScorpionTopOffEvent,
+                        SortDateOperation as Operation, SortTimelineSettings, SortTimelineSortSetting as Window)
+from app.services.gateway_matrix import DAY_OPTIONS, configured_sort_times_utc, gateway_timezone
 
 
-def sort_ended(operation, window, now_utc, tz_name):
-    if not operation or not window or not window.sort_window_start_local or not window.sort_window_end_local:
-        return False
-    start = datetime.combine(operation.sort_date, window.sort_window_start_local)
-    end = datetime.combine(operation.sort_date, window.sort_window_end_local)
-    if end <= start:
-        end += timedelta(days=1)
+def utcnow():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _zone():
     try:
-        zone = ZoneInfo(tz_name)
-        # Ambiguous/nonexistent local times must never expire evidence early.
-        end_utc = max(end.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc)
-                      for fold in (0, 1)).replace(tzinfo=None)
-    except (ZoneInfoNotFoundError, TypeError, ValueError):
-        return False
-    return now_utc >= end_utc
+        return ZoneInfo(gateway_timezone())
+    except (ZoneInfoNotFoundError, ValueError, TypeError):
+        return None
 
 
-def _connected():
-    """Indexed EXISTS, including a physical visit not yet posted as an event."""
-    p = Observation.payload['payload']
-    work_id = p['work_id'].as_integer()
-    fueler, truck = p['selected']['fueler_id'].as_integer(), p['selected']['truck_id'].as_integer()
-    later = aliased(Observation)
-    boundary = select(func.min(later.created_at)).where(
-        later.assignment_id == Observation.assignment_id, later.cycle_number == Observation.cycle_number,
-        later.kind == 'decision', later.created_at > Observation.created_at).correlate(Observation).scalar_subquery()
-    event = select(NeoScorpionFuelingEvent.id).where(
-        NeoScorpionFuelingEvent.fuel_assignment_id == Observation.assignment_id,
-        NeoScorpionFuelingEvent.cycle_number == Observation.cycle_number,
-        NeoScorpionFuelingEvent.tail_number == p['tail'].as_string(),
-        NeoScorpionFuelingEvent.fueler_user_id == fueler, NeoScorpionFuelingEvent.fuel_truck_id == truck,
-        or_(work_id.is_(None), NeoScorpionFuelingEvent.fuel_work_state_id == work_id),
-        NeoScorpionFuelingEvent.started_at_utc >= Observation.created_at,
-        or_(boundary.is_(None), NeoScorpionFuelingEvent.started_at_utc < boundary)
-    ).correlate(Observation).exists()
-    physical = select(Work.id).where(
-        Work.fuel_assignment_id == Observation.assignment_id, Work.tail_number == p['tail'].as_string(),
-        Work.physical_cycle_number == Observation.cycle_number, Work.physical_truck_id == truck,
-        or_(work_id == Work.id, and_(work_id.is_(None), Work.physical_fueler_user_id == fueler)),
-        or_(Work.manual_on_at_utc.is_not(None), Work.confirmed_on_at_utc.is_not(None))
-    ).correlate(Observation).exists()
-    return or_(event, physical)
+def _timeline(query, gateway_id):
+    return (query.join(Gateway, Gateway.id == Window.gateway_id)
+            .join(SortTimelineSettings, SortTimelineSettings.id == Window.settings_id)
+            .where(Window.gateway_id == gateway_id, Window.gateway_code == Gateway.code,
+                   SortTimelineSettings.gateway_id == gateway_id))
 
 
-def purge_closed_unmatched(gateway_id, *, now_utc=None, limit=400):
-    now_utc = now_utc or datetime.utcnow()
-    windows = {w.sort_name: w for w in SortTimelineSortSetting.query.filter_by(gateway_id=gateway_id)}
-    if not windows:
-        return 0
-    tz = gateway_timezone()
-    try:
-        today = now_utc.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(tz)).date()
-    except (ZoneInfoNotFoundError, TypeError, ValueError):
-        return 0
-    closed_sorts = []
-    for name, window in windows.items():
-        if not window.sort_window_start_local or not window.sort_window_end_local:
+def open_operations(gateway_id, at=None):
+    """Operation id -> exclusive UTC close. A concurrent Sort never extends another."""
+    zone = _zone()
+    if zone is None:
+        return {}
+    at = at or utcnow()
+    today = at.replace(tzinfo=timezone.utc).astimezone(zone).date()
+    yesterday = today - timedelta(days=1)
+    matrix = GatewaySortMatrix
+    query = _timeline(select(Operation.id, Operation.sort_date, Window.sort_window_start_local,
+                             Window.sort_window_end_local).select_from(Window), gateway_id)
+    rows = db.session.execute(query.join(Operation, and_(
+        Operation.gateway_code == Gateway.code, Operation.sort_name == Window.sort_name))
+        .join(matrix, and_(matrix.gateway_id == Gateway.id, matrix.gateway_code == Gateway.code,
+                           matrix.sort_name == Window.sort_name))
+        .where(Gateway.is_active.is_(True), Operation.archived_at_utc.is_(None),
+               or_(Operation.gateway_id.is_(None), Operation.gateway_id == gateway_id),
+               matrix.is_active.is_(True),
+               or_(*(and_(Operation.sort_date == day, matrix.day_of_week == DAY_OPTIONS[day.weekday()][0])
+                     for day in (yesterday, today)))))
+    active = {}
+    for operation_id, day, start, end in rows:
+        first, last = configured_sort_times_utc(day, start, end, zone)
+        if first and first.replace(tzinfo=None) <= at < last.replace(tzinfo=None):
+            active[operation_id] = last.replace(tzinfo=None)
+    return active
+
+
+def closed_operations(gateway_id, at):
+    """Select only operations whose configured close has definitely passed."""
+    zone = _zone()
+    if zone is None:
+        return None
+    today = at.replace(tzinfo=timezone.utc).astimezone(zone).date()
+    rows = db.session.execute(_timeline(select(Window.sort_name, Window.gateway_code,
+        Window.sort_window_start_local, Window.sort_window_end_local), gateway_id))
+    conditions = []
+    for name, code, start, end in rows:
+        if not start or not end or start == end:
             continue
-        day = today
-        for _ in range(2):
-            if sort_ended(type('SortDay', (), {'sort_date': day})(), window, now_utc, tz):
-                break
-            day -= timedelta(days=1)
-        closed_sorts.append(and_(SortDateOperation.sort_name == name, SortDateOperation.sort_date <= day))
-    if not closed_sorts:
+        # Older operations have certainly ended. For the two dates that can
+        # intersect today use the configured instant, including DST validation.
+        cutoff = today - timedelta(days=2)
+        days = [Operation.sort_date <= cutoff]
+        for day in (today - timedelta(days=1), today):
+            _, close = configured_sort_times_utc(day, start, end, zone)
+            if close:
+                # At a repeated local hour, stop delivery at the canonical close
+                # but leave unfinished evidence until both possible closes pass.
+                latest = close.astimezone(zone).replace(fold=1).astimezone(timezone.utc)
+                if at >= max(close, latest).replace(tzinfo=None):
+                    days.append(Operation.sort_date == day)
+        conditions.append(and_(Operation.gateway_code == code, Operation.sort_name == name, or_(*days)))
+    if conditions:
+        return select(Operation.id).where(or_(Operation.gateway_id == gateway_id, Operation.gateway_id.is_(None)),
+                                          or_(*conditions))
+    return None
+
+
+def for_operations(model, operations):
+    if model is Observation:
+        return Observation.operation_id.in_(operations)
+    return Fleet.sent_event_id.in_(select(NeoScorpionTopOffEvent.id).where(
+        NeoScorpionTopOffEvent.sort_date_operation_id.in_(operations)))
+
+
+def pending(model, gateway_id, operations):
+    return (model.gateway_id == gateway_id, model.delivered_at.is_(None),
+            model.verified_at.is_(None), for_operations(model, operations))
+
+
+def discardable(model, gateway_id, operations):
+    # A saved outcome/reason can still need its parent in the historical scorecard.
+    child = aliased(model)
+    if model is Observation:
+        parent_kind = 'decision'
+        link = and_(child.assignment_id == model.assignment_id, child.kind.in_(('reason', 'outcome')),
+                    child.payload['payload']['decision_id'].as_string() == model.id)
+    else:
+        parent_kind = 'fleet'
+        link = and_(child.audit_id == model.audit_id, child.kind == 'fleet_outcome')
+    # A committed claim may be writing its verification receipt concurrently.
+    # Discard failed children first; the parent can go on a subsequent safety scan.
+    protected_child = select(child.id).where(child.gateway_id == gateway_id, link,
+        or_(child.attempts > 0, child.delivered_at.is_not(None), child.verified_at.is_not(None))).correlate(model).exists()
+    return (*pending(model, gateway_id, operations), or_(model.kind != parent_kind, ~protected_child))
+
+
+def has_pending(gateway_id, operations, *, unattempted_only=False):
+    if operations is None:
+        return False
+    checks = []
+    for model in (Observation, Fleet):
+        if unattempted_only:
+            query = select(model.id).where(*pending(model, gateway_id, operations), model.attempts == 0)
+        else:
+            query = select(model.id).where(*discardable(model, gateway_id, operations))
+        checks.append(query.exists())
+    return db.session.scalar(select(or_(*checks)))
+
+
+def discard_expired(gateway_id, *, now_utc=None, limit=400):
+    """Remove local unfinished copies on existing safety scans. Never touch the vault."""
+    operations = closed_operations(gateway_id, now_utc or utcnow())
+    if operations is None:
         return 0
-    connected = _connected()
-    candidates = db.session.scalars(
-        select(Observation).join(SortDateOperation, SortDateOperation.id == Observation.operation_id)
-        .where(Observation.gateway_id == gateway_id, SortDateOperation.gateway_id == gateway_id,
-               Observation.kind == 'decision', Observation.reconciled_at.is_(None),
-               or_(*closed_sorts), ~connected,
-               ~and_(Observation.attempts > 0, Observation.verified_at.is_(None)))
-        .order_by(SortDateOperation.sort_date, Observation.created_at, Observation.id)
-        .limit(max(1, min(int(limit), 400))).with_for_update(of=Observation, skip_locked=True)
-    ).all()
-    if not candidates:
-        return 0
-    # Canonical ON/completion writers lock the assignment. Skip busy owners,
-    # then recheck after the lock: a newly committed event/ON must win.
-    owners = set(db.session.scalars(select(Assignment.id).where(
-        Assignment.id.in_({c.assignment_id for c in candidates})).with_for_update(skip_locked=True)))
-    ids = [c.id for c in candidates if c.assignment_id in owners]
-    protected = set(db.session.scalars(select(Observation.id).where(
-        Observation.id.in_(ids), connected))) if ids else set()
-    discard = [identifier for identifier in ids if identifier not in protected]
-    if not discard:
-        db.session.rollback()
-        return 0
-    parent = Observation.payload['payload']['decision_id'].as_string()
-    children = db.session.execute(select(Observation.id, parent.label('parent')).where(
-        Observation.gateway_id == gateway_id, Observation.kind.in_(('outcome', 'reason')),
-        parent.in_(discard)).limit(2001)).all()
-    if len(children) > 2000:
-        db.session.rollback()
-        return 0
-    linked = db.session.scalars(select(Observation).where(Observation.id.in_([c.id for c in children]))
-        .with_for_update(skip_locked=True).execution_options(populate_existing=True)).all() if children else []
-    locked = {r.id:r for r in linked}
-    # A lost PUT response or expired crash lease is still uncertain. Retain the
-    # whole family until delivery verifies it, never orphan an in-flight export.
-    blocked = {c.parent for c in children if c.id not in locked
-               or (locked[c.id].attempts > 0 and locked[c.id].verified_at is None)}
-    discard = [identifier for identifier in discard if identifier not in blocked]
-    if not discard:
-        db.session.rollback()
-        return 0
-    linked = [locked[c.id] for c in children if c.parent in discard]
-    if linked:
-        db.session.execute(delete(Observation).where(
-            Observation.gateway_id == gateway_id, Observation.kind.in_(('outcome', 'reason')),
-            Observation.id.in_([l.id for l in linked])))
-    db.session.execute(delete(Observation).where(
-        Observation.gateway_id == gateway_id, Observation.kind == 'decision',
-        Observation.reconciled_at.is_(None), Observation.id.in_(discard)))
+    count = 0
+    for model in (Observation, Fleet):
+        scope = discardable(model, gateway_id, operations)
+        ids = select(model.id).where(*scope).order_by(model.created_at, model.id).limit(limit).with_for_update(skip_locked=True)
+        count += db.session.execute(delete(model).where(model.id.in_(ids), model.verified_at.is_(None),
+            model.delivered_at.is_(None)).execution_options(synchronize_session=False)).rowcount
     db.session.commit()
-    return len(discard)
+    return count

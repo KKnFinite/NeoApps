@@ -44,66 +44,46 @@ class SpearReconciliationPostgresTest(cases.SpearReconciliationTest):
             super().setUp()
         self.app = self.fixture.app
 
-    def test_purge_skips_canonical_writer_and_recovers_after_rollback(self):
-        from app.services.neoscorpion_spear_expiry import purge_closed_unmatched
-        self._sort_window()
-        self.assignment.assigned_truck_id = None
-        row = self.decision(sealed=False)
-        identifier, gateway_id, owner = row.id, self.gateway.id, self.assignment.id
-        with db.engine.connect() as connection:
-            transaction = connection.begin()
-            connection.execute(text('SELECT id FROM neoscorpion_fuel_assignments WHERE id=:id FOR UPDATE'), {'id': owner})
-            self.assertEqual(purge_closed_unmatched(gateway_id, now_utc=datetime(2026, 9, 4, 12)), 0)
-            self.assertIsNotNone(db.session.get(Observation, identifier))
-            db.session.rollback()
-            transaction.rollback()
-        self.assertEqual(purge_closed_unmatched(gateway_id, now_utc=datetime(2026, 9, 4, 12)), 1)
-
-    def test_reason_insertion_locks_parent_against_concurrent_purge(self):
-        from app.services.neoscorpion_spear_expiry import purge_closed_unmatched
-        self._sort_window()
-        self.assignment.assigned_truck_id = None
-        row = self.decision(sealed=False)
-        gateway_id = self.gateway.id
-        child = service.add_reason(self.gateway, self.user, row.id, None, 'Synthetic review')
-        with self.app.app_context():
-            self.assertEqual(purge_closed_unmatched(gateway_id, now_utc=datetime(2026, 9, 4, 12)), 0)
-            db.session.remove()
-        db.session.commit()
-        self.assertIsNotNone(db.session.get(Observation, child))
-
-    def test_expired_archive_lease_cannot_be_deleted_during_provider_io(self):
-        from app.services.neoscorpion_spear_expiry import purge_closed_unmatched
-        self._sort_window()
-        self.assignment.assigned_truck_id = None
+    def test_cleanup_skips_locked_receipt_then_discards_without_retry(self):
+        from app.services.neoscorpion_spear_expiry import discard_expired
         row = self.decision(sealed=False)
         identifier, gateway_id = row.id, self.gateway.id
+        db.session.remove()
+        with db.engine.begin() as connection:
+            connection.execute(text('SELECT id FROM neoscorpion_spear_observations WHERE id=:id FOR UPDATE'), {'id': identifier})
+            self.assertEqual(discard_expired(gateway_id, now_utc=datetime(2026, 9, 4, 12)), 0)
+        self.assertEqual(discard_expired(gateway_id, now_utc=datetime(2026, 9, 4, 12)), 1)
+
+    def test_competing_worker_and_restart_do_not_repeat_uncertain_delivery(self):
+        row = self.decision(sealed=False)
+        row.reconciled_at = self.now
+        db.session.commit()
+        identifier, gateway_id = row.id, self.gateway.id
         entered, release = Event(), Event()
-        def export(payload):
+        def export(payload, *, sort_close):
             entered.set()
             self.assertTrue(release.wait(10))
-            return {'verified': True, 'key': 'synthetic/verified'}
+            raise OSError('Lost provider response')
         def worker():
             with self.app.app_context():
-                try: return service.drain(gateway_id, limit=1)
-                finally: db.session.remove()
-        with patch('app.services.neoscorpion_spear_expiry.purge_closed_unmatched', return_value=0), \
-             patch('app.services.neoscorpion_learning_vault.export_decision_record', side_effect=export):
+                try:
+                    return service.drain(gateway_id)
+                finally:
+                    db.session.remove()
+        with patch('app.services.neoscorpion_learning_vault.export_decision_record', side_effect=export) as remote:
             with ThreadPoolExecutor(max_workers=1) as pool:
                 future = pool.submit(worker)
                 try:
                     self.assertTrue(entered.wait(10))
-                    db.session.expire_all()
-                    claimed = db.session.get(Observation, identifier)
-                    self.assertEqual(claimed.attempts, 1)
-                    claimed.retry_at = datetime(2026, 9, 4)  # Crash lease expired while GET is pending.
-                    db.session.commit()
-                    self.assertEqual(purge_closed_unmatched(gateway_id, now_utc=datetime(2026, 9, 4, 12)), 0)
-                    self.assertIsNotNone(db.session.get(Observation, identifier))
-                finally: release.set()
-                self.assertEqual(future.result(timeout=10), 1)
+                    self.assertEqual(worker(), 0)
+                finally:
+                    release.set()
+                self.assertEqual(future.result(timeout=10), 0)
+            self.assertEqual(worker(), 0)
+            remote.assert_called_once()
         db.session.expire_all()
-        self.assertIsNotNone(db.session.get(Observation, identifier).verified_at)
+        self.assertEqual(db.session.get(Observation, identifier).attempts, 1)
+        self.assertIsNone(db.session.get(Observation, identifier).verified_at)
 
     def test_concurrent_workers_cannot_duplicate_one_final_outcome(self):
         row = self.decision()

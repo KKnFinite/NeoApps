@@ -12,7 +12,7 @@ from app.models import NeoScorpionFuelingEvent as FuelEvent, NeoScorpionFuelWork
 from app.models import SortTimelineSettings, SortTimelineSortSetting
 from app.models import NeoScorpionFuelingEventTankSnapshot as TankSnapshot
 from app.models.neoscorpion_spear_observation import NeoScorpionSpearObservation as Observation
-from app.services import neoscorpion_spear_decisions as service
+from app.services import neoscorpion_spear_decisions as service, neoscorpion_spear_expiry as expiry
 from tests import test_neoscorpion_spear_decisions as cases
 
 
@@ -56,6 +56,7 @@ class SpearReconciliationTest(unittest.TestCase):
         identifier = self.observe()
         db.session.commit()
         self.gateway_id = self.gateway.id
+        self.operation_id = self.operation.id
         return db.session.get(Observation, identifier)
 
     def reconcile(self, *, advance=True):
@@ -64,7 +65,7 @@ class SpearReconciliationTest(unittest.TestCase):
             # minutes. Exercise recovery at the actual next eligible deadline.
             Clock.value += timedelta(hours=6, minutes=1)
         with patch.object(service, 'datetime', Clock):
-            service.reconcile(self.gateway_id)
+            service.reconcile(self.gateway_id, operations={self.operation_id: datetime(2026, 9, 4, 10)})
 
     def _sort_window(self):
         parent = SortTimelineSettings.query.filter_by(gateway_id=self.gateway.id).first()
@@ -83,86 +84,46 @@ class SpearReconciliationTest(unittest.TestCase):
         db.session.commit()
         return window
 
-    def test_closed_sort_uses_actual_local_end_including_dst(self):
-        from app.services.neoscorpion_spear_expiry import sort_ended
+    def test_close_discards_only_unfinished_copies_and_preserves_operational_history(self):
+        from app.models import NeoScorpionFuelAuditEntry, NeoScorpionFuelAssignment, SortDateMission
+        from app.services.neoscorpion_spear_learning_capture import capture_completed_learning_outcome
+        row = self.decision()
+        self.reconcile()
+        saved = Observation.query.filter_by(kind='outcome').one()
+        saved.delivered_at = saved.verified_at = datetime(2026, 9, 4, 9)
+        row.attempts = 1  # The saved outcome still references this decision.
+        self.assertTrue(capture_completed_learning_outcome(self.gateway, self.assignment.id).captured)
+        Observation.query.filter_by(kind='completed').one().attempts = 1163
+        db.session.commit()
+        def records():
+            models = (FuelEvent, Work, TankSnapshot, NeoScorpionFuelAuditEntry, NeoScorpionFuelAssignment, SortDateMission)
+            return [db.session.execute(model.__table__.select().order_by(model.id)).all() for model in models]
+        before, saved_id, parent_id, payload = records(), saved.id, row.id, deepcopy(saved.payload)
+        self.assertEqual(expiry.discard_expired(self.gateway_id, now_utc=datetime(2026, 9, 4, 9, 59)), 0)
+        self.assertEqual(expiry.discard_expired(self.gateway_id, now_utc=datetime(2026, 9, 4, 10)), 1)
+        self.assertEqual(expiry.discard_expired(self.gateway_id, now_utc=datetime(2026, 9, 4, 12)), 0)
+        self.assertEqual({item.id for item in Observation.query.all()}, {parent_id, saved_id})
+        self.assertEqual(db.session.get(Observation, saved_id).payload, payload)
+        self.assertEqual(before, records())
+
+    def test_invalid_configuration_blocks_delivery_and_destructive_expiry(self):
+        row = self.decision()
         window = self._sort_window()
-        operation = SimpleNamespace(sort_date=date(2026, 11, 3))
-        self.assertFalse(sort_ended(operation, window, datetime(2026, 11, 4, 10, 59), 'America/Chicago'))
-        self.assertTrue(sort_ended(operation, window, datetime(2026, 11, 4, 11), 'America/Chicago'))
         window.sort_window_end_local = None
-        self.assertFalse(sort_ended(operation, window, datetime(2026, 11, 5), 'America/Chicago'))
-
-    def test_unmatched_decision_and_derived_outcome_purge_only_after_close(self):
-        from app.services.neoscorpion_spear_expiry import purge_closed_unmatched
-        self._sort_window()
-        self.assignment.assigned_truck_id = None
-        row = self.decision(sealed=False)
-        self.reconcile()
-        outcome = Observation.query.filter_by(kind='outcome').one()
-        self.assertIsNone(row.reconciled_at)
-        events_before, works_before = FuelEvent.query.count(), Work.query.count()
-        self.assertEqual(purge_closed_unmatched(
-            self.gateway.id, now_utc=datetime(2026, 9, 4, 9, 59)), 0)
-        self.assertEqual(purge_closed_unmatched(
-            self.gateway.id, now_utc=datetime(2026, 9, 4, 10)), 1)
-        self.assertIsNone(Observation.query.filter_by(id=row.id).first())
-        self.assertIsNone(Observation.query.filter_by(id=outcome.id).first())
-        self.assertEqual((FuelEvent.query.count(), Work.query.count()), (events_before, works_before))
-        self.assertEqual(purge_closed_unmatched(
-            self.gateway.id, now_utc=datetime(2026, 9, 4, 12)), 0)
-
-    def test_connected_physical_decision_is_never_purged(self):
-        from app.services.neoscorpion_spear_expiry import purge_closed_unmatched
-        self._sort_window()
-        row = self.decision(sealed=False)
-        self.assertEqual(purge_closed_unmatched(
-            self.gateway.id, now_utc=datetime(2026, 9, 4, 12)), 0)
-        self.assertIsNotNone(Observation.query.filter_by(id=row.id).first())
-
-    def test_started_visit_without_completion_event_is_not_unmatched(self):
-        from app.services.neoscorpion_spear_expiry import purge_closed_unmatched
-        self._sort_window()
-        row = self.decision(sealed=False)
-        event_row = FuelEvent.query.one()
-        TankSnapshot.query.filter_by(fueling_event_id=event_row.id).delete(synchronize_session=False)
-        db.session.delete(event_row)
         db.session.commit()
-        self.assertEqual(purge_closed_unmatched(self.gateway.id,
-            now_utc=datetime(2026, 9, 4, 12)), 0)
-        self.assertIsNotNone(db.session.get(Observation, row.id))
+        with patch('app.services.neoscorpion_learning_vault.export_decision_record') as remote:
+            self.assertEqual(service.drain(self.gateway.id), 0)
+            remote.assert_not_called()
+        self.assertEqual(expiry.discard_expired(self.gateway.id, now_utc=datetime(2027, 1, 1)), 0)
+        self.assertIsNotNone(Observation.query.filter_by(id=row.id).one())
 
-    def test_unverified_upload_attempt_keeps_durable_receipt(self):
-        from app.services.neoscorpion_spear_expiry import purge_closed_unmatched
-        self._sort_window()
-        self.assignment.assigned_truck_id = None
-        row = self.decision(sealed=False)
-        row.attempts = 1
-        row.retry_at = datetime(2026, 9, 4, 11, 59)  # Even an expired crash lease.
-        db.session.commit()
-        self.assertEqual(purge_closed_unmatched(self.gateway.id,
-            now_utc=datetime(2026, 9, 4, 12)), 0)
-        self.assertIsNotNone(db.session.get(Observation, row.id))
-
-    def test_uncertain_child_export_retains_whole_family(self):
-        from app.services.neoscorpion_spear_expiry import purge_closed_unmatched
-        self._sort_window()
-        self.assignment.assigned_truck_id = None
-        row = self.decision(sealed=False)
-        self.reconcile()
-        child = Observation.query.filter_by(kind='outcome').one()
-        child.attempts = 1
-        db.session.commit()
-        self.assertEqual(purge_closed_unmatched(self.gateway.id,
-            now_utc=datetime(2026, 9, 4, 12)), 0)
-        self.assertEqual(Observation.query.filter(Observation.id.in_([row.id, child.id])).count(), 2)
-
-    def test_missing_window_protects_unmatched_decision(self):
-        from app.services.neoscorpion_spear_expiry import purge_closed_unmatched
-        self.assignment.assigned_truck_id = None
-        row = self.decision(sealed=False)
-        self.assertEqual(purge_closed_unmatched(self.gateway.id,
-            now_utc=datetime(2027, 1, 1)), 0)
-        self.assertIsNotNone(db.session.get(Observation, row.id))
+    def test_expired_sort_never_requeues_from_backfill_or_late_activity(self):
+        from app.services.neoscorpion_spear_learning_capture import capture_current_sort_learning_outcomes, capture_completed_learning_outcome
+        with patch.object(expiry, 'utcnow', return_value=datetime(2026, 9, 4, 10)):
+            self.assertIsNone(self.observe())
+            self.assertEqual(capture_current_sort_learning_outcomes(self.gateway, self.operation.id), ())
+            self.assertEqual(capture_completed_learning_outcome(self.gateway, self.assignment.id).reason, 'outside_physical_sort')
+            self.assertEqual(Observation.query.count(), 0)
 
     def test_idle_drain_has_no_writes_or_commits_and_releases_connection(self):
         self._sort_window()
@@ -182,34 +143,66 @@ class SpearReconciliationTest(unittest.TestCase):
         finally:
             event.remove(engine, 'commit', committed)
 
-    def test_dst_fold_and_gap_never_purge_early(self):
-        from app.services.neoscorpion_spear_expiry import sort_ended
-        window = SimpleNamespace(sort_window_start_local=time(21), sort_window_end_local=time(1, 30))
-        operation = SimpleNamespace(sort_date=date(2026, 10, 31))
-        self.assertFalse(sort_ended(operation, window, datetime(2026, 11, 1, 6, 45), 'America/Chicago'))
-        self.assertTrue(sort_ended(operation, window, datetime(2026, 11, 1, 7, 30), 'America/Chicago'))
-        window.sort_window_end_local = time(2, 30)
-        operation.sort_date = date(2026, 3, 7)
-        self.assertFalse(sort_ended(operation, window, datetime(2026, 3, 8, 8), 'America/Chicago'))
-        self.assertTrue(sort_ended(operation, window, datetime(2026, 3, 8, 8, 30), 'America/Chicago'))
-        self.assertFalse(sort_ended(operation, window, datetime(2027, 1, 1), 'Invalid/Timezone'))
-
-    def test_bounded_purge_progresses_past_connected_decisions_without_hydrating_events(self):
-        from app.services.neoscorpion_spear_expiry import purge_closed_unmatched
-        self._sort_window()
-        protected = self.decision(sealed=False)
-        self.assignment.assigned_truck_id = None
-        self.before = service.scope(self.operation, self.mission, self.assignment, 13)
-        identifiers = [self.observe(now=self.now + timedelta(minutes=i)) for i in (20, 30, 40)]
+    def test_other_open_sort_cannot_revive_expired_work_or_arm_retry(self):
+        from app.models import GatewaySortMatrix, SortDateOperation
+        from app.services import background_deadlines as scheduler, neoscorpion_learning_vault as vault
+        retired = self.decision()
+        retired.attempts = 66
+        retired.retry_at = datetime(2026, 9, 4, 10)
+        gateway_id = self.gateway.id
+        day = SortDateOperation(gateway_id=gateway_id, gateway_code=self.gateway.code, sort_name='day',
+            sort_date=date(2026, 9, 4), generated_by_user_id=self.user.id, window_minutes=60)
+        db.session.add_all([day, GatewaySortMatrix(gateway_id=gateway_id, gateway_code=self.gateway.code,
+            day_of_week='friday', sort_name='day', is_active=True),
+            SortTimelineSortSetting(settings_id=self._sort_window().settings_id, gateway_id=gateway_id,
+                gateway_code=self.gateway.code, sort_name='day', sort_window_start_local=time(4), sort_window_end_local=time(6))])
         db.session.commit()
-        with sql_counts() as counts:
-            self.assertEqual(purge_closed_unmatched(self.gateway.id,
-                now_utc=datetime(2026, 9, 4, 12), limit=2), 2)
-        self.assertLessEqual(counts['selects'], 6)
-        self.assertEqual(purge_closed_unmatched(self.gateway.id,
-            now_utc=datetime(2026, 9, 4, 12), limit=2), 1)
-        self.assertIsNotNone(db.session.get(Observation, protected.id))
-        self.assertEqual(Observation.query.filter(Observation.id.in_(identifiers)).count(), 0)
+        both = expiry.open_operations(gateway_id, datetime(2026, 9, 4, 9, 59))
+        self.assertEqual(set(both), {self.operation_id, day.id})
+        close = datetime(2026, 9, 4, 10)
+        with patch.object(expiry, 'utcnow', return_value=close), patch.object(vault, 'learning_vault_status',
+                return_value=SimpleNamespace(configured=True)), patch.object(vault, 'export_decision_record') as remote:
+            self.assertEqual(set(expiry.open_operations(gateway_id)), {day.id})
+            self.assertNotIn('spear', scheduler.plan(close)[0].get(gateway_id, ()))
+            self.assertEqual(service.drain(gateway_id), 0)
+            remote.assert_not_called()
+            later = datetime(2026, 9, 4, 12)
+            kinds = scheduler.plan(later, safety=True, hinted=True)[0].get(gateway_id, ())
+            self.assertNotIn('spear', kinds)
+            self.assertIn('spear_expire', kinds)
+            self.assertEqual(expiry.discard_expired(gateway_id, now_utc=later), 1)
+            kinds = scheduler.plan(later, safety=True, hinted=True)[0].get(gateway_id, ())
+            self.assertFalse({'spear', 'spear_expire'}.intersection(kinds))
+
+    def test_later_claims_do_not_start_after_close(self):
+        first = self.decision()
+        second = self.observe(now=self.now + timedelta(minutes=1))
+        first.reconciled_at = db.session.get(Observation, second).reconciled_at = self.now
+        db.session.commit()
+        close = datetime(2026, 9, 4, 10)
+        with patch.object(expiry, 'utcnow', return_value=close - timedelta(seconds=1)) as clock:
+            def export(payload, *, sort_close):
+                self.assertEqual(sort_close, close)
+                clock.return_value = close
+                return {'key': 'verified', 'verified': True}
+            with patch('app.services.neoscorpion_learning_vault.export_decision_record', side_effect=export) as remote:
+                self.assertEqual(service.drain(self.gateway_id), 1)
+                self.assertEqual(service.drain(self.gateway_id), 0)
+                remote.assert_called_once()
+        self.assertEqual(Observation.query.filter(Observation.verified_at.is_not(None)).count(), 1)
+
+    def test_window_uses_own_overnight_operation_across_dst_and_matrix(self):
+        from app.models import GatewaySortMatrix
+        self.operation.sort_date = date(2026, 10, 31)
+        matrix = GatewaySortMatrix.query.filter_by(sort_name='night', day_of_week='thursday').one()
+        matrix.day_of_week = 'saturday'
+        db.session.commit()
+        for at in (datetime(2026, 11, 1, 6, 30), datetime(2026, 11, 1, 7, 30)):
+            self.assertEqual(expiry.open_operations(self.gateway.id, at), {self.operation.id: datetime(2026, 11, 1, 11)})
+        self.assertEqual(expiry.open_operations(self.gateway.id, datetime(2026, 11, 1, 11)), {})
+        matrix.is_active = False
+        db.session.commit()
+        self.assertEqual(expiry.open_operations(self.gateway.id, datetime(2026, 11, 1, 7)), {})
 
     def test_age_bounded_unresolved_retries_keep_late_evidence_eligible(self):
         now = datetime(2027, 1, 1)

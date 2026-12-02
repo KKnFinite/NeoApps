@@ -23,6 +23,7 @@ from app.models import (
 from app.services.neoscorpion_learning_vault import _canonical_json, _learning_key
 from app.models.neoscorpion_spear_observation import NeoScorpionSpearObservation
 from app.services.neoscorpion_prof import event_math
+from app.services import neoscorpion_spear_expiry as expiry
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,9 @@ def _queue_completed_learning_outcome(gateway, assignment_id, *, backfill=False)
     )
     if not same_gateway or mission.sort_date_operation_id != operation.id:
         return LearningCaptureResult(False, "canonical_scope_mismatch")
+    close = expiry.open_operations(gateway.id).get(operation.id)
+    if close is None:
+        return LearningCaptureResult(False, "outside_physical_sort")
     if (
         assignment.review_status != "complete"
         or mission.fuel_status != "complete"
@@ -77,6 +81,8 @@ def _queue_completed_learning_outcome(gateway, assignment_id, *, backfill=False)
     checksum = hashlib.sha256(canonical).hexdigest()
     existing = NeoScorpionSpearObservation.query.filter_by(event_key=checksum).first()
     if existing is None:
+        if expiry.utcnow() >= close:
+            return LearningCaptureResult(False, "outside_physical_sort")
         intent = NeoScorpionSpearObservation(
             id=uuid4().hex, event_key=checksum, kind='backfill' if backfill else 'completed',
             gateway_id=gateway.id, operation_id=operation.id, mission_id=mission.id,
@@ -99,6 +105,8 @@ def _queue_completed_learning_outcome(gateway, assignment_id, *, backfill=False)
 
 
 def capture_current_sort_learning_outcomes(gateway, operation_id):
+    if operation_id not in expiry.open_operations(gateway.id):
+        return ()
     assignment_ids = [
         row.id
         for row in NeoScorpionFuelAssignment.query.join(

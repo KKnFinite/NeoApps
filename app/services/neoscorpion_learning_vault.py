@@ -89,11 +89,10 @@ def _read_stored_json(client, config, key):
     return payload, response.get('Metadata', {})
 
 
-def _verified_write(config, key, payload, checksum, metadata, *, envelope=False, validator=None):
+def _verified_write(config, key, payload, checksum, metadata, *, envelope=False, validator=None, sort_close=None):
     """Conditional immutable PUT followed by independent bounded GET verification.
 
-    A lost PUT response remains unverified. The durable outbox retries by reading
-    the same key, never by overwriting it. Existing legacy metadata may be absent;
+    A lost PUT response remains unverified. Existing legacy metadata may be absent;
     the actual stored content must still satisfy the complete checksum contract.
     """
     serialized = _canonical_json(payload)
@@ -103,6 +102,12 @@ def _verified_write(config, key, payload, checksum, metadata, *, envelope=False,
     if len(compressed) > MAX_REVIEW_BYTES:
         raise LearningVaultUnavailable('Evidence exceeds the archive size limit.')
     client = _vault_client(config)
+
+    def check_window():
+        if sort_close is not None:
+            from app.services.neoscorpion_spear_expiry import utcnow
+            if utcnow() >= sort_close:
+                raise LearningVaultUnavailable('SPEAR Sort closed before transfer completed.')
 
     def verify(saved, headers):
         if validator:
@@ -124,6 +129,7 @@ def _verified_write(config, key, payload, checksum, metadata, *, envelope=False,
 
     try:
         try:
+            check_window()
             saved, headers = _read_stored_json(client, config, key)
         except Exception as error:
             if _provider_status(error) != 404:
@@ -133,12 +139,14 @@ def _verified_write(config, key, payload, checksum, metadata, *, envelope=False,
             return dict(key=key, checksum=checksum, already_saved=True, verified=True)
         created = True
         try:
+            check_window()
             client.put_object(Bucket=config['bucket'], Key=key, Body=compressed,
                 ContentType='application/json', ContentEncoding='gzip', Metadata=metadata, IfNoneMatch='*')
         except Exception as error:
             if _provider_status(error) not in (409, 412):
                 raise
             created = False
+        check_window()
         saved, headers = _read_stored_json(client, config, key)
         verify(saved, headers)
         return dict(key=key, checksum=checksum, already_saved=not created, verified=True)
@@ -177,7 +185,7 @@ def require_learning_vault(_config=None):
 
 
 @_vault_operation
-def export_learning_record(record, _config=None):
+def export_learning_record(record, _config=None, *, sort_close=None):
     """Persist a completed-operation record only after independent read-back."""
     config = _require_r2_config(_config)
     _validate_learning_record(record)
@@ -187,11 +195,11 @@ def export_learning_record(record, _config=None):
     return _verified_write(config, _learning_key(record, checksum), payload, checksum, {
         "schema-version": record["schema_version"], "record-type": record["record_type"],
         "checksum": checksum, "training-eligible": "true" if record["training_eligible"] else "false",
-    }, envelope=True)
+    }, envelope=True, sort_close=sort_close)
 
 
 @_vault_operation
-def export_decision_record(record, _config=None):
+def export_decision_record(record, _config=None, *, sort_close=None):
     from app.services.neoscorpion_spear_decisions import validate_record
     validate_record(record)
     config = _require_r2_config(_config)
@@ -201,7 +209,7 @@ def export_decision_record(record, _config=None):
     return _verified_write(config, key, record, checksum, {
         'schema-version': record['schema_version'], 'record-type': record['record_type'],
         'checksum': checksum, 'training-eligible': 'false',
-    })
+    }, sort_close=sort_close)
 
 
 @_vault_operation

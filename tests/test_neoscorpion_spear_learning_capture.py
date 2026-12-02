@@ -1,10 +1,11 @@
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, time
 from unittest.mock import patch
 
 from app import create_app
 from app.extensions import db
 from app.models import (
+    GatewaySortMatrix, SortTimelineSettings, SortTimelineSortSetting,
     NeoScorpionFuelAssignment,
     NeoScorpionFuelAuditEntry,
     NeoScorpionFuelingEvent,
@@ -42,6 +43,18 @@ class SpearLearningCaptureTest(unittest.TestCase):
         self.context.push()
         db.create_all()
         self.gateway = ensure_default_gateway_and_nodes()
+        self.sort_clock = patch('app.services.neoscorpion_spear_expiry.utcnow',
+                                return_value=datetime(2026, 9, 4, 4))
+        self.sort_clock.start()
+        timeline = SortTimelineSettings(gateway_id=self.gateway.id, gateway_code=self.gateway.code)
+        db.session.add(timeline)
+        db.session.flush()
+        db.session.add_all([
+            SortTimelineSortSetting(settings_id=timeline.id, gateway_id=self.gateway.id, gateway_code=self.gateway.code,
+                                    sort_name='night', sort_window_start_local=time(21), sort_window_end_local=time(5)),
+            GatewaySortMatrix(gateway_id=self.gateway.id, gateway_code=self.gateway.code,
+                              day_of_week='thursday', sort_name='night', is_active=True),
+        ])
         self.user = User(
             username="learning_fueler",
             email="learning_fueler@example.test",
@@ -169,6 +182,7 @@ class SpearLearningCaptureTest(unittest.TestCase):
         db.session.commit()
 
     def tearDown(self):
+        self.sort_clock.stop()
         db.session.remove()
         db.drop_all()
         self.context.pop()

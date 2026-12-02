@@ -2,7 +2,7 @@
 from copy import deepcopy
 from datetime import datetime, timedelta
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from app.extensions import db
@@ -70,9 +70,10 @@ class SpearLearningCaptureRouteSafetyTest(unittest.TestCase):
         self.mission.assigned_tail_number = 'DIFFERENT'
         self.assignment.transfer_fuel_gallons = 999
         db.session.commit()
-        def export(payload):
+        def export(payload, *, sort_close):
             self.assertFalse(db.session().in_transaction())
             self.assertEqual(payload, frozen)
+            self.assertEqual(sort_close, datetime(2026, 9, 4, 10))
             return dict(key='isolated/verified', verified=True)
         self.assertEqual(self.drain(export), 1)
         self.assertIsNotNone(row.verified_at)
@@ -90,20 +91,23 @@ class SpearLearningCaptureRouteSafetyTest(unittest.TestCase):
         self.assertEqual(Observation.query.count(), 2)
         self.assertEqual(first.payload, original)
 
-    def test_unverified_response_never_completes_and_later_retry_is_idempotent(self):
+    def test_unverified_response_is_final_and_keeps_its_identity(self):
         row = self.queue()
-        self.assertEqual(self.drain(lambda payload: dict(key='accepted-only')), 0)
+        self.assertEqual(self.drain(lambda payload, **kwargs: dict(key='accepted-only')), 0)
         self.assertIsNone(row.delivered_at)
         self.assertIsNone(row.verified_at)
         self.assertEqual(row.attempts, 1)
         row.retry_at = datetime.utcnow() - timedelta(seconds=1)
         db.session.commit()
-        self.assertEqual(self.drain(lambda payload: dict(key='verified', verified=True)), 1)
-        self.assertEqual(self.drain(lambda payload: self.fail('Duplicate delivery')), 0)
+        self.assertTrue(capture(self.gateway, self.assignment.id).already_saved)
+        db.session.commit()
+        duplicate = Mock()
+        self.assertEqual(self.drain(duplicate), 0)
+        duplicate.assert_not_called()
 
-    def test_crash_after_claim_recovers_frozen_payload_after_lease_expiry(self):
+    def test_crash_after_claim_spends_attempt_across_restart(self):
         row = self.queue()
-        def crash(_payload):
+        def crash(_payload, *, sort_close):
             raise SystemExit('simulated process termination')
         with self.assertRaises(SystemExit):
             self.drain(crash)
@@ -111,15 +115,17 @@ class SpearLearningCaptureRouteSafetyTest(unittest.TestCase):
         row = Observation.query.one()
         self.assertEqual(row.attempts, 1)
         self.assertIsNone(row.delivered_at)
-        self.assertGreater(row.retry_at, datetime.utcnow())
         row.retry_at = datetime.utcnow() - timedelta(seconds=1)
         db.session.commit()
-        self.assertEqual(self.drain(lambda payload: dict(key='recovered', verified=True)), 1)
+        duplicate = Mock()
+        self.assertEqual(self.drain(duplicate), 0)
+        duplicate.assert_not_called()
+        self.assertEqual(row.attempts, 1)
 
     def test_replaced_attempt_cannot_write_receipt(self):
         row = self.queue()
         identifier = row.id
-        def replaced(_payload):
+        def replaced(_payload, *, sort_close):
             with db.engine.begin() as connection:
                 connection.execute(text('UPDATE neoscorpion_spear_observations SET attempts=attempts+1 WHERE id=:id'), {'id': identifier})
             return dict(key='stale', verified=True)

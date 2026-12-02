@@ -49,7 +49,7 @@ class ArchiveDeliveryPostgresTest(cases.SpearLearningCaptureRouteSafetyTest):
         gateway_id = self.gateway_id
         start, other_done = Barrier(2), Event()
         exports = []
-        def export(payload):
+        def export(payload, *, sort_close):
             self.assertFalse(db.session().in_transaction())
             exports.append(payload)
             self.assertTrue(other_done.wait(10))

@@ -12,6 +12,7 @@ from app.extensions import db
 from app.models import NeoScorpionTopOffEvent as Event, SortDateOperation
 from app.models.neoscorpion_spear_plan import NeoScorpionSpearPlanSnapshot as Snapshot
 from app.services.neoscorpion_spear_optimizer import optimize, digest, VERSION
+from app.services import neoscorpion_spear_expiry as expiry
 
 _lock=RLock()
 _cache=OrderedDict()
@@ -112,17 +113,21 @@ def _snapshot_due(previous, changes, last_snapshot_at, now):
 def _snapshot(context,plan,fingerprint,changes):
     """Bounded background evidence; never wait on an operational transaction."""
     global _snapshot_worker
+    if current_app.config.get('TESTING'):
+        return  # Test persistence explicitly; never leak fixture worker threads.
+    operation = context['operation']
+    close = expiry.open_operations(operation.gateway_id).get(operation.id)
+    if close is None:
+        return
     payload=json.loads(json.dumps(dict(schema_version='spear-plan/v2',plan=asdict(plan),changes=changes),default=str))
     if len(json.dumps(payload))>512000:
         return
     values=dict(gateway_id=context['operation'].gateway_id,operation_id=context['operation'].id,
         mode=context['spear_settings'].whole_sort_mode,fingerprint=fingerprint,algorithm_version=VERSION,
         token=plan.token,payload=payload)
-    if current_app.config.get('TESTING'):
-        return  # Test persistence explicitly; never leak fixture worker threads.
     app=current_app._get_current_object()
     with _lock:
-        _snapshots[(id(app),values['operation_id'],fingerprint)]=(app,values)
+        _snapshots[(id(app),values['operation_id'],fingerprint)]=(app,values,close)
         while len(_snapshots)>32:_snapshots.popitem(last=False)
         if _snapshot_worker:return
         _snapshot_worker=True
@@ -137,7 +142,9 @@ def _drain_snapshots():
                 if not _snapshots:
                     _snapshot_worker=False
                     return
-                _,(app,values)=_snapshots.popitem(last=False)
+                _,(app,values,close)=_snapshots.popitem(last=False)
+            if expiry.utcnow() >= close:
+                continue
             with app.app_context():
                 _write_snapshot(values)
     except Exception:
