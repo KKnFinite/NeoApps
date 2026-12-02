@@ -100,7 +100,7 @@
         notice(message);
     }
     function fitTV() {
-        if (!tv || entering) return;
+        if (!tv || entering || leaving) return;
         for (const group of all("[data-mission-group]")) {
             const rows = group.querySelectorAll("[data-mission]");
             for (const row of rows) row.hidden = false;
@@ -184,7 +184,7 @@
     root.addEventListener("input", event => {
         if (event.target.matches("[data-search]")) { search = event.target.value; normalView(!!search.trim()); }
     });
-    document.addEventListener("keydown", event => { if (tv && event.key === "Escape") exitTV(); });
+    document.addEventListener("keydown", event => { if (tv && !leaving && event.key === "Escape") exitTV(); });
     document.addEventListener("fullscreenchange", () => {
         if (!tv || leaving) return;
         if (document.fullscreenElement === fullscreenTarget) nativeFullscreen = true;
@@ -192,7 +192,7 @@
     });
     window.addEventListener("neo-tv:leaving", () => { leaving = true; });
     window.addEventListener("pageshow", event => {
-        if (event.persisted && leaving) {
+        if (event.persisted && leaving && root.isConnected) {
             leaving = false;
             nativeFullscreen = document.fullscreenElement === fullscreenTarget;
             scheduleFit();

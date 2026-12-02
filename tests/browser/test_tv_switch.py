@@ -1,7 +1,6 @@
 """Shared TV navigation against the actual routes and disposable PostgreSQL."""
 from collections import Counter
 from datetime import datetime, timedelta
-from pathlib import Path
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
@@ -47,62 +46,58 @@ class TVSwitchBrowserTest(TestCase):
 
     def test_native_switches_at_tv_resolutions_and_no_closed_sort_requests(self):
         self.case.app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = self.close - timedelta(seconds=1)
-        evidence = Path("instance/browser-evidence/issue123")
-        evidence.mkdir(parents=True, exist_ok=True)
         for engine in ("chromium", "webkit"):
             with self.subTest(engine=engine), getattr(self.fixture.pw, engine).launch() as browser:
                 for width, height in ((1280, 720), (1920, 1080), (3840, 2160)):
-                    with self.subTest(size=(width, height)), browser.new_context(
-                            viewport={"width": width, "height": height}, service_workers="block") as context:
+                    size = {"width": width, "height": height}
+                    with self.subTest(size=size), browser.new_context(
+                            viewport=size, screen=size, service_workers="block") as context:
                         page = context.new_page()
-                        automatic = []
-                        page.on("request", lambda req: automatic.append(req.url)
-                                if "/neoraiden/state" in req.url or "/ucc/revision" in req.url
-                                or "/driver-routing/state" in req.url or "/driver-routing/version" in req.url else None)
-                        page.clock.install(time=self.close - timedelta(seconds=10))
-                        page.clock.pause_at(self.close)
                         self.fixture.login(page, username="drawer-watcher")
+                        page.clock.install(time=self.close)
                         page.goto(self.fixture.origin + "/neoraiden?gateway=RFD&tv=1")
-                        expect(page.locator(".rd-tv")).to_be_visible()
+                        automatic, documents = [], []
+                        page.on("request", lambda req: documents.append(req.url) if req.is_navigation_request()
+                                else automatic.append(req.url) if "/neoraiden/state" in req.url or "/ucc/revision" in req.url else None)
                         expect(page.locator("[data-mission]:visible")).to_have_count(59)
                         page.locator("[data-theme-toggle]").click()
-                        for index, target in enumerate(("DUCC TV", "Routing TV", "Raiden TV", "Routing TV", "DUCC TV", "Raiden TV")):
-                            toolbar = page.get_by_role("group", name="TV displays")
-                            expect(toolbar.get_by_role("link")).to_have_count(2)
-                            if page.evaluate("document.fullscreenEnabled"):
-                                toolbar.get_by_role("button", name="Fullscreen", exact=True).press("Enter")
-                                page.wait_for_function("Boolean(document.fullscreenElement)")
-                            else:
-                                expect(toolbar.get_by_role("button", name="Fullscreen", exact=True)).to_be_hidden()
-                            with page.expect_navigation():
-                                toolbar.get_by_role("link", name=target, exact=True).press("Enter")
-                            page.clock.run_for(32)
-                            path, selector = SCREENS[target]
-                            self.assertIn(path, page.url)
-                            self.assertIn("tv=1", page.url)
-                            expect(page.locator(selector)).to_be_visible()
-                            expect(page.get_by_role("group", name="TV displays")).to_be_visible()
-                            self.assertTrue(page.evaluate("""() => {
-                                const controls = [...document.querySelectorAll(
-                                    '[data-tv-switch] a,[data-tv-fullscreen],.ucc-tv-exit,.ucc-tv-theme,.rd-tv [data-tv],.sektor-tv-exit'
-                                )].map(el => el.getBoundingClientRect()).filter(rect => rect.width > 0);
-                                return controls.length >= 3 && controls.every(rect =>
-                                    rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight);
-                            }"""))
+                        page.evaluate("window.initialDocument = document")
+                        supported = page.evaluate("document.fullscreenEnabled")
+                        if supported:
+                            page.get_by_role("button", name="Fullscreen", exact=True).click()
+                            page.wait_for_function("document.fullscreenElement === document.documentElement")
+                        active = page
+                        for i, target in enumerate(("DUCC TV", "Raiden TV", "DUCC TV")):
+                            toolbar = active.get_by_role("group", name="TV displays")
+                            expect(toolbar.get_by_role("link")).to_have_count(1)
+                            toolbar.get_by_role("link", name=target).click()
+                            active = page.frame_locator(".neo-tv-frame")
+                            board = active.locator(SCREENS[target][1])
+                            expect(board).to_be_visible()
+                            self.assertEqual(len(documents), i + 1)
+                            self.assertTrue(page.evaluate("window.initialDocument === document"))
+                            if supported:
+                                self.assertTrue(page.evaluate("document.fullscreenElement === document.documentElement"))
+                            geometry = page.locator(".neo-tv-frame").bounding_box()
+                            self.assertEqual(geometry, dict(x=0, y=0, **size))
                             if target == "DUCC TV":
-                                expect(page.locator(".ucc-tv-wallboard .ucc-tv-ramp")).to_have_count(5)
-                                if index == 0:
-                                    page.get_by_role("button", name="Light appearance").click()
-                                expect(page.locator(".ucc-tv-wallboard")).to_have_attribute("data-ucc-tv-theme", "light")
-                            if target == "Routing TV":
-                                expect(page.locator("[data-driver-wave]:visible")).to_have_count(2)
-                            if target == "Raiden TV":
-                                expect(page.locator(".rd-tv")).to_have_attribute("data-theme", "light")
-                                expect(page.locator("[data-mission]:visible")).to_have_count(59)
-                            if index < 3:
-                                page.screenshot(path=evidence / f"{engine}-{width}-{target.split()[0].lower()}.png")
+                                expect(board.locator(".ucc-tv-ramp")).to_have_count(5)
+                                if i == 0:
+                                    active.get_by_role("button", name="Light appearance").click()
+                                expect(board).to_have_attribute("data-ucc-tv-theme", "light")
+                            else:
+                                expect(board).to_have_attribute("data-theme", "light")
+                                expect(active.locator("[data-mission]:visible")).to_have_count(59)
                             page.clock.fast_forward(61000)
+                        print("TV_SWITCH", engine, size, "native", supported, "documents", len(documents),
+                              "off_hours_requests", len(automatic), flush=True)
                         self.assertEqual(automatic, [])
+                        if supported:
+                            page.evaluate("document.exitFullscreen()")
+                        else:
+                            active.locator(".ucc-tv-exit").click()
+                        expect(page.locator(".neo-tv-frame")).to_have_count(0)
+                        expect(page.locator(".ucc-tv-wallboard")).to_have_count(0)
 
     def test_permissions_and_page_query_budget(self):
         self.case.app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = self.close
@@ -123,6 +118,14 @@ class TVSwitchBrowserTest(TestCase):
             self.fixture.login(page, username="drawer-watcher")
             for path, _ in SCREENS.values():
                 page.goto(self.fixture.origin + path + "?tv=1")
+            page.set_viewport_size({"width": 720, "height": 1280})
+            expect(page.locator("[data-tv-destination]")).to_have_count(0)
+            page.get_by_role("button", name="Fullscreen", exact=True).click()
+            page.wait_for_function("Boolean(document.fullscreenElement)")
+            expect(page.locator("#sektor-tv [data-driver-routing]")).to_be_visible()
+            page.evaluate("document.exitFullscreen()")
+            page.set_viewport_size({"width": 1280, "height": 720})
+            expect(page.locator(".sektor-tv-exit")).to_be_visible()
             phase = "without toolbar permissions"
             with patch.dict(self.case.app.jinja_env.globals, tv_destinations=lambda _gateway: ()):
                 for path, _ in SCREENS.values():
@@ -142,11 +145,35 @@ class TVSwitchBrowserTest(TestCase):
                     if grant.gateway_membership.user_id == watcher.id:
                         grant.is_active = False
                 db.session.commit()
-            page.reload()
+            with page.expect_response(lambda response: "/neosubzero/ucc" in response.url and response.request.is_navigation_request()) as revoked:
+                page.get_by_role("link", name="DUCC TV", exact=True).click()
+            self.assertIn(revoked.value.status, (302, 403, 404))
+            expect(page.frame_locator(".neo-tv-frame").locator(".ucc-tv-wallboard")).to_have_count(0)
+            page.go_back()
             expect(page.get_by_role("link", name="DUCC TV", exact=True)).to_have_count(0)
-            expect(page.get_by_role("link", name="Routing TV", exact=True)).to_be_visible()
+            expect(page.get_by_role("link", name="Routing TV", exact=True)).to_have_count(0)
             page.goto(self.fixture.origin + href)
             expect(page.locator(".ucc-tv-wallboard")).to_have_count(0)
+
+    def test_fullscreen_denial_recovery_and_history(self):
+        self.case.app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = self.close
+        with self.fixture.pw.chromium.launch() as browser:
+            page = browser.new_page(service_workers="block")
+            self.fixture.login(page, username="drawer-watcher")
+            page.goto(self.fixture.origin + "/neosubzero/ucc?tv=1")
+            page.evaluate("""() => { document.documentElement.requestFullscreen = () =>
+                Promise.reject(new DOMException('Fullscreen denied', 'NotAllowedError')); }""")
+            page.get_by_role("link", name="Raiden TV").click()
+            active = page.frame_locator(".neo-tv-frame")
+            expect(active.locator(".rd-tv")).to_be_visible()
+            self.assertIsNone(page.evaluate("document.fullscreenElement"))
+            page.evaluate("delete document.documentElement.requestFullscreen")
+            active.get_by_role("button", name="Fullscreen", exact=True).click()
+            page.wait_for_function("document.fullscreenElement === document.documentElement")
+            page.go_back()
+            expect(page.locator(".ucc-tv-wallboard")).to_be_visible()
+            page.go_forward()
+            expect(page.locator(".rd-tv")).to_be_visible()
 
     def test_target_uses_only_its_existing_in_sort_poll(self):
         inside = self.close - timedelta(minutes=2)
@@ -161,10 +188,14 @@ class TVSwitchBrowserTest(TestCase):
                 requests = []
                 page.on("request", lambda req: requests.append(req.url)
                         if "/neoraiden/state" in req.url or "/ucc/revision" in req.url else None)
-                with page.expect_navigation():
-                    page.get_by_role("link", name="DUCC TV", exact=True).click()
+                page.get_by_role("link", name="DUCC TV", exact=True).click()
+                active = page.frame_locator(".neo-tv-frame")
+                if page.evaluate("document.fullscreenEnabled"):
+                    page.wait_for_function("Boolean(document.fullscreenElement)")
+                active.locator("[data-ucc-tv-exit]").wait_for(state="attached")
+                page.wait_for_function("document.querySelector('.neo-tv-frame').contentDocument.readyState === 'complete'")
                 page.clock.run_for(32)
-                expect(page.locator(".ucc-tv-wallboard")).to_be_visible()
+                expect(active.locator(".ucc-tv-wallboard")).to_be_visible()
                 page.clock.fast_forward(14967)
                 self.assertEqual(requests, [])
                 with page.expect_response(lambda response: "/ucc/revision" in response.url) as revision:
@@ -172,9 +203,8 @@ class TVSwitchBrowserTest(TestCase):
                 self.assertEqual(revision.value.status, 200)
                 self.assertIn("view=tv", revision.value.url)
                 self.assertEqual(len(requests), 1)
-                with page.expect_navigation():
-                    page.get_by_role("link", name="Raiden TV", exact=True).click()
-                expect(page.locator(".rd-tv")).to_be_visible()
+                active.get_by_role("link", name="Raiden TV", exact=True).click()
+                expect(active.locator(".rd-tv")).to_be_visible()
                 with page.expect_response(lambda response: "/neoraiden/state" in response.url):
                     page.clock.fast_forward(30000)
                 self.assertEqual(len(requests), 2)
