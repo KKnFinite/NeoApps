@@ -503,7 +503,7 @@ class NeoScorpionDispatchWorkflowTest(unittest.TestCase):
         )
         self.assertEqual(replacement.status_code, 400)
         self.assertIn(
-            "dedicated FUELER SWAP or TRUCK SWAP",
+            "Use ASSIGNMENT MANAGEMENT",
             replacement.get_json()["error"],
         )
         db.session.refresh(assignment)

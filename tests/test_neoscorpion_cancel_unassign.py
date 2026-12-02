@@ -83,7 +83,7 @@ class CancelUnassignTest(unittest.TestCase):
 
     def _start(self, assignment):
         result = service.start_follow_up_fuel_cycle(self.gateway, self.dispatcher, assignment.id,
-            'uplift', '55', '', '', expected_cycle=assignment.current_cycle_number,
+            'uplift', '55.0', '', '', expected_cycle=assignment.current_cycle_number,
             expected_tail=assignment.confirmed_tail_number, now_utc=datetime(2026,8,18,6,0))
         db.session.commit()
         return result
@@ -94,7 +94,7 @@ class CancelUnassignTest(unittest.TestCase):
 
     def _start_defuel(self, assignment, truck):
         result = service.start_follow_up_fuel_cycle(self.gateway, self.dispatcher, assignment.id,
-            'defuel', '55', self.fueler.id, truck.id,
+            'defuel', '55.0', self.fueler.id, truck.id,
             expected_cycle=assignment.current_cycle_number, expected_tail=assignment.confirmed_tail_number,
             now_utc=datetime(2026,8,18,6,0))
         db.session.commit()

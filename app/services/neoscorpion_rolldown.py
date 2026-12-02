@@ -16,6 +16,7 @@ from app.models import (NeoScorpionFuelAssignment as Assignment, NeoScorpionFuel
     NeoScorpionVendorAudit as VendorAudit, NeoScorpionTopOffEvent as TopOff, User)
 from app.services.gateway_matrix import gateway_timezone
 from app.services.neoscorpion_prof import timestamp
+from app.services.neoscorpion_segments import ZERO_TRANSFER_REASSIGNMENT
 
 LIMIT = 10000
 UNKNOWN = 'Unavailable'
@@ -28,7 +29,7 @@ def _truck_id(value):
 def _sent_truck_receipt(audit):
     return bool(audit.field_name == 'assigned_truck_id' and audit.changed_by_user_id and (
         (audit.action == 'swap_truck' and audit.reason in {
-            'Dispatcher recorded the truck assignment.', 'Dispatcher changed the assigned fuel truck.'})
+            'Dispatcher recorded the truck assignment.', 'Dispatcher changed the assigned fuel truck.', ZERO_TRANSFER_REASSIGNMENT})
         or (audit.action == 'segment_transfer' and audit.reason.startswith(
             ('Dispatcher assigned resources to a new ', 'Activated Dispatcher-planned truck from validated source submission.')))))
 
@@ -48,8 +49,9 @@ def _truck_change_evidence(audits, works, posted):
         at = work.manual_on_at_utc or ((work.confirmed_on_at_utc or work.on_at_utc)
             if facts.get('on_source') in {'manual','trusted automatic'} else None)
         if at and work.physical_truck_id:
+            released = work.physical_finalized_at_utc if facts.get("zero_transfer_replacement_work_id") else None
             physical[work.fuel_assignment_id].append((at,work.physical_truck_id,work.physical_cycle_number,
-                work.off_at_utc or work.ended_early_at_utc))
+                work.off_at_utc or work.ended_early_at_utc or released))
     for event in posted:
         work = work_by_id.get(event.fuel_work_state_id)
         proven = ((event.performance_snapshot or {}).get('on_source') in {'manual','trusted automatic'}
@@ -77,6 +79,7 @@ def _truck_change_evidence(audits, works, posted):
                 or work.physical_cycle_number == prior_work.physical_cycle_number))
         if row.action == 'swap_truck':
             result[row.id] = (('Physical ON before change' if physical_proof else
+                'Dispatcher confirmed the assignment and zero transfer' if row.reason == ZERO_TRANSFER_REASSIGNMENT else
                 'Prior committed Dispatcher assignment' if _sent_truck_receipt(row) and receipt_proof else None)
                 if old and old != new else None)
         # Even an unknown/unverified edit breaks a previous resource episode.
@@ -238,6 +241,8 @@ def report_context(gateway, operation, *, truck_id=None):
                 add(identifier,on,'TRUCK ON',source+':on',actor=work.manual_on_by_user_id if owns_work else None,work=work,event=event,facts=facts,
                     note='ON provenance: '+str(facts.get('on_source') or ('manual' if event is None and work.manual_on_at_utc else 'legacy / unverified')))
             duration = (utc(off)-utc(on)).total_seconds()/60 if on and off and utc(off) >= utc(on) else None
+            if on and not off and facts.get('zero_transfer_replacement_work_id'):
+                summary[identifier]['duration_unknown'] = True
             if off:
                 trusted = (event is None and work.manual_on_at_utc is not None) or facts.get('on_source') in {'manual', 'trusted automatic'}
                 if duration is None or not trusted:
@@ -353,7 +358,8 @@ def report_context(gateway, operation, *, truck_id=None):
         for identifier in identifiers:
             proof = change_evidence.get(row.id)
             audit_only = row.action == 'swap_truck' and not proof
-            label = ('UNASSIGN TRUCK' if row.action == 'swap_truck' and not _truck_id(row.new_value)
+            label = ('REASSIGN TRUCK' if row.action == 'swap_truck' and row.reason == ZERO_TRANSFER_REASSIGNMENT
+                     else 'UNASSIGN TRUCK' if row.action == 'swap_truck' and not _truck_id(row.new_value)
                      else row.action.replace('_',' ').upper())
             add(identifier,row.created_at,'ASSIGNMENT AUDIT (NOT OPERATIONAL)' if audit_only else label,f'audit:{row.id}',
                 actor=row.changed_by_user_id,work=None if row.action in {'swap_truck','unassign_truck'} else work,

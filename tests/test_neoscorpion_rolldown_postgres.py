@@ -83,13 +83,13 @@ class RolldownPostgresTest(unittest.TestCase):
 
     def test_additive_bootstrap_repeat_preserves_physical_events_and_immutable_trip(self):
         self.save(self.start+timedelta(minutes=10),**self.final_data());self.off()
+        segments.PhysicalSegmentPostgresTest.submit_current(self)
         service.complete_fueled_assignment(self.gateway,self.dispatcher,self.assignment.id);db.session.commit()
         event=NeoScorpionFuelingEvent.query.one()
         facts=(event.id,event.fuel_work_state_id,event.transfer_fuel_gallons,event.started_at_utc,event.ended_at_utc)
         self.assignment.assigned_truck_id=None;db.session.commit()
-        # Simulate the pre-release production schema: only the new empty table
-        # is absent; existing physical records and foreign keys are untouched.
-        db.session.execute(text('DROP TABLE neoscorpion_top_off_events'))
+        # This isolated schema predates top-off events and their dependent fleet observations.
+        db.session.execute(text('DROP TABLE neoscorpion_spear_fleet_observations, neoscorpion_top_off_events'))
         db.session.commit()
         for _ in range(2):
             with patch.dict(self.fixture.app.config,{'TESTING':False}):

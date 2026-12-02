@@ -622,6 +622,7 @@ def mark_nightly_truck_topping_off(
         ),
         NeoScorpionFuelWorkState.off_at_utc.is_(None),
         NeoScorpionFuelWorkState.ended_early_at_utc.is_(None),
+        NeoScorpionFuelWorkState.physical_finalized_at_utc.is_(None),
     ).first() is not None:
         raise ValueError("Truck is actively fueling.")
     if active_assignments:
@@ -667,6 +668,7 @@ def _assert_inventory_measurement_safe(operation_id, truck_id):
         SortDateMission,SortDateMission.id == NeoScorpionFuelAssignment.sort_date_mission_id).filter(
         NeoScorpionFuelAssignment.sort_date_operation_id == operation_id,
         NeoScorpionFuelWorkState.off_at_utc.is_(None), NeoScorpionFuelWorkState.ended_early_at_utc.is_(None),
+        NeoScorpionFuelWorkState.physical_finalized_at_utc.is_(None),
         db.or_(
             db.and_(NeoScorpionFuelWorkState.manual_on_truck_id == truck_id,NeoScorpionFuelWorkState.manual_on_at_utc.is_not(None)),
             db.and_(NeoScorpionFuelWorkState.performance_context["truck_id"].as_integer() == truck_id,

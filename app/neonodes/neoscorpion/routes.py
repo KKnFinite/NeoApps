@@ -59,6 +59,7 @@ from app.services.neoscorpion import (
     cancel_uplift,
     cancel_defuel,
     unassign_assignment_truck,
+    reassign_assignment_truck,
     remove_fuel_assignment,
     swap_assignment_fueler,
     swap_assignment_truck,
@@ -843,6 +844,14 @@ def fuel_dispatch_swap_fueler():
         "ASSIGNED FUELER CHANGED.",
         "FUELER ASSIGNMENT WAS UNCHANGED.",
     )
+
+
+@bp.post("/fuel-dispatch/reassign-truck")
+@gateway_node_required("scorpion")
+def fuel_dispatch_reassign_truck():
+    return _run_dispatch_lifecycle_action(lambda gateway: reassign_assignment_truck(
+        gateway, current_user, request.form.get("assignment_id"), request.form.get("replacement_truck_id"),
+        expected=request.form), "TRUCK REASSIGNED.", conflict_status=409)
 
 
 @bp.post("/fuel-dispatch/swap-truck")

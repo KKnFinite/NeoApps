@@ -47,7 +47,7 @@ from app.services.neoscorpion_fueling_status import aircraft_arrival_ready, fuel
 from app.services.neoscorpion_fueling_start import fueling_start_state, truck_start_gate
 from app.services.neoscorpion_prof import policy_snapshot, load_observation_jobs, totals as prof_totals, iso as prof_iso
 from app.services.neoscorpion_spear_forecasts import physical_off_forecast
-from app.services.neoscorpion_segments import current_work, new_work, WorkIndex, all_work
+from app.services.neoscorpion_segments import ZERO_TRANSFER_REASSIGNMENT, current_work, new_work, WorkIndex, all_work
 from app.services.parking_aircraft import resolve_parking_aircraft_type_from_tail
 from app.services.operation_lifecycle import current_existing_operational_sort_operations
 from app.services.live_screen_refresh import live_screen_refresh_value
@@ -2063,7 +2063,7 @@ def _save_dispatch_assignment(gateway, form, *, include_legacy_fields):
             )
             if not initial_truck_assignment:
                 raise ValueError(
-                    "Fuel work has begun. Use the dedicated FUELER SWAP or TRUCK SWAP action."
+                    "Fuel work has begun. Use ASSIGNMENT MANAGEMENT to reassign a Fueler or truck, or SWAP TRUCK after fuel transfer."
                 )
 
     if requested_fueler_id != current_fueler_id and requested_fueler_id is not None:
@@ -2478,6 +2478,8 @@ def _locked_source_segment(assignment, mission, work_id, sequence, user, *, disp
         fuel_assignment_id=assignment.id).with_for_update().populate_existing().first()
     if (work is None or work.physical_sequence_number is None or
             str(work.physical_sequence_number) != str(sequence)):
+        raise FuelerDataConflict()
+    if (work.performance_context or {}).get("zero_transfer_replacement_work_id"):
         raise FuelerDataConflict()
     if work.physical_cycle_number is None:
         raise ValueError("REVIEW REQUIRED: legacy physical cycle identity is unknown; do not guess its transfer allocation.")
@@ -4678,17 +4680,17 @@ def swap_assignment_fueler(
 ):
     operation = current_sort_operation(gateway)
     if not operation:
-        raise ValueError("No current sort operation is available for FUELER SWAP.")
+        raise ValueError("No current sort operation is available for REASSIGN FUELER.")
     now_utc = now_utc or datetime.utcnow()
     operation, asset_state = lock_nightly_asset_scope_for_mutation(operation)
     assignment, mission = _locked_current_fuel_assignment(
         operation,
         assignment_id,
-        action_label="FUELER SWAP",
+        action_label="REASSIGN FUELER",
     )
     from app.services.neoscorpion_spear_decisions import prepare_scope as scope, observe
     spear_before = scope(operation, mission, assignment, int(asset_state.revision if asset_state else 0))
-    _validate_precompletion_assignment(assignment, mission, "FUELER SWAP")
+    _validate_precompletion_assignment(assignment, mission, "REASSIGN FUELER")
     if expected is not None:
         current = dict(expected_work_ref=assignment.active_work_state_id,
             expected_assigned_fueler_user_id=assignment.assigned_fueler_user_id,
@@ -4704,9 +4706,9 @@ def swap_assignment_fueler(
         _normalize_tail(mission.assigned_tail_number),
     )
     if fuel_work_state is not None and fuel_work_state.fueler_submitted_at_utc is not None:
-        raise ValueError("FUELER SWAP is locked after COMPLETE ASSIGNMENT; Dispatcher verification is pending or complete.")
+        raise ValueError("REASSIGN FUELER is locked after COMPLETE ASSIGNMENT; Dispatcher verification is pending or complete.")
     if fuel_work_state is not None and fuel_work_state.physical_finalized_at_utc is not None:
-        raise ValueError("FUELER SWAP cannot modify a completed physical visit.")
+        raise ValueError("REASSIGN FUELER cannot modify a completed physical visit.")
     if assignment.assigned_fueler_user_id == replacement_user_id:
         return FuelInterruptionResult(
             False,
@@ -4847,6 +4849,96 @@ def swap_assignment_truck(
     )
 
 
+def _check_resource_assignment_version(assignment, mission, expected):
+    identity = dict(expected_cycle=assignment.current_cycle_number,
+        expected_tail=mission.assigned_tail_number,
+        expected_work_ref=assignment.active_work_state_id,
+        expected_assigned_fueler_user_id=assignment.assigned_fueler_user_id,
+        expected_assigned_truck_id=assignment.assigned_truck_id,
+        expected_assignment_version=assignment.updated_at.isoformat())
+    if any(key not in expected or str(expected.get(key) or "") != str(value or "")
+           for key, value in identity.items()):
+        raise FuelerDataConflict()
+
+
+def _zero_transfer_conflict(assignment, work, tanks):
+    if assignment.transfer_fuel_gallons not in (None, 0):
+        return True
+    if work is None:
+        return False
+    if work.physical_transfer_review or work.physical_transfer_gallons not in (None, 0):
+        return True
+    if _cycle_direction_evidence(assignment, work, tanks) in ("expected", "opposite"):
+        return True
+    # Incomplete tank sets can still contradict zero. Allow a documented APU
+    # burn on its source tank, never an unexplained gain or loss.
+    for tank in tanks:
+        if tank.actual_lbs is None or tank.remaining_lbs is None:
+            continue
+        burn = tank.remaining_lbs - tank.actual_lbs
+        allowance = (work.apu_allowance_lbs or 0) if work.apu_running and tank.tank_code == work.apu_source_tank_code else 0
+        if burn < 0 or burn > allowance:
+            return True
+    return False
+
+
+def reassign_assignment_truck(gateway, user, assignment_id, replacement_truck_id, *, expected, now_utc=None):
+    """Keep aircraft data within the cycle while releasing a confirmed zero-transfer visit."""
+    if expected.get("confirm_zero_transfer") != "yes":
+        raise ValueError("Confirm that the current truck transferred zero fuel.")
+    operation = current_sort_operation(gateway)
+    if not operation:
+        raise ValueError("No current Sort is available for truck reassignment.")
+    operation, asset_state = lock_nightly_asset_scope_for_mutation(operation)
+    assignment, mission = _locked_current_fuel_assignment(operation, assignment_id,
+        action_label="REASSIGN TRUCK", current_work_only=True)
+    _check_resource_assignment_version(assignment, mission, expected)
+    _validate_precompletion_assignment(assignment, mission, "REASSIGN TRUCK")
+    tail = _normalize_tail(mission.assigned_tail_number)
+    old_id = assignment.assigned_truck_id
+    replacement = _int_or_none(replacement_truck_id)
+    if not old_id or not replacement or old_id == replacement:
+        raise ValueError("Select a different replacement for the assigned truck.")
+    if not tail or tail != _effective_confirmed_tail(assignment, mission) or mission.departure_status == "cancelled":
+        raise ValueError("Review the current mission and confirmed tail before truck reassignment.")
+    old = _locked_current_fuel_work_state(assignment, mission)
+    if (assignment.active_work_state_id and not old) or (old and (
+            old.physical_truck_id not in (None, old_id) or old.manual_on_truck_id not in (None, old_id)
+            or old.manual_on_cycle_number not in (None, assignment.current_cycle_number)
+            or (old.performance_context or {}).get("truck_id") not in (None, old_id)
+            or ((old.manual_on_at_utc or old.confirmed_on_at_utc) and not (old.manual_on_truck_id or old.physical_truck_id))
+            or old.fueler_submitted_at_utc or old.physical_finalized_at_utc or old.ended_early_at_utc)):
+        raise ValueError("Truck visit identity or completion changed. Review the current visit.")
+    tanks = _locked_tank_states(old)
+    if _zero_transfer_conflict(assignment, old, tanks) or _locked_fueling_events(old):
+        raise ValueError("Recorded fuel evidence conflicts with zero transfer. Review the visit or use SWAP TRUCK.")
+    _validate_nightly_truck_assignment(gateway, operation, replacement)
+    _lock_physical_truck_start(operation.id, replacement, old.id if old else 0)
+    from app.services.neoscorpion_assets import _active_assignments_for_resource
+    if _active_assignments_for_resource(operation.id, NeoScorpionFuelAssignment.assigned_truck_id, replacement):
+        raise ValueError("The replacement truck is assigned to another active mission.")
+    now = now_utc or datetime.utcnow()
+    if old:
+        # An administrative release closes ownership. Neither ON nor OFF is inferred.
+        old.physical_finalized_at_utc = now
+        old.physical_finalized_by_user_id = user.id
+    assignment.assigned_truck_id = replacement
+    assignment.truck_assigned_at_utc = now
+    assignment.resource_assignment_by_user_id = user.id
+    work = new_work(assignment, tail, user, now)
+    work.physical_required_fuel_lbs = mission.planned_fuel_load
+    if old:
+        old.performance_context = {**(old.performance_context or {}), "zero_transfer_replacement_work_id": work.id}
+        _copy_same_aircraft_preparation(old, work, tanks, zero_transfer=True)
+    audit = _new_fuel_audit(operation, assignment, user, "swap_truck", "assigned_truck_id", old_id, replacement,
+        ZERO_TRANSFER_REASSIGNMENT, fuel_work_state=work, now_utc=now)
+    _record_assigned_fueler_update(assignment, ("Truck reassigned. Record TRUCK ON for the replacement.",), now_utc=now)
+    _clear_hold_after_explicit_resolution(gateway, operation, assignment, mission, work)
+    asset_state = record_nightly_operational_change(asset_state, operation.id)
+    db.session.flush()
+    return FuelInterruptionResult(True, int(asset_state.revision), assignment, work, audit_entries=(audit,))
+
+
 def remove_fuel_assignment(gateway, user, assignment_id, *, expected, now_utc=None):
     """Detach only unstarted resources; keep mission, visit and measurements intact."""
     if expected.get("confirm_remove") != "yes":
@@ -4860,15 +4952,7 @@ def remove_fuel_assignment(gateway, user, assignment_id, *, expected, now_utc=No
     operation, asset_state = lock_nightly_asset_scope_for_mutation(operation)
     assignment, mission = _locked_current_fuel_assignment(
         operation, assignment_id, action_label="REMOVE ASSIGNMENT", current_work_only=True)
-    identity = dict(expected_cycle=assignment.current_cycle_number,
-        expected_tail=mission.assigned_tail_number,
-        expected_work_ref=assignment.active_work_state_id,
-        expected_assigned_fueler_user_id=assignment.assigned_fueler_user_id,
-        expected_assigned_truck_id=assignment.assigned_truck_id,
-        expected_assignment_version=assignment.updated_at.isoformat())
-    if any(key not in expected or str(expected.get(key) or "") != str(value or "")
-           for key, value in identity.items()):
-        raise FuelerDataConflict()
+    _check_resource_assignment_version(assignment, mission, expected)
     if assignment.assigned_fueler_user_id is None and assignment.assigned_truck_id is None:
         raise FuelerDataConflict()
     _validate_precompletion_assignment(assignment, mission, "REMOVE ASSIGNMENT")
@@ -4990,12 +5074,21 @@ def _retire_visit(gateway, operation, assignment, mission, work, tanks, user, no
     work.physical_finalized_by_user_id = user.id
 
 
-def _copy_same_aircraft_preparation(previous, target, tanks):
+def _copy_same_aircraft_preparation(previous, target, tanks, *, zero_transfer=False):
     if previous is None:
         return
     for name in ("apu_running", "apu_confirmed_at_utc", "apu_allowance_lbs", "automatic_apu_allowance_lbs",
             "apu_override_enabled", "apu_override_allowance_lbs", "applied_apu_rate_thousand_lbs_per_hour", "apu_source_tank_code"):
         setattr(target, name, getattr(previous, name))
+    if zero_transfer:
+        for name in ("notes", "actuals_received_at_utc", "preparation_received_at_utc", "target_frozen", "continuation_review_reason"):
+            setattr(target, name, getattr(previous, name))
+        if previous.physical_required_fuel_lbs is not None:
+            target.physical_required_fuel_lbs = previous.physical_required_fuel_lbs
+        for tank in tanks:
+            target.tank_states.append(NeoScorpionFuelTankState(tank_code=tank.tank_code,
+                remaining_lbs=tank.remaining_lbs, actual_lbs=tank.actual_lbs))
+        return
     no_transfer = previous.physical_transfer_gallons in (None, 0) and all(t.actual_lbs == t.remaining_lbs for t in tanks)
     for tank in tanks:
         reading = tank.actual_lbs if tank.actual_lbs is not None else tank.remaining_lbs if no_transfer else None
@@ -7098,13 +7191,18 @@ def _fuel_rows(
                 ),
                 "fueler_completion_ready": False, "fueler_submitted": False,
                 "fueler_completion_reason": "Assign resources and confirm physical TRUCK ON.",
+                "truck_reassign_available": bool(assignment and assignment.assigned_truck_id and tail_number
+                    and tail_number == confirmed_tail_number and not administratively_complete and source_work is None
+                    and not (fuel_work_state and (fuel_work_state.fueler_submitted_at_utc or fuel_work_state.physical_finalized_at_utc
+                        or fuel_work_state.ended_early_at_utc))
+                    and not _zero_transfer_conflict(assignment, fuel_work_state, tank_states_by_code.values())),
                 "resource_swap_required": bool(
                     assignment and work_has_begun and not administratively_complete
                 ),
                 "fueler_swap_available": bool(assignment and assignment.assigned_fueler_user_id
                     and not administratively_complete and not (fuel_work_state and
                     (fuel_work_state.fueler_submitted_at_utc or fuel_work_state.physical_finalized_at_utc))),
-                "fueler_swap_reason": ("FUELER SWAP locked after COMPLETE ASSIGNMENT."
+                "fueler_swap_reason": ("REASSIGN FUELER locked after COMPLETE ASSIGNMENT."
                     if fuel_work_state and fuel_work_state.fueler_submitted_at_utc else ""),
                 "initial_truck_assignment_available": bool(
                     assignment

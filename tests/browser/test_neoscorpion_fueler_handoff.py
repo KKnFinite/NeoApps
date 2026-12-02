@@ -64,12 +64,12 @@ class FuelerHandoffBrowserTest(unittest.TestCase):
                     def details():
                         control=d.locator('[data-neoscorpion-dispatch-details]').first
                         if control.get_attribute('aria-expanded')!='true':control.click()
-                        summary=d.get_by_text('SWAP RESOURCES',exact=True)
+                        summary=d.get_by_text('ASSIGNMENT MANAGEMENT',exact=True)
                         if not summary.evaluate('e=>e.parentElement.open'):summary.click()
                     details()
                     d.get_by_label('Replacement fueler',exact=True).select_option(str(b_id))
                     with d.expect_response(lambda r:'/fuel-dispatch/swap-fueler' in r.url and r.request.method=='POST') as swapped:
-                        d.get_by_role('button',name='SWAP FUELER',exact=True).click()
+                        d.get_by_role('button',name='REASSIGN FUELER',exact=True).click()
                     self.assertIn(swapped.value.status,(200,302))
                     d.wait_for_url(origin+'/neoscorpion/fuel-dispatch')
                     # A's stale autosave is a denied mutation, with the local draft retained.
@@ -99,8 +99,8 @@ class FuelerHandoffBrowserTest(unittest.TestCase):
                     expect(button).to_be_enabled();button.click()
                     expect(inherited.locator('[data-fuel-data-status]')).to_contain_text('SUBMITTED')
                     d.reload();details()
-                    expect(d.get_by_role('button',name='SWAP FUELER',exact=True)).to_be_disabled()
-                    expect(d.get_by_text('FUELER SWAP locked after COMPLETE ASSIGNMENT.',exact=True)).to_be_visible()
+                    expect(d.get_by_role('button',name='REASSIGN FUELER',exact=True)).to_be_disabled()
+                    expect(d.get_by_text('REASSIGN FUELER locked after COMPLETE ASSIGNMENT.',exact=True)).to_be_visible()
                     d.screenshot(path=str(EVIDENCE/f'{engine}-submission-locked.png'),full_page=True)
                     complete=d.locator('[data-dispatch-verification-form] button')
                     expect(complete).to_be_visible();complete.click()
