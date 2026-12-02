@@ -72,6 +72,20 @@ class NeoSubZeroWeatherTest(unittest.TestCase):
         self.assertEqual(parse_aviation_weather_metar([raw])["metar_precip"], "Light rain + snow")
         self.assertIsNone(parse_aviation_weather_metar(None)["metar_precip"])
 
+    def test_precipitation_requires_present_weather_evidence(self):
+        for weather, expected in (
+            ("10SM CLR RMK AO2 PWINO", None),
+            ("10SM // OVC012", None),
+            ("10SM CLR PROB30 +TSRA", "None reported"),
+            ("10SM CLR FM020600 -FZRA", "None reported"),
+            ("4SM -SN RMK PWINO", "Light snow"),
+            ("2SM +TSRAGR", "Heavy rain + hail with thunderstorm"),
+        ):
+            with self.subTest(weather=weather):
+                row = dict(icaoId="KRFD", reportTime="2026-12-02T03:54:00Z",
+                           rawOb=f"METAR KRFD 020354Z 27018G28KT {weather}")
+                self.assertEqual(parse_aviation_weather_metar([row])["metar_precip"], expected)
+
     def test_aviation_weather_metar_parsing(self):
         current = parse_aviation_weather_metar(
             [

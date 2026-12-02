@@ -124,6 +124,22 @@ class SharedKrfdTest(TestCase):
                 self.at = due
         self.assertEqual(starts, ["02:10:00", "02:25:00", "02:40:00", "02:55:00"])
 
+    def test_quarter_hour_crosses_both_chicago_clock_changes(self):
+        zone = ZoneInfo("America/Chicago")
+        schedule = Schedule(zone, (("saturday", time(21), time(5)),))
+        for start, local_after in (
+            (datetime(2026, 3, 8, 7, 55, tzinfo=timezone.utc), "03:10"),
+            (datetime(2026, 11, 1, 6, 55, tzinfo=timezone.utc), "01:10"),
+        ):
+            with self.subTest(start=start):
+                self.at = start
+                with patch.object(frost_auto, "fetch_weather_source", return_value=self.response(start)) as fetch:
+                    shared.refresh(schedule, self.clock)
+                    fetch.assert_called_once()
+                due = shared.next_deadline(schedule, start)
+                self.assertEqual(due, start + timedelta(minutes=15))
+                self.assertEqual(due.astimezone(zone).strftime("%H:%M"), local_after)
+
     def test_cold_start_near_slot_skips_a_second_provider_request(self):
         self.at += timedelta(minutes=8, seconds=1)
         with patch.object(frost_auto, "fetch_weather_source", return_value=self.response(self.at)) as fetch:
