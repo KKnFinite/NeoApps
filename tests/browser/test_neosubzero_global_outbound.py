@@ -124,7 +124,11 @@ class GlobalOutboundBrowserTest(TestCase):
                                     const r = el.closest('[data-ops-row]').getBoundingClientRect();
                                     return {top:b.top-r.top,right:r.right-b.right,height:b.height};
                                 }''')
-                                self.assertLess(position['top'],9)
+                                if layout == 'list':
+                                    self.assertLess(position['top'],9)
+                                else:
+                                    summary = planned.locator('.ops-mission-summary').bounding_box()
+                                    self.assertLessEqual(position['top'] + position['height'], summary['height'] + 1)
                                 self.assertLess(position['right'],9)
                                 self.assertLessEqual(position['height'],28)
                                 plan = planned.locator('[name="treatment_plan"]:visible')
@@ -139,12 +143,14 @@ class GlobalOutboundBrowserTest(TestCase):
                                     expect(fin.locator('select[name="treatment_plan"]:visible')).to_have_css('background-color','rgb(224, 233, 238)')
                                     expect(fin.locator('.ops-outbound-extra')).to_have_css('display','none')
                                     primary = planned.locator('.ops-outbound-primary')
-                                    headers = page.locator('.ops-outbound-columns > span').all()
-                                    cells = primary.locator('.ops-outbound-identity,.ops-outbound-location,.ops-outbound-status,.ops-outbound-plan,.ops-outbound-reason,[data-subzero-pass]').all()
-                                    cells.sort(key=lambda cell:cell.bounding_box()['x'])
-                                    self.assertEqual(len(cells),7)
-                                    for header,cell in zip(headers,cells):
-                                        self.assertAlmostEqual(header.bounding_box()['x'],cell.bounding_box()['x'],delta=1)
+                                    cells = primary.locator(':is(.ops-outbound-identity,.ops-outbound-location,.ops-outbound-status,.ops-outbound-plan,.ops-outbound-reason,[data-subzero-pass]):visible')
+                                    expect(cells).to_have_count(7)
+                                    coordinates = "els => els.map(e => e.getBoundingClientRect().x)"
+                                    headers = page.locator('.ops-outbound-columns > span').evaluate_all(coordinates)
+                                    positions = sorted(cells.evaluate_all(coordinates))
+                                    self.assertEqual(len(headers),len(positions))
+                                    for header,cell in zip(headers,positions):
+                                        self.assertAlmostEqual(header,cell,delta=1)
                                     controls = primary.locator('select:visible,[data-clock-time]:visible').all()
                                     boxes = [control.bounding_box() for control in controls]
                                     self.assertLessEqual(max(b['y'] for b in boxes)-min(b['y'] for b in boxes),1)
@@ -167,7 +173,7 @@ class GlobalOutboundBrowserTest(TestCase):
                     quick(mids[-1],'set_negative')
                     expect(row(mids[-1])).to_have_attribute('data-status','negative')
                     quick(mids[-1],'move_to_planned')
-                    self.assertEqual(dialogs,['prompt','confirm'])
+                    self.assertEqual(dialogs,['confirm'])
                     change(mids[-1],'treatment_plan','type_i_type_iv')
                     expect(row(mids[0])).to_have_attribute('data-status','configured')
                     active = row(mids[0])
@@ -232,7 +238,8 @@ class GlobalOutboundBrowserTest(TestCase):
                     target=row(mids[-1]);chevron=target.locator('[data-ops-ramp-chevron]')
                     expect(chevron).to_have_attribute('aria-expanded','false')
                     box, card = chevron.bounding_box(), target.bounding_box()
-                    self.assertLess(box['y']-card['y'],10)
+                    self.assertGreaterEqual(box['y'],card['y'])
+                    self.assertLessEqual(box['y']+box['height'],card['y']+card['height'])
                     self.assertLess(card['x']+card['width']-box['x']-box['width'],10)
                     quick(mids[-1],'reset')
                     quick(mids[-1],'initial_contact')
@@ -275,7 +282,7 @@ class GlobalOutboundBrowserTest(TestCase):
                     complete_radio(mids[-1])
                     expect(chevron).to_have_attribute('aria-expanded','false')
                     self.assertEqual(page.get_by_role('dialog').count(),0)
-                    self.assertEqual(dialogs,['prompt','confirm'] * 2)
+                    self.assertEqual(dialogs,['confirm'] * 2)
                     self.assertEqual(errors,[])
                 except Exception:
                     if browser:

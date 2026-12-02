@@ -105,6 +105,7 @@
     const formAction = form => new URL(form.getAttribute('action'), location.origin).pathname;
     const formKey = form => [formAction(form), form.elements.pass_number?.value || '',
         form.elements.position_number?.value || '', form.elements.record_id?.value || '',
+        form.matches('[data-ops-treatment-correction]') ? 'correct-recorded-treatment' :
         form.matches('[data-ops-quick-clock]') ? 'quick-clock' :
             form.querySelector('input[name="action"]')?.value || form.querySelector('button[name="action"]')?.value || form.elements.inspection_action?.value || ''].join(':');
     const draftKey = detail => ['neoapps.subzero.operations.draft', root.dataset.userId,
@@ -183,7 +184,10 @@
             }
             let restored = false;
             for (const draft of drafts) {
-                const form = [...content.querySelectorAll('form')].find(e => formKey(e) === draft.key);
+                // Earlier unlocked Outbound corrections shared the summary form's storage key.
+                const legacyCorrection = !isPretreat && draft.unlocked === 'true' && draft.key.endsWith(':save_treatment');
+                const form = legacyCorrection ? content.querySelector('[data-ops-treatment-correction]') :
+                    [...content.querySelectorAll('form')].find(e => formKey(e) === draft.key);
                 if (!form || (!form.matches(autosaveSelector) && !form.querySelector('button[type="submit"],button[name="action"]')) ||
                     (onlyFresh && form.dataset.dirty === 'true')) continue;
                 restored = true;
@@ -221,6 +225,14 @@
             }
         }
     };
+    const placePlanned = row => {
+        const toggle = row.querySelector('[data-ops-planned]');
+        const slot = media.matches && accordion(row).open ? row.querySelector('[data-ops-plan-slot]') : row;
+        if (toggle && slot && toggle.parentElement !== slot) slot.append(toggle);
+    };
+    root.addEventListener('toggle', event => {
+        if (isPretreat && event.target.matches('[data-ops-accordion]')) placePlanned(event.target.closest('[data-ops-row]'));
+    }, true);
     const applyLayout = () => {
         const wasInline = desktopInline();
         const board = root.querySelector('[data-ops-board]');
@@ -231,6 +243,8 @@
         board.querySelectorAll('.ops-ramp-column').forEach(e => e.remove());
         root.dataset.layout = (isPretreat || media.matches) ? 'list' : (root.dataset.desktopLayout || 'list');
         const visual = root.dataset.layout === 'visual';
+        root.classList.toggle('ops-card-layout', media.matches || visual);
+        if (isPretreat) rows.forEach(placePlanned);
         if (visual && wasInline) rows.forEach(row => {
             const card = accordion(row);
             card.open = card.contains(document.activeElement) || !!card.querySelector(dirtyForm) || row.dataset.missionId === selected;
@@ -239,19 +253,16 @@
         if (!isPretreat) rows.forEach(row => {
             const extra = row.querySelector('.ops-outbound-extra');
             if (extra) {
-                if (!media.matches) {
-                    extra.open = !desktopInline() || row.dataset.missionId === selected || !!extra.querySelector(dirtyForm);
-                }
+                extra.open = !desktopInline() || row.dataset.missionId === selected || !!extra.querySelector(dirtyForm);
                 row.querySelector('[data-ops-expand-details]')?.setAttribute('aria-expanded',String(extra.open));
-                const home = row.querySelector('[data-ops-reason-home]');
-                const reason = row.querySelector('[data-ops-row-reason]');
-                const reasonSlot = !media.matches ? home : extra.querySelector('[data-ops-reason-detail]') || home;
-                if (reason && reason.parentElement !== reasonSlot) reasonSlot.append(reason);
+                const edits = extra.querySelector('[data-ops-record-edits]');
+                const editSlot = extra.querySelector(desktopInline() ? '[data-ops-list-edits]' : '[data-ops-card-edits]');
+                if (edits && editSlot && edits.parentElement !== editSlot) editSlot.append(edits);
                 const participation = extra.querySelector('.ops-compact-participation');
-                const participationSlot = extra.querySelector(media.matches ? '[data-ops-participation-home]' : '[data-ops-participation-inline]');
+                const participationSlot = extra.querySelector(desktopInline() ? '[data-ops-participation-inline]' : '[data-ops-participation-home]');
                 if (participation && participationSlot && participation.parentElement !== participationSlot) {
                     participationSlot.append(participation);
-                    if (media.matches && participation.querySelector(dirtyForm)) {
+                    if (!desktopInline() && participation.querySelector(dirtyForm)) {
                         participationSlot.closest('details').open = true;
                     }
                 }

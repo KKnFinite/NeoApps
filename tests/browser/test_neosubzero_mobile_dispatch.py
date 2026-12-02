@@ -29,13 +29,14 @@ class MobileDispatchBrowserTest(unittest.TestCase):
         browser = getattr(case.pw, engine).launch()
         self.addCleanup(browser.close)
         page = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True)
+        page.clock.install(time=case.sort_now)
         case.login(page)
         case.ready(page, "/neosubzero/operations?mode=outbound")
         row = page.locator(f'[data-ops-row][data-mission-id="{case.missions[0]}"]')
         summary = row.locator(".ops-mission > summary")
         status = summary.locator(".ops-status")
         badge = status.locator(".ops-pretreated")
-        untreated = page.locator(f'[data-ops-row][data-mission-id="{case.missions[1]}"] .ops-status')
+        untreated = page.locator(f'[data-ops-row][data-mission-id="{case.missions[1]}"] .ops-mission-summary .ops-status')
         expect(status).to_have_text("NO STATUS")
         expect(untreated).to_have_text("NO STATUS")
 
@@ -48,6 +49,7 @@ class MobileDispatchBrowserTest(unittest.TestCase):
             SortDateTailState.query.filter_by(tail_number=mission.assigned_tail_number).one().pretreat_status = False
             db.session.commit()
 
+        page.clock.run_for(5000)
         expect(status).to_have_text("PRETREATED", timeout=12000)
         expect(row).to_have_attribute('data-status','pretreated')
         expect(row).to_have_css('background-color','rgb(40, 93, 168)')
@@ -79,6 +81,12 @@ class MobileDispatchBrowserTest(unittest.TestCase):
         form = row.locator(".ops-mission [data-subzero-deice-form]")
         pass1 = form.locator('[data-subzero-pass="1"]')
         pass2 = form.locator('[data-subzero-pass="2"]')
+        self.assertEqual(pass1.evaluate("e => getComputedStyle(e, '::before').backgroundColor"), "rgb(255, 179, 97)")
+        identity = summary.locator(".ops-identity > *")
+        fonts = identity.evaluate_all("els => els.map(e => [getComputedStyle(e).fontSize, getComputedStyle(e).fontWeight])")
+        self.assertEqual(len(fonts), 2)
+        self.assertEqual(fonts[0], fonts[1])
+        self.assertGreaterEqual(int(fonts[0][1]), 700)
         expect(pass1).to_have_css("background-color", "rgba(0, 0, 0, 0)")
         expect(pass2).to_have_css("background-color", "rgba(0, 0, 0, 0)")
         form.locator('[name="treatment_plan"]').select_option("type_i_type_iv")
@@ -128,6 +136,7 @@ class MobileDispatchBrowserTest(unittest.TestCase):
         page = browser.new_page(viewport={'width': 390, 'height': 844}, has_touch=True, service_workers="block")
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
+        page.clock.install(time=case.sort_now)
         case.login(page)
         evidence = Path('instance/browser-evidence/subzero-mobile-dispatch').resolve()
         evidence.mkdir(parents=True, exist_ok=True)
@@ -139,8 +148,9 @@ class MobileDispatchBrowserTest(unittest.TestCase):
             self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth - innerWidth'), 1)
 
         def mutate(control, status=200):
+            perform = control if callable(control) else control.click
             with page.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/operations/mutate')) as pending:
-                control.click()
+                perform()
             self.assertEqual(pending.value.status, status, pending.value.text())
             if status == 200:
                 expect(page.get_by_text('SAVING…', exact=True)).to_have_count(0)
@@ -151,7 +161,7 @@ class MobileDispatchBrowserTest(unittest.TestCase):
         for width in (375, 390, 430):
             page.set_viewport_size({'width': width, 'height': 844})
             expect(pretreat.locator('summary').first).to_contain_text('ETA 21:35')
-            expect(pretreat.locator('summary').first).to_contain_text('GT: 2:45')
+            expect(pretreat.locator('summary').first).to_contain_text('GT 2:45')
             expect(pretreat.locator('summary').first).to_contain_text('A04')
             expect(pretreat.locator('summary').first).to_contain_text('UPS201')
             expect(page.locator('[data-ops-layout]:visible')).to_have_count(0)
@@ -221,18 +231,21 @@ class MobileDispatchBrowserTest(unittest.TestCase):
         mutate(outbound.get_by_role('button', name='NERVOUS CAPTAIN'))
         expect(outbound.get_by_text('NERVOUS CAPTAIN · RECORDED')).to_be_visible()
         mutate(outbound.get_by_role('button', name='CONFIGURED', exact=True))
-        expect(outbound.locator('.ops-status')).to_contain_text('CONFIGURED')
-        treatment.locator('[name="treatment_plan"]').select_option('one_type_i')
-        treatment.locator('[name="pass1_surface_area"]').select_option('wings_tail')
-        treatment.locator('[data-subzero-deice-stamp="pass1_start"]').click()
+        expect(outbound.locator('.ops-mission-summary .ops-status')).to_contain_text('CONFIGURED')
+        plan = treatment.locator('[name="treatment_plan"]')
+        if plan.input_value() != 'one_type_i':
+            mutate(lambda: plan.select_option('one_type_i'))
+        surface = treatment.locator('[name="pass1_surface_area"]')
+        if surface.input_value() != 'wings_tail':
+            mutate(lambda: surface.select_option('wings_tail'))
         start = treatment.locator('[name="pass1_start"]')
-        expect(start).not_to_have_value('')
         start.fill('22:05')
         start.focus()
         with case.app.app_context():
             changed = db.session.get(SortDateMission, case.flow_id)
             changed.eta_datetime_utc = datetime(2026, 10, 23, 5, 40)
             db.session.commit()
+        page.clock.run_for(5000)
         expect(outbound.locator('summary').first).to_contain_text('00:40', timeout=12000)
         expect(start).to_be_focused()
         expect(start).to_have_value('22:05')
@@ -241,33 +254,50 @@ class MobileDispatchBrowserTest(unittest.TestCase):
             page.set_viewport_size({'width': width, 'height': 844})
             no_overflow()
         page.route('**/operations/mutate', reject)
-        mutate(treatment.get_by_role('button', name='SAVE', exact=True), 409)
+        mutate(lambda: start.press('Tab'), 409)
         expect(outbound.locator('[data-ops-inline-feedback]')).to_contain_text('Planning changed')
         expect(start).to_have_value('22:05')
         page.unroute('**/operations/mutate', reject)
-        mutate(treatment.get_by_role('button', name='SAVE', exact=True))
+        page.once('dialog', lambda dialog: dialog.accept())
+        outbound.locator('[data-ops-reload-inline]').click()
+        expect(start).to_have_value('')
+        start.fill('22:06')
+        mutate(lambda: start.press('Tab'))
         expect(outbound.get_by_role('button', name='NEGATIVE DEICE')).to_have_count(0)
         expect(outbound.get_by_role('button', name='CLEAR', exact=True)).to_have_count(0)
         treatment.locator('[name="pass1_end"]').fill('22:10')
-        mutate(treatment.get_by_role('button', name='SAVE', exact=True))
+        mutate(lambda: treatment.locator('[name="pass1_end"]').press('Tab'))
         expect(outbound.get_by_role('button', name='CLEAR', exact=True)).to_be_visible()
-        expect(outbound.locator('[data-ops-correction-field]')).not_to_be_visible()
-        outbound.get_by_text('PARTICIPATION / AUDITED CORRECTIONS', exact=True).click()
-        expect(outbound.locator('[data-ops-correction-field]')).not_to_be_visible()
-        outbound.get_by_role('button', name='CORRECT RECORDED TREATMENT').click()
-        expect(outbound.locator('[data-ops-correction-field]')).to_be_visible()
-        self.assertTrue(outbound.locator('[data-ops-correction-field] input').get_attribute('required') is not None)
-        outbound.get_by_text('PARTICIPATION / AUDITED CORRECTIONS', exact=True).click()
+        correction = outbound.locator('[data-ops-treatment-correction]')
+        expect(outbound.get_by_text('TRUCKS', exact=True)).to_be_visible()
+        expect(correction.locator('[name="pass1_start"]')).not_to_be_editable()
+        correction.get_by_role('button', name='CORRECT RECORDED TREATMENT').click()
+        expect(correction.locator('[name="pass1_start"]')).to_be_editable()
+        correction.locator('[name="pass1_start"]').fill('22:07')
+        if engine == 'webkit':
+            # Exercise the saved format an operator could have when this release goes live.
+            page.add_init_script("""for (const key of Object.keys(sessionStorage)) {
+                if (!key.startsWith('neoapps.subzero.operations.draft:')) continue;
+                const drafts = JSON.parse(sessionStorage.getItem(key));
+                for (const draft of drafts) {
+                    draft.key = draft.key.replace(/:correct-recorded-treatment$/, ':save_treatment');
+                }
+                sessionStorage.setItem(key, JSON.stringify(drafts));
+            }""")
         page.reload()
         expect(outbound.locator('[data-ops-inline-feedback]')).to_contain_text('RESTORED UNSAVED DRAFT')
+        expect(correction.locator('[name="pass1_start"]')).to_have_value('22:07')
         page.once('dialog', lambda dialog: dialog.accept())
         outbound.locator('[data-ops-reload-inline]').click()
+        expect(correction.get_by_role('button', name='CORRECT RECORDED TREATMENT')).to_be_visible()
+        expect(correction.locator('[name="pass1_start"]')).to_have_value('22:06')
+        expect(outbound.locator('[data-ops-inline][aria-busy="true"]')).to_have_count(0)
         expect(outbound.locator('[data-ops-inline-feedback]')).to_be_hidden()
         mutate(outbound.get_by_role('button', name='CLEAR', exact=True))
-        expect(outbound.locator('[data-radio-script]')).to_be_visible()
+        expect(outbound.get_by_role('button', name='UNDO CLEAR')).to_be_visible()
         outbound.get_by_role('button',name='RADIO',exact=True).click()
         mutate(outbound.get_by_role('button', name='RADIO COMPLETE', exact=True))
-        expect(outbound.locator('.ops-status')).to_contain_text('RADIO COMPLETE')
+        expect(outbound.locator('.ops-mission-summary .ops-status')).to_contain_text('RADIO COMPLETE')
         with case.app.app_context():
             event = NeoSubZeroDepartureDeiceEvent.query.filter_by(sort_date_mission_id=case.flow_id).one()
             self.assertEqual(event.pass_evidence['1']['reason'], 'Nervous Captain')

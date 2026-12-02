@@ -326,6 +326,7 @@
             {% for value, label in plan_labels.items() %}<option value="{{ value }}" {% if row.plan == value %}selected{% endif %}>{{ {'one_type_i':'Type I','two_type_i':'Type I + I','type_i_type_iv':'Type I + IV'}[value] if dispatch_row else label }}</option>{% endfor %}
         </select>
     </label>
+    {% if dispatch_row or correction %}<div class="ops-matrix-head" aria-hidden="true"><span>Pass</span><span>Surface</span><span>Start</span><span>End</span></div>{% endif %}
     <fieldset class="neosubzero-deice-pass type-i" data-subzero-pass="1" {% if not row.plan %}hidden{% endif %}>
         <legend>PASS 1 · TYPE I</legend>
         {{ pass_controls(row, 1, locked, default_surface) }}

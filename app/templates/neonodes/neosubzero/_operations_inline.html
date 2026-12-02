@@ -2,20 +2,11 @@
     {% if row.inbound_arrived %}<span class="ops-pretreat-arrived">ARRIVED</span>{% else %}<span>ETA {{ row.inbound_eta or '—' }}</span>{% endif %}
 {%- endmacro %}
 
-{% macro mobile_summary(row, mode) %}
-    <span class="ops-mobile-ident"><strong>{{ row.tail }}</strong><small>{{ row.flight }}</small></span>
-    {% if mode == 'pretreat' %}
-    <span class="ops-mobile-times"><strong>{{ row.parking or '—' }}</strong><small>{{ pretreat_arrival(row) }}</small><small>GT: {{ row.ground_time if row.ground_time != '-' else '—' }}</small><small>{{ row.destination }} · {{ row.etd }}</small></span>
-    {% else %}
-    <span class="ops-mobile-times"><strong>{{ row.destination }}</strong><small>ETD {{ row.etd }}</small>{% if row.final_start %}<b class="ops-pilot-start">PILOT START {{ row.final_start }}</b>{% endif %}</span>
-    {% endif %}
-    <span class="ops-mobile-status">
-        {% if mode == 'pretreat' %}{{ row.visual_label }}
-        {% else %}
-            {% if row.visual_state != 'untreated' %}<span>{{ 'DEICE PLANNED' if row.visual_state == 'planned' else row.visual_label }}</span>{% endif %}
-            {% if row.pretreat_milestones_complete and row.visual_state != 'pretreated' %}<strong class="ops-mobile-pretreated">PRETREATED</strong>{% endif %}
-        {% endif %}
-    </span>
+{% macro mobile_summary(row) %}
+    <span class="ops-mobile-ident"><strong>{{ row.flight }}</strong><strong>{{ row.tail }}</strong></span>
+    <span class="ops-mobile-times"><b>{{ row.parking or '—' }} · {{ row.destination }}</b><span>GT {{ row.ground_time if row.ground_time != '-' else '—' }}</span>
+        <span>ETA {{ row.inbound_eta or '—' }}</span><span>ETD {{ row.etd }}</span></span>
+    <span class="ops-mobile-status">{{ row.visual_label }}</span>
     <span class="ops-chevron" aria-hidden="true"></span>
 {% endmacro %}
 
