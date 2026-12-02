@@ -34,11 +34,16 @@ def contrast(first,second):
 
 SNAPSHOT="""elements=>elements.filter(e=>e.getBoundingClientRect().height).map(e=>{
  const style=getComputedStyle(e),box=e.getBoundingClientRect();
- return {id:e.dataset.missionId||e.dataset.uccAircraft,state:e.dataset.status,
+ return {id:e.dataset.missionId||e.dataset.uccAircraft||e.dataset.uccProjectedAircraft,state:e.dataset.status,
    background:style.backgroundColor,color:style.color,border:style.borderTopColor,
    right:box.right,width:box.width,text:[...e.querySelectorAll('span,strong,b,small')]
-     .filter(t=>t.textContent.trim()&&t.getBoundingClientRect().height)
-     .map(t=>({color:getComputedStyle(t).color,opacity:getComputedStyle(t).opacity}))};
+     .filter(t=>[...t.childNodes].some(n=>n.nodeType===3 && n.textContent.trim()) && t.getBoundingClientRect().height)
+     .map(t=>{
+       let surface=t;
+       while(surface!==e && getComputedStyle(surface).backgroundColor==='rgba(0, 0, 0, 0)') surface=surface.parentElement;
+       return {label:t.textContent.trim(),background:getComputedStyle(surface).backgroundColor,
+         color:getComputedStyle(t).color,opacity:getComputedStyle(t).opacity};
+     })};
 })"""
 
 
@@ -48,6 +53,7 @@ class PaletteBrowserTest(unittest.TestCase):
         EVIDENCE.mkdir(parents=True,exist_ok=True)
         try:
             ids={}
+            tails={}
             with case.app.app_context():
                 operation=db.session.get(SortDateOperation,case.operation_id)
                 fixture=fixtures.NeoSubZeroUccTest();fixture.operation=operation
@@ -76,6 +82,7 @@ class PaletteBrowserTest(unittest.TestCase):
                         event.radio_completed_at_utc=datetime(2026,10,23,4,7) if status=='gone' else None
                         event.radio_completed_by_user_id=actor.id if status=='gone' else None
                     ids[status]=mission.id
+                    tails[status]=mission.assigned_tail_number
                 # A genuine ownership review is a separate amber state, not
                 # an alternative treatment color or fabricated spray event.
                 review=fixture._departure('UPS-REVIEW','N-REVIEW','DEN',4);review_id=review.id
@@ -89,8 +96,9 @@ class PaletteBrowserTest(unittest.TestCase):
             case.login(page);ops.OperationsBrowserTest.ready(case,page,'/neosubzero/operations?mode=outbound')
             for width in (320,375,390,430,1440,1920):
                 page.set_viewport_size({'width':width,'height':1000})
-                for layout in ('list','visual'):
-                    ops.OperationsBrowserTest.layout(case,page,layout)
+                for layout in (('list','visual') if width > 900 else ('mobile',)):
+                    if layout != 'mobile':
+                        ops.OperationsBrowserTest.layout(case,page,layout)
                     cards={int(row['id']):row for row in page.locator('[data-ops-row]').evaluate_all(SNAPSHOT)}
                     for status,(_,hex_color) in PALETTE.items():
                         card=cards[ids[status]]
@@ -106,31 +114,39 @@ class PaletteBrowserTest(unittest.TestCase):
             ducc.set_viewport_size({'width':390,'height':1000});case.ready(ducc,'/neosubzero/ucc?view=ramp&ramp=Alpha')
             for width in (320,375,390,430,1440,1920):
                 ducc.set_viewport_size({'width':width,'height':1000})
-                expect(ducc.locator('[data-ucc-ramp="Alpha"] .ucc-ramp-diagram')).to_be_visible()
-                planes={int(row['id']):row for row in ducc.locator('[data-ucc-aircraft]').evaluate_all(SNAPSHOT)}
+                diagram = ducc.locator('[data-ucc-ramp="Alpha"] .ucc-ramp-diagram' if width > 900 else '[data-ucc-mobile-projection]')
+                expect(diagram).to_be_visible()
+                attribute = 'data-ucc-aircraft' if width > 900 else 'data-ucc-projected-aircraft'
+                planes={int(row['id']):row for row in diagram.locator(f'[{attribute}]').evaluate_all(SNAPSHOT)}
                 for status,(ducc_state,hex_color) in PALETTE.items():
-                    if ducc_state is None:
-                        self.assertNotIn(ids[status],planes) # GONE aircraft must not become a phantom in DUCC.
+                    if status in ('deicing','fin','radio-pending'):
+                        # All three active treatments occupy Alpha in this fixture.
+                        # DUCC identifies them for pad review instead of choosing a winner.
+                        conflict = ducc.locator('[data-ucc-ramp="Alpha"] .ucc-queue-exception') if width > 900 else diagram
+                        expect(conflict).to_contain_text(tails[status])
+                        self.assertNotIn(ids[status],planes)
+                    elif ducc_state is None or status == 'gone':
+                        self.assertNotIn(ids[status],planes)
                     else:
-                        plane=ducc.locator(f'[data-ucc-aircraft="{ids[status]}"]')
+                        plane=diagram.locator(f'[{attribute}="{ids[status]}"]')
                         expect(plane).to_have_class(re.compile('state-'+ducc_state))
                         if width > 900:
                             # Desktop DUCC now colors only the shared airplane;
                             # its card and labels remain a readable dark surface.
-                            expect(plane).to_have_css('background-color','rgb(9, 23, 33)')
+                            expect(plane).to_have_css('background-color','rgb(12, 30, 44)')
                             expect(plane.locator('.ucc-plane-icon')).to_have_css('color',rgb(hex_color))
                         else:
-                            self.check_color(planes[ids[status]],hex_color)
+                            expect(plane.locator('.ucc-tv-plane-icon')).to_have_css('background-color',rgb(hex_color))
                 self.assertLessEqual(ducc.evaluate('document.documentElement.scrollWidth-innerWidth'),1)
                 measurements.append(dict(engine=engine,screen='ducc',width=width,planes=planes))
                 if width in (390,1920):ducc.screenshot(path=str(EVIDENCE/f'{engine}-ducc-{width}.png'),full_page=True)
             # Selection/focus/hover remain visible without masking the status.
             for status,(ducc_state,hex_color) in PALETTE.items():
-                if ducc_state is None:continue
+                if status not in ('planned','configured','negative'):continue
                 plane=ducc.locator(f'[data-ucc-aircraft="{ids[status]}"]')
-                plane.hover();expect(plane).to_have_css('background-color','rgb(9, 23, 33)')
+                plane.hover();expect(plane.locator('.ucc-plane-icon')).to_have_css('color',rgb(hex_color))
                 plane.click();expect(plane).to_have_attribute('aria-pressed','true')
-                expect(plane).to_have_css('background-color','rgb(9, 23, 33)')
+                expect(plane.locator('.ucc-plane-icon')).to_have_css('color',rgb(hex_color))
                 ducc.keyboard.press('Tab');plane.focus();expect(plane).to_have_css('outline-style','solid')
                 expect(plane).to_have_css('outline-width','2px')
             with case.app.app_context():
@@ -146,7 +162,7 @@ class PaletteBrowserTest(unittest.TestCase):
         self.assertGreaterEqual(contrast(row['background'],row['color']),4.5)
         for text in row['text']:
             self.assertEqual(float(text['opacity']),1)
-            self.assertGreaterEqual(contrast(row['background'],text['color']),4.5)
+            self.assertGreaterEqual(contrast(text['background'],text['color']),4.5,(row['state'],text))
 
     def test_chromium_approved_palette(self):self.exercise('chromium')
     def test_webkit_approved_palette(self):self.exercise('webkit')

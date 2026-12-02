@@ -113,7 +113,7 @@ body.blueprint-neoraiden .raiden select:not([multiple]) {
 .rd-metric {display:grid; align-content:center; gap:3px; min-width:0; text-align:center}
 .rd-totals {display:grid; gap:6px; padding:6px 2px}
 .rd-totals [data-metric="ramp-staffing"] dd:empty,.rd-empty {color:var(--muted)}
-.rd-deice {position:relative; border-inline-start:3px solid var(--rd-deice-color, var(--line)); padding-inline-start:3px}
+.rd-value.rd-deice {position:relative; color:var(--rd-deice-color, inherit); text-transform:none}
 .rd-deice-full {position:absolute; inset:0 auto auto 0; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap}
 /* NeoSubZero aircraft-state colors from neosubzero_workspace.css. */
 .rd-deice[data-deice-state="planned"] {--rd-deice-color:#d4a536}
@@ -129,8 +129,8 @@ body.blueprint-neoraiden .raiden select:not([multiple]) {
     .rd-deice[data-deice-state="deicing"] {animation:rd-deice-breathe 3s ease-in-out infinite}
 }
 @keyframes rd-deice-breathe {
-    0%,100% {text-shadow:0 0 0 transparent; border-inline-start-color:color-mix(in srgb,var(--rd-deice-color) 70%,var(--surface))}
-    50% {text-shadow:0 0 6px color-mix(in srgb,var(--rd-deice-color) 46%,transparent); border-inline-start-color:var(--rd-deice-color)}
+    0%,100% {text-shadow:0 0 0 transparent}
+    50% {text-shadow:0 0 6px color-mix(in srgb,var(--rd-deice-color) 46%,transparent)}
 }
 .rd-workspace {min-width:0}
 .rd-mobile-views,.raiden .rd-paired {display:none}
@@ -166,7 +166,6 @@ body.blueprint-neoraiden .raiden select:not([multiple]) {
 @container (min-width:941px) and (max-width:1100px) {
     .rd-missions :is(th,td) {padding-inline:1.5px}
     #rd-departures .rd-extra {padding-inline:.5px}
-    .rd-deice {border-inline-start-width:2px; padding-inline-start:2px}
 }
 @media(max-width:800px) {
     .raiden:not(.rd-tv) {
@@ -223,7 +222,6 @@ body.blueprint-neoraiden .raiden select:not([multiple]) {
     .rd-pair-value {display:block; min-height:1.17em}
     .rd-pair-secondary:has(> :is(.rd-value,.rd-status):not(.rd-deice):not(:empty)) {color:var(--accent)}
     .rd-paired [data-pair="no-return"] {white-space:nowrap}
-    .rd-paired .rd-deice {border-inline-start-width:2px; padding-inline-start:2px}
 }
 body.rd-projecting {overflow:hidden!important}
 body.rd-projecting > :not(.rd-tv) {display:none!important}
