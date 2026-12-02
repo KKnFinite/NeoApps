@@ -55,6 +55,20 @@ class SpearVaultR2Test(unittest.TestCase):
         self.user = SimpleNamespace(id=12)
         self.review = {"schema_version": "v1", "capture_mode": "live_calibration_review", "training_eligible": False, "calibrations": []}
 
+    def test_sort_closing_between_provider_requests_stops_put_or_readback(self):
+        before, close = datetime(2026, 9, 4, 9, 59), datetime(2026, 9, 4, 10)
+        for times, puts in (([before, close], 0), ([before, before, close], 1)):
+            with self.subTest(puts=puts):
+                client = _Client()
+                with patch.object(vault, '_r2_client', return_value=client), \
+                     patch('app.services.neoscorpion_spear_expiry.utcnow', side_effect=times), \
+                     patch.object(client, 'get_object', wraps=client.get_object) as get, \
+                     patch.object(client, 'put_object', wraps=client.put_object) as put:
+                    with self.assertRaises(LearningVaultUnavailable):
+                        export_learning_record(self._learning_record(), _config=CONFIG, sort_close=close)
+                    self.assertEqual(put.call_count, puts)
+                    get.assert_called_once()
+
     def _learning_record(self, *, eligible=True, reasons=None):
         return {
             "schema_version": "spear-learning/v1",

@@ -37,11 +37,12 @@ def safety_deadline(at):
 def plan(at=None, *, safety=False, hinted=False, expedite=()):
     """Small receipt metadata only; never reconstruct evidence or load payloads."""
     from app.models import (Gateway, NeoScorpionSettings, NeoScorpionSpearObservation as Observation,
-        NeoScorpionSpearFleetObservation as Fleet, NeoSubZeroArchiveDelivery as Delivery,
+        NeoSubZeroArchiveDelivery as Delivery,
         NeoSubZeroArchiveCursor as Cursor, NeoSubZeroArchiveCheckpoint as Checkpoint,
         FrostDocument as Document, FrostHistoryTask as Task, SortDateOperation as Operation,
         NeoSubZeroAuditEntry as Audit, SortDateMission as Mission)
     from app.services import frost_auto as auto, frost_departures as departures
+    from app.services import neoscorpion_spear_expiry as expiry
     at = at or utcnow()
     due, deadlines = {}, [safety_deadline(at)]
     next_frost_capture = None
@@ -87,17 +88,23 @@ def plan(at=None, *, safety=False, hinted=False, expedite=()):
             add(gateway_id, 'staffing_raiden', raiden_next_deadline(at))
         spear = db.session.scalar(select(NeoScorpionSettings.spear_learning_capture_enabled)
             .where(NeoScorpionSettings.gateway_id == gateway_id))
+        if spear is not None and safety and expiry.has_pending(gateway_id, expiry.closed_operations(gateway_id, at)):
+            add(gateway_id, 'spear_expire', at)
         if spear:
             from app.services.neoscorpion_learning_vault import learning_vault_status
             if learning_vault_status().configured:
-                add(gateway_id, 'spear', minimum(Observation.retry_at,
-                    Observation.gateway_id == gateway_id, Observation.delivered_at.is_(None)))
-                add(gateway_id, 'spear', minimum(Fleet.retry_at,
-                    Fleet.gateway_id == gateway_id, Fleet.delivered_at.is_(None)))
-                add(gateway_id, 'spear', minimum(Observation.reconcile_after,
-                    Observation.gateway_id == gateway_id, Observation.kind == 'decision', Observation.reconciled_at.is_(None)))
-                if safety or hinted:
-                    add(gateway_id, 'spear', at)  # Bounded fleet/late-evidence safety discovery.
+                operations = expiry.open_operations(gateway_id, at)
+                if operations:
+                    if safety or hinted or expiry.has_pending(gateway_id, operations, unattempted_only=True):
+                        add(gateway_id, 'spear', at)
+                    else:
+                        for operation_id, close in operations.items():
+                            due_at = minimum(Observation.reconcile_after, Observation.gateway_id == gateway_id,
+                                Observation.operation_id == operation_id, Observation.kind == 'decision',
+                                Observation.reconciled_at.is_(None),
+                                or_(Observation.attempts == 0, Observation.verified_at.is_not(None)))
+                            if due_at is not None and due_at < close:
+                                add(gateway_id, 'spear', due_at)
         add(gateway_id, 'subzero_delivery', minimum(Delivery.retry_at,
             Delivery.gateway_id == gateway_id, or_(Delivery.delivered_checksum.is_(None),
                 Delivery.delivered_checksum != Delivery.content_checksum)))
@@ -171,13 +178,14 @@ def perform(gateway_id, kinds):
     """Existing bounded drains retain all fencing, formats and verification."""
     from app.services import frost_auto, frost_documents, frost_departures, frost_xchange_links
     from app.services import neoscorpion_spear_decisions as spear, neosubzero_archive as subzero
+    from app.services.neoscorpion_spear_expiry import discard_expired
     from app.services.neostaffing_sheet_sync import drain as staffing_sheet_drain
     from app.services.neostaffing_raiden_sync import drain as staffing_raiden_drain
     from app.services.neostaffing_historical_records import discover_and_seal
     from app.services.neostaffing_history_retention import purge_expired_history
     from app.services.google_ramp_staffing import acquire
     jobs = [('ramp_staffing', acquire), ('load_unload_payroll', partial(acquire, payroll=True)), ('auto', frost_auto.tick), ('spear', spear.drain),
-        ('documents', frost_documents.drain), ('staffing_sheet', staffing_sheet_drain),
+        ('spear_expire', discard_expired), ('documents', frost_documents.drain), ('staffing_sheet', staffing_sheet_drain),
         ('staffing_raiden', staffing_raiden_drain), ('staffing_history', discover_and_seal),
         ('staffing_history_purge', purge_expired_history)]
     progress = False

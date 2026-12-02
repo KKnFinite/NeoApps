@@ -1,6 +1,6 @@
 """Mapped input revisions, rollout gates, failure isolation and immutable plans."""
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
@@ -15,6 +15,21 @@ from tests import test_neoscorpion_spear as base
 
 
 class ReplanningTest(unittest.TestCase):
+    def test_expired_queued_plan_snapshot_stops_before_database_access(self):
+        from collections import OrderedDict
+        with patch.dict(self.fixture.app.config, TESTING=False), patch.object(live, 'Thread') as thread, \
+             patch.object(live, '_snapshots', OrderedDict()), patch.object(live, '_snapshot_worker', False), \
+             patch.object(live, '_write_snapshot') as write:
+            live._snapshot(self.context, self.baseline, 'a'*64, [])
+            thread.assert_called_once()
+            self.assertEqual(len(live._snapshots), 1)
+            with patch.object(live.expiry, 'utcnow', return_value=datetime(2026, 9, 4, 10)):
+                live._drain_snapshots()
+                live._snapshot(self.context, self.baseline, 'b'*64, [])
+            self.assertFalse(live._snapshots)
+            thread.assert_called_once()
+            write.assert_not_called()
+
     def setUp(self):
         self.fixture=fixtures.SpearLearningCaptureTest();self.fixture.setUp()
         self.addCleanup(self.fixture.tearDown)

@@ -14,6 +14,12 @@ database connection while waiting. Existing SQLAlchemy pooling is unchanged.
   600-second safety cadence. Unconsumed durable audit hints are prioritized. A
   restart can lose only a fast-scan hint, never its durable discovery progress.
   Delivery retries can run without reconstructing SubZero history.
+* Optional SPEAR learning copies get one delivery attempt during their own
+  scheduled physical Sort. The worker commits the attempt before contacting
+  the vault. Failure, an uncertain provider response, or a worker crash spends
+  that attempt. At close, delivery and reconciliation stop. Existing safety
+  scans discard unfinished local copies in bounded batches. Previously saved
+  evidence and canonical fueling records remain available.
 * FROST wakes at the next UTC hour or an earlier staged/current-slot retry. Due
   hourly acquisition runs before other archive work in that gateway. Shared-lease
   contention retains a short check for an unstarted current slot. Existing

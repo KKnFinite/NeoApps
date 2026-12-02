@@ -142,6 +142,18 @@ class SpearDecisionTest(unittest.TestCase):
         self.assertEqual(outcome.payload['payload']['gallons'],9000)
         decisions.reconcile_fleet(self.gateway.id)
         self.assertEqual(Fleet.query.count(),2)
+        with patch('app.services.neoscorpion_learning_vault.export_decision_record',
+                   side_effect=[OSError('offline'), {'verified': True, 'key': 'verified/outcome'}]) as remote:
+            self.assertEqual(decisions.drain(self.gateway.id), 1)
+            self.assertEqual(decisions.drain(self.gateway.id), 0)
+            self.assertEqual(remote.call_count, 2)
+            self.assertEqual({call.args[0]['id'] for call in remote.call_args_list}, {original.id, outcome.id})
+        from app.services.neoscorpion_spear_expiry import discard_expired
+        with patch('app.services.neoscorpion_spear_expiry.utcnow', return_value=datetime(2026, 9, 4, 10)):
+            decisions.reconcile_fleet(self.gateway.id)
+            self.assertEqual(decisions.drain(self.gateway.id), 0)
+            self.assertEqual(discard_expired(self.gateway.id), 0)  # Verified child retains its parent.
+        self.assertEqual(NeoScorpionTopOffEvent.query.count(), 2)
 
     def test_original_recommendation_survives_actual_changed_selection(self):
         reference = self.reference()
@@ -204,12 +216,15 @@ class SpearDecisionTest(unittest.TestCase):
             db.session.flush()
         db.session.rollback()
 
-    def test_retry_is_durable_and_disabled_capture_never_exports(self):
+    def test_failure_spends_one_attempt_and_disabled_capture_never_exports(self):
         identifier=self.observe()
+        db.session.get(Observation, identifier).reconciled_at = self.now
         db.session.commit()
         with patch('app.services.neoscorpion_learning_vault.export_decision_record',side_effect=RuntimeError('offline')) as export:
             self.assertEqual(decisions.drain(self.gateway.id),0)
-            self.assertGreater(db.session.get(Observation,identifier).attempts,0)
+            self.assertEqual(decisions.drain(self.gateway.id),0)
+            export.assert_called_once()
+            self.assertEqual(db.session.get(Observation,identifier).attempts,1)
             self.assertIsNone(db.session.get(Observation,identifier).delivered_at)
             NeoScorpionSettings.query.one().spear_learning_capture_enabled=False
             db.session.commit()
