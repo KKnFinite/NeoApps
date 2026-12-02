@@ -274,10 +274,24 @@ class MobileDispatchBrowserTest(unittest.TestCase):
         correction.get_by_role('button', name='CORRECT RECORDED TREATMENT').click()
         expect(correction.locator('[name="pass1_start"]')).to_be_editable()
         correction.locator('[name="pass1_start"]').fill('22:07')
+        if engine == 'webkit':
+            # Exercise the saved format an operator could have when this release goes live.
+            page.add_init_script("""for (const key of Object.keys(sessionStorage)) {
+                if (!key.startsWith('neoapps.subzero.operations.draft:')) continue;
+                const drafts = JSON.parse(sessionStorage.getItem(key));
+                for (const draft of drafts) {
+                    draft.key = draft.key.replace(/:correct-recorded-treatment$/, ':save_treatment');
+                }
+                sessionStorage.setItem(key, JSON.stringify(drafts));
+            }""")
         page.reload()
         expect(outbound.locator('[data-ops-inline-feedback]')).to_contain_text('RESTORED UNSAVED DRAFT')
+        expect(correction.locator('[name="pass1_start"]')).to_have_value('22:07')
         page.once('dialog', lambda dialog: dialog.accept())
         outbound.locator('[data-ops-reload-inline]').click()
+        expect(correction.get_by_role('button', name='CORRECT RECORDED TREATMENT')).to_be_visible()
+        expect(correction.locator('[name="pass1_start"]')).to_have_value('22:06')
+        expect(outbound.locator('[data-ops-inline][aria-busy="true"]')).to_have_count(0)
         expect(outbound.locator('[data-ops-inline-feedback]')).to_be_hidden()
         mutate(outbound.get_by_role('button', name='CLEAR', exact=True))
         expect(outbound.get_by_role('button', name='UNDO CLEAR')).to_be_visible()

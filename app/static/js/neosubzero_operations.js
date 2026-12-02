@@ -105,6 +105,7 @@
     const formAction = form => new URL(form.getAttribute('action'), location.origin).pathname;
     const formKey = form => [formAction(form), form.elements.pass_number?.value || '',
         form.elements.position_number?.value || '', form.elements.record_id?.value || '',
+        form.matches('[data-ops-treatment-correction]') ? 'correct-recorded-treatment' :
         form.matches('[data-ops-quick-clock]') ? 'quick-clock' :
             form.querySelector('input[name="action"]')?.value || form.querySelector('button[name="action"]')?.value || form.elements.inspection_action?.value || ''].join(':');
     const draftKey = detail => ['neoapps.subzero.operations.draft', root.dataset.userId,
@@ -183,7 +184,10 @@
             }
             let restored = false;
             for (const draft of drafts) {
-                const form = [...content.querySelectorAll('form')].find(e => formKey(e) === draft.key);
+                // Earlier unlocked Outbound corrections shared the summary form's storage key.
+                const legacyCorrection = !isPretreat && draft.unlocked === 'true' && draft.key.endsWith(':save_treatment');
+                const form = legacyCorrection ? content.querySelector('[data-ops-treatment-correction]') :
+                    [...content.querySelectorAll('form')].find(e => formKey(e) === draft.key);
                 if (!form || (!form.matches(autosaveSelector) && !form.querySelector('button[type="submit"],button[name="action"]')) ||
                     (onlyFresh && form.dataset.dirty === 'true')) continue;
                 restored = true;
