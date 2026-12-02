@@ -31,7 +31,8 @@ def capture_process(uri,schema,gateway_id,entered,release,results,heartbeat=Fals
         def initial_wake():
             # Advance only the isolated startup deadline, not forecast times.
             from app.services.background_deadlines import EXTENSION,utcnow
-            app.extensions[EXTENSION].deadline=utcnow()
+            worker = app.extensions[EXTENSION]
+            worker.deadline = worker.archive_deadline = worker.safety = utcnow()
             callback()
         return real_timer(.05,initial_wake) if count[0]==1 else Mock()
     with patch.object(auto,'acquire',side_effect=provider),patch.object(auto.jobs,'memory_allows_work',return_value=True),\

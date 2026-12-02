@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from flask import current_app
 from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.orm import aliased
 
@@ -143,4 +144,6 @@ def discard_expired(gateway_id, *, now_utc=None, limit=400):
         count += db.session.execute(delete(model).where(model.id.in_(ids), model.verified_at.is_(None),
             model.delivered_at.is_(None)).execution_options(synchronize_session=False)).rowcount
     db.session.commit()
+    if count:
+        current_app.logger.info('SPEAR expired learning copies discarded: gateway_id=%s count=%s', gateway_id, count)
     return count
