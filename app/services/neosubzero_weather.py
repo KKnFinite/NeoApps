@@ -747,13 +747,17 @@ _PRESENT_WEATHER = re.compile(
 def _metar_precipitation(row):
     # Raw METAR fallback scans only the observation, never RMK, trends or forecast.
     raw = str(row.get("rawOb") or "").upper().split()
-    for i, token in enumerate(raw):
-        if token in {"RMK", "TEMPO", "BECMG", "NOSIG"}:
-            raw = raw[:i]
-            break
+    sensor_unavailable = "PWINO" in raw
     groups = str(row.get("wxString") or "").upper().split() or raw
+    if not groups:
+        return None
     display = []
     for group in groups:
+        if group in {"RMK", "TEMPO", "BECMG", "NOSIG"} or re.fullmatch(r"FM\d{4,6}|PROB(?:30|40)", group):
+            break
+        if group.rstrip("=") in {"//", "NIL"}:
+            sensor_unavailable = True
+            continue
         match = _PRESENT_WEATHER.fullmatch(group)
         if not match:
             continue
@@ -770,10 +774,14 @@ def _metar_precipitation(row):
         prefix = {"-": "Light ", "+": "Heavy ",
                   "": "Moderate " if "RA" in codes or "SN" in codes else ""}[intensity]
         text = prefix + " + ".join(kinds)
+        if descriptor == "TS":
+            text += " with thunderstorm"
         text = text[0].upper() + text[1:]
         if text not in display:
             display.append(text)
-    return " · ".join(display) if display else "None reported"
+    if display:
+        return " · ".join(display)
+    return None if sensor_unavailable else "None reported"
 
 
 def _visibility_label(value):

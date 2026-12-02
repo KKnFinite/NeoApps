@@ -246,7 +246,7 @@ class DuccTvWeatherTest(unittest.TestCase):
             expect(page.locator('[data-subzero-ucc]')).to_be_hidden()
             expect(board.locator('.ucc-tv-ramp > h2')).to_have_text(['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo'])
             expect(board.locator('.ucc-tv-hours article')).to_have_count(12)
-            expect(board.locator('.ucc-tv-header > :visible:not(.ucc-tv-view-selector)')).to_have_text(['RFD DUCC · TV MODE', 'Light / Dark', 'Exit TV Mode'])
+            expect(board.locator('.ucc-tv-header > :visible:not(.ucc-tv-view-selector, [data-tv-switch])')).to_have_text(['RFD DUCC · TV MODE', 'Light / Dark', 'Exit TV Mode'])
             expect(board.locator('.ucc-tv-remote .ucc-tv-plane-icon')).to_have_class('ucc-tv-plane-icon facing-up')
             expect(board.locator('.ucc-tv-early [data-ucc-attendance="unavailable"]')).to_have_text('D · C. De la Cruz')
             expect(board.locator('.ucc-tv-pad .state-deicing .ucc-tv-plane-icon')).to_have_class('ucc-tv-plane-icon facing-up')
@@ -366,6 +366,12 @@ class DuccTvWeatherTest(unittest.TestCase):
             exit_tv.click()
             page.locator('[data-ucc-tv-enter]').click()
             expect(board).to_have_attribute('data-ucc-tv-theme', 'light')
+            for utc, local in (("2026-03-08T07:59", "01:59"), ("2026-03-08T08:00", "03:00"),
+                               ("2026-11-01T06:59", "01:59"), ("2026-11-01T07:00", "01:00"),
+                               ("2026-12-02T06:00", "00:00")):
+                page.clock.set_fixed_time(utc + ":00Z")
+                page.evaluate("document.dispatchEvent(new Event('weather:updated'))")
+                expect(board.locator("[data-weather-clock]")).to_have_text([local, utc[-5:]])
             self.assertFalse(errors, errors)
         finally:
             (EVIDENCE/f'{engine}-measurements.json').write_text(json.dumps(measurements,indent=2))
