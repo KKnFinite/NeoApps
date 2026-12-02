@@ -856,16 +856,16 @@
     --ops-control-scheme:dark;
     --card-secondary:#a5bdca;
 }
-.neosubzero-operations.ops-card-layout .ops-aircraft:is(.state-planned,.state-deice-planned,.state-pretreat-planned,.state-deicing) {
+.neosubzero-operations.ops-card-layout[data-mode="outbound"] .ops-aircraft:is(.state-planned,.state-deice-planned,.state-pretreat-planned,.state-deicing) {
     --card-secondary:#263745;
 }
-.neosubzero-operations.ops-card-layout .ops-aircraft:is(.state-configured,.state-radio-pending) {
-    --card-secondary:#060e15;
+.neosubzero-operations.ops-card-layout[data-mode="outbound"] .ops-aircraft:is(.state-configured,.state-radio-pending) {
+    --card-secondary:#03070a;
 }
-.neosubzero-operations.ops-card-layout .ops-aircraft:is(.state-fin,.state-finished,.state-pretreated) {
+.neosubzero-operations.ops-card-layout[data-mode="outbound"] .ops-aircraft:is(.state-fin,.state-finished,.state-pretreated) {
     --card-secondary:#d7e7f1;
 }
-.neosubzero-operations.ops-card-layout .ops-aircraft:is(.state-negative,.state-gone,.state-cleared) {
+.neosubzero-operations.ops-card-layout[data-mode="outbound"] .ops-aircraft:is(.state-negative,.state-gone,.state-cleared) {
     --card-secondary:#f7fafc;
 }
 .neosubzero-operations.ops-card-layout .ops-aircraft :is(.ops-location,.ops-mobile-times,.ops-mobile-status,.ops-matrix-head,.ops-pretreat-matrix-head) {

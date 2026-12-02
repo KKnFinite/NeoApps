@@ -185,9 +185,10 @@
             let restored = false;
             for (const draft of drafts) {
                 // Earlier unlocked Outbound corrections shared the summary form's storage key.
-                const legacyCorrection = !isPretreat && draft.unlocked === 'true' && draft.key.endsWith(':save_treatment');
-                const form = legacyCorrection ? content.querySelector('[data-ops-treatment-correction]') :
-                    [...content.querySelectorAll('form')].find(e => formKey(e) === draft.key);
+                const keyedForm = [...content.querySelectorAll('form')].find(e => formKey(e) === draft.key);
+                const legacyCorrection = !isPretreat && draft.unlocked === 'true' && draft.key.endsWith(':save_treatment') &&
+                    !keyedForm?.matches('[data-ops-outbound-autosave]');
+                const form = legacyCorrection ? content.querySelector('[data-ops-treatment-correction]') : keyedForm;
                 if (!form || (!form.matches(autosaveSelector) && !form.querySelector('button[type="submit"],button[name="action"]')) ||
                     (onlyFresh && form.dataset.dirty === 'true')) continue;
                 restored = true;
