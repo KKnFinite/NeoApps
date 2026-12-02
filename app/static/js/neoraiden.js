@@ -10,6 +10,8 @@
     let stopped = false;
     let retriesAfter = 0;
     let timer;
+    let leaving = false;
+    let controller;
     function stamp() {
         const now = new Date();
         get("success").dateTime = now.toISOString();
@@ -27,7 +29,7 @@
         pending = true;
         clearTimeout(timer);
         get("refresh-status").textContent = "Updating…";
-        const controller = new AbortController();
+        controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 15000);
         try {
             const response = await fetch(root.dataset.state, {
@@ -72,9 +74,10 @@
             stamp();
             warn("");
         } catch (_) {
-            warn("Refresh unavailable. Showing the last successful update.");
+            if (!leaving) warn("Refresh unavailable. Showing the last successful update.");
         } finally {
             clearTimeout(timeout);
+            controller = null;
             pending = false;
             due = Math.max(retriesAfter, Date.now() + intervalMs);
             tick();
@@ -82,7 +85,7 @@
     }
     function tick() {
         clearTimeout(timer);
-        if (pending || document.hidden) return;
+        if (leaving || pending || document.hidden) return;
         const now = Date.now();
         const active = insideSort();
         get("refresh-status").textContent = stopped || !intervalMs ? "Live updates off" : active ? "" : "Outside Sort hours";
@@ -98,7 +101,17 @@
     }
     get("sort-choice").addEventListener("change", event => location.assign(event.target.value));
     document.addEventListener("visibilitychange", tick);
-    window.addEventListener("pageshow", event => { if (event.persisted) tick(); });
+    window.addEventListener("neo-tv:leaving", () => {
+        leaving = true;
+        clearTimeout(timer);
+        controller?.abort();
+    });
+    window.addEventListener("pageshow", event => {
+        if (event.persisted) {
+            leaving = false;
+            tick();
+        }
+    });
     stamp();
     tick();
 })();

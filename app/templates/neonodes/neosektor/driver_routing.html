@@ -4,7 +4,11 @@
 
 {% block content %}
 {% if request.args.get('tv') == '1' %}
-<a class="sektor-tv-exit" href="{{ url_for('neosektor.driver_routing') }}">EXIT TV MODE</a>
+{% include "neonodes/_tv_switch_assets.html" %}
+<div class="sektor-tv-controls">
+    {% include "neonodes/_tv_switch.html" %}
+    <a class="sektor-tv-exit" href="{{ url_for('neosektor.driver_routing') }}">EXIT TV MODE</a>
+</div>
 {% else %}
 <a class="sektor-tv-entry header-link" href="{{ url_for('neosektor.driver_routing', tv='1') }}">TV MODE</a>
 {% endif %}
@@ -92,7 +96,7 @@
     </main>
 </section>
 
-<script src="{{ url_for('static', filename='js/neosektor_live.js', v=config.STATIC_ASSET_VERSION, live='20261122-state-slots') }}"></script>
+<script src="{{ url_for('static', filename='js/neosektor_live.js', v=config.STATIC_ASSET_VERSION, live='tv-123') }}"></script>
 <script src="{{ url_for('static', filename='js/neosektor_routing_watch.js', watch='20261121-hours') }}"></script>
 <script nonce="{{ csp_nonce() }}">
 (() => {
@@ -107,6 +111,7 @@
     let refreshController = null;
     let routingWatch = null;
     let nextWindowWakeTimer = null;
+    let leaving = false;
 
     const clearNextWindowWake = () => {
         if (nextWindowWakeTimer !== null) {
@@ -193,6 +198,7 @@
     };
 
     const setRefreshStatus = (refresh) => {
+        if (leaving) return;
         const status = refresh || {};
         window.NeoSektorLive.renderStatus(root, status);
 
@@ -214,13 +220,16 @@
             stateUrl, revision: currentRevision, pace: true,
             errorMessage: "Driver Routing refresh failed.",
             requestOptions: { cache: "no-store", credentials: "same-origin" },
+            eligible: () => !leaving && window.NeoSektorLive.insideSort(),
             onRevision: revision => { currentRevision = revision || currentRevision; },
             onStatus: setRefreshStatus,
             onState: applyState,
         });
     };
 
-    const refreshState = async () => routingWatch.refresh();
+    const refreshState = async () => {
+        if (!leaving && window.NeoSektorLive.insideSort()) return routingWatch.refresh();
+    };
     routingWatch = window.NeoSektorRoutingWatch.create({
         versionUrl: {{ url_for('neosektor.driver_routing_version')|tojson }},
         initial: {{ state.routing_watch|tojson }},
@@ -239,6 +248,18 @@
         }
     });
     window.addEventListener("pagehide", clearNextWindowWake, { once: true });
+    window.addEventListener("neo-tv:leaving", () => {
+        leaving = true;
+        clearNextWindowWake();
+        routingWatch.setEnabled(false);
+        refreshController.setEnabled(false);
+    });
+    window.addEventListener("pageshow", event => {
+        if (event.persisted && leaving) {
+            leaving = false;
+            setRefreshStatus(refreshController.serverStatus);
+        }
+    });
 })();
 </script>
 {% endblock %}

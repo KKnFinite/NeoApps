@@ -8,6 +8,7 @@ from sqlalchemy.orm import load_only
 from app.extensions import db
 
 from app.models import Gateway, SortDateOperation
+from app.services.access_control import remember_default_gateway
 from app.services.operation_lifecycle import current_existing_operational_sort_operations
 from app.services.gateway_matrix import current_gateway_local_datetime, gateway_timezone, physical_poll_windows
 from app.services.live_screen_refresh import live_screen_refresh_value
@@ -80,6 +81,7 @@ def _poll_windows(gateway, operation):
 @login_required
 def index():
     gateways, gateway, operation = _selection()
+    remember_default_gateway(gateway)
     sorts = gateway_operations(gateway).options(load_only(SortDateOperation.id, SortDateOperation.sort_date,
         SortDateOperation.sort_name)).order_by(SortDateOperation.sort_date.desc(),SortDateOperation.id.desc()).all()
     board, revision = _board(gateway, operation)

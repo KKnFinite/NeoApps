@@ -10,13 +10,13 @@
 
     const poll = async ({
         stateUrl, revision, errorMessage, requestOptions, manual = false, pace = false,
-        accept = () => true, onRevision, onStatus, onState,
+        accept = () => true, eligible = insideSort, onRevision, onStatus, onState,
     }) => {
-        if (!manual && !insideSort()) return;
+        if (!manual && !eligible()) return;
         const pollUrl = new URL(stateUrl, window.location.href);
         pollUrl.searchParams.set("revision", revision);
         const response = pace && !manual && window.NeoLiveRevision?.pacedState
-            ? await window.NeoLiveRevision.pacedState(pollUrl, requestOptions, insideSort)
+            ? await window.NeoLiveRevision.pacedState(pollUrl, requestOptions, eligible)
             : await (window.NeoLiveRevision?.fetch || fetch)(pollUrl, requestOptions);
         if (!response.ok) {
             throw new Error(errorMessage);

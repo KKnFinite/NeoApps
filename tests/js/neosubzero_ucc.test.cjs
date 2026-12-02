@@ -25,6 +25,7 @@ function fixture() {
     const next = {cloneNode(){return this;},dataset:{revision:'r2'},querySelectorAll(){return [];},querySelector(selector){return ['[data-ucc-live-board]','[data-ucc-upcoming]'].includes(selector) ? {} : null;}};
     const document = {body:{classList},documentElement:{},querySelector(){return root;},addEventListener(){},activeElement:null};
     const window = {
+        addEventListener(){},
         matchMedia(){return {matches:false};},localStorage:{getItem(){return null;}},
         setTimeout,clearTimeout,scrollY:100,scrollTo(){},location:{origin:'http://fixture.test',href:'http://fixture.test/neosubzero/ucc'},
         history:{replaceState(_state,_title,url){window.location.href=String(url);}},

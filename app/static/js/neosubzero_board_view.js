@@ -13,6 +13,7 @@
     let tvDirty = true;
     let tvSource = root;
     const refreshStatus = root.querySelector("[data-ucc-tv-refresh-status]");
+    const switchToolbar = root.querySelector("[data-tv-switch]");
     const themeKey = "neoapps.neosubzero.ucc.tv-theme";
     const viewKey = "neoapps.neosubzero.ucc.tv-view";
     function localPreference(key, alternate, fallback) {
@@ -255,8 +256,10 @@
                 button.setAttribute("aria-pressed", String(button.dataset.uccTvSelectView === tvView));
             }
         };
+        const focus = document.activeElement;
+        const switchFocused = switchToolbar?.contains(focus);
         const next = element("section", "ucc-tv-wallboard",
-            element("header", "ucc-tv-header", refreshStatus, element("h1", "", "RFD DUCC · TV MODE"), theme, exit, selector),
+            element("header", "ucc-tv-header", refreshStatus, element("h1", "", "RFD DUCC · TV MODE"), theme, exit, switchToolbar, selector),
             weatherView(), element("div", "ucc-tv-ramps",
                 ...["Alpha", "Bravo", "Charlie", "Delta", "Echo"].map(name => rampView(name, find(name), true))),
             footer);
@@ -271,17 +274,16 @@
         });
         applyTheme();
         applyView();
-        const focus = document.activeElement;
         const scrollTop = wallboard?.querySelector(".ucc-tv-ramps").scrollTop || 0;
-        const nextFocus = wallboard?.contains(focus) && (focus.matches(".ucc-tv-theme") ? theme
+        const nextFocus = wallboard?.contains(focus) ? (focus.matches(".ucc-tv-theme") ? theme
             : focus.matches(".ucc-tv-exit") ? exit
-            : Array.from(selector.children).find(button => button.dataset.uccTvSelectView === focus.dataset.uccTvSelectView));
+            : Array.from(selector.children).find(button => button.dataset.uccTvSelectView === focus.dataset.uccTvSelectView)) : null;
         if (wallboard) wallboard.replaceWith(next);
         else root.after(next);
         wallboard = next;
         document.dispatchEvent(new Event("weather:updated"));
         if (scrollTop) next.querySelector(".ucc-tv-ramps").scrollTop = scrollTop;
-        if (nextFocus) nextFocus.focus({preventScroll:true});
+        (switchFocused ? focus : nextFocus)?.focus({preventScroll:true});
     }
 
     function alignRamps() {

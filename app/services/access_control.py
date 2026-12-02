@@ -212,6 +212,11 @@ def get_current_gateway():
     return get_default_gateway()
 
 
+def remember_default_gateway(gateway):
+    if gateway.code == _default_gateway_code():
+        set_request_cached("access.default_gateway", gateway.code, gateway)
+
+
 def prime_lightweight_live_request_scope(
     user,
     node_code,
