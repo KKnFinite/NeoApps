@@ -3,6 +3,9 @@ from app.extensions import db
 from app.models import NeoScorpionFuelWorkState
 
 
+ZERO_TRANSFER_REASSIGNMENT = "Dispatcher reassigned the truck after confirming zero fuel transfer."
+
+
 def current_work(assignment, tail, *, lock=False):
     if assignment is None:
         return None

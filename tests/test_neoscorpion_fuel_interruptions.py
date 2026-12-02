@@ -790,7 +790,7 @@ class NeoScorpionFuelInterruptionTest(unittest.TestCase):
         self._save_work(assignment,transfer_gallons="10")
         self._select_fueler(operation, self.replacement)
         db.session.commit()
-        with self.assertRaisesRegex(ValueError, "dedicated FUELER SWAP"):
+        with self.assertRaisesRegex(ValueError, "Use ASSIGNMENT MANAGEMENT"):
             save_dispatch_row(
                 self.gateway,
                 self._dispatch_form(
