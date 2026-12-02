@@ -1,3 +1,4 @@
+.neo-tv-frame { position:fixed; inset:0; width:100%; height:100%; border:0; display:block; }
 .neo-tv-switch { display:none; }
 .rd-tv .neo-tv-switch, .ucc-tv-wallboard .neo-tv-switch, #sektor-tv .neo-tv-switch {
     display:inline-flex; align-items:center; gap:4px; white-space:nowrap;

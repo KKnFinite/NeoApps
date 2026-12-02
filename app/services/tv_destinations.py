@@ -28,15 +28,16 @@ class TVScreen:
         return None
 
 
-TV_SCREENS = (
+LANDSCAPE_SCREENS = (
     TVScreen("neoraiden.index", "Raiden TV"),
     TVScreen("neosubzero.ucc", "DUCC TV", "subzero", "neosubzero.ucc.view", "neosubzero.ucc.edit"),
-    TVScreen("neosektor.driver_routing", "Routing TV", "sektor", "neosektor.driver_routing.view"),
 )
 
 
 def tv_destinations(gateway):
     # Only Raiden supports historical Sort selection. Other screens deliberately
     # resolve their own current Sort instead of receiving an unsupported ID.
-    return tuple((screen, href) for screen in TV_SCREENS
+    if not any(screen.endpoint == request.endpoint for screen in LANDSCAPE_SCREENS):
+        return ()
+    return tuple((screen, href) for screen in LANDSCAPE_SCREENS
                  if screen.endpoint != request.endpoint and (href := screen.url(gateway)))

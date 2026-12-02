@@ -874,7 +874,7 @@
         clearCursorTimer();
     });
     window.addEventListener("pageshow", event => {
-        if (event.persisted && leaving) {
+        if (event.persisted && leaving && root.isConnected) {
             leaving = false;
             applyRefreshStatus();
             if (tvMode) scheduleCursorHide();

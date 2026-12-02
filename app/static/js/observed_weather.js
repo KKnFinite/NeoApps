@@ -8,7 +8,7 @@
 
     function update() {
         clearTimeout(timer);
-        if (document.hidden) return;
+        if (document.hidden || !document.querySelector("[data-weather-clock], [data-observation-expires]")) return;
         const now = Date.now();
         let delay = 60000 - now % 60000;
         for (const clock of document.querySelectorAll("[data-weather-clock]")) {
@@ -41,6 +41,7 @@
         timer = setTimeout(update, delay);
     }
     document.addEventListener("weather:updated", update);
+    window.addEventListener("neo-tv:hosting", () => clearTimeout(timer));
     document.addEventListener("visibilitychange", update);
     window.addEventListener("pageshow", update);
     update();

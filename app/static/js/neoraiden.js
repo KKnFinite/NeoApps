@@ -107,7 +107,7 @@
         controller?.abort();
     });
     window.addEventListener("pageshow", event => {
-        if (event.persisted) {
+        if (event.persisted && root.isConnected) {
             leaving = false;
             tick();
         }

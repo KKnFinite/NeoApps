@@ -303,6 +303,7 @@
     }
     function fit() {
         frame = 0;
+        if (!root.isConnected) return;
         const board = document.body.classList.contains("operational-board-view");
         const tv = document.body.classList.contains("neosubzero-ucc-tv-mode");
         if (tv && desktop.matches) {

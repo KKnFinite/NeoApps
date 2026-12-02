@@ -158,6 +158,10 @@
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) clearTimeout(timer); else void renewIfDue();
     });
+    window.addEventListener('neo-tv:hosting', () => {
+        clearTimeout(timer);
+        meta.dataset.authenticated = 'false';
+    });
     window.addEventListener('focus', () => { void renewIfDue(); });
     window.addEventListener('pageshow', () => { void renewIfDue(); });
     window.addEventListener('online', () => { retryAt = 0; void renewIfDue(); });
