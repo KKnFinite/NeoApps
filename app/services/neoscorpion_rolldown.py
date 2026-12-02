@@ -79,6 +79,7 @@ def _truck_change_evidence(audits, works, posted):
                 or work.physical_cycle_number == prior_work.physical_cycle_number))
         if row.action == 'swap_truck':
             result[row.id] = (('Physical ON before change' if physical_proof else
+                'Dispatcher confirmed the assignment and zero transfer' if row.reason == ZERO_TRANSFER_REASSIGNMENT else
                 'Prior committed Dispatcher assignment' if _sent_truck_receipt(row) and receipt_proof else None)
                 if old and old != new else None)
         # Even an unknown/unverified edit breaks a previous resource episode.
@@ -240,6 +241,8 @@ def report_context(gateway, operation, *, truck_id=None):
                 add(identifier,on,'TRUCK ON',source+':on',actor=work.manual_on_by_user_id if owns_work else None,work=work,event=event,facts=facts,
                     note='ON provenance: '+str(facts.get('on_source') or ('manual' if event is None and work.manual_on_at_utc else 'legacy / unverified')))
             duration = (utc(off)-utc(on)).total_seconds()/60 if on and off and utc(off) >= utc(on) else None
+            if on and not off and facts.get('zero_transfer_replacement_work_id'):
+                summary[identifier]['duration_unknown'] = True
             if off:
                 trusted = (event is None and work.manual_on_at_utc is not None) or facts.get('on_source') in {'manual', 'trusted automatic'}
                 if duration is None or not trusted:

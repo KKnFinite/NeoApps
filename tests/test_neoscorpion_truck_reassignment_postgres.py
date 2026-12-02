@@ -9,6 +9,7 @@ from app.models import (NeoScorpionFuelAuditEntry, NeoScorpionFuelingEvent, NeoS
 from app.models.neoscorpion_spear_observation import NeoScorpionSpearObservation
 from app.services import neoscorpion as fuel
 from app.services.neoscorpion_assets import _assert_inventory_measurement_safe
+from app.services.neoscorpion_rolldown import report_context
 from tests import test_neoscorpion_segments_postgres as pg
 
 
@@ -73,6 +74,11 @@ class TruckReassignmentTest(unittest.TestCase):
         self.assertEqual(NeoScorpionTruckInventoryAudit.query.count(), inventory)
         self.assertEqual(NeoScorpionSpearObservation.query.count(), observations)
         _assert_inventory_measurement_safe(self.operation.id, self.truck.id)
+        report = report_context(self.gateway, self.operation)
+        receipts = [entry for entry in report["export_rows"] if entry["Event"] == "REASSIGN TRUCK"]
+        self.assertEqual({entry["Truck"] for entry in receipts}, {self.truck.truck_number, new.truck_number})
+        self.assertTrue(report["fleet"]["duration_unknown"])
+        self.assertFalse(any(entry["Source ID"] == f"work:{self.work.id}:off" for entry in report["export_rows"]))
         with self.assertRaises(fuel.FuelerDataConflict):
             fuel.save_fueler_entry(self.gateway, self.fueler, dict(assignment_id=self.assignment.id,
                 physical_work_id=self.work.id, physical_sequence=self.work.physical_sequence_number,
