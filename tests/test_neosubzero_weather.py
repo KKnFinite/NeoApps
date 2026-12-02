@@ -73,9 +73,12 @@ class NeoSubZeroWeatherTest(unittest.TestCase):
         self.assertIsNone(parse_aviation_weather_metar(None)["metar_precip"])
 
     def test_precipitation_requires_present_weather_evidence(self):
+        partial = dict(icaoId="KRFD", reportTime="2026-12-02T03:54:00Z", temp=0)
+        self.assertIsNone(parse_aviation_weather_metar([partial])["metar_precip"])
         for weather, expected in (
             ("10SM CLR RMK AO2 PWINO", None),
             ("10SM // OVC012", None),
+            ("NIL=", None),
             ("10SM CLR PROB30 +TSRA", "None reported"),
             ("10SM CLR FM020600 -FZRA", "None reported"),
             ("4SM -SN RMK PWINO", "Light snow"),

@@ -749,11 +749,13 @@ def _metar_precipitation(row):
     raw = str(row.get("rawOb") or "").upper().split()
     sensor_unavailable = "PWINO" in raw
     groups = str(row.get("wxString") or "").upper().split() or raw
+    if not groups:
+        return None
     display = []
     for group in groups:
         if group in {"RMK", "TEMPO", "BECMG", "NOSIG"} or re.fullmatch(r"FM\d{4,6}|PROB(?:30|40)", group):
             break
-        if group == "//":
+        if group.rstrip("=") in {"//", "NIL"}:
             sensor_unavailable = True
             continue
         match = _PRESENT_WEATHER.fullmatch(group)
