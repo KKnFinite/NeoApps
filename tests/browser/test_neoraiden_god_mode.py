@@ -434,7 +434,7 @@ class GodModeBrowser(unittest.TestCase):
                                 for field, value in (("variance","+9"), ("fuel","45.6"), ("pure","00:02"), ("mix","00:57"),
                                                      ("ramp","00:59"), ("crew","01:02"), ("block","01:09"), ("no-return","✓")):
                                     expect(row.locator(f'[data-field="{field}"] .rd-value')).to_have_text(value)
-                                expect(row.locator(".rd-deice-short")).to_have_text("FIN 00:15")
+                                expect(row.locator(".rd-deice-short")).to_have_text("Fin 00:15")
                                 expect(row.locator(".rd-deice")).to_have_attribute("title", "Completed 00:15")
                                 warning = "rgb(246, 227, 122)" if theme == "dark" else "rgb(100, 84, 9)"
                                 for field in ("ramp", "crew"):
@@ -455,7 +455,8 @@ class GodModeBrowser(unittest.TestCase):
                                 expect(neutral.locator('[data-field="status"] .rd-status')).to_have_css("color", blue)
                                 expect(table.get_by_text("crew lc", exact=False)).to_have_css("color", ready)
                                 expect(table.get_by_text("Load Complete", exact=True)).to_have_css("color", ready)
-                                expect(row.locator(".rd-deice-short")).to_have_css("color", ink)
+                                expect(row.locator(".rd-deice-short")).to_have_css("color", "rgb(40, 93, 168)")
+                                expect(row.locator(".rd-deice")).to_have_css("border-inline-start-width", "0px")
                                 expect(table.locator('[data-deice-state="pretreated"] .rd-deice-short')).to_have_text("Pre 23:55")
                                 self.check_pulse(page, table.locator('[data-deice-state="deicing"]'))
                                 page.evaluate("window.scrollTo(0, 0)")

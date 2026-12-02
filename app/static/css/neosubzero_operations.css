@@ -839,3 +839,53 @@
         & .neosubzero-deice-form [data-subzero-pass] label:nth-of-type(2) { grid-column:2; }
     }
 }
+
+/* Card controls share one subdued surface across aircraft status backgrounds. */
+.neosubzero-operations.ops-card-layout .ops-aircraft {
+    --ops-control-bg:#203440;
+    --ops-control-hover:#2c4655;
+    --ops-control-ink:#c6d6df;
+    --ops-control-border:#566f7e;
+    --ops-control-hover-border:#89a4b4;
+    --ops-control-muted-bg:#25343e;
+    --ops-control-muted-ink:#aec0cc;
+    --ops-control-placeholder:#9eb3c0;
+    --ops-control-arrow:#abc1ce;
+    --ops-control-focus:#99d9ff;
+    --ops-control-focus-edge:#152631;
+    --ops-control-scheme:dark;
+    --card-secondary:#a5bdca;
+}
+.neosubzero-operations.ops-card-layout .ops-aircraft:is(.state-planned,.state-deice-planned,.state-pretreat-planned,.state-deicing) {
+    --card-secondary:#263745;
+}
+.neosubzero-operations.ops-card-layout .ops-aircraft:is(.state-configured,.state-radio-pending) {
+    --card-secondary:#060e15;
+}
+.neosubzero-operations.ops-card-layout .ops-aircraft:is(.state-fin,.state-finished,.state-pretreated) {
+    --card-secondary:#d7e7f1;
+}
+.neosubzero-operations.ops-card-layout .ops-aircraft:is(.state-negative,.state-gone,.state-cleared) {
+    --card-secondary:#f7fafc;
+}
+.neosubzero-operations.ops-card-layout .ops-aircraft :is(.ops-location,.ops-mobile-times,.ops-mobile-status,.ops-matrix-head,.ops-pretreat-matrix-head) {
+    color:var(--card-secondary);
+}
+.neosubzero-operations.ops-card-layout .ops-aircraft .ops-card-actions:not(:empty),
+.neosubzero-operations.ops-card-layout .ops-mobile-card .ops-pretreat-config {
+    border-block-start:1px solid color-mix(in srgb,currentColor 20%,transparent);
+    padding-block-start:3px;
+}
+.neosubzero-operations.ops-card-layout .ops-aircraft :is(.ops-outbound-detail-actions,.ops-pretreat-more) > details > summary,
+.neosubzero-operations.ops-card-layout[data-mode="pretreat"] .ops-mobile-card :is(button,input:not([type=checkbox]),textarea,select) {
+    color:var(--ops-control-ink); background-color:var(--ops-control-bg); border-color:var(--ops-control-border);
+    color-scheme:dark;
+}
+
+/* Keep the underlying editors and any unsaved forms mounted during the readback. */
+.neosubzero-operations .ops-mission[data-radio-focused] {
+    & .ops-outbound-extra > :not([data-ops-radio-section]),
+    & .ops-outbound-primary > :not(.ops-identity,.ops-location,.ops-status),
+    & .ops-card-actions > :not([data-ops-radio]),
+    & [data-ops-discard-draft] { display:none !important; }
+}

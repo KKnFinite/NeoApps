@@ -352,6 +352,10 @@
             const plan = isPretreat && row.querySelector('[data-ops-planned]');
             if (plan && pendingPretreat.has(plan)) next.querySelector('[data-ops-planned]')?.replaceWith(plan);
             const nextEditor = accordion(next);
+            if (editor.hasAttribute('data-radio-focused') && next.dataset.status === 'radio-pending' &&
+                row.dataset.tail === next.dataset.tail && nextEditor.querySelector('[data-ops-radio-section]')) {
+                nextEditor.setAttribute('data-radio-focused', '');
+            }
             const radioFinished = !isPretreat && row.dataset.status === 'radio-pending' && next.dataset.status === 'gone';
             nextEditor.open = desktopInline() || (!radioFinished && ((isPretreat && !media.matches) || editor.open));
             if (radioFinished && selected === row.dataset.missionId) selected = null;
@@ -547,10 +551,12 @@
     });
     const openAccordion = async (card, open, savedForm = null) => {
         saveDraft();
+        card.removeAttribute('data-radio-focused');
         const mission = card.closest('[data-ops-row]').dataset.missionId;
         if (open) {
             root.querySelectorAll('[data-ops-accordion][open]').forEach(other => {
                 if (other !== card && !other.querySelector(dirtyForm)) {
+                    other.removeAttribute('data-radio-focused');
                     if (desktopInline()) {
                         other.querySelector('.ops-outbound-extra')?.removeAttribute('open');
                         other.querySelector('[data-ops-expand-details]')?.setAttribute('aria-expanded','false');
@@ -649,11 +655,19 @@
             event.preventDefault();
             if (busy || preferenceBusy) return;
             const card = radio.closest('[data-ops-accordion]');
+            if (card.hasAttribute('data-radio-focused')) {
+                card.removeAttribute('data-radio-focused');
+                return;
+            }
             const mission = card.closest('[data-ops-row]').dataset.missionId;
             await openAccordion(card, true);
             root.querySelector(`[data-ops-row][data-mission-id="${mission}"] .ops-outbound-extra`)?.setAttribute('open','');
             const section = root.querySelector(`[data-ops-row][data-mission-id="${mission}"] [data-ops-radio-section]`);
-            if (section) { section.scrollIntoView({block:'nearest'}); section.focus({preventScroll:true}); }
+            if (section) {
+                section.closest('[data-ops-accordion]').setAttribute('data-radio-focused', '');
+                section.scrollIntoView({block:'nearest'});
+                section.focus({preventScroll:true});
+            }
             return;
         }
         const control = event.target.closest('[data-ops-accordion] > summary, [data-ops-collapse-inline]');

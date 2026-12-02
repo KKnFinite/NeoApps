@@ -260,6 +260,41 @@ class NeoSubZeroOutboundCoordinatorTest(unittest.TestCase):
         )
         self.assertEqual(event.status, "deice_planned")
 
+    def test_radio_uses_completed_final_pass_and_its_recorded_product_and_concentration(self):
+        for index, (plan, final_type, percent, clock) in enumerate((
+                ("one_type_i", "Type I", 55, "2000"),
+                ("two_type_i", "Type I", 65, "2012"),
+                ("type_i_type_iv", "Type IV", 100, "2012"))):
+            with self.subTest(plan=plan):
+                mission = self._departure(f"TEST{index}", f"N50{index}UP", "SDF", self.first.planned_datetime_utc)
+                event = mutate_departure_deice(self.operation, mission, "initial_contact", {}, event=None)
+                def save(action, **fields):
+                    return mutate_departure_deice(self.operation, mission, action, fields, event=event)
+                set_neosubzero_fluid_settings(self.gateway, "Sample I", 55, "Sample IV")
+                fields = dict(treatment_plan=plan, pass1_surface_area="wings_only",
+                              pass1_start="2000", pass1_end="2010")
+                if plan != "one_type_i":
+                    fields["pass2_surface_area"] = "wings_only"
+                save("save_treatment", **fields)
+                if plan != "one_type_i":
+                    set_neosubzero_fluid_settings(self.gateway, "Sample I", 65, "Sample IV")
+                    save("save_treatment", **fields, pass2_start="2012", pass2_end="2020")
+                save("clear")
+                set_neosubzero_fluid_settings(self.gateway, "Changed I", 80, "Changed IV")
+                def script():
+                    rows = departure_deice_context(self.gateway, self.operation)["rows"]
+                    return next(row["script"] for row in rows if row["mission_id"] == mission.id)
+                self.assertEqual(script()["text"], f"{mission.flight_number} deice complete: {percent}% "
+                                 f"{final_type} (Sample {final_type.split()[-1]}), Start Time {clock} local.")
+                last = "1" if plan == "one_type_i" else "2"
+                evidence = event.pass_evidence
+                for invalid in ({"fluid": None}, {"concentration": None}, {"pass_type": "unknown"}):
+                    event.pass_evidence = {**evidence, last: {**evidence[last], **invalid}}
+                    self.assertIsNone(script())
+                event.pass_evidence = evidence
+                event.clear_outcome = "not_sprayed"
+                self.assertIsNone(script())
+
     def test_settings_script_and_revision_are_shared(self):
         defaults = neosubzero_fluid_settings(self.gateway)
         self.assertEqual(defaults.type_i_concentration_percent, 50)

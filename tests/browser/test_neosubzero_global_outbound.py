@@ -133,8 +133,8 @@ class GlobalOutboundBrowserTest(TestCase):
                                 self.assertLessEqual(position['height'],28)
                                 plan = planned.locator('[name="treatment_plan"]:visible')
                                 page.mouse.move(10,10)
-                                expect(plan).to_have_css('background-color','rgb(237, 246, 250)')
-                                expect(plan).to_have_css('color','rgb(20, 47, 65)')
+                                expect(plan).to_have_css('background-color', 'rgb(237, 246, 250)' if layout == 'list' else 'rgb(32, 52, 64)')
+                                expect(plan).to_have_css('color', 'rgb(20, 47, 65)' if layout == 'list' else 'rgb(198, 214, 223)')
                                 expect(planned.locator('[data-subzero-pass="1"] legend')).to_have_css('color','rgb(255, 179, 97)')
                                 expect(planned.locator('[data-subzero-pass="2"] legend')).to_have_css('color','rgb(119, 229, 161)')
                                 if layout == 'list':

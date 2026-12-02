@@ -38,7 +38,7 @@
 } %}
 {% set mobile_deice = {
   'TREATMENT OWNERSHIP REVIEW':'REVIEW', 'TAIL IDENTITY REVIEW':'REVIEW', 'GONE · CLEARED':'CLEARED',
-  'NEGATIVE DEICE':'NEG DEICE', 'NOT SPRAYED':'No spray', 'CONFIGURED':'CONFIG',
+  'NEGATIVE DEICE':'NEG DEICE', 'NOT SPRAYED':'No Spray',
 } %}
 
 {% macro cell_value(m, key, value, mobile=false) -%}
@@ -48,7 +48,7 @@
   {%- elif key == 'deice' and value -%}
     {%- set short = value|replace('Completed ', 'FIN ')|replace('Pretreated ', 'Pre ') if mobile else deice_short.get(value, value) -%}
     {%- if mobile -%}{%- set short = mobile_deice.get(value, short) -%}{%- endif -%}
-    <span class="rd-value rd-deice" data-deice-state="{{ m.deice_state }}" title="{{ value }}"><span class="rd-deice-short" aria-hidden="true">{{ short }}</span><span class="rd-deice-full">{{ value }}</span></span>
+    <span class="rd-value rd-deice" data-deice-state="{{ m.deice_state }}" title="{{ value|title }}"><span class="rd-deice-short" aria-hidden="true">{{ short|title }}</span><span class="rd-deice-full">{{ value|title }}</span></span>
   {%- elif key == 'status' -%}
     {%- set status = value|status_label if value == 'load_complete' else value|replace('_', ' ') if value else none -%}
     <span class="rd-status" data-status="{{ value or '' }}"{% if mobile and value and value in mobile_status %} title="{{ status }}" aria-label="{{ status }}"{% endif %}>{{ val(mobile_status.get(value, status) if mobile else status) }}</span>

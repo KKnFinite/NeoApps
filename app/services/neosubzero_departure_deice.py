@@ -653,13 +653,18 @@ def _departure_row(
     )
     fluid = _fluid_reference(final_type, settings)
     final_evidence=(getattr(event,'pass_evidence',None) or {}).get(str(final_pass_index))
+    expected_type = final_type.lower().replace(' ', '_')
     if final_evidence:
-        fluid={'name':final_evidence['fluid'],'concentration':final_evidence['concentration'],'type':final_type}
-    elif final_end:
+        fluid = {'name': final_evidence.get('fluid'), 'concentration': final_evidence.get('concentration'),
+                 'type': final_type if final_evidence.get('pass_type', expected_type) == expected_type else None}
+    elif final_pass_index and final_end:
         from app.models import NeoSubZeroSprayRecord
-        recorded={(r.fluid_name_snapshot,r.concentration_percent_snapshot) for r in NeoSubZeroSprayRecord.query.filter_by(departure_deice_event_id=event.id,pass_number=final_pass_index).all() if r.ended_at_utc}
-        product,concentration=next(iter(recorded)) if len(recorded)==1 else ('PRODUCT NOT RECORDED',None)
-        fluid={'name':product,'concentration':concentration,'type':final_type}
+        records = NeoSubZeroSprayRecord.query.filter_by(
+            departure_deice_event_id=event.id, pass_number=final_pass_index).all()
+        recorded = {(r.fluid_name_snapshot, r.concentration_percent_snapshot, r.pass_type)
+                    for r in records if r.ended_at_utc}
+        product,concentration,record_type=next(iter(recorded)) if len(recorded)==1 else ('PRODUCT NOT RECORDED',None,None)
+        fluid={'name':product,'concentration':concentration,'type':final_type if record_type == expected_type else None}
     pretreat_reference = _pretreat_reference(pretreat, mission, settings)
     pretreat_status = "-"
     if pretreat_complete:
@@ -674,17 +679,23 @@ def _departure_row(
     elif pretreat and pretreat.pretreat_planned:
         pretreat_status = "PRETREAT PLANNED"
     script = None
-    if event and event.status == "cleared" and final_start and fluid['concentration'] is not None:
+    if (event and event.status == "cleared" and event.clear_outcome in (None, "sprayed")
+            and final_start and final_end and final_start <= final_end
+            and fluid['type'] and (fluid['name'] or '').strip() and type(fluid['concentration']) is int
+            and 1 <= fluid['concentration'] <= 100):
+        product = fluid['name'].strip()
+        spoken_fluid = fluid['type'] if product.casefold() == fluid['type'].casefold() else f"{fluid['type']} ({product})"
+        local_start = format_local_hhmm(final_start, mission.timezone or None)
         script = {
             "flight": mission.flight_number,
             "tail": tail,
             "fluid": fluid["name"],
             "concentration": fluid["concentration"],
-            "start": format_local_hhmm(final_start, mission.timezone or None),
+            "start": local_start,
             "text": (
                 f"{mission.flight_number} deice complete: {fluid['concentration']}% "
-                f"{fluid['name']}, Start Time "
-                f"{format_local_hhmm(final_start, mission.timezone or None).replace(':', '')} local."
+                f"{spoken_fluid}, Start Time "
+                f"{local_start.replace(':', '')} local."
             ),
         }
     block_out = mission.actual_block_out_datetime_utc
