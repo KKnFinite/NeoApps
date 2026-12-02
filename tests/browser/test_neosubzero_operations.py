@@ -93,8 +93,12 @@ class OperationsBrowserTest(unittest.TestCase):
         with self.app.app_context():
             inbound=db.session.get(SortDateMission,self.inbound_id)
             inbound.arrival_status='scheduled'
+            NeoSubZeroAuditEntry.query.delete()  # Reset this disposable fixture before its referenced records.
             NeoSubZeroSprayRecord.query.filter(NeoSubZeroSprayRecord.pretreat_state_id.is_not(None)).delete()
             NeoSubZeroUserPreference.query.delete();NeoSubZeroPretreatState.query.delete();SortDateTailState.query.delete()
+            NeoSubZeroSprayRecord.query.filter(NeoSubZeroSprayRecord.departure_deice_event_id.in_(
+                db.select(NeoSubZeroDepartureDeiceEvent.id).filter_by(sort_date_mission_id=self.flow_id)
+            )).delete(synchronize_session=False)
             NeoSubZeroDepartureDeiceEvent.query.filter_by(sort_date_mission_id=self.flow_id).delete()
             for index,mid in enumerate(self.missions):
                 mission=db.session.get(SortDateMission,mid);mission.assigned_tail_number=f'N44{index}UP';mission.eta_datetime_utc=datetime(2026,10,23,5,index*5)
@@ -373,11 +377,10 @@ class OperationsBrowserTest(unittest.TestCase):
                 db.session.get(SortDateMission,self.inbound_id).arrival_status='arrived'
                 db.session.commit()
             arrival = row.locator('.ops-mobile-times')
-            expect(arrival.locator('.ops-pretreat-arrived')).to_have_text('ARRIVED',timeout=12000)
-            expect(arrival.locator('.ops-pretreat-arrived')).to_have_css('color','rgb(143, 255, 168)')
-            expect(arrival.locator('strong')).to_have_text('A04')
-            expect(arrival).to_contain_text('GT: 2:45')
-            expect(arrival).not_to_contain_text('ETA')
+            expect(arrival).not_to_contain_text('ARRIVED')
+            expect(arrival).to_contain_text('A04')
+            expect(arrival).to_contain_text('GT 2:45')
+            expect(arrival).to_contain_text('ETA')
             expect(notes).to_be_focused()
             expect(notes).to_have_value('Concurrent creation draft')
             expect(search).to_have_value('ups201 A04')

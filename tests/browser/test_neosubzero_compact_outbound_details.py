@@ -49,7 +49,9 @@ class CompactOutboundDetailsBrowserTest(TestCase):
         expect(extra.get_by_text(f"{observation} · RECORDED", exact=True)).to_be_visible()
         plan = row.locator('.ops-outbound-primary [name="treatment_plan"]')
         self.autosave(page, plan, lambda: plan.select_option("type_i_type_iv"))
-        pass_one = extra.locator("[data-ops-participation-inline] .neosubzero-spray-pass").first
+        if layout == "visual":
+            extra.locator(".ops-inline-evidence > summary").click()
+        pass_one = extra.locator(".ops-compact-participation .neosubzero-spray-pass").first
         expect(pass_one).to_be_visible()
         add = pass_one.locator(".ops-participant-add")
         add.locator("summary").click()
@@ -99,7 +101,7 @@ class CompactOutboundDetailsBrowserTest(TestCase):
 
         page.set_viewport_size({"width": 390, "height": 844})
         mobile_evidence = extra.locator(".ops-inline-evidence")
-        expect(mobile_evidence.locator("summary").first).to_have_text("PARTICIPATION / AUDITED CORRECTIONS", use_inner_text=True)
+        expect(mobile_evidence.locator("summary").first).to_have_text("TRUCKS", use_inner_text=True)
         expect(extra.locator("[data-ops-participation-inline] .ops-compact-participation")).to_have_count(0)
         page.set_viewport_size({"width": 1366, "height": 960})
         expect(pass_one).to_be_visible()

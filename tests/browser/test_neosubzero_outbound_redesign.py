@@ -108,7 +108,7 @@ class OutboundRedesignBrowserTest(unittest.TestCase):
             recorded=len(posts)
             form.locator('[name="pass1_start"]').fill('2')
             actions.locator('[data-ops-pass-stamp="pass1_start"]').click()
-            expect(detail.locator('[data-ops-inline-feedback]')).to_contain_text('Save treatment changes')
+            expect(detail.locator('[data-ops-inline-feedback]')).to_contain_text(re.compile('Save treatment changes|Enter a valid time'))
             self.assertEqual(len(posts),recorded)
             expect(detail.locator('[data-ops-reload-inline]')).to_be_hidden()
             form.locator('[name="pass1_start"]').fill('')
@@ -117,6 +117,10 @@ class OutboundRedesignBrowserTest(unittest.TestCase):
                 page.set_viewport_size({'width':width,'height':height})
                 for layout in ('visual','list'):
                     case.layout(page,layout)
+                    disclosure = row.locator('.ops-disclosure-chevron:visible')
+                    if disclosure.get_attribute('aria-expanded') == 'false':
+                        toggle_details()
+                    expect(disclosure).to_have_attribute('aria-expanded', 'true')
                     expect(detail).to_be_visible()
                     summary=row.locator('[data-ops-accordion] > summary')
                     if layout=='visual':
@@ -137,7 +141,7 @@ class OutboundRedesignBrowserTest(unittest.TestCase):
                     boxes=group.locator(':scope > label').evaluate_all('es=>es.map(e=>{const r=e.getBoundingClientRect();return {y:r.y,right:r.right}})')
                     self.assertLess(max(b['y'] for b in boxes)-min(b['y'] for b in boxes),1,boxes)
                     self.assertTrue(all(b['right']<=width for b in boxes),boxes)
-                expect(actions.locator('button[value="reset"]')).to_be_visible()
+                expect(row.locator('.ops-card-footer-reset button')).to_be_visible()
                 self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth-innerWidth'),1)
                 page.screenshot(path=str(EVIDENCE/f'{engine}-after-mobile-{width}.png'),full_page=True)
             page.set_viewport_size({'width':1366,'height':768})

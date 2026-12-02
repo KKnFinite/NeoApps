@@ -77,17 +77,17 @@ class DispatchResetBrowserTest(unittest.TestCase):
                     if width <= 900:
                         card = row.locator('[data-ops-accordion]')
                         expect(card).to_have_js_property('open', True)
-                        expect(detail).to_have_js_property('open', False)
+                        expect(detail).to_have_js_property('open', True)
                         card.locator(':scope > summary').click()
                         expect(card).to_have_js_property('open', False)
                         card.locator(':scope > summary').click()
-                        expect(detail).to_have_js_property('open', False)
+                        expect(detail).to_have_js_property('open', True)
                     if detail.get_attribute('open') is None and detail.locator(':scope > summary').is_visible():
                         detail.locator(':scope > summary').click()
                     row.locator('.ops-inline-notes > summary').click()
                     note.fill('unsaved training draft')
                     if width <= 900:
-                        summary = detail.locator(':scope > summary')
+                        summary = card.locator(':scope > summary')
                         for opened, destination in ((True, 'PHL'), (False, 'ONT')):
                             if not opened:
                                 summary.click()
@@ -96,7 +96,7 @@ class DispatchResetBrowserTest(unittest.TestCase):
                                 mission.destination = destination
                                 db.session.commit()
                             expect(row.locator('.ops-outbound-primary')).to_contain_text(destination, timeout=15000)
-                            expect(detail).to_have_js_property('open', opened)
+                            expect(card).to_have_js_property('open', opened)
                             expect(note).to_have_value('unsaved training draft')
                         summary.click()
                     count = len(posts)
@@ -111,9 +111,9 @@ class DispatchResetBrowserTest(unittest.TestCase):
                     if detail.get_attribute('open') is None and detail.locator(':scope > summary').is_visible():
                         detail.locator(':scope > summary').click()
                     evidence = row.locator('[data-ops-disclosure="evidence"]')
-                    if evidence.get_attribute('open') is None:
+                    if evidence.locator('[data-ops-treatment-correction]').count() and evidence.get_attribute('open') is None:
                         evidence.locator(':scope > summary').click()
-                    treatment = evidence.locator('[data-ops-treatment-correction]')
+                    treatment = row.locator('[data-ops-treatment-correction]')
                     treatment.get_by_role('button', name='CORRECT RECORDED TREATMENT').click()
                     expect(treatment.locator('[name="correction_reason"]')).to_have_count(0)
                     treatment.locator('[name="pass1_start"]').fill('22:11')

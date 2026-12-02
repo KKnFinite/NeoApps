@@ -61,7 +61,7 @@
     <fieldset class="ops-pretreat-pass {{ 'type-iv' if treatment.type == 'Type IV' else 'type-i' }}" data-pass="{{ number }}">
         <legend>PASS {{ number }}</legend>
         <div class="ops-pretreat-treatment">
-            <strong>{{ treatment.type }}</strong><span>{{ treatment.surface }}</span>
+            <strong><span class="ops-pass-number">PASS {{ number }} · </span>{{ treatment.type }}</strong><span>{{ treatment.surface }}</span>
             {% if recorded %}<span class="ops-pretreat-review" title="Recorded: {{ recorded.plan or treatment.type }} · {{ recorded.surface or 'Surface unavailable' }}">Review record</span>{% endif %}
         </div>
         {% for milestone in ('start', 'end') %}
@@ -74,13 +74,13 @@
 {% set locked = not can_edit or row.completed %}
 <details class="ops-mobile-card" data-ops-accordion data-ops-pretreat-row{% if selected and row.mission_id == selected.mission_id %} data-ops-initial-open{% endif %}>
     <summary class="ops-pretreat-summary">
-        <span class="ops-mobile-summary">{{ mobile_summary(row, "pretreat") }}</span>
+        <span class="ops-mobile-summary">{{ mobile_summary(row) }}</span>
     </summary>
     <div class="ops-pretreat-inline" data-ops-inline data-mission-id="{{ row.mission_id }}" data-tail="{{ row.tail }}">
         <div class="ops-identity ops-desktop"><strong>{{ row.tail }}</strong><span>{{ row.flight }}</span></div>
         <div class="ops-pretreat-meta ops-desktop" data-ops-pretreat-location><strong>{{ row.parking or '—' }}</strong>{{ pretreat_arrival(row) }}</div>
         <div class="ops-pretreat-meta ops-desktop" data-ops-pretreat-route><strong>GT: {{ row.ground_time if row.ground_time != '-' else '—' }}</strong><span>{{ row.destination }} · ETD {{ row.etd }}</span></div>
-        <div class="ops-pretreat-config">
+        <div class="ops-pretreat-config"><span data-ops-plan-slot></span>
             {% if can_edit and not row.departed %}
             <form method="post" action="{{ url_for('neosubzero.pretreat_mutate') }}" data-ops-pretreat-config>
                 {{ identity(row) }}
@@ -92,6 +92,7 @@
         <form method="post" action="{{ url_for('neosubzero.pretreat_mutate') }}" class="neosubzero-treatment-form ops-pretreat-form" data-ops-inline-treatment data-ops-completed="{{ 'true' if row.completed else 'false' }}" {% if can_edit %}data-ops-pretreat-autosave{% endif %}>
             {{ identity(row) }}
             <input type="hidden" name="action" value="save_treatment">
+            <div class="ops-pretreat-matrix-head" aria-hidden="true"><span>Treatment</span><span>Start</span><span>End</span></div>
             {{ pass_fields(row, 1, locked) }}
             {{ pass_fields(row, 2, locked) }}
             {% if can_edit and (row.pass1_start or row.pass2_start or row.completed) %}
@@ -105,7 +106,7 @@
         <div class="ops-pretreat-more">
         <details class="ops-pretreat-notes" data-ops-disclosure="notes">
             <summary aria-label="Notes for {{ row.tail }}" title="Notes" class="{{ 'has-notes' if row.state and row.state.notes else '' }}">
-                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3 2.5h10v9H7l-4 2.5V2.5Z M5.5 5.5h5 M5.5 8h5"/></svg>
+                <span class="ops-card-notes-label">NOTES</span><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3 2.5h10v9H7l-4 2.5V2.5Z M5.5 5.5h5 M5.5 8h5"/></svg>
             </summary>
             <div class="ops-pretreat-menu-panel ops-pretreat-notes-panel">
             <form method="post" action="{{ url_for('neosubzero.pretreat_mutate') }}" {% if can_edit %}data-ops-pretreat-autosave{% endif %}>
