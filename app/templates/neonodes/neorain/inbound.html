@@ -32,7 +32,7 @@
     })();
     </script>
 </section>
-<script src="{{ url_for('static', filename='js/neorain_board_live.js', v=config.STATIC_ASSET_VERSION, rev='flight-board-122') }}"></script>
+<script src="{{ url_for('static', filename='js/neorain_board_live.js', v=config.STATIC_ASSET_VERSION, rev='rain-operational-v1') }}"></script>
 {% include "neonodes/neorain/_delay_panel_shared.html" %}
 {% include "neonodes/neorain/_board_layout_shared.html" %}
 {% include "neonodes/neorain/_override_assets.html" %}
@@ -77,6 +77,7 @@
             el.textContent = data.mobile_status || data.status || "";
             el.title = data.status || "";
         });
+        window.NeoRainBoard.applyOperationalRow(row, data);
         row.querySelectorAll("[data-neorain-display='block_in']").forEach((el) => el.textContent = data.block_in || "-");
         row.querySelectorAll("[data-neorain-display='late_metrics_included']").forEach((el) => el.textContent = data.late_metrics_included ? "INCLUDED" : "EXCLUDED");
         row.querySelectorAll("[data-neorain-late-inclusion-toggle]").forEach((button) => { button.dataset.neorainIncluded = data.late_metrics_included ? "true" : "false"; button.textContent = data.late_metrics_included ? "INCLUDED" : "EXCLUDED"; }); });

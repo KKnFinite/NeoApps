@@ -1,3 +1,4 @@
+{% from "neonodes/neorain/_operational_values.html" import fueling_status %}
 {% from "neonodes/neorain/_override_controls.html" import rain_time, rain_checkbox with context %}
 {% if operation and rows %}
 {% macro milestone_control(row, field, label) -%}{{ rain_time(row, field, label, row[field]) }}{%- endmacro %}
@@ -27,7 +28,7 @@
                 <div role="cell"><span>{{ row.tail }}</span><span>{{ row.parking }}</span></div>
                 <div role="cell"><span>{{ row.planned_time }}</span><span data-neorain-display="etd">{{ row.etd }}</span></div>
                 <div role="cell">{% with compact_fuel=true %}{% include "neonodes/neorain/_scorpion_fuel.html" %}{% endwith %}<span{% if row.fuel_review_pending %} class="neorain-fuel-review-cue" title="Fuel data updated, please review"{% endif %}>{{ row.center_fuel_display }}{% if row.fuel_review_pending %} <span aria-label="Fuel review required">!</span>{% endif %}</span></div>
-                <div role="cell">{{ milestone_control(row, 'official_block_out', 'Official Block-Out') }}<span data-neorain-display="departure_variance">{{ row.departure_variance }}</span></div>
+                <div role="cell">{{ milestone_control(row, 'official_block_out', 'Official Block-Out') }}<span data-neorain-display="departure_variance" data-rain-variance="{{ row.variance_color }}">{{ row.departure_variance }}</span></div>
                 <div role="cell"><span data-neorain-display="mobile_status" title="{{ row.status }}">{{ row.mobile_status }}</span>
                     <span data-neorain-display="mobile_no_return" title="No Return" aria-label="{{ 'No Return confirmed' if row.no_return else '' }}">{{ '✓' if row.no_return else '' }}</span>
                 </div>
@@ -67,12 +68,12 @@
                     </dd></div>
                     <div><dt>NEO FUEL</dt><dd>{% include "neonodes/neorain/_scorpion_fuel.html" %}</dd></div>
                     <div><dt>CENTER FUEL</dt><dd>{{ row.center_fuel_display or '-' }}{% if row.fuel_review_pending %}<strong class="neorain-fuel-review-warning">FUEL ACK REQUIRED</strong>{% endif %}</dd></div>
-                <div><dt>FUELING STATUS</dt><dd>{{ row.fueling_status }}</dd></div>
+                <div><dt>FUELING STATUS</dt><dd>{{ fueling_status(row) }}</dd></div>
                 <div><dt>FUEL ACK</dt><dd>{{ row.fuel_ack_label }}</dd></div>
                     <div><dt>RAMP LC</dt><dd>{{ milestone_control(row, 'ramp_load_complete', 'Ramp Load Complete') }}</dd></div>
                     <div><dt>CREW LC</dt><dd>{{ milestone_control(row, 'crew_load_complete', 'Crew Load Complete') }}</dd></div>
                     <div><dt>BLOCK-OUT</dt><dd data-neorain-display="official_block_out">{{ row.official_block_out or '-' }}</dd></div>
-                    <div><dt>+/-</dt><dd data-neorain-display="departure_variance">{{ row.departure_variance }}</dd></div>
+                    <div><dt>+/-</dt><dd data-neorain-display="departure_variance" data-rain-variance="{{ row.variance_color }}">{{ row.departure_variance }}</dd></div>
                     <div><dt>INCLUSION</dt><dd>{{ inclusion_control(row) }}</dd></div>
                 <div><dt>No Return</dt><dd>{{ rain_checkbox(row, 'no_return', 'No Return', row.no_return) }}</dd></div>
                 </dl>

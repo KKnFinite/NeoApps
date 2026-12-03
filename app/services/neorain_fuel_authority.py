@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import hashlib
 import json
+from math import ceil
 
 from sqlalchemy import event as orm_event, inspect, select, or_
 from sqlalchemy.orm import Session
@@ -161,6 +163,8 @@ def scorpion_board_fuel_by_mission(operation, missions, *, finals=None, include_
         return {}
     from app.models import NeoScorpionSettings
     from app.services import neoscorpion as scorpion
+    from app.services.neoscorpion_fueling_status import urgency_boundary
+
     assignments = scorpion._assignments_by_mission(operation, mission_ids=[m.id for m in missions])
     works = scorpion._fuel_work_states_by_assignment_tail(assignments.values())
     settings = NeoScorpionSettings.query.filter_by(gateway_id=operation.gateway_id).first()
@@ -187,7 +191,14 @@ def scorpion_board_fuel_by_mission(operation, missions, *, finals=None, include_
         if row.get('direct_entry_record') and row['administratively_complete'] and row['neo_fuel_lbs'] is not None:
             verified=True
             quantity=scorpion.format_display_thousands(row['neo_fuel_lbs'])
+        stage = row['dispatch_status_key']
+        predicted = row['fuel_status_predicted_finish_utc']
+        red_at = urgency_boundary(stage, mission.eta_datetime_utc or mission.planned_datetime_utc,
+            threshold=row['fuel_status_threshold'],
+            predicted_finish=datetime.fromisoformat(predicted.rstrip("Z")) if predicted else None)
         result[mission.id] = dict(
+            fuel_status_color=row['fuel_status_color'],
+            fuel_status_red_at_ms=ceil(red_at.replace(tzinfo=timezone.utc).timestamp() * 1000) if red_at else None,
             scorpion_fuel_display=quantity if verified else row['dispatch_status_label'],
             scorpion_fuel_status=row['dispatch_status_key'], scorpion_fuel_final=verified,
             fueling_status=row['dispatch_status_label'],

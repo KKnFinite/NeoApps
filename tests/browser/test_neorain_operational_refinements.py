@@ -1,0 +1,281 @@
+"""Authenticated Rain workflows backed by an isolated, loopback PostgreSQL schema."""
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+import os
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from playwright.sync_api import expect
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+
+from app import create_app
+from app.extensions import db
+from app.models import SortDateMission, SortDateOperation
+from tests.browser import test_mobile_drawer as drawer
+
+
+URI = os.environ.get("NEOSTAFFING_TEST_POSTGRES_URL")
+
+
+@contextmanager
+def rain_browser():
+    from tests.browser.test_neorain_compact_overrides import CompactRainBrowserTest
+    from tests.test_neorain_load_planner import NeoRainLoadPlannerTest
+
+    url = make_url(URI)
+    if url.host not in {"localhost", "127.0.0.1"} or not url.database.startswith("neostaffing_test_"):
+        raise RuntimeError("Requires disposable loopback PostgreSQL.")
+    engine = create_engine(URI)
+    schema = f"rain_170_{uuid4().hex}"
+    with engine.begin() as connection:
+        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+
+    def isolated(config):
+        return create_app(type("RainPostgresBrowserConfig", (config,), {
+            "SQLALCHEMY_DATABASE_URI": URI,
+            "SQLALCHEMY_ENGINE_OPTIONS": {"connect_args": {"options": f"-csearch_path={schema}"}},
+        }), auto_bootstrap=False)
+
+    host = CompactRainBrowserTest
+    try:
+        with patch.object(drawer, "create_app", isolated):
+            host.setUpClass()
+        try:
+            with host.fixture.app.app_context():
+                helper = NeoRainLoadPlannerTest()
+                helper._create_staffing_hierarchy()
+                planner = helper._person("1700001", helper.load_planners)
+                planner.first_name, planner.last_name = "Fixture", "Planner"
+                db.session.commit()
+            yield host
+        finally:
+            host.tearDownClass()
+    finally:
+        with engine.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        engine.dispose()
+
+
+@unittest.skipUnless(URI, "Requires disposable PostgreSQL.")
+class NeoRainOperationalRefinementsTest(unittest.TestCase):
+    def test_contacts_can_be_edited_with_desktop_keyboard_and_mobile_touch(self):
+        with rain_browser() as host:
+            fixture = host.fixture
+            for engine, width in (("chromium", 1440), ("webkit", 360)):
+                with self.subTest(engine=engine), getattr(fixture.pw, engine).launch() as browser:
+                    mobile = width < 600
+                    context = browser.new_context(viewport={"width": width, "height": 850},
+                                                  is_mobile=mobile, has_touch=mobile)
+                    page = context.new_page()
+                    page.clock.install(time=host.sort_time.replace(tzinfo=ZoneInfo("America/Chicago")))
+                    fixture().login(page)
+                    fixture().ready(page, "/neorain/load-planner-lineup")
+                    contacts = page.locator(".neorain-load-planner-contacts")
+
+                    def fields():
+                        if mobile:
+                            contacts.locator("summary").tap()
+                            surface = contacts.locator(".neorain-mobile-contact-card")
+                        else:
+                            surface = contacts.locator("tbody tr")
+                        return surface.get_by_role("textbox", name="Extension", exact=False), surface.get_by_role(
+                            "textbox", name="Radio Channel", exact=False), surface.get_by_role("button", name="SAVE")
+
+                    extension, radio, save = fields()
+                    expect(extension).to_be_visible()
+                    self.assertNotEqual(extension.evaluate("(el) => getComputedStyle(el).backgroundColor"), "rgba(0, 0, 0, 0)")
+                    self.assertGreater(extension.bounding_box()["width"], 45)
+                    self.assertGreater(radio.bounding_box()["width"], 45)
+                    self.assertTrue(extension.evaluate("(el) => el.form.elements.radio_channel.form === el.form"))
+                    extension.fill("0705")
+                    if not mobile:
+                        extension.press("Tab")
+                        expect(radio).to_be_focused()
+                    radio.fill("OPS 7")
+                    def contact_save(response):
+                        return response.request.method == "POST" and response.url.endswith("/neorain/load-planner-lineup")
+
+                    with page.expect_response(contact_save) as persisted:
+                        save.click()
+                    self.assertEqual(persisted.value.status, 302)
+                    page.wait_for_load_state("load")
+                    extension, radio, save = fields()
+                    expect(extension).to_have_value("0705")
+                    expect(radio).to_have_value("OPS 7")
+                    contacts.screenshot(path=fixture.evidence / f"contacts-{engine}.png")
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"))
+                    extension.fill("")
+                    radio.fill("")
+                    with page.expect_response(contact_save) as cleared:
+                        save.click()
+                    self.assertEqual(cleared.value.status, 302)
+                    page.wait_for_load_state("load")
+                    extension, radio, _ = fields()
+                    expect(extension).to_have_value("")
+                    expect(radio).to_have_value("")
+                    context.close()
+
+
+    def test_concurrent_contact_creation_and_watcher_rejection_on_postgres(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from app.models import NeoRainLoadPlannerContact, StaffingPerson, User
+        from tests.html_contracts import document
+
+        with rain_browser() as host:
+            app = host.fixture.app
+            path = "/neorain/load-planner-lineup"
+
+            def client_for(username):
+                with app.app_context():
+                    user = User.query.filter_by(username=username).one()
+                    user_id, version = str(user.id), user.auth_session_version
+                client = app.test_client()
+                with client.session_transaction() as session:
+                    session.update(_user_id=user_id, _fresh=True, auth_session_version=version)
+                markup = document(client.get(path))
+                token = markup.one("meta", name="csrf-token").attrs["content"]
+                return client, token
+
+            with app.app_context():
+                planner_id = StaffingPerson.query.filter_by(employee_id="1700001").one().id
+
+            def submit(client, token, extension):
+                return client.post(path, data={"csrf_token": token, "action": "save_planner_contact",
+                    "planner_person_id": planner_id, "expected_version": "", "extension": extension,
+                    "radio_channel": "OPS"}).status_code
+
+            first = client_for("drawer-admin")
+            second = client_for("drawer-admin")
+            with ThreadPoolExecutor(2) as workers:
+                saves = [workers.submit(submit, *actor, str(index)) for index, actor in enumerate((first, second))]
+                self.assertEqual(sorted(save.result() for save in saves), [302, 409])
+            watcher = client_for("drawer-watcher")
+            self.assertEqual(submit(*watcher, "403"), 403)
+            with app.app_context():
+                contact = NeoRainLoadPlannerContact.query.one()
+                self.assertEqual(contact.staffing_person_id, planner_id)
+                self.assertIn(contact.extension, {"0", "1"})
+
+    def test_direction_panels_live_text_colors_and_clock_only_urgency(self):
+        from app.services.google_rain_integration_mode import NEO_ONLY, set_rain_integration_mode
+        from app.services.neorain_delay_info import add_neorain_delay_info
+
+        with rain_browser() as host:
+            fixture = host.fixture
+            local = host.sort_time.replace(tzinfo=ZoneInfo("America/Chicago"))
+            utc = local.astimezone(timezone.utc).replace(tzinfo=None)
+            with fixture.app.app_context():
+                operation = db.session.get(SortDateOperation, host.operation_id)
+                set_rain_integration_mode(operation.gateway, "night", NEO_ONLY)
+                arrival = db.session.get(SortDateMission, host.ids["arrival"])
+                arrival.planned_datetime_utc, arrival.arrival_status, arrival.wave = utc, "arrived", "1"
+                arrival.actual_block_in_datetime_utc = utc + timedelta(minutes=9)
+                add_neorain_delay_info(arrival, 9, "WX", "Fixture hold")
+                departure = db.session.get(SortDateMission, host.ids["departure"])
+                departure.planned_datetime_utc = utc + timedelta(minutes=45)
+                departure.eta_datetime_utc = departure.planned_datetime_utc
+                departure.wave = "1"
+                completed = SortDateMission(sort_date_operation_id=operation.id,
+                    sort_date=operation.sort_date, gateway_code="RFD", sort_name="night", mission_type="departure",
+                    flight_number="UPS1702", origin="RFD", destination="SDF", mission_source="manual",
+                    departure_status="departed", planned_datetime_utc=utc, assigned_tail_number="N222UP",
+                    actual_block_out_datetime_utc=utc - timedelta(minutes=3), timezone="America/Chicago", wave="2")
+                moving = SortDateMission(sort_date_operation_id=operation.id, sort_date=operation.sort_date,
+                    gateway_code="RFD", sort_name="night", mission_type="arrival", flight_number="UPS1733",
+                    origin="SDF", destination="RFD", mission_source="manual", arrival_status="en_route",
+                    planned_datetime_utc=utc, eta_datetime_utc=utc + timedelta(minutes=20),
+                    assigned_tail_number="N333UP", timezone="America/Chicago", wave="2")
+                db.session.add_all((completed, moving))
+                db.session.commit()
+                completed_id, moving_id = completed.id, moving.id
+
+            for engine, width in (("chromium", 1600), ("webkit", 360)):
+                with self.subTest(engine=engine), getattr(fixture.pw, engine).launch() as browser:
+                    with fixture.app.app_context():
+                        db.session.get(SortDateMission, host.ids["arrival"]).actual_block_in_datetime_utc = utc + timedelta(minutes=9)
+                        db.session.get(SortDateMission, moving_id).arrival_status = "en_route"
+                        db.session.get(SortDateMission, completed_id).actual_block_out_datetime_utc = utc - timedelta(minutes=3)
+                        db.session.commit()
+                    mobile = width < 600
+                    context = browser.new_context(viewport={"width": width, "height": 900},
+                                                  is_mobile=mobile, has_touch=mobile)
+                    page = context.new_page()
+                    page.clock.install(time=local)
+                    fixture().login(page)
+
+                    def colored(mission, attr):
+                        return page.locator(f'[data-neorain-mission-id="{mission}"] [{attr}]:visible').first
+
+                    def capture(name):
+                        page.screenshot(path=fixture.evidence / f"{name}-{engine}.png", full_page=True)
+
+                    def metric(key):
+                        return page.locator(f'[data-neorain-flight-value="{key}"]')
+
+                    def assert_panels():
+                        data = page.locator(".neorain-flight-data")
+                        titles = data.get_by_role("heading")
+                        expect(titles).to_have_text(["INBOUND", "OUTBOUND"])
+                        self.assertEqual(titles.first.bounding_box()["y"], titles.last.bounding_box()["y"])
+                        self.assertLess(titles.first.bounding_box()["x"], titles.last.bounding_box()["x"])
+                        for name in ("INBOUND", "OUTBOUND"):
+                            table = data.get_by_role("table", name=name, exact=True)
+                            expect(table.locator("thead th")).to_have_text(["Wave", "Late", "Min", "Avg", "W Rem"])
+                            expect(table.locator("tbody th")).to_have_text(["1st", "2nd", "Total"])
+                        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"))
+
+                    fixture().ready(page, "/neorain/inbound")
+                    assert_panels()
+                    expect(metric("inbound.combined.with_removed")).to_have_text("9")
+                    expect(metric("outbound.combined.with_removed")).to_have_text("0")
+                    expect(colored(host.ids["arrival"], "data-rain-arrival-status")).to_have_css("color", "rgb(137, 230, 180)")
+                    expect(colored(host.ids["arrival"], "data-rain-variance")).to_have_css("color", "rgb(242, 163, 170)")
+                    unknown = colored(moving_id, "data-rain-variance")
+                    expect(unknown).to_have_text("-")
+                    expect(unknown).to_have_attribute("data-rain-variance", "")
+                    moving_text = colored(moving_id, "data-rain-arrival-status")
+                    expect(moving_text).to_have_css("color", "rgb(159, 202, 255)")
+                    self.assertIn(moving_text.evaluate("el => getComputedStyle(el, '::before').content"), ("none", "normal"))
+                    page.locator("[data-show-delay-notes]").click()
+                    expect(page.locator(".rain-saved-delays:visible").first).to_contain_text("Fixture hold")
+                    capture("inbound")
+
+                    fixture().ready(page, "/neorain/outbound")
+                    assert_panels()
+                    expect(metric("inbound.combined.with_removed")).to_have_text("9")
+                    expect(colored(completed_id, "data-rain-variance")).to_have_text("-3")
+                    expect(colored(completed_id, "data-rain-variance")).to_have_css("color", "rgb(137, 230, 180)")
+                    if mobile:
+                        page.locator(f'#mobile-flight-{host.ids["departure"]} [data-neorain-mobile-row-open]').click()
+                    fuel = colored(host.ids["departure"], 'data-rain-fuel-role="status"')
+                    neo = colored(host.ids["departure"], 'data-rain-fuel-role="neo"')
+                    expect(fuel).to_have_text("PENDING")
+                    expect(fuel).to_have_css("color", "rgb(181, 190, 201)")
+                    expect(neo).to_have_css("color", "rgb(181, 190, 201)")
+                    capture("outbound")
+
+                    # Only the existing revision response is needed when the clock crosses urgency.
+                    with page.expect_response(lambda r: "/outbound/revision" in r.url) as unchanged:
+                        page.clock.fast_forward(16 * 60 * 1000)
+                    self.assertFalse(unchanged.value.json()["changed"])
+                    expect(fuel).to_have_text("PENDING")
+                    expect(fuel).to_have_css("color", "rgb(255, 145, 156)")
+                    expect(neo).to_have_css("color", "rgb(255, 145, 156)")
+                    with fixture.app.app_context():
+                        db.session.get(SortDateMission, host.ids["arrival"]).actual_block_in_datetime_utc = utc + timedelta(minutes=12)
+                        db.session.get(SortDateMission, moving_id).arrival_status = "on_ground"
+                        db.session.get(SortDateMission, completed_id).actual_block_out_datetime_utc = utc
+                        db.session.commit()
+                    with page.expect_response(lambda r: "/outbound/revision" in r.url):
+                        page.clock.fast_forward(16000)
+                    expect(metric("inbound.combined.with_removed")).to_have_text("12")
+                    expect(colored(completed_id, "data-rain-variance")).to_have_text("0")
+                    expect(colored(completed_id, "data-rain-variance")).to_have_css("color", "rgb(137, 230, 180)")
+                    fixture().ready(page, "/neorain/inbound")
+                    expect(colored(moving_id, "data-rain-arrival-status")).to_have_css("color", "rgb(255, 207, 130)")
+                    page.close()
+                    context.close()

@@ -79,5 +79,9 @@ def handle_override(default_field=None):
     db.session.refresh(mission)
     states = override_display(mission, field)
     formatted = routes.neorain_inbound_row(mission, operation) if board == 'inbound' else routes.neorain_outbound_row(mission, operation)
+    flight_stats = {}
+    if changed and field in {"sta", "block_in", "official_block_out", "included"}:
+        from app.neonodes.neorain.services import neorain_direction_flight_data
+        flight_stats["flight_data"] = neorain_direction_flight_data(operation, board)
     return jsonify(ok=True, changed=changed, field=field, value=serialized_value(mission, field),
-        version=entity_version(mission), row=formatted, **states)
+        version=entity_version(mission), row=formatted, **states, **flight_stats)

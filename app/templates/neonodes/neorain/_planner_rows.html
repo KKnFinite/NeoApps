@@ -1,3 +1,4 @@
+{% from "neonodes/neorain/_operational_values.html" import fueling_status %}
 {% if not operation %}<p class="neorain-outbound-empty">No current Sort.</p>
 {% elif not rows %}<p class="neorain-outbound-empty">No departures assigned to you for this Sort.</p>
 {% else %}
@@ -20,6 +21,9 @@
                     <input name="acknowledged" type="hidden" value="{{ 'false' if row.fuel_acknowledged else 'true' }}">
                     <button type="submit" aria-label="Fuel ACK for {{ row.flight_number }}" aria-pressed="{{ 'true' if row.fuel_acknowledged else 'false' }}">{{ 'ACK ✓' if row.fuel_acknowledged else 'ACK' }}</button>
                 </form>
+            {% elif field == 'fueling_status' %}{{ fueling_status(row) }}
+            {% elif field == 'scorpion_fuel_display' %}{% include "neonodes/neorain/_scorpion_fuel.html" %}
+            {% elif field == 'departure_variance' %}<span data-rain-variance="{{ row.variance_color }}">{{ row[field] }}</span>
             {% else %}{{ row[field] or '—' }}{% endif %}
             </td>
         {% endfor %}

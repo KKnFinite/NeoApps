@@ -23,6 +23,7 @@ from app.neonodes.neorain.services import (
 )
 from app.services.neorain_load_planner_contacts import (
     neorain_load_planner_contacts,
+    planner_contacts_by_mission,
     set_neorain_load_planner_contact,
 )
 
@@ -195,6 +196,50 @@ class NeoRainLoadPlannerTest(unittest.TestCase):
             neorain_load_planner_contacts(self.gateway, (self.eligible,))[self.eligible.id].extension,
             "4199",
         )
+
+    def test_contact_projection_batches_masters_and_contacts_and_follows_reassignment(self):
+        from sqlalchemy import event
+
+        operation = self._operation()
+        first = self._master("5X501")
+        second = self._master("5X502")
+        alternative = self._person("LP-ALTERNATE", self.load_planners)
+        assign_master_departure_load_planner(first, self.eligible)
+        assign_master_departure_load_planner(second, self.eligible)
+        linked = [self._mission(operation, master.flight_number, master=master) for master in (first, second)]
+        manual = self._mission(operation, "5X503", source="manual")
+        assign_current_sort_only_departure_load_planner(manual, self.eligible)
+        set_neorain_load_planner_contact(self.gateway, self.eligible, extension="0042", radio_channel="OPS")
+        db.session.commit()
+        planners = eligible_neorain_load_planners()
+        for mission in (*linked, manual):
+            db.session.refresh(mission)
+        statements = []
+
+        def count(connection, cursor, statement, *args):
+            statements.append(statement.lower())
+
+        event.listen(db.engine, "before_cursor_execute", count)
+        try:
+            values = planner_contacts_by_mission(self.gateway, operation, [*linked, manual], eligible_planners=planners)
+        finally:
+            event.remove(db.engine, "before_cursor_execute", count)
+        self.assertEqual(set(values), {mission.id for mission in (*linked, manual)})
+        self.assertTrue(all(value["extension"] == "0042" for value in values.values()))
+        self.assertEqual(sum("from master_flight_schedules" in sql for sql in statements), 1)
+        self.assertEqual(sum("from neorain_load_planner_contacts" in sql for sql in statements), 1)
+
+        with db.session.no_autoflush:
+            assign_master_departure_load_planner(first, alternative)
+        db.session.commit()
+        other = Gateway(code="SDF", name="Other")
+        db.session.add(other)
+        db.session.commit()
+        values = planner_contacts_by_mission(self.gateway, operation, linked)
+        self.assertEqual(values[linked[0].id]["planner_person_id"], alternative.id)
+        self.assertEqual(values[linked[0].id]["extension"], "")
+        self.assertEqual(values[linked[1].id]["extension"], "0042")
+        self.assertEqual(planner_contacts_by_mission(other, operation, linked), {})
 
     def test_only_departures_can_receive_load_planner_assignments(self):
         arrival_master = self._master("5X500", mission_type="arrival")
