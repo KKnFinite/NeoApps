@@ -93,6 +93,8 @@ def application():
 
     @app.after_request
     def instrument(response):
+        if request.headers.get("X-Neo87-Identify-Worker") == "1":
+            response.headers["X-Neo87-Worker"] = str(os.getpid())
         for key, value in g.get("bench", {}).items():
             response.headers["X-Neo87-" + key.replace("_", "-")] = str(value)
         return response
@@ -213,6 +215,7 @@ def exercise(app, base, path, relay, http_relay, viewers, duration, burst, displ
         edit_at, _ = edit(last_burst_edit=True)
 
     rounds, latencies, freshness, memory = [], [], [], []
+    marker_viewers = set()
     with ThreadPoolExecutor(max_workers=viewers) as pool, ThreadPoolExecutor(max_workers=1) as writer:
         origin = time.monotonic()
         first_cpu, first_mem = measure_cgroup(path)
@@ -234,11 +237,12 @@ def exercise(app, base, path, relay, http_relay, viewers, duration, burst, displ
             after_cpu, after_memory = measure_cgroup(path)
             memory.extend((observed, after_memory))
             counts = Counter()
-            for counters, latency, finish, length, status, changed, observed, pending in results:
+            for index, (counters, latency, finish, length, status, changed, observed, pending) in enumerate(results):
                 counts.update(counters)
                 latencies.append(latency)
                 if edit_at is not None and changed and (observed or not display_edit):
                     freshness.append(finish - edit_at)
+                    marker_viewers.add(index)
             rounds.append(dict(counts, tick=tick,
                 http=len(results), body_bytes=sum(row[3] for row in results),
                 status=dict(Counter(row[4] for row in results)), changed=sum(row[5] for row in results),
@@ -263,10 +267,39 @@ def exercise(app, base, path, relay, http_relay, viewers, duration, burst, displ
                 p95_ms=1000*latencies[min(len(latencies)-1, int(len(latencies)*0.95))],
                 last_changed_response_sec=max(freshness, default=None), changed_responses_after_edit=len(freshness),
                 writer_edits=burst_count if burst else 1,
+                unique_marker_viewers=len(marker_viewers),
                 browser_request_wire_bytes=http_bytes["db_tx_bytes"],
                 browser_response_wire_bytes=http_bytes["db_rx_bytes"],
                 fixture_service_counts=dict(writer_counts),
                 rounds=rounds, **delta_wire)
+
+
+def verify_running_rollback(app, base, directory):
+    client = app.test_client()
+    fixture.set_session(app, client)
+    name = app.config["SESSION_COOKIE_NAME"]
+    cookies = {name: client.get_cookie(name).value}
+    def sample(expect_pilot):
+        samples = {screen: set() for screen in fixture.SCREENS}
+        def read(screen):
+            with requests.get(base + fixture.state_path(screen), cookies=cookies, timeout=10,
+                              headers={"X-Neo87-Identify-Worker": "1"}) as reply:
+                reply.raise_for_status()
+                if ("lifecycle" in reply.json()) != expect_pilot:
+                    raise RuntimeError("Running worker used the wrong delivery path.")
+                return screen, reply.headers["X-Neo87-Worker"]
+        with ThreadPoolExecutor(8) as pool:
+            for _ in range(12):
+                for screen, pid in pool.map(read, fixture.SCREENS * 3):
+                    samples[screen].add(pid)
+                if all(len(pids) == 2 for pids in samples.values()):
+                    return samples
+        raise RuntimeError("Did not observe both running workers on all four screens.")
+    before = sample(True)
+    (directory / ".canonical-direct").touch()
+    if sample(False) != before:
+        raise RuntimeError("Worker identities changed during rollback.")
+    return {"same_workers": 2, "screens_per_worker": len(before), "redeploys": 0}
 
 
 def trial(app, schema, directory, viewers, pilot, duration, logs, rebuild_interval, burst, display_edit, burst_count,
@@ -304,6 +337,8 @@ def trial(app, schema, directory, viewers, pilot, duration, logs, rebuild_interv
                 path = wait_started(process, base, unit)
                 result = exercise(app, measured_http, path, relay, http_relay, viewers, duration, burst, display_edit,
                                   burst_count, service_writers)
+                if pilot and service_writers:
+                    result["post_measurement_rollback"] = verify_running_rollback(app, base, directory)
                 files = list(directory.glob("*.snapshot"))
                 return dict(mode=mode, viewers=viewers, rebuild_interval=rebuild_interval, snapshot_files=len(files),
                             snapshot_bytes=sum(file.stat().st_size for file in files), **result)

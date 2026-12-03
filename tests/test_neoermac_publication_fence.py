@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 import unittest
 from uuid import uuid4
 
-from sqlalchemy import select, text, update
+from sqlalchemy import event, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 
@@ -18,7 +18,7 @@ from app.extensions import db
 from app.models import (Gateway, MasterFlightSchedule, NeoErmacDoorPull, NeoRainMissionOverride, NeoSektorUldOnTheWayEvent,
                         SortDateGoogleMissionLink, SortDateMission, SortDateParkingAssignment, SortDateTailState, User)
 from app.services.neoermac_publication_fence import BY_GATEWAY, SOURCES, install
-from app.services.node_finalization import AUDIT, CAPSULE, EPOCH, STATE, current_state
+from app.services.node_finalization import AUDIT, CAPSULE, EPOCH, SETTINGS, STATE, current_state
 from tests.test_neoermac_snapshot_pilot import (
     OPEN, SCREENS, URI, assert_disposable, disposable_fixture, make_app, set_session, state_path,
 )
@@ -26,6 +26,50 @@ from tests.test_neoermac_snapshot_pilot import (
 
 @unittest.skipUnless(URI, "Requires a disposable loopback PostgreSQL database")
 class PublicationFenceTest(unittest.TestCase):
+    def test_failed_startup_recovery_retries_on_existing_archive_work(self):
+        from unittest.mock import Mock, patch
+        from app.services.background_deadlines import ArchiveDeadlines
+        with disposable_fixture() as (app, _, _, _), app.app_context():
+            app.config["NEOERMAC_PILOT_ARM_DEADLINES"] = True
+            timers = Mock()
+            archive = ArchiveDeadlines(app, timers)
+            with patch("app.services.neoermac_snapshot_pilot.recover_deadlines_on_archive_startup",
+                       side_effect=[RuntimeError("fixture outage"), None]) as recover:
+                archive.recover_node_deadlines(OPEN.replace(tzinfo=None))
+                archive.recover_node_deadlines(OPEN.replace(tzinfo=None))
+                archive.recover_node_deadlines(OPEN.replace(tzinfo=None))
+                self.assertEqual(recover.call_count, 2)
+                self.assertEqual(timers.call_count, 1)
+
+    def test_shortened_sort_cancels_another_workers_old_callback_before_checkout(self):
+        from datetime import time
+        from unittest.mock import patch
+        from app.models import SortTimelineSortSetting
+        from app.services.neoermac_snapshot_pilot import arm_deadline
+        with disposable_fixture() as (app, op, directory, schema):
+            with app.app_context():
+                db.session.execute(update(SortDateMission).values(ramp_load_completed_at_utc=OPEN.replace(tzinfo=None)))
+                db.session.commit()
+                row = dict(current_state(op, "ermac"))
+            other = make_app(URI, schema, pilot=directory)
+            other.config["NEOERMAC_PILOT_ARM_DEADLINES"] = True
+            checkouts = []
+            try:
+                with other.app_context(), patch("app.services.background_deadlines.arm_bounded_deadline") as arm:
+                    arm_deadline(row["gateway_id"], op, row)
+                    callback = arm.call_args.args[4]
+                    event.listen(db.engine, "checkout", lambda *args: checkouts.append(1))
+                with app.app_context():
+                    db.session.execute(update(SortTimelineSortSetting).where(SortTimelineSortSetting.sort_name=="night")
+                                       .values(sort_window_end_local=time(0, 18)))
+                    db.session.commit()
+                other.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] += timedelta(minutes=16)
+                callback()
+                self.assertEqual(checkouts, [])
+            finally:
+                with other.app_context():
+                    db.engine.dispose()
+
     def test_qualification_after_overdue_ineligible_reopen_starts_new_grace(self):
         from app.services.neoermac_snapshot_pilot import open_physical_window, reconcile
         from app.models import SortDateOperation
@@ -263,6 +307,41 @@ class PublicationFenceTest(unittest.TestCase):
                     with self.subTest(command=command), self.assertRaisesRegex(DBAPIError, "append-only"):
                         with engine.begin() as conn:
                             conn.exec_driver_sql(command)
+
+    def test_existing_pilot_schema_upgrades_without_replacing_receipts(self):
+        import hashlib
+        import zlib
+        with disposable_fixture(install_pilot=False) as (app, op, _, _), app.app_context(), db.engine.begin() as conn:
+            for table in (SETTINGS, AUDIT, CAPSULE):
+                table.create(conn)
+            # Actual prior STATE column contract, without the new continuity marker or epochs.
+            conn.exec_driver_sql("""CREATE TABLE node_finalization_pilot_state (
+                operation_id integer NOT NULL, node varchar(32) NOT NULL, gateway_id integer NOT NULL,
+                phase varchar(16) NOT NULL, generation integer NOT NULL, deadline timestamp,
+                qualified_at timestamp, opens_at timestamp NOT NULL, closes_at timestamp NOT NULL,
+                final_generation integer, evidence json NOT NULL, PRIMARY KEY(operation_id,node))""")
+            conn.exec_driver_sql("""CREATE INDEX ix_node_finalization_pilot_pending ON node_finalization_pilot_state
+                                 (node,closes_at) WHERE deadline IS NOT NULL""")
+            gid = conn.scalar(select(Gateway.id).where(Gateway.code == "RFD"))
+            at = OPEN.replace(tzinfo=None)
+            key = dict(operation_id=op, node="ermac", generation=2)
+            source = b'{"upcoming":{"board_html":"retained"}}'
+            conn.execute(AUDIT.insert().values(**key, kind="grace_expired_finalized", recorded_at=at, details={}))
+            conn.execute(CAPSULE.insert().values(**key, gateway_id=gid, sort_date="2026-12-02", sort_name="night",
+                created_at=at, codec="json-zlib-v1", sha256=hashlib.sha256(source).hexdigest(), payload=zlib.compress(source)))
+            conn.execute(text("""INSERT INTO node_finalization_pilot_state
+                (operation_id,node,gateway_id,phase,generation,opens_at,closes_at,final_generation,evidence)
+                VALUES (:op,'ermac',:gid,'finalized',2,:at,:end,2,'{}')"""),
+                {"op": op, "gid": gid, "at": at, "end": at + timedelta(hours=2)})
+            def receipts():
+                return (conn.execute(select(AUDIT)).all(), conn.execute(select(CAPSULE)).all())
+            before = receipts()
+            install(conn)
+            install(conn)
+            self.assertEqual(receipts(), before)
+            restored = conn.execute(select(STATE)).one()
+            self.assertEqual((restored.phase, restored.final_generation, restored.continuity_broken),
+                             ("finalized", 2, False))
 
     @unittest.skipUnless(os.environ.get("NEO87_PG_BIN"), "Requires local pg_dump and pg_restore")
     def test_restore_durable_final_generation_into_another_database(self):

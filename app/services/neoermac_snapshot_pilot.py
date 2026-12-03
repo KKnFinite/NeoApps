@@ -89,6 +89,11 @@ def _qualify_in_writer_transaction(session):
     invalidations = session.info.setdefault("ermac_invalidations", {})
     for key in marks:
         invalidations.setdefault(int(key), False)
+    changed_windows = {int(key) for key, priority in marks.items() if priority == 2}
+    if changed_windows:
+        from app.services.request_cache import clear_request_cache
+        clear_request_cache()
+        session.info["ermac_changed_windows"] = changed_windows
     qualifying = [int(key) for key, relevant in marks.items() if relevant]
     if not qualifying:
         return
@@ -109,8 +114,11 @@ def _invalidate(session):
         return
     store = session.info.pop("ermac_snapshot_hint", None)
     invalidations = session.info.pop("ermac_invalidations", {})
+    changed_windows = session.info.pop("ermac_changed_windows", set())
     if store is not None:
         try:
+            for gateway_id in changed_windows:
+                store.invalidate_schedule(("ermac", gateway_id))
             if invalidations:
                 for gateway_id, urgent in invalidations.items():
                     store.invalidate(("ermac", gateway_id), urgent=urgent)
@@ -119,13 +127,14 @@ def _invalidate(session):
         except OSError:
             current_app.logger.warning("Ermac snapshot hint unavailable. Demand expiry will reconcile.")
     for gateway_id, operation_id, row in session.info.pop("ermac_after_commit_deadlines", ()):
-        arm_deadline(gateway_id, operation_id, row)
+        arm_deadline(gateway_id, operation_id, row, replace=gateway_id in changed_windows)
 
 
 @event.listens_for(Session, "after_rollback")
 def _forget_hint(session):
     if not session.in_nested_transaction():
-        for key in ("ermac_snapshot_hint", "ermac_source_dml", "ermac_after_commit_deadlines", "ermac_invalidations"):
+        for key in ("ermac_snapshot_hint", "ermac_source_dml", "ermac_after_commit_deadlines", "ermac_invalidations",
+                    "ermac_changed_windows"):
             session.info.pop(key, None)
 
 
@@ -232,16 +241,19 @@ def recover_deadlines_on_archive_startup(at):
         arm_deadline(row["gateway_id"], row["operation_id"], row)
 
 
-def arm_deadline(gateway_id, operation_id, row):
+def arm_deadline(gateway_id, operation_id, row, *, replace=False):
     if not current_app.config.get("NEOERMAC_PILOT_ARM_DEADLINES") or pilot_store() is None:
         return
     from app.services.background_deadlines import arm_bounded_deadline
     app = current_app._get_current_object()
     deadline, close = row["deadline"], row["closes_at"]
+    family = ("ermac", gateway_id)
+    schedule_revision = pilot_store().schedule_revision(family)
 
     def advance_due():
         with app.app_context():
-            if pilot_store() is None:
+            store = pilot_store()
+            if store is None or store.schedule_revision(family) != schedule_revision:
                 return
             gate(gateway_id, "ermac")
             current = current_state(operation_id, "ermac")
@@ -263,7 +275,8 @@ def arm_deadline(gateway_id, operation_id, row):
             store.invalidate(("ermac", gateway_id), urgent=True)
             arm_deadline(gateway_id, operation_id, result)
 
-    arm_bounded_deadline(app, ("node-finalization", gateway_id, operation_id), deadline, close, advance_due)
+    arm_bounded_deadline(app, ("node-finalization", gateway_id, operation_id), deadline, close, advance_due,
+                         replace=replace)
 
 
 def commit_publication():

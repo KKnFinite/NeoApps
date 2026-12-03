@@ -54,6 +54,12 @@ class FileSnapshotStore:
             target = self._scope_hint(family, "transition")
         self._atomic(target, os.urandom(16))
 
+    def schedule_revision(self, family):
+        return self._hint(self._scope_hint(family, "schedule"))
+
+    def invalidate_schedule(self, family):
+        self._atomic(self._scope_hint(family, "schedule"), os.urandom(16))
+
     @staticmethod
     def _identity(stat):
         return [stat.st_ino, stat.st_mtime_ns, stat.st_size]

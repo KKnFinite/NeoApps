@@ -381,6 +381,8 @@ class ArchiveDeadlines:
         try:
             recover_deadlines_on_archive_startup(at)
         except Exception as error:
+            # Retry only on an already scheduled archive invocation.
+            self.startup_recovery_done = False
             db.session.rollback()
             self.app.logger.warning("Node deadline startup recovery deferred: %s", type(error).__name__)
 
@@ -491,7 +493,7 @@ def _rolled_back(session, previous):
         session.info.pop("krfd_schedule_hint", None)
 
 
-def arm_bounded_deadline(app, key, deadline, closes_at, callback):
+def arm_bounded_deadline(app, key, deadline, closes_at, callback, *, replace=False):
     """One-shot transition with the archive deadline mechanism's wall-clock fence."""
     from threading import Timer
 
@@ -499,7 +501,7 @@ def arm_bounded_deadline(app, key, deadline, closes_at, callback):
     entries = deadlines["entries"]
     with deadlines["lock"]:
         previous = entries.get(key)
-        if previous and previous[:2] == (deadline, closes_at):
+        if previous and previous[:2] == (deadline, closes_at) and not replace:
             return
         if previous:
             previous[2].cancel()

@@ -99,16 +99,25 @@ def install(connection):
                     return "ROW(" + ", ".join(fields) + ")"
                 qualification = ("EXISTS (SELECT 1 FROM old_rows o FULL JOIN new_rows n ON o.id=n.id WHERE "
                                  + qualifiers("o") + " IS DISTINCT FROM " + qualifiers("n") + ")")
+            priority = f"CASE WHEN {qualification} THEN 1 ELSE 0 END"
+            if table in {"gateways", "gateway_sort_matrix", "sort_timeline_settings", "sort_timeline_sort_settings"}:
+                priority = "2"
+            if table == "sort_date_operations":
+                priority = "2"
+                if action == "UPDATE":
+                    fields = ("id", "gateway_id", "gateway_code", "sort_date", "sort_name", "archived_at_utc", "locked_at_utc")
+                    old, new = (", ".join(f"{alias}.{f}" for f in fields) for alias in ("o", "n"))
+                    priority = (f"CASE WHEN EXISTS (SELECT 1 FROM old_rows o FULL JOIN new_rows n ON o.id=n.id "
+                                f"WHERE ROW({old}) IS DISTINCT FROM ROW({new})) THEN 2 ELSE 1 END")
             mark = "" if table == "node_finalization_pilot_state" else f"""
-                        IF NOT (marks ? target.gateway::text) OR (qualifying AND
-                                (marks -> (target.gateway::text)) = 'false'::jsonb) THEN
-                            marks := marks || jsonb_build_object(target.gateway::text, qualifying);
+                        IF priority > coalesce((marks ->> (target.gateway::text))::integer, -1) THEN
+                            marks := marks || jsonb_build_object(target.gateway::text, priority);
                             PERFORM set_config('neoapps.ermac_writes', marks::text, true);
                         END IF;"""
             connection.exec_driver_sql(f"""
                 CREATE OR REPLACE FUNCTION {quoted}.{name}() RETURNS trigger LANGUAGE plpgsql
                 SET search_path = pg_catalog, {quoted} AS $body$
-                DECLARE target record; xid bigint := txid_current(); qualifying boolean := {qualification};
+                DECLARE target record; xid bigint := txid_current(); priority integer := {priority};
                         marks jsonb := coalesce(nullif(current_setting('neoapps.ermac_writes', true), ''), '{{}}')::jsonb;
                 BEGIN
                     FOR target IN SELECT DISTINCT gateway, scope FROM ({targets}) s
