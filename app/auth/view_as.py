@@ -13,10 +13,10 @@ from app.auth import bp
 from app.auth.accounts import _tabs
 from app.extensions import db
 from app.models import NeoScorpionVendorAccount, User
-from app.services.access_control import get_current_gateway, get_user_node_role
+from app.services.access_control import get_current_gateway, get_user_node_role, user_can_access_node
 from app.services.account_types import administrator
 from app.services.fuel_driver_accounts import identity_verified, require_supervisor, supervisor_gateway_context, supervisor_membership
-from app.services.permission_rules import permission_access
+from app.services.permission_rules import permission_access, user_can
 
 
 VIEW_AS_PREFIX = '/accounts/view-as'
@@ -157,6 +157,49 @@ def fueler_preview(gateway, user, part):
     return dict(context, fingerprint=fingerprint, effective_edit=access['can_edit'] if access else None)
 
 
+def _can_view_load_planner(gateway, user):
+    return bool(user.email_verified_at and user_can_access_node(user, gateway.code, 'rain')
+                and user_can('neorain.load_planner.view', user=user))
+
+
+def planner_subjects(gateway):
+    from app.models import GatewayMembership
+    from app.neonodes.neorain.services import linked_load_planner_account_ids
+    from app.services.staffing_identity import ID
+
+    users = User.query.join(GatewayMembership, GatewayMembership.user_id == User.id).filter(
+        GatewayMembership.gateway_id == gateway.id, GatewayMembership.is_active.is_(True),
+        GatewayMembership.status == 'approved', User.is_active.is_(True), User.email_verified_at.is_not(None),
+        User.id.in_(linked_load_planner_account_ids()),
+    ).order_by(User.last_name, User.first_name, User.id)
+    return [user for user in users if ID.fullmatch((user.employee_id or '').strip())
+            and _can_view_load_planner(gateway, user)]
+
+
+def _planner_subject(gateway, user):
+    from app.neonodes.neorain.services import linked_load_planner
+
+    person = linked_load_planner(user) if _can_view_load_planner(gateway, user) else None
+    if person is None:
+        raise PermissionError('The selected account cannot open Load Planner at this gateway.')
+    return person
+
+
+def planner_preview(gateway, user, _part):
+    from app.neonodes.neorain.routes import load_planner_workspace
+
+    context = load_planner_workspace(gateway, _planner_subject(gateway, user), read_only=True)
+    operation = context['operation']
+    return dict(context, planner_revision_url=url_for('auth.view_as_live', key='load-planner',
+        part='revision', user=user.id, automatic=1, operation_id=operation.id if operation else None))
+
+
+def planner_preview_revision(gateway, user):
+    from app.neonodes.neorain.routes import load_planner_workspace
+
+    return load_planner_workspace(gateway, _planner_subject(gateway, user), read_only=True, partial=True)
+
+
 @dataclass(frozen=True)
 class PreviewInterface:
     label: str
@@ -164,6 +207,8 @@ class PreviewInterface:
     subjects: Callable
     context: Callable
     panel: str | None = None
+    revision: Callable | None = None
+    requires_subject: bool = False
 
 
 # An interface registers its established read model and templates here.
@@ -172,6 +217,8 @@ INTERFACES = {
     'vendor-supervisor': PreviewInterface('Vendor Supervisor', 'neonodes/neoscorpion/vendor_supervisor.html', supervisor_subjects, supervisor_preview),
     'fueler': PreviewInterface('NeoScorpion Fueler', 'neonodes/neoscorpion/fueler.html', fueler_subjects, fueler_preview,
                                'neonodes/neoscorpion/_fueler_panel.html'),
+    'load-planner': PreviewInterface('NeoRain Load Planner', 'auth/accounts/view_as_load_planner.html',
+        planner_subjects, planner_preview, revision=planner_preview_revision, requires_subject=True),
 }
 
 
@@ -179,7 +226,7 @@ INTERFACES = {
 @preview_only
 def view_as_index(gateway):
     return render_template('auth/accounts/view_as.html', gateway=gateway,
-                           interfaces=[(key, view.label, view.subjects(gateway)) for key, view in INTERFACES.items()],
+                           interfaces=[(key, view, view.subjects(gateway)) for key, view in INTERFACES.items()],
                            **_tabs('view-as'))
 
 
@@ -194,6 +241,8 @@ def _selection(key):
         if selected_id is None or not 0 < selected_id <= 2**31 - 1:
             abort(400)
         subject = db.get_or_404(User, selected_id)
+    if interface.requires_subject and subject is None:
+        abort(400)
     return interface, subject
 
 
@@ -208,7 +257,7 @@ def view_as_screen(gateway, key):
     subject_id = subject.id if subject else None
     return render_template(
         interface.template, **context, gateway=gateway, can_edit=False, view_as=True,
-        refresh_windows=vendor_refresh_windows(gateway) if not interface.panel else [],
+        refresh_windows=vendor_refresh_windows(gateway) if not interface.panel and not interface.revision else [],
         view_as_label=interface.label, view_as_subject=subject.display_name if subject else 'Role preview',
         view_as_revision_url=url_for('auth.view_as_live', key=key, part='revision', user=subject_id),
         view_as_panel_url=url_for('auth.view_as_live', key=key, part='panel', user=subject_id) if interface.panel else None,
@@ -224,6 +273,8 @@ def view_as_live(gateway, key, part):
     interface, subject = _selection(key)
     if part != 'revision' and (part != 'panel' or not interface.panel):
         abort(404)
+    if part == 'revision' and interface.revision:
+        return interface.revision(gateway, subject)
     context = interface.context(gateway, subject, part)
     fingerprint = context.get('fingerprint') or context['waiting_fingerprint']
     if part == 'revision':

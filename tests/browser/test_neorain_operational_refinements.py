@@ -62,6 +62,148 @@ def rain_browser():
 
 @unittest.skipUnless(URI, "Requires disposable PostgreSQL.")
 class NeoRainOperationalRefinementsTest(unittest.TestCase):
+    def test_flight_data_geometry_matches_for_empty_populated_and_refreshed_values(self):
+        with rain_browser() as host:
+            fixture = host.fixture
+            local = host.sort_time.replace(tzinfo=ZoneInfo("America/Chicago"))
+            utc = local.astimezone(timezone.utc).replace(tzinfo=None)
+
+            def arrival(block_in):
+                with fixture.app.app_context():
+                    mission = db.session.get(SortDateMission, host.ids["arrival"])
+                    mission.planned_datetime_utc = utc
+                    mission.actual_block_in_datetime_utc = block_in
+                    mission.arrival_status = "arrived" if block_in else "scheduled"
+                    mission.wave = "1"
+                    db.session.commit()
+
+            for engine, width in (("chromium", 1440), ("webkit", 360)):
+                with self.subTest(engine=engine), getattr(fixture.pw, engine).launch() as browser:
+                    page = browser.new_page(viewport={"width": width, "height": 900},
+                                            is_mobile=width < 600, has_touch=width < 600)
+                    page.clock.install(time=local)
+                    fixture().login(page)
+                    panels = page.locator(".neorain-flight-data")
+                    inbound = panels.locator('[data-neorain-flight-value="inbound.combined.with_removed"]')
+                    outbound = panels.locator('[data-neorain-flight-value="outbound.combined.with_removed"]')
+
+                    def assert_geometry():
+                        first, second = panels.locator(":scope > div").evaluate_all(
+                            'panels => panels.map(panel => [...panel.querySelectorAll("h2,tr")].map(row => {'
+                            ' const box = row.getBoundingClientRect();'
+                            ' return [box.top,box.height,box.bottom,...Array.from(row.cells || [],'
+                            ' cell => cell.getBoundingClientRect().width)]; }))'
+                        )
+                        for left, right in zip(first, second, strict=True):
+                            for value, corresponding in zip(left, right, strict=True):
+                                self.assertAlmostEqual(value, corresponding, delta=0.6)
+                        self.assertTrue(panels.locator("tbody tr:last-child").evaluate_all(
+                            'rows => rows.every(row => getComputedStyle(row).borderBottomWidth === "0px")'))
+
+                    arrival(None)
+                    fixture().ready(page, "/neorain/inbound")
+                    expect(inbound).to_have_text("")
+                    expect(outbound).to_have_text("")
+                    assert_geometry()
+                    with page.expect_response(lambda response: "/inbound/revision" in response.url):
+                        arrival(utc + timedelta(minutes=8))
+                        page.clock.fast_forward(16000)
+                    expect(inbound).to_have_text("8")
+                    expect(outbound).to_have_text("")
+                    assert_geometry()
+                    fixture().ready(page, "/neorain/outbound")
+                    expect(inbound).to_have_text("8")
+                    expect(outbound).to_have_text("")
+                    assert_geometry()
+                    panels.screenshot(path=fixture.evidence / f"flight-data-178-{engine}.png")
+
+    def test_board_columns_share_center_axes_at_monitor_and_tv_widths(self):
+        from app.services.neorain_delay_info import add_neorain_delay_info
+
+        with rain_browser() as host:
+            fixture = host.fixture
+            local = host.sort_time.replace(tzinfo=ZoneInfo("America/Chicago"))
+            utc = local.astimezone(timezone.utc).replace(tzinfo=None)
+            with fixture.app.app_context():
+                arrival = db.session.get(SortDateMission, host.ids["arrival"])
+                arrival.planned_datetime_utc = utc
+                arrival.eta_datetime_utc = utc + timedelta(minutes=8)
+                arrival.arrival_status = "en_route"
+                departure = db.session.get(SortDateMission, host.ids["departure"])
+                for mission in (arrival, departure):
+                    add_neorain_delay_info(mission, 8, "WX", "Left-aligned fixture delay")
+                db.session.commit()
+
+            geometry = '''table => {
+                const bounds = el => el.getBoundingClientRect();
+                const center = box => (box.left + box.right) / 2;
+                const measure = cell => {
+                    const outer = bounds(cell);
+                    const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+                    const boxes = [];
+                    while (walker.nextNode()) {
+                        const node = walker.currentNode;
+                        if (!node.textContent.trim()) continue;
+                        const range = document.createRange();
+                        range.selectNodeContents(node);
+                        boxes.push(...Array.from(range.getClientRects()).filter(rect => rect.width > 0));
+                    }
+                    boxes.push(...[...cell.querySelectorAll('input')].map(bounds).filter(rect => rect.width > 0));
+                    // STA and ETA share one column. Measure the displayed controls as a pair.
+                    const clocks = cell.querySelector('.neorain-arrival-clocks');
+                    if (clocks) boxes.splice(0, boxes.length, ...[...clocks.children].map(bounds)
+                        .filter(rect => rect.width > 0));
+                    const left = Math.min(...boxes.map(box => box.left));
+                    const right = Math.max(...boxes.map(box => box.right));
+                    const top = Math.min(...boxes.map(box => box.top));
+                    const bottom = Math.max(...boxes.map(box => box.bottom));
+                    return {axis:center(outer),w:outer.width,dx:boxes.length ? (left+right)/2-center(outer) : 0,
+                        dy:boxes.length ? (top+bottom-outer.top-outer.bottom)/2 : 0,
+                        align:getComputedStyle(cell).textAlign};
+                };
+                const row = table.querySelector('[data-neorain-inbound-row],[data-neorain-outbound-row]');
+                return [Array.from(table.tHead.rows[0].cells, measure), Array.from(row.cells, measure)];
+            }'''
+            for engine, widths in (("chromium", (1600, 1920, 3840)), ("webkit", (360, 1600))):
+                with self.subTest(engine=engine), getattr(fixture.pw, engine).launch() as browser:
+                    page = browser.new_page(viewport={"width": widths[0], "height": 900}, has_touch=widths[0]<600)
+                    page.clock.install(time=local)
+                    fixture().login(page)
+                    for direction in ("inbound", "outbound"):
+                        for width in widths:
+                            page.set_viewport_size({"width": width, "height": 900 if width<3840 else 2160})
+                            fixture().ready(page, f"/neorain/{direction}")
+                            if width > 900:
+                                table = page.locator(".neorain-desktop-board table.neorain-outbound-table")
+                                headers, cells = table.evaluate(geometry)
+                                self.assertEqual(len(headers), 13 if direction == "inbound" else 21)
+                                self.assertEqual(len(headers), len(cells))
+                                for index, (header, cell) in enumerate(zip(headers, cells, strict=True)):
+                                    for value in (header, cell):
+                                        self.assertEqual(value["align"], "center", (engine, width, direction, index, value))
+                                        self.assertAlmostEqual(value["dx"], 0, delta=2, msg=str((engine,width,direction,index,value)))
+                                        self.assertAlmostEqual(value["dy"], 0, delta=2.5, msg=str((engine,width,direction,index,value)))
+                                    self.assertAlmostEqual(header["axis"], cell["axis"], delta=.5)
+                                    self.assertAlmostEqual(header["w"], cell["w"], delta=.5)
+                            else:
+                                mobile = page.locator(f'[data-neorain-mobile-board="{direction}"]')
+                                offsets = mobile.evaluate('''board => {
+                                    const axis = el => {const box=el.getBoundingClientRect();return box.x+box.width/2;};
+                                    const heads = [...board.querySelectorAll('[role="columnheader"]')];
+                                    const cells = [...board.querySelector('.neorain-mobile-mission-grid').children];
+                                    return heads.map((head, index) => [axis(head)-axis(cells[index]),getComputedStyle(cells[index]).textAlign]);
+                                }''')
+                                for offset, align in offsets:
+                                    self.assertAlmostEqual(offset, 0, delta=.5)
+                                    self.assertEqual(align, "center")
+                            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"))
+                            notes = page.locator(".rain-saved-delays:visible span").first
+                            if not notes.is_visible():
+                                page.locator("[data-show-delay-notes]").click()
+                            expect(notes).to_have_css("text-align", "left")
+                            if width in (360, 1600, 3840):
+                                page.screenshot(path=fixture.evidence / f"columns-178-{direction}-{engine}-{width}.png")
+
     def test_contacts_can_be_edited_with_desktop_keyboard_and_mobile_touch(self):
         with rain_browser() as host:
             fixture = host.fixture
@@ -252,10 +394,9 @@ class NeoRainOperationalRefinementsTest(unittest.TestCase):
                     expect(colored(completed_id, "data-rain-variance")).to_have_css("color", "rgb(137, 230, 180)")
                     if mobile:
                         page.locator(f'#mobile-flight-{host.ids["departure"]} [data-neorain-mobile-row-open]').click()
-                    fuel = colored(host.ids["departure"], 'data-rain-fuel-role="status"')
-                    neo = colored(host.ids["departure"], 'data-rain-fuel-role="neo"')
-                    expect(fuel).to_have_text("PENDING")
-                    expect(fuel).to_have_css("color", "rgb(181, 190, 201)")
+                    expect(page.get_by_text("Fueling Status", exact=True)).to_have_count(0)
+                    neo = colored(host.ids["departure"], "data-neorain-scorpion-fuel")
+                    self.assertEqual(neo.inner_text().upper(), "PENDING")
                     expect(neo).to_have_css("color", "rgb(181, 190, 201)")
                     capture("outbound")
 
@@ -263,8 +404,7 @@ class NeoRainOperationalRefinementsTest(unittest.TestCase):
                     with page.expect_response(lambda r: "/outbound/revision" in r.url) as unchanged:
                         page.clock.fast_forward(16 * 60 * 1000)
                     self.assertFalse(unchanged.value.json()["changed"])
-                    expect(fuel).to_have_text("PENDING")
-                    expect(fuel).to_have_css("color", "rgb(255, 145, 156)")
+                    self.assertEqual(neo.inner_text().upper(), "PENDING")
                     expect(neo).to_have_css("color", "rgb(255, 145, 156)")
                     with fixture.app.app_context():
                         db.session.get(SortDateMission, host.ids["arrival"]).actual_block_in_datetime_utc = utc + timedelta(minutes=12)
