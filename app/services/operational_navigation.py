@@ -44,6 +44,7 @@ SCREENS = {
     "neorain.reports": None,
     "neorain.inbound": "neorain.inbound.view",
     "neorain.outbound": "neorain.outbound.view",
+    "neorain.load_planner": "neorain.load_planner.view",
     "neorain.load_planner_lineup": "neorain.load_planner_lineup.view",
     "neorain.daily_briefing": "neorain.daily_briefing.view",
     "neosubzero.ucc": "neosubzero.ucc.view",
@@ -95,6 +96,10 @@ def _authorized_url(user, endpoint, code, operation_id, mode):
                 return None
             if mode:
                 args["mode"] = mode
+        elif endpoint == "neorain.load_planner":
+            from app.neonodes.neorain.services import linked_load_planner
+            if not user_can(SCREENS[endpoint], user=user) or not linked_load_planner(user):
+                return None
         elif endpoint == "neorain.reports":
             from app.neonodes.neorain.routes import report_tabs
             if not report_tabs(user):

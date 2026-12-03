@@ -1380,6 +1380,8 @@ PERMISSION_RULE_ITEMS = (
             "edit": "neorain.outbound.edit",
         },
     ),
+    ("rain", "neorain.load_planner", "Load Planner", "Personally assigned current-Sort departures.",
+        {"view": "neorain.load_planner.view", "edit": "neorain.load_planner.acknowledge"}),
     (
         "rain",
         "neorain.load_planner_lineup",

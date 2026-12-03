@@ -1,0 +1,29 @@
+{% if not operation %}<p class="neorain-outbound-empty">No current Sort.</p>
+{% elif not rows %}<p class="neorain-outbound-empty">No departures assigned to you for this Sort.</p>
+{% else %}
+{% set columns = (('wave','Wave'),('flight_number','Flight #'),('tail','Tail'),('destination_label','Dest'),('parking','Parking'),
+    ('planned_time','STD'),('etd','ETD'),('status','Status'),('fueling_status','Fueling Status'),
+    ('scorpion_fuel_display','Neo Fuel'),('fuel_ack_label','Fuel ACK'),('center_fuel_display','Center Fuel'),
+    ('ramp_load_complete','Ramp LC'),('crew_load_complete','Crew LC'),('official_block_out','Block-Out'),('departure_variance','+/−')) %}
+<table class="neorain-outbound-table rain-planner-table" aria-label="Your assigned departures">
+    <thead><tr>{% for field, label in columns %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for row in rows %}
+        <tr data-neorain-mission-id="{{ row.mission_id }}" id="planner-flight-{{ row.mission_id }}">
+        {% for field, label in columns %}
+            <td data-label="{{ label }}" class="{% if field in ('scorpion_fuel_display','center_fuel_display','fuel_ack_label') and row.fuel_review_pending %}rain-fuel-pending{% endif %}">
+            {% if field == 'fuel_ack_label' and can_ack and row.fuel_revision %}
+                <form method="post" action="{{ url_for('neorain.outbound_fuel_reviewed') }}" data-planner-ack>
+                    {{ csrf_field() }}
+                    <input name="operation_id" type="hidden" value="{{ operation.id }}">
+                    <input name="mission_id" type="hidden" value="{{ row.mission_id }}">
+                    <input name="fuel_revision" type="hidden" value="{{ row.fuel_revision }}">
+                    <input name="acknowledged" type="hidden" value="{{ 'false' if row.fuel_acknowledged else 'true' }}">
+                    <button type="submit" aria-label="Fuel ACK for {{ row.flight_number }}" aria-pressed="{{ 'true' if row.fuel_acknowledged else 'false' }}">{{ 'ACK ✓' if row.fuel_acknowledged else 'ACK' }}</button>
+                </form>
+            {% else %}{{ row[field] or '—' }}{% endif %}
+            </td>
+        {% endfor %}
+        </tr>
+    {% endfor %}</tbody>
+</table>
+{% endif %}

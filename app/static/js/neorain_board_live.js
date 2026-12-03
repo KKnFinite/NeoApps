@@ -171,6 +171,14 @@
                 const held = editing(root);
                 try {
                     const response = await (window.NeoLiveRevision?.fetch || fetch)(url, {cache:"no-store", credentials:"same-origin"});
+                    if (board === "planner" && (response.redirected || [401,403,409].includes(response.status))) {
+                        content.replaceChildren();
+                        pendingHtml = null;
+                        controller.setEnabled(false);
+                        status.textContent = "Your access or Sort changed. Reopen Load Planner.";
+                        status.hidden = false;
+                        return;
+                    }
                     if (!response.ok || response.redirected) throw new Error("Refresh unavailable.");
                     const payload = await response.json();
                     if (!active || !withinSort()) { controller.setEnabled(false); return; }
@@ -217,6 +225,13 @@
         };
         window.addEventListener("pagehide", () => {
             active = false;
+            if (board === "planner") {
+                content.replaceChildren();
+                pendingHtml = null;
+                root.dataset[field] = "";
+                status.textContent = "Reopen Load Planner to check current assignments.";
+                status.hidden = false;
+            }
             controller.setEnabled(false);
         });
         window.addEventListener("pageshow", event => {
