@@ -118,20 +118,7 @@
 .neorain-delay-line-form button:disabled,
 .neorain-delay-delete-form button:disabled { opacity: .65; cursor: wait; }
 
-.neorain-outbound-table tbody tr[data-neorain-inbound-row].neorain-row--late > td:nth-child(-n+9),
-.neorain-outbound-table tbody tr[data-neorain-outbound-row].neorain-row--late > td:nth-child(-n+18) {
-    color: #f2a3aa;
-    font-weight: 800;
-}
-
-.neorain-outbound-table tbody tr[data-neorain-inbound-row].neorain-row--late > td:nth-child(-n+9) :is(strong, span, output, summary, button, input, select),
-.neorain-outbound-table tbody tr[data-neorain-outbound-row].neorain-row--late > td:nth-child(-n+18) :is(strong, span, output, summary, button, input, select) {
-    color: #f2a3aa;
-    font-weight: 800;
-}
-
 @media (max-width: 900px) {
-    .neorain-mobile-mission.neorain-row--late .neorain-mobile-mission-grid { color: #f2a3aa; }
     .neorain-mobile-mission.is-expanded {
         border-color: rgba(var(--node-rgb), .58);
         box-shadow: 0 5px 16px rgba(0, 0, 0, .28), inset 0 0 0 1px rgba(var(--node-rgb), .18);

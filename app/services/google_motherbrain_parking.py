@@ -1,11 +1,15 @@
 """Apply Google MotherBrain parking values through Neo parking services."""
 
 import re
+from contextlib import contextmanager
 
 from flask import current_app
+from sqlalchemy import String, event, func, select
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.sql.expression import ReleaseSavepointClause, SavepointClause
 
 from app.extensions import db
+from app.models import SortDateGoogleMissionLink, SortDateParkingAssignment
 from app.services.operator_errors import safe_mutation_error
 from app.services.parking_physical_validator import (
     parking_physical_validation_context,
@@ -20,6 +24,101 @@ from app.services.parking_rules import normalize_parking_position_code
 
 
 _TAIL_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9-]{0,31}$")
+
+
+@contextmanager
+def live_import_parking(apply_one):
+    """Reuse proven no-ops only inside this import's PostgreSQL transaction."""
+    connection = db.session.connection()
+    if connection.dialect.name != "postgresql" or (connection.dialect.server_version_info or ()) < (13,):
+        yield apply_one
+        return
+
+    validated_snapshot = None
+    locations = {}
+    validation = None
+    active_keys = None
+    snapshot_query = select(func.pg_current_snapshot().cast(String))
+
+    def invalidate_on_write(conn, cursor, sql, parameters, context, many):
+        nonlocal validated_snapshot
+        statement = context.compiled.statement if context.compiled else None
+        # The sheet-link heartbeat is not an input to physical parking. Every
+        # other write, unknown statement or savepoint rollback invalidates reuse.
+        if (
+            getattr(statement, "is_select", False)
+            or isinstance(statement, (SavepointClause, ReleaseSavepointClause))
+            or (context.isupdate and getattr(statement, "table", None) is SortDateGoogleMissionLink.__table__)
+        ):
+            return
+        validated_snapshot = None
+
+    def apply(operation, effective_tail, google_parking_value, *, user, source_sheet, source_row):
+        nonlocal validated_snapshot, locations, validation, active_keys
+        db.session.flush()
+        # Under READ COMMITTED a new visible writer changes this snapshot, even
+        # when the writer is another process. Take it BEFORE reading placements.
+        snapshot = (operation.id, connection.scalar(snapshot_query))
+        tail = _normalize_effective_tail(effective_tail)
+        location = normalize_google_motherbrain_parking(google_parking_value)
+        effective_lane = locations.get((tail, location["position_code"], location["lane_number"])) if location else None
+        if snapshot == validated_snapshot and effective_lane is not None:
+            return {
+                **_applied_result(1, tail, google_parking_value, location["position_code"],
+                                  effective_lane, source_sheet, source_row),
+                "physical_validation": {
+                    **validation, "conflicts": [dict(conflict) for conflict in validation["conflicts"]],
+                },
+                "alert_sync": {"changed": False, "active_keys": list(active_keys)},
+            }
+
+        validated_snapshot = None
+        result = apply_one(
+            operation, effective_tail, google_parking_value, user=user,
+            source_sheet=source_sheet, source_row=source_row,
+        )
+        if result["status"] == "applied":
+            locations = _verified_locations(operation.id)
+            validation = result["physical_validation"]
+            active_keys = result["alert_sync"]["active_keys"]
+            validated_snapshot = snapshot
+        return result
+
+    event.listen(connection, "after_cursor_execute", invalidate_on_write)
+    try:
+        yield apply
+    finally:
+        event.remove(connection, "after_cursor_execute", invalidate_on_write)
+
+
+def _verified_locations(operation_id):
+    # Use scalar database values, never ORM objects retained across row savepoints.
+    slots = SortDateParkingAssignment.__table__.alias("p").c
+    rows = db.session.execute(
+        select(slots.tail_number, slots.ramp_code, slots.position_code, slots.lane_number)
+        .where(slots.sort_date_operation_id == operation_id)
+    )
+    locations = {}
+    occupied = set()
+    for tail, ramp, position, lane in rows:
+        if tail != _normalize_effective_tail(tail) or not tail:
+            return {}  # Legacy noncanonical identities need the regular lookup.
+        if position is None:
+            continue
+        if (position != normalize_parking_position_code(position) or ramp != position[:1]
+                or lane not in (1, 2)):
+            return {}
+        locations[tail, position, lane] = lane
+        occupied.add((position, lane))
+    if any(lane == 2 and (position, 1) not in occupied for position, lane in occupied):
+        return {}  # The canonical assignment path also repairs orphan Slot 2s.
+    # A lone secondary requested by Google is kept in the effective primary
+    # lane. An occupied secondary still requires the real replacement workflow.
+    locations.update({
+        (tail, position, 2): 1 for tail, position, lane in locations
+        if lane == 1 and (position, 2) not in occupied
+    })
+    return locations
 
 
 def normalize_google_motherbrain_parking(value):
@@ -139,19 +238,10 @@ def apply_google_motherbrain_parking_batch(operation, rows, *, user=None):
             continue
 
         applied_count += 1
-        results.append(
-            {
-                "index": index,
-                "status": "applied",
-                "tail_number": assignment.tail_number,
-                "parking_value": str(raw_parking or "").strip(),
-                "position_code": assignment.position_code,
-                "lane_number": assignment.lane_number,
-                "source_sheet": source_sheet,
-                "source_row": source_row,
-                "reason": "",
-            }
-        )
+        results.append(_applied_result(
+            index, assignment.tail_number, raw_parking, assignment.position_code,
+            assignment.lane_number, source_sheet, source_row,
+        ))
 
     physical_validation = parking_physical_validation_context(
         operation,
@@ -169,6 +259,15 @@ def apply_google_motherbrain_parking_batch(operation, rows, *, user=None):
         "skipped_count": len(results) - applied_count,
         "physical_validation": physical_validation,
         "alert_sync": alert_sync,
+    }
+
+
+def _applied_result(index, tail, value, position, lane, sheet, row):
+    return {
+        "index": index, "status": "applied", "reason": "",
+        "tail_number": tail, "parking_value": str(value or "").strip(),
+        "position_code": position, "lane_number": lane,
+        "source_sheet": sheet, "source_row": row,
     }
 
 

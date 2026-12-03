@@ -29,9 +29,10 @@ class NeoRainBoardLayoutTest(unittest.TestCase):
         from tests.presentation_contracts import asset_source
         for response in self.rendered().values():
             root=document(response)
-            self.assertEqual(len(root.findall(**{'data-neorain-summary-total':None})),1)
-            self.assertEqual(len(root.findall('th', **{'aria-label':'With Removed'})), 1)
-            self.assertTrue(root.findall(cls='neorain-official-flight-data'))
+            self.assertEqual(len(root.findall(**{'data-neorain-summary-total':None})),2)
+            self.assertEqual(len(root.findall('th', **{'aria-label':'With Removed'})), 2)
+            panels = root.one(cls="neorain-flight-data")
+            self.assertEqual([heading.text for heading in panels.findall("h2")], ["INBOUND", "OUTBOUND"])
             self.assertTrue(root.findall('button',**{'data-operational-board-toggle':None}))
             self.assertTrue(root.findall('button',**{'data-operational-board-toggle':None,'aria-label':'Exit Board View'}))
             css=asset_source(self,response,'css/neorain_csp_board_layout_shared.css',tag='link')
@@ -48,16 +49,18 @@ class NeoRainBoardLayoutTest(unittest.TestCase):
         self.assertIn('color: #fff',common)
         self.assertIn('.neorain-mobile-column-head span',common)
         self.assertIn('input::placeholder',common)
-        self.assertIn('color: #f2a3aa',late)
+        self.assertNotIn('neorain-row--late',late)
+        colors = asset_source(self,response,'css/22-neorain.css',tag='link')
+        self.assertIn('[data-rain-variance="late"] { color: #f2a3aa; }',colors)
         self.assertTrue(document(response).findall(**{'data-rain-override-field':'included'}))
 
-    def test_outbound_columns_fit_the_viewport_and_fuel_ack_follows_fueling_status(self):
+    def test_outbound_columns_fit_the_viewport_and_keep_fuel_ack_with_fuel(self):
         import re
         from tests.html_contracts import document
         from tests.presentation_contracts import asset_source
         response=self.rendered()['outbound'];root=document(response)
         table=root.one('table',cls='neorain-outbound-table')
-        cols=table.findall('col');self.assertEqual(len(cols),22)
+        cols=table.findall('col');self.assertEqual(len(cols),21)
         css=asset_source(self,response,'css/csp_compatibility.css',tag='link')
         widths=[]
         for col in cols:
@@ -66,12 +69,12 @@ class NeoRainBoardLayoutTest(unittest.TestCase):
             width=re.search(r'\.'+re.escape(cls)+r'\s*\{\s*width:\s*([0-9.]+)%',css)
             self.assertIsNotNone(width,cls);widths.append(float(width.group(1)))
         self.assertAlmostEqual(sum(widths),100)
-        self.assertEqual([n.attrs['data-neorain-outbound-column'] for n in cols][11:16],['neo-fuel','center-fuel','fueling-status','fuel-ack','ramp-lc'])
+        self.assertEqual([n.attrs['data-neorain-outbound-column'] for n in cols][11:15],['neo-fuel','center-fuel','fuel-ack','ramp-lc'])
         headers=[n.text for n in table.one('thead').findall('th')]
-        self.assertLess(headers.index('CENTER FUEL'),headers.index('FUEL ACK'));self.assertLess(headers.index('FUEL ACK'),headers.index('RAMP LC'))
+        self.assertLess(headers.index('CENTER FUEL'),headers.index('FUEL ACK'));self.assertNotIn('FUELING STATUS', headers);self.assertLess(headers.index('FUEL ACK'),headers.index('RAMP LC'))
         mobile=root.one(**{'data-neorain-mobile-board':'outbound'})
         labels=[n.text for n in mobile.findall('dt')]
-        self.assertLess(labels.index('CENTER FUEL'),labels.index('FUEL ACK'));self.assertLess(labels.index('FUEL ACK'),labels.index('RAMP LC'))
+        self.assertLess(labels.index('CENTER FUEL'),labels.index('FUEL ACK'));self.assertNotIn('FUELING STATUS', labels);self.assertLess(labels.index('FUEL ACK'),labels.index('RAMP LC'))
         self.assertTrue(table.findall(**{'data-neorain-delay-toggle':None}))
 
     def test_outbound_fuel_labels_not_repeated_and_both_columns_centered(self):
@@ -84,7 +87,7 @@ class NeoRainBoardLayoutTest(unittest.TestCase):
         self.assertFalse(table.findall(cls='neorain-fuel-source'))
         self.assertTrue(root.one(**{'data-neorain-mobile-board':'outbound'}).findall('dt'))
         css=asset_source(self,response,'css/neorain_csp_board_layout_shared.css',tag='link')
-        self.assertIn('td[data-label="Neo Fuel"], td[data-label="Center Fuel"]',css)
+        self.assertIn('tbody > tr:is([data-neorain-inbound-row],[data-neorain-outbound-row]) > td',css)
         self.assertIn('text-align: center;',css)
 
     def test_inbound_mobile_status_does_not_truncate_and_headers_align(self):

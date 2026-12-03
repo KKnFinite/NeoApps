@@ -12,6 +12,7 @@ from sqlalchemy import func, literal, select, union_all
 from sqlalchemy.orm import aliased, joinedload, selectinload
 
 from app.extensions import db
+from app.services.arrival_variance import arrival_planned_utc, arrival_sort_window, arrival_variance_minutes
 from app.models import (
     MasterFlightSchedule,
     SortDateMission,
@@ -46,6 +47,8 @@ from app.services.neorain_fuel_authority import (
 from app.services.neorain_load_planner_contacts import (
     neorain_load_planner_contact_values,
     neorain_load_planner_contacts,
+    effective_load_planner_assignment,
+    planner_contacts_by_mission,
 )
 from app.services.live_screen_refresh import live_screen_refresh_value
 from app.services.live_collaboration import entity_version
@@ -118,11 +121,16 @@ def neorain_outbound_context(gateway, *, operation=_OPERATION_UNSET):
         operation = current_neorain_outbound_operation(gateway)
     refresh = neorain_outbound_refresh_status(gateway, operation=operation)
     missions = _outbound_departure_missions(operation)
+    summary, flight_data = _flight_statistics(missions)
     return {
         "operation": operation,
         "rows": _outbound_rows(operation, missions=missions),
-        "late_summary": _outbound_late_summary(missions),
-        "flight_data": _completed_flight_data(missions),
+        "late_summary": summary,
+        "flight_data": flight_data,
+        "flight_data_by_direction": {
+            "inbound": neorain_direction_flight_data(operation, "inbound"),
+            "outbound": flight_data,
+        },
         "staffing_summary": neorain_outbound_staffing_summary(operation),
         "refresh_status": refresh,
     }
@@ -139,7 +147,8 @@ def neorain_inbound_context(gateway, *, operation=_OPERATION_UNSET):
     if operation is _OPERATION_UNSET:
         operation = current_neorain_outbound_operation(gateway)
     arrivals = _inbound_arrival_missions(operation)
-    departures = _outbound_departure_missions(operation)
+    departures = _performance_missions(operation, "departure")
+    summary, flight_data = _flight_statistics(arrivals)
     parking_by_tail = {
         _tail_key(a.tail_number): _text(a.position_code)
         for a in (SortDateParkingAssignment.query.filter_by(sort_date_operation_id=operation.id).all() if operation else [])
@@ -147,22 +156,27 @@ def neorain_inbound_context(gateway, *, operation=_OPERATION_UNSET):
     }
     departures_by_tail = _inbound_departures_by_tail(departures, operation)
     ground_time_threshold = neorain_ground_time_threshold_minutes(gateway)
+    window = arrival_sort_window(gateway, operation) if arrivals else (None, None, None)
     rows = [
-        _inbound_row(mission, parking_by_tail, departures_by_tail, ground_time_threshold)
+        _inbound_row(mission, parking_by_tail, departures_by_tail, ground_time_threshold, window)
         for mission in arrivals
     ]
     rows.sort(key=lambda row: (row["sort_time"] is None, row["sort_time"] or datetime.max, row["flight_number"], row["mission_id"]))
     return {
         "operation": operation,
         "rows": rows,
-        "late_summary": _inbound_late_summary(arrivals),
-        "flight_data": _completed_flight_data(arrivals),
+        "late_summary": summary,
+        "flight_data": flight_data,
+        "flight_data_by_direction": {
+            "inbound": flight_data,
+            "outbound": _completed_flight_data(departures),
+        },
         "staffing_summary": neorain_outbound_staffing_summary(operation),
         "ground_time_threshold_minutes": ground_time_threshold,
     }
 
 
-def neorain_inbound_revision(gateway, *, operation=_OPERATION_UNSET):
+def neorain_inbound_revision(gateway, *, operation=_OPERATION_UNSET, arrival_window=None):
     if operation is _OPERATION_UNSET:
         operation = current_neorain_outbound_operation(gateway)
     operation_id = operation.id if operation else None
@@ -178,7 +192,9 @@ def neorain_inbound_revision(gateway, *, operation=_OPERATION_UNSET):
         _revision_aggregate("arrival_mission_notes", NeoRainMissionNote, NeoRainMissionNote.updated_at,
             NeoRainMissionNote.sort_date_mission_id.in_(select(SortDateMission.id).where(criterion, SortDateMission.mission_type == "arrival"))),
     )).all(), key=lambda row: row.source)
-    payload = {"gateway_id": gateway.id, "operation_id": operation_id, "inputs": [{"source": r.source, "row_count": int(r.row_count or 0), "max_id": int(r.max_id or 0), "id_sum": int(r.id_sum or 0), "latest_updated_at": _revision_value(r.latest_updated_at)} for r in rows]}
+    window = arrival_window if arrival_window is not None else (arrival_sort_window(gateway, operation) if operation else ())
+    payload = {"gateway_id": gateway.id, "operation_id": operation_id,
+               "arrival_window": tuple(str(part) for part in window), "inputs": [{"source": r.source, "row_count": int(r.row_count or 0), "max_id": int(r.max_id or 0), "id_sum": int(r.id_sum or 0), "latest_updated_at": _revision_value(r.latest_updated_at)} for r in rows]}
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -517,6 +533,9 @@ def _fuel_revision_inputs(gateway, operation, ids=None):
 def planner_revision(gateway, operation, person, can_ack):
     if operation is None:
         return ""
+    if person is None:
+        # A distinct revision clears any previously assigned rows after unlinking.
+        return "unassigned"
     from app.models import NeoScorpionTailFuelState, SortDateTailState
     mission = SortDateMission
     scope = assigned_planner_missions(operation, person.id).with_entities(mission.id, mission.assigned_tail_number,
@@ -574,6 +593,8 @@ def neorain_outbound_revision(gateway, *, operation=_OPERATION_UNSET):
             criterion,
             SortDateMission.mission_type == "departure",
         ),
+        _revision_aggregate("arrival_flight_data", SortDateMission, SortDateMission.updated_at,
+            criterion, SortDateMission.mission_type == "arrival", SortDateMission.master_retirement.is_(None)),
         _revision_aggregate("departure_delay_info", NeoRainDelayInfo, NeoRainDelayInfo.updated_at, NeoRainDelayInfo.sort_date_mission_id.in_(select(SortDateMission.id).where(criterion, SortDateMission.mission_type == "departure"))),
         _revision_aggregate("departure_mission_notes", NeoRainMissionNote, NeoRainMissionNote.updated_at,
             NeoRainMissionNote.sort_date_mission_id.in_(select(SortDateMission.id).where(criterion, SortDateMission.mission_type == "departure"))),
@@ -617,7 +638,7 @@ def neorain_outbound_revision(gateway, *, operation=_OPERATION_UNSET):
         # totals displayed by Rain. The helper is bounded to this operation and
         # does not create or persist any staffing state.
         "staffing_summary": neorain_outbound_staffing_summary(operation),
-        "departure_status_presentation": 2,
+        "departure_status_presentation": 3,
     }
     serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
@@ -645,9 +666,8 @@ def _outbound_rows(operation, *, missions):
     }
     eligible_planners = eligible_neorain_load_planners()
     eligible_person_ids = {planner.id for planner in eligible_planners}
-    planner_contacts = neorain_load_planner_contacts(
-        operation.gateway if operation is not None else None,
-        eligible_planners,
+    planner_contacts = planner_contacts_by_mission(
+        operation.gateway, operation, missions, eligible_planners=eligible_planners,
     )
     fuel_source, fuel_by_mission, states = board_fuel_states(operation, missions, eligible_person_ids)
     from app.services.departure_labels import departure_occurrences, destination_label
@@ -658,8 +678,7 @@ def _outbound_rows(operation, *, missions):
             mission,
             operation,
             parking_by_tail,
-            eligible_person_ids=eligible_person_ids,
-            planner_contacts=planner_contacts,
+            planner_contact=planner_contacts.get(mission.id),
             fuel_source=fuel_source,
             fuel_value=fuel_by_mission.get(mission.id, {}),
             service_state=service_by_mission.get(mission.id),
@@ -677,16 +696,18 @@ def neorain_outbound_late_summary(operation):
     return _outbound_late_summary(_outbound_departure_missions(operation))
 
 
+def _active_load_planner_people():
+    return StaffingPerson.query.join(StaffingWorkAssignment).filter(
+        StaffingPerson.active.is_(True),
+        StaffingWorkAssignment.active.is_(True),
+        StaffingWorkAssignment.work_area_unit_id.in_(_load_planner_work_area_ids()),
+    )
+
+
 def eligible_neorain_load_planners():
     """Return active people assigned to the canonical Load Planners Work Area."""
-    work_area_ids = _load_planner_work_area_ids()
     return (
-        StaffingPerson.query.join(StaffingWorkAssignment)
-        .filter(
-            StaffingPerson.active.is_(True),
-            StaffingWorkAssignment.active.is_(True),
-            StaffingWorkAssignment.work_area_unit_id.in_(work_area_ids),
-        )
+        _active_load_planner_people()
         .order_by(
             StaffingPerson.last_name,
             StaffingPerson.first_name,
@@ -696,16 +717,28 @@ def eligible_neorain_load_planners():
     )
 
 
+def _linked_load_planner_people():
+    from app.models.staffing_account_identity import StaffingAccountIdentity as Identity
+
+    return _active_load_planner_people().join(Identity, Identity.person_id == StaffingPerson.id).filter(
+        Identity.state == 'linked',
+    )
+
+
+def linked_load_planner_account_ids():
+    """Narrow subject pickers to the same linked staffing eligibility as the workspace."""
+    from app.models.staffing_account_identity import StaffingAccountIdentity as Identity
+
+    return _linked_load_planner_people().with_entities(Identity.user_id).statement
+
+
 def linked_load_planner(user, *, lock=False):
     """Use only reconciled identity and active membership in the lineup's work area."""
     from app.models.staffing_account_identity import StaffingAccountIdentity as Identity
     from app.services.staffing_identity import ID
     if not user.is_active or not ID.fullmatch((user.employee_id or "").strip()):
         return None
-    query = StaffingPerson.query.join(Identity, Identity.person_id == StaffingPerson.id).join(
-        StaffingWorkAssignment).filter(Identity.user_id == user.id, Identity.state == 'linked',
-            StaffingPerson.active.is_(True), StaffingWorkAssignment.active.is_(True),
-            StaffingWorkAssignment.work_area_unit_id.in_(_load_planner_work_area_ids()))
+    query = _linked_load_planner_people().filter(Identity.user_id == user.id)
     if lock:
         return query.with_for_update(read=True).first()
     from app.services.request_cache import request_cached
@@ -726,16 +759,9 @@ def assigned_planner_missions(operation, person_id):
 
 def effective_neorain_load_planner(mission, *, eligible_person_ids=None):
     """Resolve a departure's valid master or current-sort-only planner."""
-    if mission is None or mission.mission_type != "departure":
-        return None
-    if mission.master_flight_schedule_id:
-        planner = getattr(
-            getattr(mission, "master_flight_schedule", None),
-            "load_planner_person",
-            None,
-        )
-    else:
-        planner = getattr(mission, "load_planner_person", None)
+    master = mission.master_flight_schedule if mission and mission.master_flight_schedule_id else None
+    source = effective_load_planner_assignment(mission, master)
+    planner = source.load_planner_person if source is not None else None
     if planner is None:
         return None
     if eligible_person_ids is None:
@@ -767,11 +793,13 @@ def assign_current_sort_only_departure_load_planner(mission, planner=None):
     return mission
 
 
-def neorain_load_planner_lineup(gateway, operation=None):
+def neorain_load_planner_lineup(gateway, operation=None, *, eligible_planners=None, planner_contacts=None):
     """Build bounded persistent and current-sort-only Load Planner sections."""
-    eligible_planners = eligible_neorain_load_planners()
+    if eligible_planners is None:
+        eligible_planners = eligible_neorain_load_planners()
     eligible_person_ids = {planner.id for planner in eligible_planners}
-    planner_contacts = neorain_load_planner_contacts(gateway, eligible_planners)
+    if planner_contacts is None:
+        planner_contacts = neorain_load_planner_contacts(gateway, eligible_planners)
     sort_name = operation.sort_name if operation is not None else "night"
     master_departures = (
         MasterFlightSchedule.query.options(
@@ -944,6 +972,29 @@ def _inbound_arrival_missions(operation):
     ).all()
 
 
+def _performance_missions(operation, mission_type):
+    """Retrieve the existing performance inputs without rows, notes or fuel joins."""
+    if operation is None:
+        return []
+    mission = SortDateMission
+    columns = [mission.mission_type, mission.wave, mission.planned_datetime_utc, mission.late_metrics_included_override]
+    if mission_type == "departure":
+        columns.extend((mission.departure_status, mission.actual_block_out_datetime_utc,
+                        mission.id, mission.flight_number, mission.assigned_tail_number, mission.destination))
+    else:
+        columns.extend((mission.arrival_status, mission.actual_block_in_datetime_utc))
+    return db.session.execute(select(*columns).where(
+        mission.sort_date_operation_id == operation.id, mission.gateway_code == operation.gateway_code,
+        mission.sort_name == operation.sort_name, mission.mission_type == mission_type,
+        mission.master_retirement.is_(None),
+    )).all()
+
+
+def neorain_direction_flight_data(operation, direction):
+    mission_type = {"inbound": "arrival", "outbound": "departure"}[direction]
+    return _completed_flight_data(_performance_missions(operation, mission_type))
+
+
 def _mobile_flight_status(status):
     return {
         "load_complete": "Load Complete",
@@ -955,12 +1006,13 @@ def _mobile_flight_status(status):
     }.get(status, status.replace("_", " ").capitalize())
 
 
-def _inbound_row(mission, parking_by_tail, departures_by_tail=None, ground_time_threshold_minutes=None):
+def _inbound_row(mission, parking_by_tail, departures_by_tail, ground_time_threshold_minutes, window):
     effective = mission.eta_datetime_utc or mission.planned_datetime_utc
     arrival_anchor = mission.actual_block_in_datetime_utc or effective
     late_metrics = neorain_late_metrics_inclusion(mission)
     connection = _inbound_connection(mission, arrival_anchor, departures_by_tail or {})
     status = _normalized_status(mission.arrival_status or "scheduled")
+    planned = arrival_planned_utc(mission)
     return {
         "wave": normalize_wave(mission.wave) or "-",
         "flight_number": _text(mission.flight_number),
@@ -968,12 +1020,13 @@ def _inbound_row(mission, parking_by_tail, departures_by_tail=None, ground_time_
         "origin": _text(mission.origin),
         "parking": parking_by_tail.get(_tail_key(mission.assigned_tail_number), ""),
         "eta_sta": format_local_hhmm(effective, mission.timezone or None),
-        "sta": format_local_hhmm(mission.planned_datetime_utc, mission.timezone or None),
+        "sta": format_local_hhmm(planned, mission.timezone or None),
         "eta": format_local_hhmm(mission.eta_datetime_utc, mission.timezone or None),
         "status": status.replace("_", " ").upper(),
         "mobile_status": _mobile_flight_status(status),
         "block_in": format_local_hhmm(mission.actual_block_in_datetime_utc, mission.timezone or None),
-        "arrival_variance": _arrival_variance(mission),
+        "arrival_status_color": status if status in {"arrived", "unloaded", "en_route", "on_ground", "cancelled"} else "",
+        **_variance_display(arrival_variance_minutes(mission, planned, window), "arrival"),
         "late_metrics_included": late_metrics["included"],
         "late_metrics_inclusion_source": late_metrics["source"],
         "connecting_outbound": connection["display"],
@@ -991,7 +1044,7 @@ def _inbound_row(mission, parking_by_tail, departures_by_tail=None, ground_time_
     }
 
 
-def neorain_inbound_row(mission, operation):
+def neorain_inbound_row(mission, operation, *, arrival_window=None):
     """Format one arrival for the in-place late-inclusion response."""
     parking_by_tail = {
         _tail_key(assignment.tail_number): _text(assignment.position_code)
@@ -1003,8 +1056,9 @@ def neorain_inbound_row(mission, operation):
     row = _inbound_row(
         mission,
         parking_by_tail,
-        _inbound_departures_by_tail(_outbound_departure_missions(operation), operation),
-        neorain_ground_time_threshold_minutes(operation.gateway if operation else None),
+        _inbound_departures_by_tail(_performance_missions(operation, "departure"), operation),
+        neorain_ground_time_threshold_minutes(operation.gateway),
+        arrival_window if arrival_window is not None else arrival_sort_window(operation.gateway, operation),
     )
     row.pop("sort_time", None)
     return row
@@ -1059,8 +1113,12 @@ def neorain_inbound_late_summary(operation):
 
 
 def neorain_inbound_flight_statistics(operation):
-    missions = _inbound_arrival_missions(operation)
-    return _inbound_late_summary(missions), _completed_flight_data(missions)
+    return _flight_statistics(_performance_missions(operation, "arrival"))
+
+
+def _flight_statistics(missions):
+    evidence = [(mission, completed_variance_minutes(mission)) for mission in missions]
+    return _late_summary_from_evidence(evidence), flight_lateness_comparison(evidence)[1]
 
 
 def _completed_flight_data(missions):
@@ -1075,13 +1133,16 @@ def _inbound_late_summary(missions):
 
 
 def _late_summary(missions):
+    return _late_summary_from_evidence(
+        (mission, completed_variance_minutes(mission)) for mission in missions
+    )
+
+
+def _late_summary_from_evidence(evidence):
     summary = {key: {"aircraft_late": 0, "late_minutes": 0}
                for key in ("first_wave", "second_wave", "total")}
-    for mission in missions:
-        if not eligible_for_performance(mission):
-            continue
-        minutes = completed_variance_minutes(mission)
-        if minutes is None or minutes <= 0:
+    for mission, minutes in evidence:
+        if not eligible_for_performance(mission) or minutes is None or minutes <= 0:
             continue
         wave_bucket = {"1": "first_wave", "2": "second_wave"}.get(normalize_wave(mission.wave))
         for key in ("total", wave_bucket) if wave_bucket else ("total",):
@@ -1108,11 +1169,9 @@ def neorain_outbound_row(mission, operation):
         mission,
         operation,
         parking_by_tail,
-        eligible_person_ids={planner.id for planner in eligible_planners},
-        planner_contacts=neorain_load_planner_contacts(
-            operation.gateway,
-            eligible_planners,
-        ),
+        planner_contact=planner_contacts_by_mission(
+            operation.gateway, operation, (mission,), eligible_planners=eligible_planners,
+        ).get(mission.id),
         fuel_source=fuel_source,
         fuel_value=fuel_by_mission.get(mission.id, {}),
         service_state=NeoRainOutboundServiceState.query.filter_by(
@@ -1151,14 +1210,14 @@ def departure_display(mission, operation, parking_by_tail, display_destination):
         "official_block_out": format_local_hhmm(
             mission.actual_block_out_datetime_utc, timezone_name
         ),
-        "departure_variance": _departure_variance(mission),
+        **_variance_display(completed_variance_minutes(mission), "departure"),
         "sort_time": planned,
         "mission_id": mission.id,
     }
 
 
 def planner_rows(operation, person):
-    if operation is None:
+    if operation is None or person is None:
         return []
     missions = assigned_planner_missions(operation, person.id).options(
         joinedload(SortDateMission.master_flight_schedule).joinedload(MasterFlightSchedule.load_planner_person),
@@ -1186,22 +1245,22 @@ def _outbound_row(
     operation,
     parking_by_tail,
     *,
-    eligible_person_ids=None,
-    planner_contacts=None,
+    planner_contact=None,
     fuel_source=None,
     fuel_value=None,
     service_state=None,
     display_destination=None,
 ):
     late_metrics = neorain_late_metrics_inclusion(mission)
-    planner = effective_neorain_load_planner(mission, eligible_person_ids=eligible_person_ids)
+    planner_contact = planner_contact or {}
     fuel_value = fuel_value or {}
     return {
         **departure_display(mission, operation, parking_by_tail, display_destination),
-        "load_planner": planner.full_name if planner else "UNASSIGNED",
-        "load_planner_contact": neorain_load_planner_contact_values(
-            (planner_contacts or {}).get(planner.id) if planner else None
-        ),
+        "load_planner": planner_contact.get("planner_name", "UNASSIGNED"),
+        "load_planner_contact": {
+            "extension": planner_contact.get("extension", ""),
+            "radio_channel": planner_contact.get("radio_channel", ""),
+        },
         "elmac": format_local_hhmm(mission.elmac_completed_at_utc, mission.timezone),
         **serialize_outbound_service_state(service_state),
         "fuel_source": fuel_source or rain_fuel_data_source(operation.gateway, operation.sort_name),
@@ -1218,17 +1277,13 @@ def _outbound_row(
     }
 
 
-def _departure_variance(mission):
-    """Return signed whole minutes from canonical STD to official Block-Out."""
-    minutes = _departure_variance_minutes(mission)
+def _variance_display(minutes, direction):
     if minutes is None:
-        return "-"
-    return f"+{minutes}" if minutes > 0 else str(minutes)
-
-
-def _arrival_variance(mission):
-    minutes = completed_variance_minutes(mission)
-    return "-" if minutes is None else f"+{minutes}" if minutes > 0 else str(minutes)
+        return {f"{direction}_variance": "-", "variance_color": ""}
+    return {
+        f"{direction}_variance": f"+{minutes}" if minutes > 0 else str(minutes),
+        "variance_color": "late" if minutes > 0 else "on_time",
+    }
 
 
 def _departure_variance_minutes(mission):

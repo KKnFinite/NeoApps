@@ -130,23 +130,73 @@
         });
         root.addEventListener("input", () => { notice.hidden = true; });
     }
+    function applyArrivalValues(row, data) {
+        row.dataset.rainArrivalTone = data.variance_color || "";
+        row.classList.toggle("neorain-inbound-row--blocked-in", Boolean(data.block_in));
+        row.querySelectorAll("[data-arrival-eta]").forEach(el => { el.hidden = Boolean(data.block_in); });
+        for (const el of row.querySelectorAll("[data-rain-arrival-value]")) {
+            const field = el.dataset.rainArrivalValue;
+            const value = data[field];
+            const populated = value != null && !["", "-", "—", "–"].includes(value);
+            el.toggleAttribute("data-rain-arrival-populated", populated);
+            if (el.hasAttribute("data-neorain-display")) {
+                el.textContent = populated ? value : (el.dataset.rainArrivalEmpty || "");
+            }
+            if (field === "ground_time") {
+                el.classList.toggle("neorain-ground-time-warning", Boolean(data.ground_time_warning));
+            } else if (field === "connecting_flight") {
+                el.title = data.connecting_outbound || "";
+            }
+        }
+    }
+
+    function applyOperationalRow(row, data) {
+        if (row.matches("[data-neorain-inbound-row]")) applyArrivalValues(row, data);
+        for (const el of row.querySelectorAll("[data-rain-arrival-status]")) {
+            el.dataset.rainArrivalStatus = data.arrival_status_color || "";
+            el.textContent = data[el.dataset.neorainDisplay] || "-";
+            if (el.dataset.neorainDisplay === "mobile_status") el.title = data.status || "";
+        }
+        for (const el of row.querySelectorAll("[data-rain-variance]")) {
+            el.dataset.rainVariance = data.variance_color || "";
+        }
+        if (!data.fuel_status_color) return;
+        for (const el of row.querySelectorAll("[data-neorain-scorpion-fuel]")) {
+            const final = Boolean(data.scorpion_fuel_final);
+            el.dataset.rainFuelColor = final ? "" : data.fuel_status_color;
+            el.dataset.rainFuelRedAt = final ? "" : (data.fuel_status_red_at_ms ?? "");
+            let label = data.scorpion_fuel_display || "—";
+            if (!final && el.hasAttribute("data-rain-fuel-compact")) {
+                label = label.toLowerCase().replace(/\b\w/g, letter => letter.toUpperCase()).replace("Fob", "FOB");
+            }
+            el.dataset.scorpionStatus = data.scorpion_fuel_status || "";
+            el.dataset.scorpionFinal = String(final);
+            el.title = data.scorpion_fuel_detail || "";
+            el.classList.toggle("rain-fuel-pending", Boolean(data.fuel_review_pending));
+            el.textContent = label;
+        }
+    }
+    function applyFuelUrgency(root) {
+        const now = Date.now();
+        for (const el of root.querySelectorAll('[data-rain-fuel-red-at]:not([data-rain-fuel-red-at=""])')) {
+            if (now >= Number(el.dataset.rainFuelRedAt)) el.dataset.rainFuelColor = "red";
+        }
+    }
     function start(root, initial) {
         bindDirectionSwitch(root);
+        const board = root.dataset.neorainBoardPage;
         root.addEventListener("neorain:late-summary", ({detail}) => {
-            for (const el of root.querySelectorAll("[data-neorain-late-summary-value], [data-neorain-flight-value]")) {
-                const key = el.dataset.neorainFlightValue || el.dataset.neorainLateSummaryValue;
-                const [wave, metric] = key.split(".");
-                const comparison = el.hasAttribute("data-neorain-flight-value");
-                const values = comparison ? detail?.flightData : detail?.lateSummary;
-                if (!values) continue;
-                const value = values[wave]?.[metric];
+            if (!detail?.flightData) return;
+            for (const el of root.querySelectorAll("[data-neorain-flight-value]")) {
+                const [direction, wave, metric] = el.dataset.neorainFlightValue.split(".");
+                if (direction !== board) continue;
+                const value = detail.flightData[wave]?.[metric];
                 el.textContent = value ?? "";
-                if (comparison && key === "combined.with_removed") {
+                if (wave === "combined" && metric === "with_removed") {
                     el.classList.toggle("neorain-flight-removed-total", value != null);
                 }
             }
         });
-        const board = root.dataset.neorainBoardPage;
         const field = board + "Revision";
         const content = root.querySelector("[data-neorain-live-content]");
         const status = root.querySelector("[data-neorain-refresh-status]");
@@ -205,6 +255,7 @@
                         if (!deferred) pendingHtml = null;
                         root.dataset[field] = payload.revision;
                     }
+                    if (board !== "inbound") applyFuelUrgency(root);
                     status.hidden = true;
                 } catch (error) {
                     status.textContent = "Live update unavailable. Showing the last received board.";
@@ -241,5 +292,5 @@
         });
         resume();
     }
-    window.NeoRainBoard = {start, updateReport: (root, html) => children(root, parse(html), () => false)};
+    window.NeoRainBoard = {start, applyOperationalRow, updateReport: (root, html) => children(root, parse(html), () => false)};
 })();

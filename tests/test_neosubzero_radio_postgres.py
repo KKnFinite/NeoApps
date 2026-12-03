@@ -81,6 +81,19 @@ class RadioPostgresTest(unittest.TestCase):
         self.assertTrue(radio_pending(event));self.assertIsNone(event.radio_completed_at_utc)
         self.assertEqual(Audit.query.filter_by(action='departure_clear').count(),1)
 
+    def test_pending_receipt_is_only_for_local_successful_transition(self):
+        event = self.finish()
+        receipt = self.post(event, 'clear')
+        self.assertTrue(receipt.json['radio_pending'])
+        self.assertEqual(receipt.json['event_id'], str(event.id))
+        db.session.expire_all()
+        repeated = self.post(event, 'clear')
+        self.assertEqual(repeated.status_code, 200)
+        self.assertNotIn('radio_pending', repeated.json)
+        confirmed = self.post(event, 'radio_complete')
+        self.assertEqual(confirmed.status_code, 200)
+        self.assertNotIn('radio_pending', confirmed.json)
+
     def test_undo_clear_and_radio_complete_have_exactly_one_winner(self):
         event=self.finish();self.mutate(self.f.alpha,'clear');eid=event.id
         waiting_mission_id = self.second.id

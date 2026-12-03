@@ -1,4 +1,5 @@
 """Read-only presentation adapter; physical treatment state remains canonical."""
+from collections import Counter
 from datetime import datetime, timedelta
 from app.models import NeoSubZeroSprayRecord, SortDateMission, SortDateTailState
 from app.services.live_collaboration import entity_version
@@ -123,7 +124,14 @@ def operations_context(gateway, operation, mode):
                 treatment['participants'] = participants.get(key, ())
                 treatment['can_add_truck'] = occupied.get(key, 0) < 4
     extras = ('Remote', 'Location Review') if any(row['ramp'] == 'Location Review' for row in rows) else ('Remote',)
-    return {**context, 'rows': rows, 'ramps': (*PRIMARY_RAMPS, *extras)}
+    context = {**context, 'rows': rows, 'ramps': (*PRIMARY_RAMPS, *extras)}
+    if mode == 'outbound':
+        counts = Counter(row['visual_state'] for row in rows)
+        context['deice_counts'] = tuple((label, counts[state]) for state, label in (
+            ('planned', 'Planned'), ('configured', 'Configured'), ('deicing', 'Deicing'),
+            ('fin', 'FIN'), ('radio-pending', 'Radio Pending'),
+        ))
+    return context
 
 
 def outbound_quick_actions(row):

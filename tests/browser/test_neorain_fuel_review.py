@@ -190,12 +190,15 @@ class FuelReviewBrowserTest(unittest.TestCase):
                         mission.load_planner_person_id=original
                         db.session.get(MasterFlightSchedule,master_id).load_planner_person_id=original
                         db.session.commit()
-                    # An unlinked Watcher retains full-board read access and cannot read the personal workspace.
+                    # An unlinked Watcher can open the personal workspace with no assigned missions.
                     other=browser.new_context()
                     watch=other.new_page()
                     R().login_for_sort(watch,"drawer-watcher")
                     for suffix in ('', '/revision'):
-                        self.assertEqual(watch.request.get(F.origin+'/neorain/load-planner'+suffix).status,403)
+                        response = watch.request.get(F.origin+'/neorain/load-planner'+suffix +
+                                                     (f'?operation_id={R.operation_id}' if suffix else ''))
+                        self.assertEqual(response.status, 200)
+                        self.assertIn('No departures assigned', response.text())
                     other.close()
                     with planner.expect_response(lambda r:'/load-planner/revision' in r.url):
                         planner.clock.fast_forward(16000)
@@ -204,18 +207,20 @@ class FuelReviewBrowserTest(unittest.TestCase):
                         planner.clock.fast_forward(16000)
                     self.assertFalse(steady.value.json()['changed'])
                     self.assertNotIn('html', steady.value.json())
+                    with F.app.app_context():
+                        user=User.query.filter_by(username='drawer-admin').one()
+                        user.employee_id=None
+                        db.session.commit()
+                    with planner.expect_response(lambda r:'/load-planner/revision' in r.url) as unlinked:
+                        planner.clock.fast_forward(16000)
+                    self.assertEqual(unlinked.value.status, 200)
+                    expect(scope).to_contain_text('No departures assigned')
+                    expect(scope.locator('[data-planner-ack]')).to_have_count(0)
                     requests = []
                     planner.on('request', lambda req: requests.append(req.url) if '/revision' in req.url else None)
                     planner.clock.set_system_time(R.sort_time.replace(tzinfo=ZoneInfo("America/Chicago")) + timedelta(hours=12))
                     planner.clock.fast_forward(60000)
                     self.assertEqual(requests, [])
-                    with F.app.app_context():
-                        user=User.query.filter_by(username='drawer-admin').one()
-                        user.employee_id=None
-                        db.session.commit()
-                    denied = planner.request.get(F.origin+'/neorain/load-planner/revision?operation_id='+str(R.operation_id))
-                    self.assertEqual(denied.status,403)
-                    self.assertNotIn('UPS650', denied.text())
                     with F.app.app_context():
                         user=User.query.filter_by(username='drawer-admin').one()
                         user.employee_id='0000166'

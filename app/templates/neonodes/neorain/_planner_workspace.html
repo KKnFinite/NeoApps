@@ -1,0 +1,12 @@
+<link rel="stylesheet" href="{{ url_for('static', filename='css/neorain_planner.css', v=config.STATIC_ASSET_VERSION) }}">
+<section class="neorain-outbound-shell rain-planner" data-neorain-board-page="planner"
+    data-planner-revision="{{ revision }}" data-revision-url="{{ planner_revision_url }}">
+    <header class="neorain-outbound-head"><h1>Load Planner</h1>
+        {% if operation %}<strong>{{ operation.gateway_code }} · {{ operation.sort_name|upper }} · {{ operation.sort_date.strftime('%m/%d/%y') }}</strong>{% endif %}
+    </header>
+    <output role="status" data-neorain-refresh-status hidden></output>
+    <div data-neorain-live-content>{% include "neonodes/neorain/_planner_rows.html" %}</div>
+</section>
+<script src="{{ url_for('static', filename='js/neorain_board_live.js', v=config.STATIC_ASSET_VERSION, rev='rain-board-178') }}"></script>
+{% if not view_as|default(false) %}<script src="{{ url_for('static', filename='js/neorain_planner.js', v=config.STATIC_ASSET_VERSION) }}"></script>{% endif %}
+<script nonce="{{ csp_nonce() }}">window.NeoRainBoard.start(document.querySelector(".rain-planner"), {{ refresh_status|tojson }});</script>

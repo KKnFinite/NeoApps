@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <title>Load Planner Preview | NeoRain</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/base.css', v=config.STATIC_ASSET_VERSION) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/neofontplain.css', v=config.STATIC_ASSET_VERSION) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/22-neorain.css', v=config.STATIC_ASSET_VERSION) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/accounts_view_as.css', rev='rain-board-178') }}">
+    <meta name="physical-sort-windows" content='{{ ([[refresh_status.sort_start_ms, refresh_status.sort_end_ms]] if refresh_status.sort_end_ms else []) | tojson }}'>
+    <script src="{{ url_for('static', filename='js/live_revision.js', hours='20261121', v='20261122-state-slots') }}"></script>
+    <script src="{{ url_for('static', filename='js/live_updates.js', v='20261123-planning-options') }}"></script>
+</head>
+<body class="blueprint-neorain view-as-load-planner">
+<main>
+    {% include 'auth/accounts/_view_as_banner.html' %}
+    {% include 'neonodes/neorain/_planner_workspace.html' %}
+</main>
+</body>
+</html>

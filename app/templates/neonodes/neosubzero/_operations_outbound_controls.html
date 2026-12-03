@@ -55,6 +55,17 @@
 {% endif %}
 {% endmacro %}
 
+{% macro radio_section(row) %}
+{% if row.radio_pending and not row.identity_conflict %}
+<section class="ops-readback" data-ops-radio-section data-event-id="{{ row.event.id }}" tabindex="-1" aria-label="Pilot radio readback">
+    {% if row.script %}{% include "neonodes/neosubzero/_radio_script.html" %}{% else %}<p class="ops-review">Final-pass evidence needs review before RADIO COMPLETE.</p>{% endif %}
+    {% if row.script and can_edit and row.mobile_open and user_can('neosubzero.coordinator.edit') %}
+    {{ action(row, 'radio_complete', 'RADIO COMPLETE') }}
+    {% endif %}
+</section>
+{% endif %}
+{% endmacro %}
+
 {% macro workspace(row, inline=false, show_treatment=true) %}
 {% set editable = can_edit and row.mobile_open and not row.identity_conflict %}
 {% set corrections = can_edit and row.mission_departure_status != 'cancelled' and not row.identity_conflict %}
@@ -62,14 +73,6 @@
 {% if row.identity_conflict %}
 <p class="ops-review">{{ row.ownership_review or 'Treatment belongs to a different physical tail. Review the recorded evidence.' }}</p>
 {% else %}
-{% if row.radio_pending %}
-<section class="ops-readback" data-ops-radio-section tabindex="-1" aria-label="Pilot radio readback">
-    {% if row.script %}{% include "neonodes/neosubzero/_radio_script.html" %}{% else %}<p class="ops-review">Final-pass evidence needs review before RADIO COMPLETE.</p>{% endif %}
-    {% if row.script and editable and user_can('neosubzero.coordinator.edit') %}
-    {{ action(row, 'radio_complete', 'RADIO COMPLETE') }}
-    {% endif %}
-</section>
-{% endif %}
 {% if row.event %}
 <section class="ops-outbound-treatment" aria-label="Treatment">
     <div data-ops-reason-detail></div>

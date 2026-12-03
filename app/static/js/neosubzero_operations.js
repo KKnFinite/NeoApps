@@ -248,13 +248,16 @@
         if (isPretreat) rows.forEach(placePlanned);
         if (visual && wasInline) rows.forEach(row => {
             const card = accordion(row);
-            card.open = card.contains(document.activeElement) || !!card.querySelector(dirtyForm) || row.dataset.missionId === selected;
+            card.open = !card.hasAttribute('data-radio-collapsed') && (card.contains(document.activeElement) ||
+                !!card.querySelector(dirtyForm) || card.hasAttribute('data-radio-focused') || row.dataset.missionId === selected);
         });
         if (desktopInline()) rows.forEach(row => { accordion(row).open = true; });
         if (!isPretreat) rows.forEach(row => {
             const extra = row.querySelector('.ops-outbound-extra');
             if (extra) {
-                extra.open = !desktopInline() || row.dataset.missionId === selected || !!extra.querySelector(dirtyForm);
+                extra.open = !desktopInline() || row.dataset.missionId === selected ||
+                    accordion(row).hasAttribute('data-radio-focused') ||
+                    (!accordion(row).hasAttribute('data-radio-collapsed') && !!extra.querySelector(dirtyForm));
                 row.querySelector('[data-ops-expand-details]')?.setAttribute('aria-expanded',String(extra.open));
                 const edits = extra.querySelector('[data-ops-record-edits]');
                 const editSlot = extra.querySelector(desktopInline() ? '[data-ops-list-edits]' : '[data-ops-card-edits]');
@@ -340,7 +343,7 @@
                     if (next) {
                         const nextEditor = accordion(next);
                         nextEditor.open = true;
-                        for (const selector of ['.ops-outbound-identity','.ops-outbound-location','.ops-outbound-status']) {
+                        for (const selector of ['.ops-outbound-metadata','.ops-outbound-status']) {
                             const fresh = nextEditor.querySelector(selector);
                             if (fresh) retained.querySelector(selector)?.replaceWith(fresh);
                         }
@@ -354,8 +357,12 @@
             if (plan && pendingPretreat.has(plan)) next.querySelector('[data-ops-planned]')?.replaceWith(plan);
             const nextEditor = accordion(next);
             if (editor.hasAttribute('data-radio-focused') && next.dataset.status === 'radio-pending' &&
-                row.dataset.tail === next.dataset.tail && nextEditor.querySelector('[data-ops-radio-section]')) {
+                row.dataset.detailKey === next.dataset.detailKey && nextEditor.querySelector('[data-ops-radio-section]')) {
                 nextEditor.setAttribute('data-radio-focused', '');
+            }
+            if (editor.hasAttribute('data-radio-collapsed') && row.dataset.detailKey === next.dataset.detailKey &&
+                next.dataset.status === 'radio-pending') {
+                nextEditor.setAttribute('data-radio-collapsed', '');
             }
             const radioFinished = !isPretreat && row.dataset.status === 'radio-pending' && next.dataset.status === 'gone';
             nextEditor.open = desktopInline() || (!radioFinished && ((isPretreat && !media.matches) || editor.open));
@@ -449,8 +456,17 @@
         reconcilingPretreat = true;
         if (next.dataset.operationId === root.dataset.operationId) reconcileInline(currentBoard, nextBoard, activeRowField, saved);
         currentBoard.replaceWith(nextBoard);
-        const previousButton = root.querySelector('[data-ops-plan-all]');
-        const nextButton = next.querySelector('[data-ops-plan-all]');
+        const currentData = root.querySelector('[data-ops-deice-data]');
+        const nextData = next.querySelector('[data-ops-deice-data]');
+        if (currentData && nextData) currentData.replaceWith(nextData);
+        else if (currentData) currentData.remove();
+        else if (nextData) {
+            const strip = next.querySelector('[data-ops-dispatch-strip]');
+            strip.querySelector('[data-ops-feedback]').replaceWith(feedback);
+            root.querySelector('.ops-toolbar').after(strip);
+        }
+        const previousButton = root.querySelector('[data-ops-bulk-plans]');
+        const nextButton = next.querySelector('[data-ops-bulk-plans]');
         if (previousButton && !nextButton) previousButton.remove();
         if (!previousButton && nextButton) root.querySelector('.ops-toolbar').append(nextButton);
         if (next.dataset.operationId !== root.dataset.operationId && !isPretreat) {
@@ -463,12 +479,17 @@
             tagOrder();
             applyLayout();
             initialize(!isPretreat, true);
-            const activeContent = activeRowField?.closest('[data-ops-inline]');
+            const activeContent = activeRowField?.closest('[data-ops-row]');
             const newRow = activeContent && [...nextBoard.querySelectorAll('[data-ops-inline]')].find(content =>
                 content.dataset.missionId === activeContent.dataset.missionId && content.dataset.tail === activeContent.dataset.tail);
             const replacement = activeRowField?.form && activeRowField.name && newRow && [...newRow.querySelectorAll('form')].find(form =>
                 formKey(form) === formKey(activeRowField.form))?.elements[activeRowField.name];
-            const focus = activeRowField?.isConnected ? activeRowField : replacement;
+            const disclosure = ['[data-ops-radio-section]', '[data-ops-expand-details]', '[data-ops-ramp-chevron]']
+                .find(selector => activeRowField?.matches(selector));
+            const nextRow = newRow?.closest('[data-ops-row]');
+            const sameDetail = nextRow?.dataset.detailKey === activeContent?.dataset.detailKey;
+            const focus = activeRowField?.isConnected ? activeRowField :
+                replacement || (disclosure && sameDetail && nextRow?.querySelector(disclosure));
             if (focus && !focus.disabled && !focus.readOnly) {
                 focus.focus({preventScroll:true});
                 if (caret && caret[0] !== null) focus.setSelectionRange(...caret);
@@ -553,6 +574,7 @@
     const openAccordion = async (card, open, savedForm = null) => {
         saveDraft();
         card.removeAttribute('data-radio-focused');
+        card.toggleAttribute('data-radio-collapsed', !open && !!card.querySelector('[data-ops-radio-section]'));
         const mission = card.closest('[data-ops-row]').dataset.missionId;
         if (open) {
             root.querySelectorAll('[data-ops-accordion][open]').forEach(other => {
@@ -584,18 +606,34 @@
             catch (error) { inlineMessage(card.querySelector('[data-ops-inline]'),error.message,true); }
         }
     };
+    const showRadio = (card, eventId = null) => {
+        const section = card?.querySelector('[data-ops-radio-section]');
+        if (!section || (eventId !== null && section.dataset.eventId !== eventId)) return false;
+        card.removeAttribute('data-radio-collapsed');
+        card.setAttribute('data-radio-focused', '');
+        card.open = true;
+        section.closest('.ops-outbound-extra').open = true;
+        const chevron = desktopInline() ? '[data-ops-expand-details]' : '[data-ops-ramp-chevron]';
+        card.querySelector(chevron)?.setAttribute('aria-expanded', 'true');
+        section.scrollIntoView({block:'nearest'});
+        section.focus({preventScroll:true});
+        return true;
+    };
     root.addEventListener('click', async event => {
-        const planAll = event.target.closest('[data-ops-plan-all]');
+        const planAll = event.target.closest('[data-ops-plan-all], [data-ops-unplan-all]');
         if (planAll) {
+            const unplan = planAll.hasAttribute('data-ops-unplan-all');
+            const url = unplan ? planAll.dataset.opsUnplanAll : planAll.dataset.opsPlanAll;
+            const verb = unplan ? 'Unplan' : 'Plan';
             if (busy || preferenceBusy) return;
-            if (dirty()) { notify('Save or discard your pending aircraft edits before using PLAN ALL.', true); return; }
+            if (dirty()) { notify('Save or discard your pending aircraft edits before using ' + verb.toUpperCase() + ' ALL.', true); return; }
             busy = true;
             planAll.disabled = true;
             ++epoch;
             let committed = false;
             try {
                 const params = new URLSearchParams({operation_id: root.dataset.operationId});
-                const preview = await fetch(planAll.dataset.opsPlanAll + '?' + params, {cache:'no-store'});
+                const preview = await fetch(url + '?' + params, {cache:'no-store'});
                 const result = await preview.json();
                 if (!preview.ok) throw new Error(result.error || 'Unable to review departures.');
                 const skips = root.querySelector('[data-ops-plan-skips]');
@@ -606,20 +644,21 @@
                     return li;
                 }));
                 skips.hidden = !result.skipped.length;
-                if (!result.count) { notify('No eligible departures to plan for ' + result.scope + '.'); return; }
-                if (dirty()) { notify('Save or discard your pending aircraft edits before using PLAN ALL.', true); return; }
+                if (!result.count) { notify('No eligible departures to ' + verb.toLowerCase() + ' for ' + result.scope + '.'); return; }
+                if (dirty()) { notify('Save or discard your pending aircraft edits before using ' + verb.toUpperCase() + ' ALL.', true); return; }
                 const scope = result.scope + ' · ALL RAMPS';
-                if (!window.confirm(scope + '\nPlan ' + result.count + ' eligible departure(s)? ' +
-                    result.skipped.length + ' skipped.\nPass 1: Type I — Wings + Tail\nPass 2: Type IV — Wings + Tail')) return;
+                const selection = unplan ? '' : '\nPass 1: Type I — Wings + Tail\nPass 2: Type IV — Wings + Tail';
+                if (!window.confirm(scope + '\n' + verb + ' ' + result.count + ' eligible departure(s)? ' +
+                    result.skipped.length + ' skipped.' + selection)) return;
                 params.set('revision', result.revision);
-                const response = await fetch(planAll.dataset.opsPlanAll, {method:'POST', body:params});
+                const response = await fetch(url, {method:'POST', body:params});
                 const receipt = await response.json();
                 if (!response.ok) throw new Error(receipt.error || 'Unable to confirm planning.');
                 committed = true;
-                notify('PLANNED ' + receipt.count + ' · ' + scope + ' · ' + receipt.skipped.length + ' skipped.');
+                notify((unplan ? 'UNPLANNED ' : 'PLANNED ') + receipt.count + ' · ' + scope + ' · ' + receipt.skipped.length + ' skipped.');
                 await fetchPage(selected, null, true);
             } catch (error) {
-                notify(committed ? 'Plans saved. Reload Dispatch to see current values.' : error.message, true);
+                notify(committed ? 'Planning changes saved. Reload Dispatch to see current values.' : error.message, true);
             } finally {
                 planAll.disabled = false;
                 busy = false;
@@ -632,7 +671,7 @@
             event.preventDefault();
             if (busy || preferenceBusy) return;
             const card = chevron.closest('[data-ops-accordion]');
-            await openAccordion(card, !card.open);
+            if (card.open || !showRadio(card)) await openAccordion(card, !card.open);
             return;
         }
         const expand = event.target.closest('[data-ops-expand-details]');
@@ -644,7 +683,7 @@
             if (extra.open) {
                 await openAccordion(card,false);
                 expand.setAttribute('aria-expanded','false');
-            } else {
+            } else if (!showRadio(card)) {
                 extra.open = true;
                 expand.setAttribute('aria-expanded','true');
                 await openAccordion(card,true);
@@ -657,18 +696,9 @@
             if (busy || preferenceBusy) return;
             const card = radio.closest('[data-ops-accordion]');
             if (card.hasAttribute('data-radio-focused')) {
-                card.removeAttribute('data-radio-focused');
-                return;
-            }
-            const mission = card.closest('[data-ops-row]').dataset.missionId;
-            await openAccordion(card, true);
-            root.querySelector(`[data-ops-row][data-mission-id="${mission}"] .ops-outbound-extra`)?.setAttribute('open','');
-            const section = root.querySelector(`[data-ops-row][data-mission-id="${mission}"] [data-ops-radio-section]`);
-            if (section) {
-                section.closest('[data-ops-accordion]').setAttribute('data-radio-focused', '');
-                section.scrollIntoView({block:'nearest'});
-                section.focus({preventScroll:true});
-            }
+                if (card.querySelector('.ops-inline-loading')) await openAccordion(card, true);
+                else card.removeAttribute('data-radio-focused');
+            } else showRadio(card);
             return;
         }
         const control = event.target.closest('[data-ops-accordion] > summary, [data-ops-collapse-inline]');
@@ -677,7 +707,7 @@
             if (busy || preferenceBusy) return;
             if (!isPretreat && !media.matches && root.dataset.layout === 'visual' && control.matches('summary')) return;
             const card = control.closest('[data-ops-accordion]');
-            await openAccordion(card, !card.open);
+            if (card.open || !showRadio(card)) await openAccordion(card, !card.open);
             return;
         }
         const retry = event.target.closest('[data-ops-pretreat-retry]');
@@ -917,7 +947,13 @@
             if (!isPretreat && !media.matches && root.dataset.layout === 'visual' && row &&
                 ['initial_contact','move_to_planned'].includes(body.get('action'))) {
                 await openAccordion(accordion(row), true, form);
-            } else await fetchPage(selected,form,true);
+            } else {
+                await fetchPage(selected, form, true);
+                if (payload.radio_pending && row && body.get('action') === 'clear') {
+                    const current = root.querySelector(`[data-ops-row][data-mission-id="${row.dataset.missionId}"]`);
+                    if (current?.dataset.tail === row.dataset.tail) showRadio(accordion(current), payload.event_id);
+                }
+            }
             if (reasonSave) unlock();
         } catch(error) {
             const message = error.name === 'AbortError' ? 'Save timed out. Your draft is kept. Check current state before retrying; no automatic retry was sent.'
@@ -959,8 +995,10 @@
     root.dataset.ready = 'true';
     media.addEventListener('change', () => {
         root.querySelectorAll('[data-ops-accordion]').forEach(card => {
-            card.open = (!media.matches && isPretreat) || card.contains(document.activeElement) ||
-                !!card.querySelector(dirtyForm) || card.closest('[data-ops-row]').dataset.missionId === selected;
+            card.open = !card.hasAttribute('data-radio-collapsed') && (
+                (!media.matches && isPretreat) || card.contains(document.activeElement) ||
+                !!card.querySelector(dirtyForm) || card.hasAttribute('data-radio-focused') ||
+                card.closest('[data-ops-row]').dataset.missionId === selected);
         });
         applyLayout();
         if (!isPretreat && selected && !busy && window.NeoLiveUpdates?.insidePhysicalSort()) {

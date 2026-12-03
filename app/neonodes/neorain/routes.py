@@ -60,6 +60,7 @@ from app.services.neorain_outbound_service_fields import (
     parse_outbound_service_field,
     serialize_outbound_service_state,
 )
+from app.services.arrival_variance import arrival_sort_window
 from app.services.live_collaboration import entity_version, version_conflict
 from app.services.operation_lifecycle import current_existing_operational_sort_operations
 from app.services.neoscorpion_assets import (
@@ -144,8 +145,13 @@ def index():
         return redirect(url_for("neomotherbrain.rfd_hub"))
     endpoints = {item["endpoint"] for item in menu}
     remembered = session.get(NEORAIN_LAST_PAGE_SESSION_KEY)
-    fallback = remembered if remembered in endpoints else menu[0]["endpoint"]
-    if "neorain.load_planner" in endpoints and remembered in (None, "neorain.load_planner"):
+    default = next((item["endpoint"] for item in menu if item["endpoint"] != "neorain.load_planner"),
+                   menu[0]["endpoint"])
+    fallback = remembered if remembered in endpoints else default
+    if "neorain.load_planner" in endpoints and (
+        remembered == "neorain.load_planner"
+        or (remembered is None and linked_load_planner(current_user) is not None)
+    ):
         return redirect(url_for("neorain.load_planner"))
     desktop = _preferred_flight_direction() or fallback
     return node_landing(
@@ -697,9 +703,10 @@ def inbound_late_inclusion():
     ).populate_existing().with_for_update().one_or_none()
     if mission is None:
         return _json_error("mission_not_found", "Arrival mission is not in the current sort.", 404)
+    window = arrival_sort_window(gateway, operation)
     conflict = version_conflict(mission, expected_version)
     if conflict:
-        row = neorain_inbound_row(mission, operation)
+        row = neorain_inbound_row(mission, operation, arrival_window=window)
         db.session.rollback()
         return jsonify({"ok": False, "code": "stale_version", "error": conflict["message"], "row": row}), 409
     result = set_neorain_late_metrics_included(mission, payload["included"])
@@ -710,7 +717,7 @@ def inbound_late_inclusion():
             db.session.rollback()
             current_app.logger.exception("NeoRain inbound late-inclusion save failed: mission_id=%s", mission_id)
             return _json_error("save_failed", "NeoRain could not save late-metrics inclusion.", 500)
-    row = neorain_inbound_row(mission, operation)
+    row = neorain_inbound_row(mission, operation, arrival_window=window)
     if not result["changed"]:
         db.session.rollback()
     late_summary, flight_data = neorain_inbound_flight_statistics(operation)
@@ -723,7 +730,7 @@ def inbound_late_inclusion():
         "row": row,
         "late_summary": late_summary,
         "flight_data": flight_data,
-        "revision": neorain_inbound_revision(gateway, operation=operation),
+        "revision": neorain_inbound_revision(gateway, operation=operation, arrival_window=window),
     })
 
 
@@ -925,30 +932,38 @@ def load_planner():
     if not user_can("neorain.load_planner.view"):
         abort(403)
     person = linked_load_planner(current_user)
-    if person is None:
-        abort(403)
     gateway = get_current_gateway()
+    if request.endpoint == "neorain.load_planner_revision":
+        return load_planner_workspace(gateway, person, partial=True)
+    context = load_planner_workspace(gateway, person)
+    operation = context["operation"]
+    session[NEORAIN_LAST_PAGE_SESSION_KEY] = "neorain.load_planner"
+    response = current_app.make_response(render_template("neonodes/neorain/load_planner.html",
+        **context, planner_revision_url=url_for("neorain.load_planner_revision", automatic=1,
+                                                operation_id=operation.id if operation else None)))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+def load_planner_workspace(gateway, person, *, partial=False, read_only=False):
+    """Share Sort scope, revision and assigned rows between personal and preview screens."""
     operation = current_neorain_outbound_operation(gateway)
     refresh = neorain_outbound_refresh_status(gateway, operation=operation)
-    partial = request.endpoint == "neorain.load_planner_revision"
     if partial and request.args.get("operation_id", type=int) != getattr(operation, "id", None):
         return jsonify(error="The current Sort changed."), 409
     if partial and not refresh["auto_refresh_enabled"]:
         return _refresh_stopped(refresh)
-    can_ack = user_can("neorain.load_planner.acknowledge")
+    can_ack = person is not None and not read_only and user_can("neorain.load_planner.acknowledge")
     revision = planner_revision(gateway, operation, person, can_ack)
     context = dict(operation=operation, can_ack=can_ack)
-    if partial:
-        changed = request.args.get("revision") != revision
-        payload = dict(ok=True, changed=changed, revision=revision, refresh=refresh)
-        if changed:
-            payload["html"] = render_template("neonodes/neorain/_planner_rows.html",
-                **context, rows=planner_rows(operation, person))
-        response = jsonify(payload)
-    else:
-        session[NEORAIN_LAST_PAGE_SESSION_KEY] = "neorain.load_planner"
-        response = current_app.make_response(render_template("neonodes/neorain/load_planner.html",
-            **context, rows=planner_rows(operation, person), revision=revision, refresh_status=refresh))
+    if not partial:
+        return dict(context, rows=planner_rows(operation, person), revision=revision, refresh_status=refresh)
+    changed = request.args.get("revision") != revision
+    payload = dict(ok=True, changed=changed, revision=revision, refresh=refresh)
+    if changed:
+        payload["html"] = render_template("neonodes/neorain/_planner_rows.html",
+            **context, rows=planner_rows(operation, person))
+    response = jsonify(payload)
     response.headers["Cache-Control"] = "private, no-store"
     return response
 
@@ -1176,7 +1191,11 @@ def _save_neorain_load_planner_contact(gateway):
         .with_for_update()
         .one_or_none()
     )
+    if locked is None and expected_version:
+        raise _LoadPlannerStaleError("The Load Planner contact changed. Refresh and try again.")
     if locked is not None and not expected_version:
+        if "expected_version" in request.form:
+            raise _LoadPlannerStaleError("The Load Planner contact changed. Refresh and try again.")
         raise ValueError("Contact version is required.")
     conflict = version_conflict(locked, expected_version) if locked else None
     if conflict is not None:
@@ -1210,7 +1229,7 @@ def _render_load_planner_lineup(
         {
             "planner": planner,
             "contact": contact_by_planner_id.get(planner.id),
-            "values": neorain_load_planner_contact_values(
+            "contact_values": neorain_load_planner_contact_values(
                 contact_by_planner_id.get(planner.id)
             ),
             "version": (
@@ -1229,7 +1248,10 @@ def _render_load_planner_lineup(
         operation=operation,
         eligible_load_planners=eligible_load_planners,
         planner_contacts=planner_contacts,
-        lineup=neorain_load_planner_lineup(gateway, operation),
+        lineup=neorain_load_planner_lineup(
+            gateway, operation, eligible_planners=eligible_load_planners,
+            planner_contacts=contact_by_planner_id,
+        ),
     ), status_code
 
 
@@ -1364,7 +1386,6 @@ def _visible_neorain_menu_items():
         }
         for label, endpoint, view_permission, _edit_permission in NEORAIN_PAGES
         if endpoint not in FLIGHT_DIRECTIONS
-        if endpoint != "neorain.load_planner" or linked_load_planner(current_user)
         if (report_tabs() if endpoint == "neorain.reports" else user_can(view_permission))
     ]
     if _flight_directions():

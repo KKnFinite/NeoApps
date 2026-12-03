@@ -1,0 +1,3 @@
+{% macro arrival_value(field, value) -%}
+data-rain-arrival-value="{{ field }}"{% if value not in (none, '', '-', '—', '–') %} data-rain-arrival-populated{% endif %}
+{%- endmacro %}
