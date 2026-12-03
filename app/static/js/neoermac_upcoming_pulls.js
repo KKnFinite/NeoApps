@@ -11,9 +11,11 @@
     let currentRevision = root.dataset.upcomingRevision || "";
     let controller = null;
     const initialStatus = JSON.parse(root.dataset.refreshStatus || "{}");
+    let currentStatus = initialStatus;
 
     const applyRefreshStatus = (status) => {
         const refresh = status || {};
+        currentStatus = refresh;
         const enabled = refresh.auto_refresh_enabled !== false;
         const banner = root.querySelector("[data-operation-refresh-banner]");
         if (banner) {
@@ -52,9 +54,12 @@
     });
 
     const poll = async () => {
-        if (protectedInput()) return;
+        if (protectedInput() || (currentStatus.snapshot_pilot &&
+            (currentStatus.auto_refresh_enabled === false || !window.NeoLiveUpdates.insidePhysicalSort()
+              || Date.now() >= currentStatus.physical_sort_end_ms))) return;
         const requestEpoch = ++epoch;
         const pollUrl = new URL(root.dataset.stateUrl, window.location.origin);
+        if (initialStatus.snapshot_operation_id) pollUrl.searchParams.set("snapshot_operation", initialStatus.snapshot_operation_id);
         pollUrl.searchParams.set("revision", currentRevision);
         const response = await (window.NeoLiveRevision?.fetch || fetch)(pollUrl, {
             cache: "no-store",

@@ -77,6 +77,7 @@ from app.services.neoermac_transport import lineup_common, outbound_snapshot, ou
 from app.services.neoermac_upcoming_pulls import fill_upcoming_pull
 from app.services.permission_rules import user_can
 from app.services import neostaffing as staffing_service
+from app.services.neoermac_snapshot_pilot import pilot_page_refresh, pilot_state, pilot_store
 from app.services.neoermac_live_refresh import (
     NEOERMAC_BUILDING_LINEUP_REFRESH_KEY,
     neoermac_live_refresh_status,
@@ -175,6 +176,7 @@ def upcoming_pulls():
     gateway = get_current_gateway()
     operation = current_upcoming_pulls_operation(gateway)
     refresh_status = upcoming_pulls_refresh_status(gateway, operation=operation)
+    refresh_status = pilot_page_refresh(gateway, operation, refresh_status)
     dashboard_context = neoermac_dashboard_context(
         gateway,
         operation=operation,
@@ -222,6 +224,23 @@ def upcoming_pulls_state():
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    if pilot_store() is not None:
+        can_edit = user_can(DOOR_VIEW_EDIT_PERMISSION)
+
+        def pull_board(pub_gateway, pub_operation):
+            return {"board_html": current_app.jinja_env.get_template("neonodes/neoermac/_upcoming_pulls_board.html").render(
+                dashboard_context=neoermac_dashboard_context(pub_gateway, operation=pub_operation,
+                    refresh_status=refresh_status, initialize_lineup=False),
+                can_edit_upcoming_pulls=can_edit, pilot_shared=True)}
+
+        def bind_csrf(content):
+            from app.services.csrf import csrf_field
+            return {"board_html": content["board_html"].replace("<!-- neoermac-csrf -->", str(csrf_field()))}
+
+        pilot = pilot_state(gateway, operation, refresh_status, [can_edit],
+            lambda g, o: upcoming_pulls_revision(g, operation=o), pull_board, bind_csrf)
+        if pilot is not None:
+            return pilot
     revision = upcoming_pulls_revision(gateway, operation=operation)
     if client_revision == revision:
         response = jsonify(
@@ -358,6 +377,19 @@ def building_lineup_state():
     if not access["can_view"]:
         return jsonify({"ok": False, "error": "Access denied."}), 403
     operation = current_upcoming_pulls_operation(gateway)
+    if pilot_store() is not None:
+        refresh = neoermac_live_refresh_status(gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY)
+
+        def lineup_delta(content):
+            state = content["state"]
+            common = lineup_common(state, request.args.get("common"))
+            return {"state": state, "common_version": common}
+
+        pilot = pilot_state(gateway, operation, refresh, [],
+            lambda g, o: upcoming_pulls_revision(g, operation=o, include_lineup_choices=True),
+            lambda g, o: {"state": building_lineup_state_payload(g, operation=o)}, lineup_delta)
+        if pilot is not None:
+            return pilot
     revision = upcoming_pulls_revision(gateway, operation=operation, include_lineup_choices=True)
     changed = str(request.args.get("revision") or "") != revision
     changed_payload = {}
@@ -371,9 +403,7 @@ def building_lineup_state():
             "changed": changed,
             **changed_payload,
             "revision": revision,
-            "refresh": neoermac_live_refresh_status(
-                gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY
-            ),
+            "refresh": neoermac_live_refresh_status(gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY),
         }
     )
 
@@ -394,7 +424,7 @@ def view_outbound():
         return redirect(url_for("neoermac.index"))
 
     operation = current_view_outbound_operation(gateway)
-    refresh_status = view_outbound_refresh_status(gateway, operation=operation)
+    refresh_status = pilot_page_refresh(gateway, operation, view_outbound_refresh_status(gateway, operation=operation))
     context = view_outbound_context(
         gateway,
         operation=operation,
@@ -442,6 +472,21 @@ def view_outbound_state():
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    def outbound_content(pub_gateway, pub_operation):
+        context = view_outbound_context(pub_gateway, operation=pub_operation,
+            refresh_status=refresh_status, initialize_lineup=False)
+        snapshot = outbound_snapshot(context)
+        return {"snapshot": snapshot, "full": outbound_response(context, snapshot, None)}
+
+    def outbound_delta(content):
+        if request.args.get("rows"):
+            return outbound_response(None, content["snapshot"], request.args.get("rows"), fallback=content["full"])
+        return content["full"]
+
+    pilot = pilot_state(gateway, operation, refresh_status, [],
+        lambda g, o: view_outbound_revision(g, operation=o), outbound_content, outbound_delta)
+    if pilot is not None:
+        return pilot
     revision = view_outbound_revision(gateway, operation=operation)
     if client_revision == revision:
         response = jsonify(
@@ -669,6 +714,40 @@ def door_view_state():
     try:
         selected_door = request.args.get("door", "")
         operation = current_door_view_operation(gateway)
+        if pilot_store() is not None:
+            normalized = normalize_door(selected_door)
+            if normalized not in get_outbound_door_options():
+                raise ValueError("Select an available door.")
+            viewer_id = current_user.id
+            supervised = tuple(sorted(_current_user_supervised_doors(gateway)))
+            workspace_doors = _uld_workspace_doors(supervised, normalized)
+            can_edit = access["can_edit"]
+            refresh = neoermac_refresh_status(gateway, operation=operation)
+
+            def door_content(pub_gateway, pub_operation):
+                from app.services.uld_requests import uld_workspace_state_payload
+
+                bundle = door_view_operational_state(pub_gateway, operation=pub_operation, initialize_lineup=False)
+                state = door_view_uld_state(pub_gateway, normalized, supervised_doors=workspace_doors,
+                    operation=pub_operation, refresh_status=refresh, bundle=bundle,
+                    initialize_lineup=False, render_pull_content=True, can_edit=can_edit)
+                workspace = uld_workspace_state_payload(pub_gateway, (), None, operation=pub_operation,
+                    request_records=bundle.uld_requests, event_records=bundle.uld_events, _publisher_partition=True)
+                return {"state": state, "workspace": workspace}
+
+            def restrict_door(content):
+                # Never emit the internal owner/door envelope. Apply the same
+                # fresh supervision-or-requester rule before hashing or delivery.
+                workspace = content["workspace"]
+                visible = {key: [payload for door, owner, payload in workspace[key]
+                                 if door in workspace_doors or owner == viewer_id]
+                           for key in ("requests", "on_the_way_events")}
+                state = {**content["state"], **visible,
+                         "uld_workspace": {"operation_id": workspace["operation_id"], **visible}}
+                return {"state": state}
+
+            return pilot_state(gateway, operation, refresh, [normalized, list(supervised), can_edit],
+                lambda g, o: door_view_poll_revision(g, normalized, None, operation=o), door_content, restrict=restrict_door)
         revision = door_view_poll_revision(
             gateway,
             selected_door,
@@ -869,9 +948,9 @@ def _building_lineup_response(gateway, access, rows=None, status_code=200):
         slot_flight_value=slot_flight_value,
         can_view=access["can_view"],
         can_edit=access["can_edit"],
-        refresh_status=neoermac_live_refresh_status(
-            gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY
-        ),
+        refresh_status=pilot_page_refresh(gateway, current_upcoming_pulls_operation(gateway),
+            neoermac_live_refresh_status(gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY)) if request.method == "GET" and pilot_store() is not None
+            else neoermac_live_refresh_status(gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY),
         building_lineup_revision=upcoming_pulls_revision(gateway, include_lineup_choices=True),
     )
     return response, status_code
@@ -900,6 +979,7 @@ def _door_view_response(gateway, access, selected_door, status_code=200):
         bundle and bundle.initialization_changed
     )
     context = door_view_context(gateway, active_door, bundle=bundle)
+    context["refresh_status"] = pilot_page_refresh(gateway, operation, context["refresh_status"])
     context["linked_supervised_pull_doors"] = tuple(
         door
         for destination in context["destinations"]

@@ -214,6 +214,24 @@ test("physical hours bound timer and visibility wakes even in continuous display
     controller.destroy();
 });
 
+test("an overlapping Gateway window cannot revive a completed operation's controller", async () => {
+    let now = 110000;
+    let calls = 0;
+    const h = createHarness([[100000, 120000], [115000, 130000]], {now: () => now});
+    const controller = h.liveUpdates.create({
+        intervalMs: 5000, immediate: false, continuousWhileVisible: true, poll: () => { calls++; },
+    });
+    controller.setServerStatus({auto_refresh_enabled: true, physical_sort_end_ms: 120000});
+    await controller.refreshNow({force: true});
+    assert.equal(calls, 1);
+    now = 120000;
+    h.document.dispatch("visibilitychange");
+    await controller.refreshNow({force: true});
+    assert.equal(calls, 1);
+    assert.equal(h.hasTimer(5000), false);
+    controller.destroy();
+});
+
 test("absent or malformed Sort hours fail closed", async () => {
     for (const windows of [[], {}, [[10, 10]], [["0", "9999999999999"]]]) {
         const h = createHarness(windows);

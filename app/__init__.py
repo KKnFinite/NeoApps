@@ -396,6 +396,8 @@ def register_template_helpers(app):
         )
         google_live_poll_heartbeat_client_version = None
         google_live_poll_sort_end_ms = None
+        if app.testing and app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR") and request.blueprint == "neoermac":
+            shell_metadata["uses_google_live_poll_heartbeat"] = False
         if shell_metadata["uses_google_live_poll_heartbeat"]:
             from app.services.access_control import get_current_gateway
             from app.services.google_motherbrain_live_poll_execution import (

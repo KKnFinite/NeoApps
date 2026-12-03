@@ -1,0 +1,408 @@
+"""Private NeoErmac snapshot proof. Runs only on disposable loopback PostgreSQL."""
+from contextlib import contextmanager
+from datetime import date, datetime, time, timedelta
+import os
+from pathlib import Path
+import tempfile
+from threading import Thread
+import unittest
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.engine import make_url
+from werkzeug.serving import make_server
+
+from app import create_app
+from app.extensions import db
+from app.models import Gateway, GatewayMembership, NeoErmacUldRequest, SortDateMission, SortDateOperation, User
+from app.services.access_control import backfill_default_gateway_node_roles, ensure_default_gateway_and_nodes
+from app.services.password_policy import set_user_password
+from app.services.permission_rules import ensure_default_permission_rules
+from app.services.operational_snapshots import FileSnapshotStore, SnapshotUnavailable
+from app.services.neoermac_live_refresh import NEOERMAC_REFRESH_KEYS
+from app.services.live_screen_refresh import save_live_screen_refresh_override
+from tests.test_neorain_sort_refresh import configure_sort_window
+
+
+URI = os.environ.get("NEOERMAC_TEST_POSTGRES_URL")
+SORT_DATE = date(2026, 12, 2)
+OPEN = datetime(2026, 12, 3, 0, 15, tzinfo=ZoneInfo("America/Chicago"))
+PASSPHRASE = "NeoErmacLocalFixture87!"
+SCREENS = ("upcoming-pulls", "building-lineup", "view-outbound", "door-view")
+
+
+def assert_disposable(uri):
+    url = make_url(uri)
+    if url.get_backend_name() != "postgresql" or url.host not in ("localhost", "127.0.0.1") or not (
+            url.database or "").startswith("neoermac_test_"):
+        raise ValueError("Requires a loopback database named neoermac_test_*.")
+
+
+def make_app(uri, schema, *, pilot=None):
+    assert_disposable(uri)
+    config = type("ErmacPilotConfig", (), dict(
+        SECRET_KEY="local-ermac-87-fixture-only", TESTING=True, CSRF_PROTECT_TESTING=True,
+        SQLALCHEMY_DATABASE_URI=uri, SQLALCHEMY_TRACK_MODIFICATIONS=False, SESSION_COOKIE_SECURE=False,
+        SQLALCHEMY_ENGINE_OPTIONS={"pool_size": 8, "max_overflow": 0,
+            "connect_args": {"options": f"-csearch_path={schema} -clock_timeout=3000"}},
+        CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE=OPEN, LIVE_SCREEN_REFRESH_INTERVAL_MS=5000,
+        NEOERMAC_SNAPSHOT_PILOT_DIR=pilot, FLIGHT_API_ENABLED=False,
+        GOOGLE_MOTHERBRAIN_IMPORT_ENABLED=False, GOOGLE_MOTHERBRAIN_READER_ENABLED=False,
+        GOOGLE_SERVICE_ACCOUNT_JSON=None, NEOAPPS_MEMORY_DIAGNOSTICS_ENABLED=False,
+    ))
+    return create_app(config, auto_bootstrap=False)
+
+
+def add_mission(operation, index, **overrides):
+    values = dict(sort_date_operation=operation, sort_date=operation.sort_date, gateway_code=operation.gateway_code,
+        sort_name=operation.sort_name, mission_type="departure", mission_source="manual",
+        origin=operation.gateway_code, destination="SDF", assigned_tail_number=f"N{index + 200}UP",
+        flight_number=f"UPS87{index:02}", planned_datetime_local=OPEN.replace(tzinfo=None) + timedelta(hours=2),
+        departure_status="scheduled", timezone="America/Chicago", wave="1")
+    values.update(overrides)
+    mission = SortDateMission(**values)
+    db.session.add(mission)
+    return mission
+
+
+@contextmanager
+def disposable_fixture(missions=4, users=3):
+    assert_disposable(URI)
+    schema = f"neo87_{uuid4().hex}"
+    admin = create_engine(URI)
+    with admin.begin() as conn:
+        conn.execute(text(f"CREATE SCHEMA {schema}"))
+    with tempfile.TemporaryDirectory(prefix="neo87-private-") as directory:
+        app = make_app(URI, schema, pilot=directory)
+        try:
+            with app.app_context():
+                db.create_all()
+                gateway = ensure_default_gateway_and_nodes()
+                ensure_default_permission_rules()
+                configure_sort_window(gateway, SORT_DATE)
+                for screen in NEOERMAC_REFRESH_KEYS:
+                    save_live_screen_refresh_override(gateway, screen, 5)
+                operation = SortDateOperation(gateway=gateway, gateway_code="RFD", sort_name="night", sort_date=SORT_DATE)
+                db.session.add(operation)
+                for index in range(missions):
+                    add_mission(operation, index)
+                for index in range(users):
+                    role = "grandmaster" if index % 5 == 0 else "watcher"
+                    user = User(username=f"pilot{index}", email=f"pilot{index}@example.test",
+                                first_name=f"Pilot {index}", last_name="Fixture", role=role,
+                                email_verified_at=datetime.utcnow())
+                    set_user_password(user, PASSPHRASE)
+                    db.session.add(user)
+                    db.session.flush()
+                    backfill_default_gateway_node_roles(user, role=role)
+                db.session.commit()
+                operation_id = operation.id
+            yield app, operation_id, directory, schema
+        finally:
+            with app.app_context():
+                db.session.remove()
+                db.engine.dispose()
+            with admin.begin() as conn:
+                conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+            admin.dispose()
+
+
+def state_path(screen, revision="initial"):
+    extra = "&door=D1" if screen == "door-view" else ""
+    return f"/neoermac/{screen}/state?revision={revision}{extra}"
+
+
+def set_session(app, client, index=0):
+    """Select a real synthetic account; the browser suite independently uses the login form."""
+    with app.app_context():
+        user = User.query.filter_by(username=f"pilot{index}").one()
+        user_id, version = str(user.id), user.auth_session_version
+    with client.session_transaction() as session:
+        session.update(_user_id=user_id, _fresh=True, auth_session_version=version)
+
+
+class FileSnapshotTest(unittest.TestCase):
+    def test_independent_process_reads_and_invalidates_the_same_file(self):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as path:
+            one = FileSnapshotStore(path)
+            one.deliver(["scope"], lambda previous: "parent", max_age=10)
+            child_code = """import sys
+from app.services.operational_snapshots import FileSnapshotStore
+store = FileSnapshotStore(sys.argv[1])
+assert store.deliver(['scope'], lambda previous: 'wrong', max_age=10) == 'parent'
+store.invalidate()
+store.deliver(['scope'], lambda previous: 'after restart', max_age=10)
+"""
+            subprocess.run([sys.executable, "-c", child_code, path], check=True, timeout=15)
+            self.assertEqual(one.deliver(["scope"], lambda previous: self.fail("should reuse"), max_age=10),
+                             "after restart")
+
+    def test_shared_versions_atomic_hint_failure_and_bounds(self):
+        with tempfile.TemporaryDirectory() as path:
+            one = FileSnapshotStore(path, max_bytes=2000, max_entry=500)
+            two = FileSnapshotStore(path, max_bytes=2000, max_entry=500)
+            self.assertEqual(one.deliver(["a"], lambda previous: "v1", max_age=10), "v1")
+            self.assertEqual(two.deliver(["a"], lambda previous: self.fail("republished warm"), max_age=10), "v1")
+            two.invalidate()
+
+            def interrupted(previous):
+                two.invalidate()
+                return "must not publish"
+
+            with self.assertRaisesRegex(SnapshotUnavailable, "changed"):
+                one.deliver(["a"], interrupted, max_age=10)
+            self.assertEqual(one.deliver(["a"], lambda prior: prior + ".2", max_age=10), "v1.2")
+            with self.assertRaisesRegex(SnapshotUnavailable, "limit"):
+                one.deliver(["big"], lambda previous: "x" * 500, max_age=10)
+            for index in range(20):
+                one.deliver([index], lambda previous: "x" * 200, max_age=10)
+            self.assertLessEqual(sum(f.stat().st_size for f in Path(path).glob("*.snapshot")), 2000)
+
+
+@unittest.skipUnless(URI, "Requires disposable loopback PostgreSQL.")
+class ErmacSnapshotTest(unittest.TestCase):
+    def test_commits_rollback_missed_hint_finalization_and_reopen(self):
+        with disposable_fixture() as (app, operation_id, directory, schema):
+            other = make_app(URI, schema, pilot=directory)
+            client, worker = app.test_client(), other.test_client()
+            set_session(app, client)
+            set_session(other, worker)
+            first = client.get(state_path("view-outbound")).get_json()
+            self.assertEqual(first["lifecycle"]["state"], "live", first)
+            published = list(Path(directory).glob("*.snapshot"))
+            self.assertEqual(len(published), 1)
+            before = published[0].stat().st_mtime_ns
+            statements = []
+            with other.app_context():
+                event.listen(db.engine, "before_cursor_execute", lambda conn, cur, sql, *args: statements.append(sql))
+            unchanged = worker.get(state_path("view-outbound", first["revision"])).get_json()
+            self.assertFalse(unchanged["changed"])
+            self.assertTrue(statements)
+            for table in ("sort_date_missions", "sort_date_parking_assignments", "neoermac_building_lineups",
+                          "neoermac_door_pulls", "neoermac_uld_requests"):
+                self.assertFalse(any(table in sql.lower() for sql in statements), table)
+            self.assertEqual(published[0].stat().st_mtime_ns, before)
+            with app.app_context():
+                mission = SortDateMission.query.first()
+                mission.flight_number = "ROLLBACK"
+                db.session.flush()
+                db.session.rollback()
+            self.assertFalse(worker.get(state_path("view-outbound", first["revision"])).get_json()["changed"])
+            with app.app_context():
+                for mission in SortDateMission.query:
+                    mission.ramp_load_completed_at_utc = datetime.utcnow()
+                db.session.commit()
+            for screen in SCREENS:
+                final = worker.get(state_path(screen)).get_json()
+                self.assertEqual(final["lifecycle"]["state"], "finalized", (screen, final))
+                self.assertFalse(final["refresh"]["auto_refresh_enabled"])
+            with app.app_context():
+                operation = db.session.get(SortDateOperation, operation_id)
+                late = add_mission(operation, 66)
+                db.session.commit()
+                self.assertEqual(late.departure_status, "scheduled")
+            self.assertEqual(client.get(state_path("view-outbound")).get_json()["lifecycle"]["state"], "live")
+            with other.app_context():
+                # An external writer bypasses the model event hook.
+                db.session.execute(text("UPDATE sort_date_missions SET departure_status='cancelled' WHERE flight_number='UPS8766'"))
+                db.session.commit()
+            from unittest.mock import patch
+            with patch("app.services.neoermac_snapshot_pilot.MAX_AGE_SECONDS", 0):
+                self.assertEqual(client.get(state_path("view-outbound")).get_json()["lifecycle"]["state"], "finalized")
+            with other.app_context():
+                db.session.execute(text("UPDATE sort_date_missions SET flight_number='MISSEDHINT' WHERE flight_number='UPS8702'"))
+                db.session.commit()
+            with patch("app.services.neoermac_snapshot_pilot.MAX_AGE_SECONDS", 0), patch(
+                    "app.services.neoermac_snapshot_pilot.MAX_UNCHANGED_PROJECTION_AGE_SECONDS", 0):
+                self.assertIn("MISSEDHINT", client.get(state_path("view-outbound")).get_json()["content_html"])
+            with app.app_context():
+                SortDateMission.query.filter_by(flight_number="UPS8700").one().ramp_load_completed_at_utc = None
+                db.session.commit()
+            self.assertEqual(client.get(state_path("view-outbound")).get_json()["lifecycle"]["state"], "live")
+            with app.app_context():
+                db.session.execute(text("UPDATE sort_date_missions SET departure_status='cancelled'"))
+                db.session.commit()
+            restarted = make_app(URI, schema, pilot=Path(directory) / "after-restart")
+            fresh = restarted.test_client()
+            set_session(restarted, fresh)
+            self.assertIn("no-applicable-departures", fresh.get(state_path("view-outbound")).get_json()["lifecycle"]["blockers"])
+            for instance in (other, restarted):
+                with instance.app_context():
+                    db.engine.dispose()
+
+    def test_door_private_activity_revocation_and_physical_boundary(self):
+        with disposable_fixture() as (app, operation_id, _, schema):
+            owner, other = app.test_client(), app.test_client()
+            set_session(app, owner, 1)
+            set_session(app, other, 2)
+            with app.app_context():
+                employee = User.query.filter_by(username="pilot1").one()
+                gateway = Gateway.query.filter_by(code="RFD").one()
+                db.session.add(NeoErmacUldRequest(gateway_id=gateway.id, sort_date_operation_id=operation_id,
+                    requested_by_user_id=employee.id, door="D4", a1_count=8))
+                db.session.commit()
+            self.assertIn("D4", [r["door"] for r in owner.get(state_path("door-view")).get_json()["state"]["requests"]])
+            self.assertNotIn("D4", [r["door"] for r in other.get(state_path("door-view")).get_json()["state"]["requests"]])
+            self.assertEqual(owner.get(state_path("door-view")).headers["Cache-Control"], "private, no-store")
+
+            with app.app_context():
+                employee = User.query.filter_by(username="pilot1").one()
+                GatewayMembership.query.filter_by(user_id=employee.id).one().is_active = False
+                db.session.commit()
+            denied = owner.get(state_path("door-view"))
+            self.assertIn(denied.status_code, (302, 403))
+            self.assertNotIn(b"UPS87", denied.data)
+            app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = OPEN.replace(hour=5, minute=0)
+            paused = other.get(state_path("view-outbound")).get_json()
+            self.assertFalse(paused["changed"])
+            self.assertFalse(paused["refresh"]["auto_refresh_enabled"])
+
+    def test_shared_upcoming_fragment_contains_only_request_local_csrf(self):
+        import re
+        from app.services.neoermac_building_lineup import DESTINATION_FIELDS
+        from tests.neoermac_flight_fixture import bind, select as select_lineup
+
+        with disposable_fixture(users=6) as (app, _, directory, _):
+            first, second, viewer = app.test_client(), app.test_client(), app.test_client()
+            for client, actor in ((first, 0), (second, 5), (viewer, 1)):
+                set_session(app, client, actor)
+            with app.app_context():
+                mission = SortDateMission.query.first()
+                mission.pure_pull_time_local = time(1, 15)
+                gateway = Gateway.query.filter_by(code="RFD").one()
+                master = bind(mission, gateway)
+                select_lineup(gateway, "green_runout", DESTINATION_FIELDS[0], master.id)
+                db.session.commit()
+
+            def fragment(client):
+                response = client.get(state_path("upcoming-pulls"))
+                self.assertEqual(response.status_code, 200)
+                return response.get_json()["board_html"]
+
+            fields = [re.search(r'name="csrf_token" value="([^"]+)"', fragment(client)) for client in (first, second)]
+            self.assertTrue(all(fields))
+            self.assertNotEqual(fields[0].group(1), fields[1].group(1))
+            self.assertNotIn('name="csrf_token"', fragment(viewer))
+            for snapshot in Path(directory).glob("*.snapshot"):
+                data = snapshot.read_text(encoding="utf-8")
+                self.assertNotIn(fields[0].group(1), data)
+                self.assertNotIn(fields[1].group(1), data)
+
+    def test_outstanding_work_operation_fence_and_gateway_scope(self):
+        from app.services.neoermac_snapshot_pilot import completion_blockers, open_physical_window
+        from tests.neoermac_flight_fixture import master
+
+        with disposable_fixture() as (app, operation_id, _, _):
+            client = app.test_client()
+            set_session(app, client)
+            with app.app_context():
+                operation = db.session.get(SortDateOperation, operation_id)
+                gateway = operation.gateway
+                for mission in SortDateMission.query:
+                    mission.ramp_load_completed_at_utc = datetime.utcnow()
+                master(gateway, "UPS-MISSING", "ONT")
+                db.session.flush()
+                self.assertIn("missing-master-departure", tuple(completion_blockers(gateway, operation)))
+                from app.models import MasterFlightSchedule
+                MasterFlightSchedule.query.filter_by(flight_number="UPS-MISSING").one().active = False
+                request = NeoErmacUldRequest(gateway=gateway, sort_date_operation_id=operation_id, door="D1", a1_count=1)
+                db.session.add(request)
+                db.session.flush()
+                self.assertIn("outstanding-uld", tuple(completion_blockers(gateway, operation)))
+                db.session.delete(request)
+                db.session.flush()
+                self.assertEqual(tuple(completion_blockers(gateway, operation)), ())
+                other_gateway = Gateway(code="SDF", name="Other", is_active=True)
+                db.session.add(other_gateway)
+                db.session.flush()
+                self.assertIsNone(open_physical_window(other_gateway, operation))
+                db.session.rollback()
+
+            wrong_sort = client.get(state_path("view-outbound") + f"&snapshot_operation={operation_id + 1}").get_json()
+            self.assertFalse(wrong_sort["changed"])
+            self.assertFalse(wrong_sort["refresh"]["auto_refresh_enabled"])
+
+    def test_browser_final_packet_and_frozen_reload(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with disposable_fixture() as (app, operation_id, _, _):
+            server = make_server("127.0.0.1", 0, app, threaded=True)
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            origin = f"http://127.0.0.1:{server.server_port}"
+            try:
+                with sync_playwright() as playwright:
+                    for engine, width in (("chromium", 1440), ("webkit", 390)):
+                        with self.subTest(engine=engine), getattr(playwright, engine).launch() as browser:
+                            context = browser.new_context(viewport={"width": width, "height": 850},
+                                is_mobile=width < 500, has_touch=width < 500)
+                            with app.app_context():
+                                for mission in SortDateMission.query:
+                                    mission.ramp_load_completed_at_utc = None
+                                db.session.commit()
+                            login = context.new_page()
+                            login.goto(origin + "/login")
+                            login.locator("[name=email]").fill("pilot0@example.test")
+                            login.locator("[name=password]").fill(PASSPHRASE)
+                            login.locator('form button[type=submit]').first.click()
+                            login.wait_for_url(lambda url: "/login" not in url, timeout=10000)
+                            login.close()
+                            context.clock.install(time=OPEN)
+
+                            page = context.new_page()
+                            for screen in SCREENS:
+                                query = "?door=D1" if screen == "door-view" else ""
+                                address = origin + f"/neoermac/{screen}" + query
+                                with page.expect_response(lambda reply: f"/{screen}/state?" in reply.url,
+                                        timeout=10000) as live:
+                                    self.assertEqual(page.goto(address).status, 200)
+                                self.assertTrue(live.value.json()["refresh"]["auto_refresh_enabled"], screen)
+                                with app.app_context():
+                                    for mission in SortDateMission.query:
+                                        mission.ramp_load_completed_at_utc = datetime.utcnow()
+                                    db.session.commit()
+
+                                with page.expect_response(lambda reply: f"/{screen}/state?" in reply.url
+                                        and reply.ok and reply.json()["refresh"]["reason"] == "finalized",
+                                        timeout=14000) as final:
+                                    page.wait_for_timeout(5600)
+                                self.assertFalse(final.value.json()["refresh"]["auto_refresh_enabled"], screen)
+                                requests = []
+                                def collect(req):
+                                    if "/state?" in req.url:
+                                        requests.append(req.url)
+
+                                page.on("request", collect)
+                                page.evaluate("""() => {
+                                    Object.defineProperty(document, "hidden", {value:true, configurable:true});
+                                    document.dispatchEvent(new Event("visibilitychange"));
+                                }""")
+                                with app.app_context():
+                                    SortDateMission.query.first().ramp_load_completed_at_utc = None
+                                    db.session.commit()
+                                page.clock.fast_forward(20000)
+                                page.evaluate("""() => {
+                                    delete document.hidden;
+                                    document.dispatchEvent(new Event("visibilitychange"));
+                                    dispatchEvent(new Event("pageshow"));
+                                }""")
+                                page.clock.fast_forward(20000)
+                                self.assertEqual(requests, [], screen)
+                                page.remove_listener("request", collect)
+                                with page.expect_response(lambda reply: f"/{screen}/state?" in reply.url,
+                                        timeout=10000) as reopened:
+                                    page.reload()
+                                self.assertEqual(reopened.value.json()["lifecycle"]["state"], "live", screen)
+                            page.on("request", collect)
+                            requests.clear()
+                            page.clock.set_system_time(OPEN.replace(hour=5, minute=0))
+                            page.clock.fast_forward(30000)
+                            self.assertEqual(requests, [])
+                            context.close()
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(5)

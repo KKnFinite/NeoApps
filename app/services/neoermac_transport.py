@@ -39,7 +39,7 @@ def outbound_snapshot(context):
     return {"manifest": manifest, "order": order, "rows": rendered, "safe": safe}
 
 
-def outbound_response(context, snapshot, client_manifest):
+def outbound_response(context, snapshot, client_manifest, *, fallback=None):
     # Bound untrusted metadata parsing. Absent/old/invalid clients get the
     # existing full fragment; operation changes and empty layouts also reset.
     previous = None
@@ -59,6 +59,8 @@ def outbound_response(context, snapshot, client_manifest):
         changed = {key: value for key, value in snapshot["rows"].items()
                    if previous["rows"].get(key) != snapshot["manifest"]["rows"][key]}
         return {"row_delta": {"order": snapshot["order"], "rows": changed}, "row_manifest": snapshot["manifest"]}
+    if fallback is not None:
+        return fallback
     html = current_app.jinja_env.get_template("neonodes/neoermac/_view_outbound_content.html").render(
         rows=context["rows"], **({"row_html": snapshot["rows"]} if snapshot["safe"] else {}),
     )
