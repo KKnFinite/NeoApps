@@ -32,14 +32,14 @@ def account_pagination_context():
     return {"pagination_query": pagination_query}
 
 
-def _tabs(active):
+def _tabs(active, *, identity_error_count=None):
     from app.services.account_types import administrator
     choices = [("people", "People", "auth.accounts_people", legacy.USER_MANAGEMENT_VIEW_PERMISSION),
                ("requests", "Requests", "auth.accounts_requests", legacy.ACCESS_REQUESTS_VIEW_PERMISSION)]
     rows = [(key, label, url_for(endpoint)) for key, label, endpoint, permission in choices if user_can(permission)]
     if administrator(current_user):
-        from app.services.staffing_identity import Identity, ERRORS
-        count = Identity.query.filter(Identity.state.in_(ERRORS)).count()
+        from app.services.staffing_identity import actionable_identity_errors
+        count = actionable_identity_errors().count() if identity_error_count is None else identity_error_count
         rows.append(("id-errors", f"ID Errors ({count})", url_for("auth.staffing_id_errors")))
     if platform_grandmaster(current_user):
         rows.append(("security", "Security & Permissions", url_for("auth.accounts_security")))

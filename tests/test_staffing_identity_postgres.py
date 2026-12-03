@@ -9,7 +9,7 @@ from werkzeug.serving import make_server
 from app.extensions import db
 from app.models import Gateway, PortalAppAccess, StaffingPerson, User
 from app.services.permission_rules import ensure_default_permission_rules
-from app.services.staffing_identity import Identity, linked_person
+from app.services.staffing_identity import Identity, actionable_identity_errors, linked_person, synchronize
 from app.services.staffing_identity_reconciliation import reconcile_accounts, _access_records
 from tests import test_account_foundation_postgres as fixture
 from tests.test_account_security_phase1 import fixture_user, PASSWORD
@@ -195,8 +195,113 @@ class StaffingIdentityTest(unittest.TestCase):
         client.post("/login", data={"email": email, "password": PASSWORD})
         client.post(f"/accounts/id-errors/{uid}", data={"action": "accept", "evidence": token})
         with self.app.app_context():
-            self.assertEqual(db.session.get(Identity, uid).state, "accepted")
-            self.assertIsNone(linked_person(db.session.get(User, uid)))
+            row = db.session.get(Identity, uid)
+            self.assertEqual(row.state, "accepted")
+            user = db.session.get(User, uid)
+            self.assertIsNone(linked_person(user))
+            receipt = (row.evidence, row.decision)
+            for active in (False, True):
+                user.is_active = active
+                db.session.commit()
+                self.assertEqual((row.state, row.evidence, row.decision), ("accepted", *receipt))
+
+    def test_inactive_errors_and_decisions_stay_historical_until_reactivation(self):
+        with self.app.app_context():
+            variants = {"missing": None, "invalid": "Legacy ID", "unmatched": employee(), "conflicting": employee()}
+            accounts = {}
+            for expected, key in variants.items():
+                user = applicant()
+                user.employee_id = key
+                if expected == "conflicting":
+                    person_for(user, key, first="Different")
+                accounts[expected] = user
+            db.session.commit()
+            snapshots = {}
+            for expected, user in accounts.items():
+                row = db.session.get(Identity, user.id)
+                self.assertEqual(row.state, expected)
+                snapshots[user.id] = (row.state, row.evidence, row.person_id)
+                user.is_active = False
+            db.session.commit()
+
+            inactive_ids = list(snapshots)
+            before = _access_records()
+            self.assertEqual(actionable_identity_errors().filter(Identity.user_id.in_(inactive_ids)).count(), 0)
+            self.assertEqual(synchronize(db.session, inactive_ids), dict.fromkeys(inactive_ids, "inactive"))
+            db.session.commit()
+            self.assertEqual(_access_records(), before)
+            for user_id, snapshot in snapshots.items():
+                row = db.session.get(Identity, user_id)
+                self.assertEqual((row.state, row.evidence, row.person_id), snapshot)
+
+            missing = accounts["missing"]
+            new_id = employee()
+            missing.employee_id = new_id
+            person = person_for(missing, new_id)
+            db.session.commit()
+            self.assertEqual(db.session.get(Identity, missing.id).state, "missing")
+            missing.is_active = True
+            db.session.commit()
+            self.assertEqual(linked_person(missing), person)
+            self.assertEqual(_access_records()[PortalAppAccess.__tablename__], before[PortalAppAccess.__tablename__])
+
+    def test_inactive_number_claim_and_historical_person_reservation(self):
+        with self.app.app_context():
+            key = employee()
+            active = applicant()
+            active.employee_id = key
+            person = person_for(active, key)
+            db.session.commit()
+            self.assertEqual(linked_person(active), person)
+
+            legacy = applicant()
+            legacy.employee_id = " " + key
+            legacy.is_active = False
+            db.session.commit()
+            self.assertEqual(linked_person(active), person)
+            legacy.is_active = True
+            db.session.commit()
+            self.assertEqual(actionable_identity_errors().filter(Identity.user_id == active.id).one().state, "ambiguous")
+            legacy.is_active = False
+            db.session.commit()
+            self.assertEqual(linked_person(active), person)
+
+            active.is_active = False
+            legacy.is_active = True
+            legacy.first_name = active.first_name
+            db.session.commit()
+            self.assertEqual(db.session.get(Identity, active.id).person_id, person.id)
+            self.assertEqual(actionable_identity_errors().filter(Identity.user_id == legacy.id).one().state, "conflicting")
+            self.assertIsNone(linked_person(legacy))
+
+    def test_inactive_upgrade_rechecks_existing_ambiguous_active_accounts_once(self):
+        from app.models import AccountSecurityEvent
+        from app.services.staffing_identity_reconciliation import ACTION
+
+        with self.app.app_context():
+            event = db.session.begin_nested()
+            try:
+                active = applicant()
+                active.employee_id = employee()
+                person = person_for(active, active.employee_id)
+                legacy = applicant()
+                legacy.employee_id = " " + active.employee_id
+                legacy.is_active = False
+                db.session.flush()
+                db.session.flush()  # Persist the receipt staged by the flush hook before simulating the legacy row.
+                row = db.session.get(Identity, active.id)
+                row.state = "ambiguous"
+                db.session.add(AccountSecurityEvent(actor_user_id=active.id, subject_user_id=active.id,
+                                                    action=ACTION, details={"previous": True}))
+                db.session.flush()
+                before = _access_records()
+                receipt = reconcile_accounts(active, Gateway.query.first())
+                self.assertGreaterEqual(receipt["rechecked_active_accounts"], 1)
+                self.assertEqual(linked_person(active), person)
+                self.assertEqual(_access_records(), before)
+                self.assertIsNone(reconcile_accounts(active, Gateway.query.first()))
+            finally:
+                event.rollback()
 
     def test_desktop_mobile_approved_watcher_and_admin_review(self):
         from playwright.sync_api import sync_playwright, expect
@@ -251,6 +356,27 @@ class StaffingIdentityTest(unittest.TestCase):
                             self.assertLessEqual(
                                 admin.evaluate("document.documentElement.scrollWidth"), width
                             )
+                            def error_count():
+                                return admin.locator("article.aa-section").count()
+
+                            count = error_count()
+                            expect(admin.get_by_role("link", name=f"ID Errors ({count})")).to_be_visible()
+                            form = article.locator('form:has([name="action"][value="accept"])')
+                            stale = form.evaluate("form => Object.fromEntries(new FormData(form))")
+                            user.is_active = False
+                            db.session.commit()
+                            self.assertEqual(admin.request.post(origin + f"/accounts/id-errors/{user_id}", form=stale).status, 409)
+                            admin.reload()
+                            expect(article).to_have_count(0)
+                            expect(admin.get_by_role("link", name=f"ID Errors ({count - 1})")).to_be_visible()
+                            admin.goto(origin + "/accounts/requests")
+                            expect(admin.get_by_role("link", name=f"ID Errors ({count - 1})")).to_be_visible()
+                            admin.get_by_role("link", name=f"ID Errors ({count - 1})").click()
+                            expect(article).to_have_count(0)
+                            user.is_active = True
+                            db.session.commit()
+                            admin.reload()
+                            expect(admin.get_by_role("link", name=f"ID Errors ({count})")).to_be_visible()
                             article.get_by_role("button", name="Accept Without Linking").click()
                             expect(article).to_have_count(0)
                             db.session.expire_all()

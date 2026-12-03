@@ -4,6 +4,7 @@ from collections import Counter
 
 from flask import current_app
 from sqlalchemy import select
+from sqlalchemy.orm import aliased
 from app.extensions import db
 from app.models import (
     AccountScopedRole,
@@ -14,9 +15,10 @@ from app.models import (
     PortalAppAccess,
     User,
 )
-from app.services.staffing_identity import lock, synchronize
+from app.services.staffing_identity import active_identity_account, lock, synchronize
 
 ACTION = "staffing_identity_population_reconciled"
+INACTIVE_CLAIMS_ACTION = "staffing_identity_inactive_claims_reconciled"
 
 
 def _access_records():
@@ -35,7 +37,7 @@ def reconcile_accounts(actor, gateway):
     lock(db.session)
     prior = AccountSecurityEvent.query.filter_by(action=ACTION).first()
     if prior:
-        return None
+        return _reconcile_inactive_claims(actor)
     before = _access_records()
     states = synchronize(db.session, actor_id=actor.id)
     db.session.flush()
@@ -111,6 +113,35 @@ def reconcile_accounts(actor, gateway):
             details={"summary": receipt, "accounts": review},
         )
     )
+    _record_inactive_claims(actor, {"covered_by_initial_reconciliation": True})
     # Private deployment output uses only account keys and outcomes, never
     # employee numbers, names, contact details or credential material.
     return dict(receipt, account_outcomes=review)
+
+
+def _record_inactive_claims(actor, details):
+    db.session.add(AccountSecurityEvent(actor_user_id=actor.id, subject_user_id=actor.id,
+                                       action=INACTIVE_CLAIMS_ACTION, details=details))
+
+
+def _reconcile_inactive_claims(actor):
+    """Recheck only active accounts whose old evidence could contain a retired claimant."""
+    if AccountSecurityEvent.query.filter_by(action=INACTIVE_CLAIMS_ACTION).first():
+        return None
+    inactive = aliased(User)
+    overlapping_claim = select(inactive.id).where(
+        inactive.is_active.is_(False),
+        db.func.trim(inactive.employee_id) == db.func.trim(User.employee_id),
+    ).exists()
+    ids = db.session.scalars(select(User.id).where(
+        active_identity_account(), User.employee_id.is_not(None), overlapping_claim,
+    )).all()
+    before = _access_records() if ids else None
+    states = synchronize(db.session, ids, actor_id=actor.id) if ids else {}
+    if before is not None:
+        db.session.flush()
+        if before != _access_records():
+            raise RuntimeError("Access changed while reconciling inactive employee ID claims.")
+    summary = {"rechecked_active_accounts": len(ids), "identities": dict(Counter(states.values()))}
+    _record_inactive_claims(actor, summary)
+    return dict(summary, account_outcomes={})

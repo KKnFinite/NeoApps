@@ -3,7 +3,7 @@
 from flask import abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import contains_eager
 
 from app.auth import bp
 from app.auth.accounts import _tabs
@@ -12,7 +12,9 @@ from app.models import StaffingPerson, User
 from app.services.account_security import lock_administration, record_security_change
 from app.services.account_types import administrator
 from app.services.fuel_driver_accounts import guard_identity_unique
-from app.services.staffing_identity import ERRORS, Identity, lock, name, synchronize, valid_id
+from app.services.staffing_identity import (
+    Identity, actionable_identity_errors, active_identity_account, lock, name, synchronize, valid_id,
+)
 
 
 def candidates(row, people):
@@ -33,8 +35,7 @@ def staffing_id_errors():
     if not administrator(current_user):
         abort(403)
     rows = (
-        Identity.query.options(joinedload(Identity.user))
-        .filter(Identity.state.in_(ERRORS))
+        actionable_identity_errors().options(contains_eager(Identity.user))
         .order_by(Identity.user_id)
         .all()
     )
@@ -58,7 +59,7 @@ def staffing_id_errors():
         if row.user_id == lookup_user and lookup_id:
             matches.extend(p for p in people if p.employee_id == lookup_id and p not in matches)
         choices.append((row, matches))
-    return render_template("auth/accounts/id_errors.html", entries=choices, **_tabs("id-errors"))
+    return render_template("auth/accounts/id_errors.html", entries=choices, **_tabs("id-errors", identity_error_count=len(rows)))
 
 
 @bp.post("/accounts/id-errors/<int:user_id>")
@@ -73,8 +74,8 @@ def staffing_id_resolution(user_id):
         lock(db.session)
         synchronize(db.session, {user_id})
         db.session.flush()
-        row = db.get_or_404(Identity, user_id)
-        if row.state not in ERRORS or request.form.get("evidence") != row.evidence:
+        row = actionable_identity_errors().filter(Identity.user_id == user_id).one_or_none()
+        if row is None or request.form.get("evidence") != row.evidence:
             abort(409)
         user = row.user
         if request.form.get("action") != "accept" and (
@@ -108,7 +109,8 @@ def staffing_id_resolution(user_id):
                 if value != user.employee_id:
                     raise ValueError("The corrected staffing ID must match this account.")
                 if User.query.filter(
-                    User.id != user_id, db.func.trim(User.employee_id) == person.employee_id.strip()
+                    active_identity_account(), User.id != user_id,
+                    db.func.trim(User.employee_id) == person.employee_id.strip()
                 ).first():
                     raise ValueError(
                         "Another account claims this staffing employee ID. Review that account first."
