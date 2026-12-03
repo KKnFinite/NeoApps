@@ -14,6 +14,8 @@ from app import create_app
 from app.extensions import db
 from app.models import SortDateOperation, SortDateParkingAssignment
 from app.services import parking_plan
+from app.services import google_motherbrain_live_missions as missions
+from app.services import google_motherbrain_parking as parking
 from app.services.google_motherbrain_parking import apply_google_motherbrain_parking
 from app.services.parking_plan_collaboration import (
     assignment_snapshot, validate_parking_move_snapshot, ParkingStateConflict,
@@ -202,3 +204,124 @@ class GoogleParkingPollPostgresTest(unittest.TestCase):
 
     def setUp(self):
         postgres_setup(self, polls, polls.GoogleMotherBrainLivePollExecutionTest.setUp)
+
+    def test_stable_poll_validates_once_across_both_sheets_and_preserves_intermediate_alerts(self):
+        from app.models import MotherBrainAlert, MotherBrainParkingRule
+        from app.services.parking_rules import BLOCKED_PARKING_POSITION
+
+        operation = self._ensure_operation()
+        arrivals = [dict(self._inbound(4+i, str(1400+i), f'N{400+i}UP', origin='SDF'), S=f'E0{i+1}')
+                    for i in range(3)]
+        departures = [dict(self._outbound(4+i, str(1700+i), f'N{400+i}UP', destination='EWR'), S=f'E0{i+1}')
+                      for i in range(3)]
+        arrivals[2]['S'] = departures[2]['S'] = 'E3-B'  # Native promotion keeps a lone secondary in Slot 1.
+        db.session.add(MotherBrainParkingRule(
+            gateway_id=self.gateway.id, gateway_code='RFD', rule_category=BLOCKED_PARKING_POSITION,
+            subject_type='position', subject_value='E09', ramp_code='E', rule_behavior='hard',
+        ))
+
+        def apply():
+            result = missions.apply_google_motherbrain_live_rows(
+                operation, inbound_rows=arrivals, outbound_rows=departures, now=self.NOW,
+            )
+            self.assertEqual((result['applied_count'], result['skipped_count']), (6, 0))
+            db.session.commit()
+            return result
+
+        apply()
+        with patch.object(parking, 'parking_physical_validation_context',
+                          wraps=parking.parking_physical_validation_context) as validate:
+            stable = apply()
+        self.assertEqual(validate.call_count, 1)
+        self.assertEqual(stable['outbound']['results'][2]['parking']['lane_number'], 1)
+
+        arrivals[0]['S'] = 'E09'
+        result = apply()
+        blocked = 'E09 is blocked by Parking Rules.'
+        self.assertIn(blocked, [c['message'] for c in result['inbound']['results'][0]['parking']['physical_validation']['conflicts']])
+        self.assertNotIn(blocked, [c['message'] for c in result['outbound']['results'][0]['parking']['physical_validation']['conflicts']])
+        self.assertFalse(MotherBrainAlert.query.filter_by(message=blocked).one().active)
+        self.assertEqual(SortDateParkingAssignment.query.filter_by(tail_number='N400UP').one().position_code, 'E01')
+
+    def test_committed_manual_move_between_rows_invalidates_placement_and_revision(self):
+        operation = self._ensure_operation()
+        rows = [dict(self._inbound(4+i, str(1400+i), f'N{400+i}UP', origin='SDF'), S=f'E0{i+1}')
+                for i in range(3)]
+        missions.apply_google_motherbrain_live_rows(operation, inbound_rows=rows, now=self.NOW)
+        db.session.commit()
+        operation_id = operation.id
+        original = missions._apply_row_parking
+
+        def manual_move():
+            with self.app.app_context():
+                current = db.session.get(SortDateOperation, operation_id)
+                source, target = validate_parking_move_snapshot(
+                    current, tail_number='N402UP', ramp_code='E', position_code='E08',
+                    lane_number=1, expected={'enabled': False},
+                )
+                parking_plan.assign_tail_to_lane(current, 'N402UP', 'E', 'E08', 1,
+                    source_assignment=source, target_assignment=target, note='Keep authorized manual note')
+                db.session.commit()
+
+        def apply_row(op, row, **kwargs):
+            if row['sheet_row'] == 6:
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    pool.submit(manual_move).result(timeout=10)
+            return original(op, row, **kwargs)
+
+        with patch.object(missions, '_apply_row_parking', apply_row):
+            result = missions.apply_google_motherbrain_live_rows(operation, inbound_rows=rows, now=self.NOW)
+        db.session.commit()
+        self.assertEqual(result['applied_count'], 3)
+        assignment = SortDateParkingAssignment.query.filter_by(tail_number='N402UP').one()
+        self.assertEqual((assignment.position_code, assignment.note), ('E03', 'Keep authorized manual note'))
+
+    def test_rolled_back_row_does_not_publish_its_validation_for_later_rows(self):
+        operation = self._ensure_operation()
+        rows = [dict(self._inbound(4+i, str(1400+i), f'N{400+i}UP', origin='SDF'), S=f'E0{i+1}')
+                for i in range(3)]
+        missions.apply_google_motherbrain_live_rows(operation, inbound_rows=rows, now=self.NOW)
+        db.session.commit()
+        original = missions._apply_row_parking
+        rows[1]['S'] = 'E08'  # Third tail's slot still matches even if a rollback goes undetected.
+
+        def fail_after_parking(op, row, **kwargs):
+            result = original(op, row, **kwargs)
+            if row['sheet_row'] == 5:
+                raise parking_plan.ParkingPlanError('Synthetic savepoint rejection')
+            return result
+
+        with patch.object(missions, '_apply_row_parking', fail_after_parking), patch.object(
+            parking, 'parking_physical_validation_context', wraps=parking.parking_physical_validation_context,
+        ) as validate:
+            result = missions.apply_google_motherbrain_live_rows(operation, inbound_rows=rows, now=self.NOW)
+        db.session.commit()
+        self.assertEqual([r['status'] for r in result['inbound']['results']], ['applied', 'skipped', 'applied'])
+        self.assertEqual(validate.call_count, 3)
+        self.assertEqual([r.position_code for r in SortDateParkingAssignment.query.order_by(
+            SortDateParkingAssignment.tail_number)], ['E01', 'E02', 'E03'])
+
+    def test_changed_inbound_estimate_rechecks_unchanged_secondary_slot(self):
+        operation = self._ensure_operation()
+        arrivals = [
+            dict(self._inbound(4, '1400', 'N400UP', origin='SDF', status='DEP', operational='22:00'), S='E01'),
+            dict(self._inbound(5, '1401', 'N401UP', origin='SDF', status='DEP', operational='02:30'), S='E01-B'),
+        ]
+        departures = [
+            dict(self._outbound(4, '1700', 'N400UP', destination='EWR', planned='01:00'), S='E01'),
+            dict(self._outbound(5, '1701', 'N401UP', destination='EWR', planned='03:00'), S='E01-B'),
+        ]
+        def apply():
+            result = missions.apply_google_motherbrain_live_rows(
+                operation, inbound_rows=arrivals, outbound_rows=departures, now=self.NOW,
+            )
+            self.assertEqual(result['applied_count'], 4)
+            db.session.commit()
+            return result['inbound']['results'][1]['parking']['physical_validation']['conflicts']
+
+        apply()
+        before = apply()
+        arrivals[1]['U'] = '00:10'
+        after = apply()
+        self.assertNotIn('slot_2_timing_overlap', [c['reason'] for c in before])
+        self.assertIn('slot_2_timing_overlap', [c['reason'] for c in after])

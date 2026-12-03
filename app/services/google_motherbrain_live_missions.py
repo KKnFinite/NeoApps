@@ -27,7 +27,10 @@ from app.services.mission_identity import flight_identity
 from app.services.flight_rules import derive_aircraft_type_from_tail_number
 from app.services.gateway_matrix import gateway_timezone
 from app.services.google_motherbrain_import import GOOGLE_CANCELLATION_MARKERS
-from app.services.google_motherbrain_parking import apply_google_motherbrain_parking
+from app.services.google_motherbrain_parking import (
+    apply_google_motherbrain_parking,
+    live_import_parking,
+)
 from app.services.night_sorting import sort_datetime_for_local_time
 from app.services.parking_plan import (
     ParkingPlanError,
@@ -140,20 +143,13 @@ def apply_google_motherbrain_live_rows(
     """Apply supplied live rows without reading Google or committing the session."""
     _validate_operation(operation)
     applied_at = _utc_naive(now or datetime.utcnow())
-    inbound = apply_google_motherbrain_live_mission_batch(
-        operation,
-        "arrival",
-        inbound_rows,
-        user=user,
-        now=applied_at,
-    )
-    outbound = apply_google_motherbrain_live_mission_batch(
-        operation,
-        "departure",
-        outbound_rows,
-        user=user,
-        now=applied_at,
-    )
+    with live_import_parking(apply_google_motherbrain_parking) as apply_parking:
+        inbound = apply_google_motherbrain_live_mission_batch(
+            operation, "arrival", inbound_rows, user=user, now=applied_at, apply_parking=apply_parking,
+        )
+        outbound = apply_google_motherbrain_live_mission_batch(
+            operation, "departure", outbound_rows, user=user, now=applied_at, apply_parking=apply_parking,
+        )
     return {
         "operation_id": operation.id,
         "inbound": inbound,
@@ -170,9 +166,12 @@ def apply_google_motherbrain_live_mission_batch(
     *,
     user=None,
     now=None,
+    apply_parking=None,
 ):
     """Apply one direction in sheet-row order with per-row savepoint isolation."""
     _validate_operation(operation)
+    if apply_parking is None:
+        apply_parking = apply_google_motherbrain_parking
     mission_type = _normalize_mission_type(mission_type)
     applied_at = _utc_naive(now or datetime.utcnow())
     ordered_rows = sorted(
@@ -237,6 +236,7 @@ def apply_google_motherbrain_live_mission_batch(
                     user=user,
                     applied_at=applied_at,
                     links=links, missions=missions, flights=flights, opposite_flights=opposite_flights,
+                    apply_parking=apply_parking,
                 )
                 db.session.flush()
         except (GoogleMotherBrainMissionError, ParkingPlanError, SQLAlchemyError) as error:
@@ -286,7 +286,10 @@ def apply_google_motherbrain_live_mission_batch(
     }
 
 
-def _apply_live_row(operation, mission_type, row, *, user, applied_at, links, missions, flights, opposite_flights):
+def _apply_live_row(
+    operation, mission_type, row, *, user, applied_at, links, missions,
+    flights, opposite_flights, apply_parking,
+):
     if not row["sheet_row"]:
         raise GoogleMotherBrainMissionError("Google sheet row must be a positive integer.")
     link = links.get((row["source_sheet"], row["sheet_row"]))
@@ -383,6 +386,7 @@ def _apply_live_row(operation, mission_type, row, *, user, applied_at, links, mi
             mission=mission,
             user=user,
             applied_at=applied_at,
+            apply_parking=apply_parking,
         )
         return result, link, mission
 
@@ -453,7 +457,7 @@ def _apply_live_row(operation, mission_type, row, *, user, applied_at, links, mi
         )
 
     db.session.flush()
-    parking_result = _apply_row_parking(operation, row, user=user)
+    parking_result = _apply_row_parking(operation, row, user=user, apply_parking=apply_parking)
     return {
         "status": "applied",
         "reason": "",
@@ -510,12 +514,13 @@ def _apply_spare_row(
     mission,
     user,
     applied_at,
+    apply_parking,
 ):
     link = link or _new_link(operation, "departure", row)
     _update_link_snapshot(link, row, applied_at)
     if mission is not None:
         link.sort_date_mission = mission
-        parking_result = _apply_row_parking(operation, row, user=user)
+        parking_result = _apply_row_parking(operation, row, user=user, apply_parking=apply_parking)
         return {
             "status": "preserved",
             "reason": "Existing departure preserved; SPARE did not delete or transform it.",
@@ -542,7 +547,7 @@ def _apply_spare_row(
     else:
         _ensure_standalone_google_spare(operation, tail_number)
 
-    parking_result = _apply_row_parking(operation, row, user=user)
+    parking_result = _apply_row_parking(operation, row, user=user, apply_parking=apply_parking)
     return {
         "status": "applied",
         "reason": "",
@@ -807,10 +812,10 @@ def _apply_effective_tail(mission, tail_number, applied_at):
     mission.tail_updated_at = applied_at
 
 
-def _apply_row_parking(operation, row, *, user):
+def _apply_row_parking(operation, row, *, user, apply_parking):
     if not str(row["parking_value"] or "").strip():
         return None
-    return apply_google_motherbrain_parking(
+    return apply_parking(
         operation,
         row["effective_tail"],
         row["parking_value"],
