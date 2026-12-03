@@ -284,11 +284,18 @@ class NeoSubZeroOutboundCoordinatorTest(unittest.TestCase):
                 def script():
                     rows = departure_deice_context(self.gateway, self.operation)["rows"]
                     return next(row["script"] for row in rows if row["mission_id"] == mission.id)
-                self.assertEqual(script()["text"], f"{mission.flight_number} deice complete: {percent}% "
-                                 f"{final_type} (Sample {final_type.split()[-1]}), Start Time {clock} local.")
+                fluid_text = (f"{percent}% Sample I Type I" if final_type == "Type I"
+                              else "Type 1, then anti-iced with 100% Sample IV Type IV")
+                self.assertEqual(script()["text"],
+                    f"The post de-ice check is complete. Your aircraft has been de-iced with {fluid_text}. "
+                    f"Your start time is {clock} local. You're clear to follow our marshaller. Rockford De-ice.")
                 last = "1" if plan == "one_type_i" else "2"
                 evidence = event.pass_evidence
-                for invalid in ({"fluid": None}, {"concentration": None}, {"pass_type": "unknown"}):
+                contradictions = [{"fluid": None}, {"concentration": None}, {"pass_type": "unknown"},
+                                  {"start": "2026-01-01T00:00:00"}, {"tail": "N-OTHER"}]
+                if final_type == "Type IV":
+                    contradictions.append({"concentration": 85})
+                for invalid in contradictions:
                     event.pass_evidence = {**evidence, last: {**evidence[last], **invalid}}
                     self.assertIsNone(script())
                 event.pass_evidence = evidence
@@ -320,7 +327,7 @@ class NeoSubZeroOutboundCoordinatorTest(unittest.TestCase):
         row = departure_deice_context(self.gateway, self.operation)["rows"][0]
         self.assertEqual(row["script"]["fluid"], "Kilfrost I")
         self.assertEqual(row["script"]["concentration"], 60)
-        self.assertIn("Start Time 2000 local", row["script"]["text"])
+        self.assertIn("Your start time is 2000 local", row["script"]["text"])
         with self.app.test_request_context("/neosubzero/outbound"):
             html = render_template(
                 "neonodes/neosubzero/outbound.html",

@@ -64,7 +64,7 @@
 {% else %}
 {% if row.radio_pending %}
 <section class="ops-readback" data-ops-radio-section tabindex="-1" aria-label="Pilot radio readback">
-    {% if row.script %}<p data-radio-script>{{ row.script.text }}</p>{% else %}<p class="ops-review">Final-pass evidence needs review before RADIO COMPLETE.</p>{% endif %}
+    {% if row.script %}{% include "neonodes/neosubzero/_radio_script.html" %}{% else %}<p class="ops-review">Final-pass evidence needs review before RADIO COMPLETE.</p>{% endif %}
     {% if row.script and editable and user_can('neosubzero.coordinator.edit') %}
     {{ action(row, 'radio_complete', 'RADIO COMPLETE') }}
     {% endif %}

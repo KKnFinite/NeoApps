@@ -23,6 +23,9 @@ class RadioPostgresTest(unittest.TestCase):
     post=fixtures.RadioCompletionTest.post
     test_detached_pending_tail_remains_in_throat_for_identity_review=fixtures.RadioCompletionTest.test_detached_pending_tail_remains_in_throat_for_identity_review
 
+    test_local_midnight_readback_and_gateway_wording = fixtures.RadioCompletionTest.test_local_midnight_readback_and_gateway_wording
+    test_frozen_type_i_readback_survives_later_fluid_setting_change = fixtures.RadioCompletionTest.test_frozen_type_i_readback_survives_later_fluid_setting_change
+
     def setUp(self):
         pg.UccPostgresTest.setUp(self);self.f=self.fixture;self.prepare()
         self.current.stop()

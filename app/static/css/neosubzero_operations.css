@@ -573,7 +573,7 @@
 .neosubzero-operations .ops-mission-workspace button { min-height:32px; padding:4px 7px; border:1px solid #62859b; border-radius:3px; background:#0b1a26; color:#edf6fb; font:650 .7rem/1.2 var(--font-sans); cursor:pointer; }
 .neosubzero-operations .ops-mission-workspace .neosubzero-spray-position-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .neosubzero-operations .ops-mission-workspace .ops-readback { margin:0; padding:8px; border:1px solid #394758; background:transparent; color:inherit; scroll-margin-block:100px; }
-.neosubzero-operations .ops-readback [data-radio-script] { margin:0 0 10px; font-size:.94rem; font-weight:650; line-height:1.5; overflow-wrap:anywhere; }
+.neosubzero-operations .ops-readback [data-radio-script] { margin:0 0 10px; font-size:.94rem; font-weight:400; line-height:1.5; overflow-wrap:anywhere; }
 .neosubzero-operations .ops-readback button { min-height:38px; }
 .neosubzero-operations[data-layout="visual"] .ops-mission-line { grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
 .neosubzero-operations[data-layout="visual"] .ops-mission-line :is(.ops-identity,.ops-location,.ops-status) { grid-column:1/-1; }

@@ -37,7 +37,7 @@ from app.services.parking_plan import (
 )
 from app.services.sort_date_operations import mission_display_timing_data
 from app.services.time_display import format_local_hhmm
-from app.services.neosubzero_radio import radio_pending, radio_complete
+from app.services.neosubzero_radio import pilot_readback, radio_pending, radio_complete
 
 
 OUTBOUND_REFRESH_KEY = "neosubzero.outbound"
@@ -655,14 +655,25 @@ def _departure_row(
     final_evidence=(getattr(event,'pass_evidence',None) or {}).get(str(final_pass_index))
     expected_type = final_type.lower().replace(' ', '_')
     if final_evidence:
-        fluid = {'name': final_evidence.get('fluid'), 'concentration': final_evidence.get('concentration'),
-                 'type': final_type if final_evidence.get('pass_type', expected_type) == expected_type else None}
+        expected_evidence = {
+            "pass_type": expected_type, "tail": _tail(event.tail_number), "operation_id": operation.id,
+            "start": final_start.isoformat() if final_start else None,
+            "end": final_end.isoformat() if final_end else None,
+        }
+        matches_pass = all(final_evidence.get(key, value) == value for key, value in expected_evidence.items())
+        fluid = {"name": final_evidence.get("fluid"), "concentration": final_evidence.get("concentration"),
+                 "type": final_type if matches_pass else None}
     elif final_pass_index and final_end:
         from app.models import NeoSubZeroSprayRecord
         records = NeoSubZeroSprayRecord.query.filter_by(
             departure_deice_event_id=event.id, pass_number=final_pass_index).all()
         recorded = {(r.fluid_name_snapshot, r.concentration_percent_snapshot, r.pass_type)
-                    for r in records if r.ended_at_utc}
+                    for r in records if r.ended_at_utc and not r.excluded_at_utc}
+        if any(r.ended_at_utc and not r.excluded_at_utc and (
+                r.started_at_utc != final_start or r.ended_at_utc != final_end
+                or (r.tail_number_snapshot and _tail(r.tail_number_snapshot) != _tail(event.tail_number))
+                or r.sort_date_operation_id != operation.id) for r in records):
+            recorded.clear()
         product,concentration,record_type=next(iter(recorded)) if len(recorded)==1 else ('PRODUCT NOT RECORDED',None,None)
         fluid={'name':product,'concentration':concentration,'type':final_type if record_type == expected_type else None}
     pretreat_reference = _pretreat_reference(pretreat, mission, settings)
@@ -679,25 +690,16 @@ def _departure_row(
     elif pretreat and pretreat.pretreat_planned:
         pretreat_status = "PRETREAT PLANNED"
     script = None
+    first_pass_valid = final_pass_index != 2 or (
+        event.pass1_started_at_utc and event.pass1_ended_at_utc and final_start
+        and event.pass1_started_at_utc <= event.pass1_ended_at_utc <= final_start
+    )
     if (event and event.status == "cleared" and event.clear_outcome in (None, "sprayed")
-            and final_start and final_end and final_start <= final_end
-            and fluid['type'] and (fluid['name'] or '').strip() and type(fluid['concentration']) is int
-            and 1 <= fluid['concentration'] <= 100):
-        product = fluid['name'].strip()
-        spoken_fluid = fluid['type'] if product.casefold() == fluid['type'].casefold() else f"{fluid['type']} ({product})"
-        local_start = format_local_hhmm(final_start, mission.timezone or None)
-        script = {
-            "flight": mission.flight_number,
-            "tail": tail,
-            "fluid": fluid["name"],
-            "concentration": fluid["concentration"],
-            "start": local_start,
-            "text": (
-                f"{mission.flight_number} deice complete: {fluid['concentration']}% "
-                f"{spoken_fluid}, Start Time "
-                f"{local_start.replace(':', '')} local."
-            ),
-        }
+            and first_pass_valid and final_start and final_end and final_start <= final_end):
+        script = pilot_readback(
+            gateway_code=operation.gateway_code, flight=mission.flight_number, tail=tail, fluid=fluid,
+            local_start=format_local_hhmm(final_start, mission.timezone or None),
+        )
     block_out = mission.actual_block_out_datetime_utc
     return {
         "mission_id": mission.id,
