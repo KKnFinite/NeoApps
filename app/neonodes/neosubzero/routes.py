@@ -1068,6 +1068,7 @@ def _save_deice_qualification(access):
 @gateway_node_required("subzero")
 def departure_deice_mutate():
     acknowledged_version = None
+    entered_radio_pending = False
     action = str(request.form.get('action') or '').strip().lower()
     if action in {'reset', 'undo_clear', 'radio_complete'} and not user_can('neosubzero.coordinator.edit'):
         return 'Access denied.', 403
@@ -1099,6 +1100,8 @@ def departure_deice_mutate():
         if (action == 'reset' and submitted_id is None) or submitted_id not in (None, getattr(event, 'id', None)):
             raise NeoSubZeroEvidenceError('The treatment event changed. Reload this physical tail.')
         require_version(event, request.form.get('expected_version'), 'Departure deice')
+        from app.services.neosubzero_radio import radio_pending
+        was_radio_pending = radio_pending(event)
         changed_event = mutate_departure_deice(
             operation,
             mission,
@@ -1111,6 +1114,7 @@ def departure_deice_mutate():
         from app.services.live_collaboration import entity_version
         acknowledged_version = entity_version(changed_event)
         acknowledged_event_id = changed_event.id
+        entered_radio_pending = action == 'clear' and not was_radio_pending and radio_pending(changed_event)
         db.session.commit()
         flash("DEPARTURE DEICE SAVED.", "success")
     except (ValueError, IntegrityError) as exc:
@@ -1128,6 +1132,8 @@ def departure_deice_mutate():
     if acknowledged_version is not None:
         response.headers['X-NeoSubZero-Event-Version'] = acknowledged_version
         response.headers['X-NeoSubZero-Event-ID'] = str(acknowledged_event_id)
+        if entered_radio_pending:
+            response.headers['X-NeoSubZero-Radio-Pending'] = '1'
     return response
 
 

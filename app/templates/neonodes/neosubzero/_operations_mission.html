@@ -1,5 +1,5 @@
 {% from 'neonodes/neosubzero/_operations_inline.html' import inline_feedback, collapse_button %}
-{% from 'neonodes/neosubzero/_operations_outbound_controls.html' import workspace, quick_actions with context %}
+{% from 'neonodes/neosubzero/_operations_outbound_controls.html' import workspace, quick_actions, radio_section with context %}
 {% from 'neonodes/neosubzero/_departure_deice.html' import treatment_form, spray_reason with context %}
 {% macro treatment_status() -%}
     <strong>{% if row.visual_state == 'gone' %}<span class="ops-list-label">GONE · </span>{{ row.visual_label.removeprefix('GONE · ') }}{% else %}{{ row.visual_label }}{% endif %}</strong>{% if row.pretreat_milestones_complete and row.visual_state != 'pretreated' %}<span class="ops-pretreated">PRETREATED</span>{% endif %}
@@ -29,9 +29,18 @@
         <p>No matching departure deice event is available to reset. Review the recorded tail status.</p>
         {% endif %}
         <div class="ops-outbound-primary">
-            <span class="ops-outbound-identity ops-identity"><strong>{{ row.tail }}</strong><span>{{ row.flight }}</span></span>
-            <div class="ops-outbound-location ops-location"><strong>{{ row.parking }}</strong><span>ETD {{ row.etd }} · {{ row.destination }}</span>{% if row.final_start %}<strong class="ops-pilot-start">PILOT START {{ row.final_start }}</strong>{% endif %}</div>
-            <div class="ops-outbound-status ops-status">{{ treatment_status() }}{{ quick_actions(row) }}</div>
+            <div class="ops-outbound-metadata">
+                <strong class="ops-outbound-flight">{{ row.flight }}</strong>
+                <strong class="ops-outbound-tail">{{ row.tail }}</strong>
+                <span>{{ row.destination }}</span>
+                <span>{{ row.parking }}</span>
+                <span class="ops-outbound-etd">{{ row.etd }}</span>
+            </div>
+            <div class="ops-outbound-status ops-status">
+                {{ treatment_status() }}
+                {% if row.final_start %}<strong class="ops-pilot-start">PILOT START {{ row.final_start }}</strong>{% endif %}
+                {{ quick_actions(row) }}
+            </div>
             <div class="ops-outbound-reason" data-ops-reason-home>
                 {% if row.event and not row.identity_conflict %}
                 <div data-ops-row-reason>
@@ -48,6 +57,7 @@
         <button type="button" class="ops-disclosure-chevron ops-list-chevron" data-ops-expand-details aria-label="Details for {{ row.flight }} {{ row.tail }}" aria-expanded="{{ 'true' if selected and row.mission_id == selected.mission_id else 'false' }}"></button>
         <details class="ops-outbound-extra" data-ops-disclosure="mission-details">
         <summary>DETAILS</summary>
+        {{ radio_section(row) }}
         {% if row.mission_id in mobile_missions %}{{ workspace(row, inline=true, show_treatment=false) }}
         {% else %}<p class="ops-inline-loading" role="status">Loading current aircraft…</p>{% endif %}
         {{ collapse_button() }}

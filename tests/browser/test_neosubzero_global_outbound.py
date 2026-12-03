@@ -59,7 +59,6 @@ class GlobalOutboundBrowserTest(TestCase):
                         with case.app.app_context():
                             event = NeoSubZeroDepartureDeiceEvent.query.filter_by(sort_date_mission_id=mid, reset_at_utc=None).one()
                             self.assertIsNone(event.radio_completed_at_utc)
-                        mission.locator('[data-ops-radio]:visible').click()
                         expect(mission.locator('[data-radio-script]')).to_be_visible()
                         old = mission.locator('[data-ops-inline]').element_handle()
                         acknowledged(old,lambda:mission.get_by_role('button',name='RADIO COMPLETE',exact=True).click())
@@ -138,13 +137,13 @@ class GlobalOutboundBrowserTest(TestCase):
                                 expect(planned.locator('[data-subzero-pass="1"] legend')).to_have_css('color','rgb(255, 179, 97)')
                                 expect(planned.locator('[data-subzero-pass="2"] legend')).to_have_css('color','rgb(119, 229, 161)')
                                 if layout == 'list':
-                                    pilot_start = fin.locator('.ops-outbound-location .ops-pilot-start')
+                                    pilot_start = fin.locator('.ops-outbound-status .ops-pilot-start')
                                     self.assertTrue(pilot_start.evaluate('el => el.scrollWidth <= el.clientWidth + 1'))
                                     expect(fin.locator('select[name="treatment_plan"]:visible')).to_have_css('background-color','rgb(224, 233, 238)')
                                     expect(fin.locator('.ops-outbound-extra')).to_have_css('display','none')
                                     primary = planned.locator('.ops-outbound-primary')
-                                    cells = primary.locator(':is(.ops-outbound-identity,.ops-outbound-location,.ops-outbound-status,.ops-outbound-plan,.ops-outbound-reason,[data-subzero-pass]):visible')
-                                    expect(cells).to_have_count(7)
+                                    cells = primary.locator(':is(.ops-outbound-metadata > *, .ops-outbound-status,.ops-outbound-plan,.ops-outbound-reason,[data-subzero-pass]):visible')
+                                    expect(cells).to_have_count(10)
                                     coordinates = "els => els.map(e => e.getBoundingClientRect().x)"
                                     headers = page.locator('.ops-outbound-columns > span').evaluate_all(coordinates)
                                     positions = sorted(cells.evaluate_all(coordinates))
@@ -207,7 +206,7 @@ class GlobalOutboundBrowserTest(TestCase):
                             self.assertFalse(page.evaluate('document.documentElement.scrollWidth>innerWidth+1'))
                             primary=row(mid).locator('.ops-outbound-primary')
                             expect(primary).to_be_visible();self.assertLess(primary.bounding_box()['height'],95)
-                            cells = ['.ops-outbound-identity', '.ops-outbound-location', '.ops-outbound-status', '.ops-outbound-plan', '.ops-outbound-reason', '[data-subzero-pass="1"]']
+                            cells = [*(f'.ops-outbound-metadata > :nth-child({n})' for n in range(1, 6)), '.ops-outbound-status', '.ops-outbound-plan', '.ops-outbound-reason', '[data-subzero-pass="1"]']
                             if index: cells.append('[data-subzero-pass="2"]')
                             boxes = [primary.locator(cell).bounding_box() for cell in cells]
                             self.assertEqual([b['x'] for b in boxes], sorted(b['x'] for b in boxes))
@@ -218,18 +217,17 @@ class GlobalOutboundBrowserTest(TestCase):
                         if index:
                             change(mid,'pass2_start','22:16');change(mid,'pass2_end','22:20')
                         expect(row(mid)).to_have_attribute('data-status','fin')
-                        expect(row(mid).locator('.ops-outbound-location')).to_contain_text('PILOT START '+('22:16' if index else '22:10'))
+                        expect(row(mid).locator('.ops-outbound-status')).to_contain_text('PILOT START '+('22:16' if index else '22:10'))
                         if index==2:
                             mark_departed(mid)
                             desktop_evidence(mid)
                         quick(mid,'clear');expect(row(mid)).to_have_attribute('data-status','radio-pending')
                         expect(row(mid)).to_have_css('background-color','rgb(240, 45, 159)')
                         self.assertEqual(row(mid).locator('[data-ops-quick-actions] button[value="radio_complete"]').count(),0)
-                        # RADIO opens only this mission's inline readback.
-                        row(mid).locator('[data-ops-radio]:visible').click()
                         expect(row(mid).locator('[data-radio-script]')).to_be_visible()
                         row(mid).locator('[data-ops-expand-details]').click()
-                        expect(row(mid)).to_have_attribute('data-status','radio-pending')
+                        expect(row(mid).locator('[data-radio-script]')).to_be_hidden()
+                        row(mid).locator('[data-ops-expand-details]').click()
                         complete_radio(mid)
                         self.assertFalse(row(mid).locator('.ops-outbound-extra').evaluate('el=>el.open'))
 

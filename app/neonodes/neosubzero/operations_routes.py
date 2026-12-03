@@ -130,9 +130,21 @@ def operations_preferences_mutate():
 @bp.route('/operations/plan-all', methods=['GET', 'POST'])
 @gateway_node_required('subzero')
 def operations_plan_all():
+    return _operations_bulk_plan(unplan=False)
+
+
+@bp.route('/operations/unplan-all', methods=['GET', 'POST'])
+@gateway_node_required('subzero')
+def operations_unplan_all():
+    return _operations_bulk_plan(unplan=True)
+
+
+def _operations_bulk_plan(*, unplan):
     from sqlalchemy.exc import IntegrityError
     from app.neonodes.neosubzero.release2_routes import can_manage_operations
-    from app.services.neosubzero_plan_all import persist_plans, review_plans
+    from app.services.neosubzero_plan_all import persist_plans, persist_unplans, review_plans
+
+    label = 'UNPLAN ALL' if unplan else 'PLAN ALL'
 
     if not legacy.can_view_outbound() or not can_manage_operations():
         return jsonify(error='Access denied.'), 403
@@ -148,19 +160,20 @@ def operations_plan_all():
     if not operation or operation.locked_at_utc or operation.archived_at_utc:
         return jsonify(error='This Sort is locked or archived.'), 409
     try:
-        eligible, preview = review_plans(operation, actor_id=current_user.id, lock=apply)
+        eligible, preview = review_plans(operation, actor_id=current_user.id, lock=apply, unplan=unplan)
         if apply:
             if preview['revision'] != values.get('revision'):
                 db.session.rollback()
-                return jsonify(error='The selection changed. Review PLAN ALL again before applying.'), 409
-            persist_plans(operation, eligible, current_user.id)
+                return jsonify(error=f'The selection changed. Review {label} again before applying.'), 409
+            persist = persist_unplans if unplan else persist_plans
+            persist(operation, eligible, current_user.id)
             db.session.commit()
         response = jsonify(preview)
         response.headers['Cache-Control'] = 'no-store'
         return response
     except IntegrityError:
         db.session.rollback()
-        return jsonify(error='Planning conflicted with another save. Review PLAN ALL again.'), 409
+        return jsonify(error=f'Planning conflicted with another save. Review {label} again.'), 409
 
 
 @bp.route('/operations/mutate', methods=['POST'])
@@ -221,4 +234,6 @@ def operations_mutate():
     if response.headers.get('X-NeoSubZero-Event-Version'):
         receipt = dict(version=response.headers['X-NeoSubZero-Event-Version'],
                        event_id=response.headers.get('X-NeoSubZero-Event-ID'))
+    if response.headers.get('X-NeoSubZero-Radio-Pending') == '1':
+        receipt['radio_pending'] = True
     return jsonify(ok=True, message=' '.join(message for _category, message in messages) or 'Saved.', **receipt)
