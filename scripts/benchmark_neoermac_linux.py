@@ -81,6 +81,27 @@ def application():
             if action == "checkpoint":
                 from app.services.background_deadlines import plan
                 plan(fixture.OPEN.astimezone(timezone.utc).replace(tzinfo=None), safety=True)
+            elif action == "lineup":
+                from app.models import Gateway, MasterFlightSchedule, NeoErmacBuildingLineup
+                from tests.neoermac_flight_fixture import select as select_lineup
+                gateway = Gateway.query.filter_by(code="RFD").one()
+                lineup = NeoErmacBuildingLineup.query.filter_by(gateway_id=gateway.id, runout_key="green_runout").one()
+                field = "west_destination_2_slot_2"
+                choices = [m.id for m in MasterFlightSchedule.query.filter_by(gateway_id=gateway.id, sort_name="night")
+                           .order_by(MasterFlightSchedule.id).limit(2)]
+                choice = choices[1] if lineup.flight_assignments.get(field) == choices[0] else choices[0]
+                select_lineup(gateway, "green_runout", field, choice)
+                db.session.commit()
+            elif action == "rlc":
+                row = SortDateMission.query.filter_by(flight_number="UPS8704").one()
+                row.ramp_load_completed_at_utc = (None if row.ramp_load_completed_at_utc else
+                                                  fixture.OPEN.astimezone(timezone.utc).replace(tzinfo=None))
+                db.session.commit()
+            elif action == "uld":
+                from app.models import NeoErmacUldRequest
+                row = NeoErmacUldRequest.query.order_by(NeoErmacUldRequest.id).first()
+                row.a1_count = 2 if row.a1_count == 1 else 1
+                db.session.commit()
             elif action in {"edit", "end"}:
                 row = SortDateMission.query.filter(
                     SortDateMission.flight_number.in_(("UPS8700", "ALT8700", "END8700"))).one()
@@ -135,7 +156,8 @@ def wait_started(process, base, unit):
     raise TimeoutError("Gunicorn failed its loopback startup check.")
 
 
-def exercise(app, base, path, relay, http_relay, viewers, duration, burst, display_edit, burst_count, service_writers):
+def exercise(app, base, path, relay, http_relay, viewers, duration, burst, display_edit, burst_count, service_writers,
+             mixed_writes):
     cookies = []
     for index in range(viewers):
         client = app.test_client()
@@ -210,7 +232,12 @@ def exercise(app, base, path, relay, http_relay, viewers, duration, burst, displ
             time.sleep(1)
             if service_writers and number == 0:
                 service_work("checkpoint")
-            edit()
+            if mixed_writes and number % 20 == 5:
+                service_work("lineup")
+            elif mixed_writes and number % 10 in (3, 7):
+                service_work("rlc" if number % 10 == 3 else "uld")
+            else:
+                edit()
         time.sleep(1)
         edit_at, _ = edit(last_burst_edit=True)
 
@@ -303,7 +330,7 @@ def verify_running_rollback(app, base, directory):
 
 
 def trial(app, schema, directory, viewers, pilot, duration, logs, rebuild_interval, burst, display_edit, burst_count,
-          service_writers=False):
+          service_writers=False, mixed_writes=False):
     relay = ThreadingTCPServer(("127.0.0.1", 0), WireRelay)
     url = make_url(fixture.URI)
     relay.target = ("127.0.0.1", url.port)
@@ -336,7 +363,7 @@ def trial(app, schema, directory, viewers, pilot, duration, logs, rebuild_interv
             try:
                 path = wait_started(process, base, unit)
                 result = exercise(app, measured_http, path, relay, http_relay, viewers, duration, burst, display_edit,
-                                  burst_count, service_writers)
+                                  burst_count, service_writers, mixed_writes)
                 if pilot and service_writers:
                     result["post_measurement_rollback"] = verify_running_rollback(app, base, directory)
                 files = list(directory.glob("*.snapshot"))
@@ -365,6 +392,8 @@ def main():
     parser.add_argument("--burst", action="store_true")
     parser.add_argument("--service-writers", action="store_true",
                         help="Charge edits and one real archive discovery pass to the measured application and SQL relay.")
+    parser.add_argument("--mixed-writes", action="store_true",
+                        help="Include lineup assignment, R-LC and ULD changes in the committed write burst.")
     parser.add_argument("--burst-edits", type=int, default=16)
     parser.add_argument("--display-edit", action="store_true",
                         help="Measure propagation of an actual visible flight-number change.")
@@ -376,6 +405,8 @@ def main():
     fixture.assert_disposable(fixture.URI)
     if args.service_writers and not (args.burst and args.display_edit and (args.pilot_only or args.baseline_only)):
         parser.error("Use separate fresh baseline/pilot fixtures with --burst --display-edit.")
+    if args.mixed_writes and not args.service_writers:
+        parser.error("Mixed writes must run in the measured service.")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     results = []
     with fixture.disposable_fixture(missions=60, users=10, populated=True,
@@ -390,7 +421,7 @@ def main():
                 app.extensions.pop("ermac_snapshot_store", None)
                 result = trial(app, schema, directory, count, pilot, args.seconds, args.output.parent / str(interval),
                                interval if pilot else 0, args.burst, args.display_edit, args.burst_edits,
-                               args.service_writers)
+                               args.service_writers, args.mixed_writes)
                 results.append(result)
                 args.output.write_text(json.dumps(results, indent=2), encoding="utf-8")
                 print(f"{result['mode']} {count}: p95 {result['p95_ms']:.1f} ms", flush=True)

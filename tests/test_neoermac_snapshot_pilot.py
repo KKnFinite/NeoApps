@@ -80,8 +80,8 @@ def disposable_fixture(missions=4, users=3, *, populated=False, install_pilot=Tr
         try:
             with app.app_context():
                 db.create_all()
-                from app.services.neoermac_publication_fence import install
                 if install_pilot:
+                    from app.services.neoermac_publication_fence import install
                     with db.engine.begin() as migration:
                         install(migration)
                 gateway = ensure_default_gateway_and_nodes()
