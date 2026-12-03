@@ -24,6 +24,7 @@ class NeoRainFuelReviewAcknowledgement(db.Model):
     )
     fuel_revision = db.Column(db.String(96), nullable=False)
     reviewed_by_user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    evidence = db.Column(db.JSON)
     reviewed_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
 
     operation = db.relationship("SortDateOperation")

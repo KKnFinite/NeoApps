@@ -38,7 +38,7 @@ from app.services.neorain_outbound_service_fields import (
 from app.services.neorain_fuel_authority import (
     RAIN_FUEL_SOURCE_NEO,
     completed_scorpion_fuel_by_mission,
-    fuel_review_pending_by_mission,
+    planner_fuel_states,
     google_rain_fuel_by_mission,
     rain_fuel_data_source,
     scorpion_board_fuel_by_mission,
@@ -118,24 +118,9 @@ def neorain_outbound_context(gateway, *, operation=_OPERATION_UNSET):
         operation = current_neorain_outbound_operation(gateway)
     refresh = neorain_outbound_refresh_status(gateway, operation=operation)
     missions = _outbound_departure_missions(operation)
-    fuel_source = rain_fuel_data_source(
-        gateway, getattr(operation, "sort_name", None)
-    )
-    fuel_by_mission = (
-        completed_scorpion_fuel_by_mission(operation)
-        if fuel_source == RAIN_FUEL_SOURCE_NEO
-        else google_rain_fuel_by_mission(operation)
-    )
     return {
         "operation": operation,
-        "rows": _outbound_rows(
-            operation,
-            missions=missions,
-            fuel_source=fuel_source,
-            fuel_by_mission=fuel_by_mission,
-            fuel_review_pending=fuel_review_pending_by_mission(operation, fuel_by_mission)
-            if fuel_source == RAIN_FUEL_SOURCE_NEO else {},
-        ),
+        "rows": _outbound_rows(operation, missions=missions),
         "late_summary": _outbound_late_summary(missions),
         "flight_data": _completed_flight_data(missions),
         "staffing_summary": neorain_outbound_staffing_summary(operation),
@@ -501,6 +486,62 @@ def neorain_inbound_refresh_status(gateway, *, operation=None):
     return _board_refresh_status(gateway, operation, NEORAIN_INBOUND_REFRESH_KEY)
 
 
+def _fuel_revision_inputs(gateway, operation, ids=None):
+    operation_id = operation.id if operation else None
+    assignment = NeoScorpionFuelAssignment
+    work = NeoScorpionFuelWorkState
+    def scope(model):
+        criteria = [model.sort_date_operation_id == operation_id]
+        if ids is not None:
+            criteria.append(model.sort_date_mission_id.in_(ids))
+        return criteria
+    assignment_ids = select(assignment.id).where(*scope(assignment))
+    work_ids = select(work.id).where(work.fuel_assignment_id.in_(assignment_ids))
+    events = NeoScorpionFuelingEvent
+    event_scope = events.sort_date_operation_id == operation_id if ids is None else events.fuel_assignment_id.in_(assignment_ids)
+    return (
+        _revision_aggregate("rain_fuel_source", MotherBrainGoogleIntegrationSetting, MotherBrainGoogleIntegrationSetting.updated_at,
+            MotherBrainGoogleIntegrationSetting.gateway_id == gateway.id,
+            MotherBrainGoogleIntegrationSetting.sort_name == (operation.sort_name if operation else "night")),
+        _revision_aggregate("google_fuel", NeoRainGoogleFuelValue, NeoRainGoogleFuelValue.updated_at, *scope(NeoRainGoogleFuelValue)),
+        _revision_aggregate("scorpion_assignments", assignment, assignment.updated_at, *scope(assignment)),
+        _revision_aggregate("scorpion_events", events, events.updated_at, event_scope),
+        _revision_aggregate("scorpion_work", work, work.updated_at, work.fuel_assignment_id.in_(assignment_ids)),
+        _revision_aggregate("scorpion_tanks", NeoScorpionFuelTankState, NeoScorpionFuelTankState.updated_at,
+            NeoScorpionFuelTankState.fuel_work_state_id.in_(work_ids)),
+        _revision_aggregate("fuel_review", NeoRainFuelReviewAcknowledgement, NeoRainFuelReviewAcknowledgement.reviewed_at,
+            *scope(NeoRainFuelReviewAcknowledgement)),
+    )
+
+
+def planner_revision(gateway, operation, person, can_ack):
+    if operation is None:
+        return ""
+    from app.models import NeoScorpionTailFuelState, SortDateTailState
+    mission = SortDateMission
+    scope = assigned_planner_missions(operation, person.id).with_entities(mission.id, mission.assigned_tail_number,
+        mission.destination, mission.master_flight_schedule_id).cte("planner_departures")
+    ids = select(scope.c.id)
+    tails = select(scope.c.assigned_tail_number)
+    inputs = [
+        _revision_aggregate("missions", mission, mission.updated_at, mission.id.in_(ids)),
+        _revision_aggregate("master", MasterFlightSchedule, MasterFlightSchedule.updated_at,
+            MasterFlightSchedule.id.in_(select(scope.c.master_flight_schedule_id))),
+        _revision_aggregate("connections", mission, mission.updated_at, mission.sort_date_operation_id == operation.id,
+            db.or_(db.and_(mission.mission_type == "arrival", mission.assigned_tail_number.in_(tails)),
+                   db.and_(mission.mission_type == "departure", mission.destination.in_(select(scope.c.destination))))),
+        *_fuel_revision_inputs(gateway, operation, ids),
+    ]
+    inputs.append(_revision_aggregate("tail_state", SortDateTailState, SortDateTailState.updated_at,
+        SortDateTailState.gateway_code == gateway.code, SortDateTailState.sort_date == operation.sort_date,
+        SortDateTailState.sort_name == operation.sort_name, SortDateTailState.tail_number.in_(tails)))
+    for model in (SortDateParkingAssignment, NeoScorpionTailFuelState):
+        inputs.append(_revision_aggregate(model.__tablename__, model, model.updated_at,
+            model.sort_date_operation_id == operation.id, model.tail_number.in_(tails)))
+    rows = sorted(tuple(row) for row in db.session.execute(union_all(*inputs)))
+    return hashlib.sha256(repr((operation.id, operation.updated_at, person.id, can_ack, rows)).encode()).hexdigest()
+
+
 def neorain_outbound_revision(gateway, *, operation=_OPERATION_UNSET):
     """Compact revision for the persisted inputs rendered on the Outbound board."""
     if operation is _OPERATION_UNSET:
@@ -516,7 +557,16 @@ def neorain_outbound_revision(gateway, *, operation=_OPERATION_UNSET):
         if operation_id is not None
         else SortDateParkingAssignment.sort_date_operation_id.is_(None)
     )
+    from app.models.staffing_account_identity import StaffingAccountIdentity as Identity
+    ack = NeoRainFuelReviewAcknowledgement
+    authorized_receipts = _revision_aggregate("linked_receipts", ack, ack.reviewed_at,
+        ack.sort_date_operation_id == operation_id, Identity.state == "linked", StaffingPerson.active.is_(True),
+        StaffingWorkAssignment.active.is_(True), StaffingWorkAssignment.work_area_unit_id.in_(_load_planner_work_area_ids()),
+        Identity.person_id == ack.evidence["fuel"]["planner"].as_integer()
+    ).select_from(ack).join(Identity, Identity.user_id == ack.reviewed_by_user_id).join(
+        StaffingPerson, StaffingPerson.id == Identity.person_id).join(StaffingWorkAssignment)
     aggregates = (
+        authorized_receipts,
         _revision_aggregate(
             "missions",
             SortDateMission,
@@ -542,16 +592,7 @@ def neorain_outbound_revision(gateway, *, operation=_OPERATION_UNSET):
             MasterFlightSchedule.mission_type == "departure",
             MasterFlightSchedule.active.is_(True),
         ),
-        _revision_aggregate("rain_fuel_source", MotherBrainGoogleIntegrationSetting, MotherBrainGoogleIntegrationSetting.updated_at, MotherBrainGoogleIntegrationSetting.gateway_id == gateway.id, MotherBrainGoogleIntegrationSetting.sort_name == (operation.sort_name if operation else "night")),
-        _revision_aggregate("google_fuel", NeoRainGoogleFuelValue, NeoRainGoogleFuelValue.updated_at, NeoRainGoogleFuelValue.sort_date_operation_id == operation_id) if operation_id else _revision_aggregate("google_fuel", NeoRainGoogleFuelValue, NeoRainGoogleFuelValue.updated_at, NeoRainGoogleFuelValue.id.is_(None)),
-        _revision_aggregate("scorpion_assignments", NeoScorpionFuelAssignment, NeoScorpionFuelAssignment.updated_at, NeoScorpionFuelAssignment.sort_date_operation_id == operation_id) if operation_id else _revision_aggregate("scorpion_assignments", NeoScorpionFuelAssignment, NeoScorpionFuelAssignment.updated_at, NeoScorpionFuelAssignment.id.is_(None)),
-        _revision_aggregate("scorpion_events", NeoScorpionFuelingEvent, NeoScorpionFuelingEvent.updated_at, NeoScorpionFuelingEvent.sort_date_operation_id == operation_id) if operation_id else _revision_aggregate("scorpion_events", NeoScorpionFuelingEvent, NeoScorpionFuelingEvent.updated_at, NeoScorpionFuelingEvent.id.is_(None)),
-        _revision_aggregate("scorpion_work", NeoScorpionFuelWorkState, NeoScorpionFuelWorkState.updated_at,
-            NeoScorpionFuelWorkState.fuel_assignment_id.in_(select(NeoScorpionFuelAssignment.id).where(NeoScorpionFuelAssignment.sort_date_operation_id == operation_id))),
-        _revision_aggregate("scorpion_tanks", NeoScorpionFuelTankState, NeoScorpionFuelTankState.updated_at,
-            NeoScorpionFuelTankState.fuel_work_state_id.in_(select(NeoScorpionFuelWorkState.id).join(NeoScorpionFuelAssignment,
-                NeoScorpionFuelAssignment.id == NeoScorpionFuelWorkState.fuel_assignment_id).where(NeoScorpionFuelAssignment.sort_date_operation_id == operation_id))),
-        _revision_aggregate("fuel_review", NeoRainFuelReviewAcknowledgement, NeoRainFuelReviewAcknowledgement.reviewed_at, NeoRainFuelReviewAcknowledgement.sort_date_operation_id == operation_id) if operation_id else _revision_aggregate("fuel_review", NeoRainFuelReviewAcknowledgement, NeoRainFuelReviewAcknowledgement.reviewed_at, NeoRainFuelReviewAcknowledgement.id.is_(None)),
+        *_fuel_revision_inputs(gateway, operation),
         _revision_aggregate("outbound_service", NeoRainOutboundServiceState, NeoRainOutboundServiceState.updated_at, NeoRainOutboundServiceState.sort_date_operation_id == operation_id) if operation_id else _revision_aggregate("outbound_service", NeoRainOutboundServiceState, NeoRainOutboundServiceState.updated_at, NeoRainOutboundServiceState.id.is_(None)),
     )
     rows = sorted(
@@ -582,7 +623,17 @@ def neorain_outbound_revision(gateway, *, operation=_OPERATION_UNSET):
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
-def _outbound_rows(operation, *, missions=None, fuel_source=None, fuel_by_mission=None, fuel_review_pending=None):
+def board_fuel_states(operation, missions, eligible_ids):
+    source = rain_fuel_data_source(operation.gateway, operation.sort_name)
+    ids = [mission.id for mission in missions]
+    finals = completed_scorpion_fuel_by_mission(operation, include_identity=True, mission_ids=ids)
+    center = finals if source == RAIN_FUEL_SOURCE_NEO else google_rain_fuel_by_mission(operation, mission_ids=ids, include_version=True)
+    projection = scorpion_board_fuel_by_mission(operation, missions, finals=finals, include_evidence=True)
+    states = planner_fuel_states(operation, missions, projection, center, source, eligible_ids)
+    return source, center, states
+
+
+def _outbound_rows(operation, *, missions):
     if operation is None:
         return []
     parking_by_tail = {
@@ -592,19 +643,13 @@ def _outbound_rows(operation, *, missions=None, fuel_source=None, fuel_by_missio
         ).all()
         if _tail_key(assignment.tail_number)
     }
-    if missions is None:
-        missions = _outbound_departure_missions(operation)
     eligible_planners = eligible_neorain_load_planners()
     eligible_person_ids = {planner.id for planner in eligible_planners}
     planner_contacts = neorain_load_planner_contacts(
         operation.gateway if operation is not None else None,
         eligible_planners,
     )
-    fuel_source = fuel_source or rain_fuel_data_source(operation.gateway, operation.sort_name)
-    if fuel_by_mission is None:
-        fuel_by_mission = completed_scorpion_fuel_by_mission(operation) if fuel_source == RAIN_FUEL_SOURCE_NEO else google_rain_fuel_by_mission(operation)
-    if fuel_review_pending is None:
-        fuel_review_pending = fuel_review_pending_by_mission(operation, fuel_by_mission) if fuel_source == RAIN_FUEL_SOURCE_NEO else {}
+    fuel_source, fuel_by_mission, states = board_fuel_states(operation, missions, eligible_person_ids)
     from app.services.departure_labels import departure_occurrences, destination_label
     ranks = departure_occurrences(missions, operation)
     service_by_mission = outbound_service_states(operation)
@@ -617,15 +662,13 @@ def _outbound_rows(operation, *, missions=None, fuel_source=None, fuel_by_missio
             planner_contacts=planner_contacts,
             fuel_source=fuel_source,
             fuel_value=fuel_by_mission.get(mission.id, {}),
-            fuel_review_pending=bool(fuel_review_pending.get(mission.id)),
             service_state=service_by_mission.get(mission.id),
             display_destination=destination_label(mission.destination, ranks.get(mission.id)),
         )
         for mission in missions
     ]
-    board_fuel = scorpion_board_fuel_by_mission(operation, missions)
     for row in rows:
-        row.update(board_fuel.get(row['mission_id'], {}))
+        row.update(states[row['mission_id']][0])
     return sorted(rows, key=_row_sort_key)
 
 
@@ -637,8 +680,6 @@ def neorain_outbound_late_summary(operation):
 def eligible_neorain_load_planners():
     """Return active people assigned to the canonical Load Planners Work Area."""
     work_area_ids = _load_planner_work_area_ids()
-    if not work_area_ids:
-        return []
     return (
         StaffingPerson.query.join(StaffingWorkAssignment)
         .filter(
@@ -653,6 +694,34 @@ def eligible_neorain_load_planners():
         )
         .all()
     )
+
+
+def linked_load_planner(user, *, lock=False):
+    """Use only reconciled identity and active membership in the lineup's work area."""
+    from app.models.staffing_account_identity import StaffingAccountIdentity as Identity
+    from app.services.staffing_identity import ID
+    if not user.is_active or not ID.fullmatch((user.employee_id or "").strip()):
+        return None
+    query = StaffingPerson.query.join(Identity, Identity.person_id == StaffingPerson.id).join(
+        StaffingWorkAssignment).filter(Identity.user_id == user.id, Identity.state == 'linked',
+            StaffingPerson.active.is_(True), StaffingWorkAssignment.active.is_(True),
+            StaffingWorkAssignment.work_area_unit_id.in_(_load_planner_work_area_ids()))
+    if lock:
+        return query.with_for_update(read=True).first()
+    from app.services.request_cache import request_cached
+    return request_cached("rain.linked_planner", user.id, query.first)
+
+
+def assigned_planner_missions(operation, person_id):
+    master = MasterFlightSchedule
+    mission = SortDateMission
+    return mission.query.outerjoin(master, master.id == mission.master_flight_schedule_id).filter(
+        mission.sort_date_operation_id == operation.id, mission.gateway_code == operation.gateway_code,
+        mission.sort_name == operation.sort_name, mission.mission_type == 'departure', mission.master_retirement.is_(None),
+        db.or_(db.and_(mission.master_flight_schedule_id.is_(None), mission.load_planner_person_id == person_id),
+               db.and_(master.gateway_code == operation.gateway_code, master.sort_name == operation.sort_name,
+                       master.mission_type == 'departure', master.active.is_(True), master.load_planner_person_id == person_id,
+                       db.or_(master.gateway_id.is_(None), master.gateway_id == operation.gateway_id))))
 
 
 def effective_neorain_load_planner(mission, *, eligible_person_ids=None):
@@ -796,26 +865,24 @@ def _load_planner_work_area_ids():
     department = aliased(StaffingUnit)
     operation = aliased(StaffingUnit)
     staffing_sort = aliased(StaffingUnit)
-    return list(
-        db.session.scalars(
-            select(work_area.id)
-            .join(department, work_area.parent_id == department.id)
-            .join(operation, department.parent_id == operation.id)
-            .join(staffing_sort, operation.parent_id == staffing_sort.id)
-            .where(
-                work_area.active.is_(True),
-                department.active.is_(True),
-                operation.active.is_(True),
-                staffing_sort.active.is_(True),
-                work_area.unit_type == "work_area",
-                department.unit_type == "department",
-                operation.unit_type == "operation",
-                staffing_sort.unit_type == "sort",
-                func.lower(work_area.name) == _LOAD_PLANNER_UNIT_PATH[3],
-                func.lower(department.name) == _LOAD_PLANNER_UNIT_PATH[2],
-                func.lower(operation.name) == _LOAD_PLANNER_UNIT_PATH[1],
-                func.lower(staffing_sort.name) == _LOAD_PLANNER_UNIT_PATH[0],
-            )
+    return (
+        select(work_area.id)
+        .join(department, work_area.parent_id == department.id)
+        .join(operation, department.parent_id == operation.id)
+        .join(staffing_sort, operation.parent_id == staffing_sort.id)
+        .where(
+            work_area.active.is_(True),
+            department.active.is_(True),
+            operation.active.is_(True),
+            staffing_sort.active.is_(True),
+            work_area.unit_type == "work_area",
+            department.unit_type == "department",
+            operation.unit_type == "operation",
+            staffing_sort.unit_type == "sort",
+            func.lower(work_area.name) == _LOAD_PLANNER_UNIT_PATH[3],
+            func.lower(department.name) == _LOAD_PLANNER_UNIT_PATH[2],
+            func.lower(operation.name) == _LOAD_PLANNER_UNIT_PATH[1],
+            func.lower(staffing_sort.name) == _LOAD_PLANNER_UNIT_PATH[0],
         )
     )
 
@@ -1035,16 +1102,8 @@ def neorain_outbound_row(mission, operation):
         if _tail_key(assignment.tail_number)
     }
     eligible_planners = eligible_neorain_load_planners()
-    fuel_source = rain_fuel_data_source(operation.gateway, operation.sort_name)
-    fuel_by_mission = (
-        completed_scorpion_fuel_by_mission(operation)
-        if fuel_source == RAIN_FUEL_SOURCE_NEO
-        else google_rain_fuel_by_mission(operation)
-    )
-    fuel_pending = (
-        fuel_review_pending_by_mission(operation, fuel_by_mission)
-        if fuel_source == RAIN_FUEL_SOURCE_NEO else {}
-    )
+    eligible_ids = {planner.id for planner in eligible_planners}
+    fuel_source, fuel_by_mission, states = board_fuel_states(operation, [mission], eligible_ids)
     row = _outbound_row(
         mission,
         operation,
@@ -1056,41 +1115,22 @@ def neorain_outbound_row(mission, operation):
         ),
         fuel_source=fuel_source,
         fuel_value=fuel_by_mission.get(mission.id, {}),
-        fuel_review_pending=bool(fuel_pending.get(mission.id)),
         service_state=NeoRainOutboundServiceState.query.filter_by(
             sort_date_operation_id=operation.id, sort_date_mission_id=mission.id,
         ).first(),
     )
-    row.update(scorpion_board_fuel_by_mission(operation, [mission]).get(mission.id, {}))
+    row.update(states[mission.id][0])
     row.pop("sort_time", None)
     row["departure_status"] = _normalized_status(mission.departure_status)
     return row
 
 
-def _outbound_row(
-    mission,
-    operation,
-    parking_by_tail,
-    *,
-    eligible_person_ids=None,
-    planner_contacts=None,
-    fuel_source=None,
-    fuel_value=None,
-    fuel_review_pending=False,
-    service_state=None,
-    display_destination=None,
-):
+def departure_display(mission, operation, parking_by_tail, display_destination):
     timing = mission_display_timing_data(mission, operation)
     planned = timing.get("adjusted_planned_departure_time") or mission.planned_datetime_local
     timezone_name = mission.timezone or None
     status = mission.display_departure_status or "scheduled"
     mobile_status = _mobile_flight_status(status)
-    late_metrics = neorain_late_metrics_inclusion(mission)
-    planner = effective_neorain_load_planner(
-        mission,
-        eligible_person_ids=eligible_person_ids,
-    )
-    fuel_value = fuel_value or {}
     return {
         "wave": timing.get("wave") or "-",
         "flight_number": _text(mission.flight_number),
@@ -1102,19 +1142,6 @@ def _outbound_row(
         "etd": format_local_hhmm(mission.eta_datetime_utc, timezone_name) or _time_value(planned),
         "status": mobile_status if status == "load_complete" else status.replace("_", " ").upper(),
         "mobile_status": mobile_status,
-        "load_planner": planner.full_name if planner else "UNASSIGNED",
-        "load_planner_contact": neorain_load_planner_contact_values(
-            (planner_contacts or {}).get(planner.id) if planner else None
-        ),
-        "elmac": format_local_hhmm(mission.elmac_completed_at_utc, timezone_name),
-        **serialize_outbound_service_state(service_state),
-        "fuel_source": fuel_source or rain_fuel_data_source(operation.gateway, operation.sort_name),
-        "neo_fuel": fuel_value.get("neo_fuel", ""),
-        "center_fuel": fuel_value.get("center_fuel", ""),
-        "neo_fuel_display": _fuel_display_value(fuel_value.get("neo_fuel", "")),
-        "center_fuel_display": _fuel_display_value(fuel_value.get("center_fuel", "")),
-        "fuel_revision": fuel_value.get("revision", ""),
-        "fuel_review_pending": fuel_review_pending,
         "ramp_load_complete": format_local_hhmm(
             mission.ramp_load_completed_at_utc, timezone_name
         ),
@@ -1125,11 +1152,67 @@ def _outbound_row(
             mission.actual_block_out_datetime_utc, timezone_name
         ),
         "departure_variance": _departure_variance(mission),
+        "sort_time": planned,
+        "mission_id": mission.id,
+    }
+
+
+def planner_rows(operation, person):
+    if operation is None:
+        return []
+    missions = assigned_planner_missions(operation, person.id).options(
+        joinedload(SortDateMission.master_flight_schedule).joinedload(MasterFlightSchedule.load_planner_person),
+        joinedload(SortDateMission.load_planner_person)).all()
+    if not missions:
+        return []
+    from app.services.departure_labels import destination_label, operation_departure_occurrences
+    ranks = operation_departure_occurrences(operation)
+    tails = {_tail_key(m.assigned_tail_number) for m in missions} - {''}
+    parking = dict(db.session.query(SortDateParkingAssignment.tail_number, SortDateParkingAssignment.position_code)
+        .filter(SortDateParkingAssignment.sort_date_operation_id == operation.id,
+                SortDateParkingAssignment.tail_number.in_(tails)).all())
+    _, center, states = board_fuel_states(operation, missions, {person.id})
+    rows = []
+    for mission in missions:
+        row = departure_display(mission, operation, parking, destination_label(mission.destination, ranks.get(mission.id)))
+        row.update(states[mission.id][0])
+        row['center_fuel_display'] = _fuel_display_value(center.get(mission.id, {}).get('center_fuel', ''))
+        rows.append(row)
+    return sorted(rows, key=_row_sort_key)
+
+
+def _outbound_row(
+    mission,
+    operation,
+    parking_by_tail,
+    *,
+    eligible_person_ids=None,
+    planner_contacts=None,
+    fuel_source=None,
+    fuel_value=None,
+    service_state=None,
+    display_destination=None,
+):
+    late_metrics = neorain_late_metrics_inclusion(mission)
+    planner = effective_neorain_load_planner(mission, eligible_person_ids=eligible_person_ids)
+    fuel_value = fuel_value or {}
+    return {
+        **departure_display(mission, operation, parking_by_tail, display_destination),
+        "load_planner": planner.full_name if planner else "UNASSIGNED",
+        "load_planner_contact": neorain_load_planner_contact_values(
+            (planner_contacts or {}).get(planner.id) if planner else None
+        ),
+        "elmac": format_local_hhmm(mission.elmac_completed_at_utc, mission.timezone),
+        **serialize_outbound_service_state(service_state),
+        "fuel_source": fuel_source or rain_fuel_data_source(operation.gateway, operation.sort_name),
+        "neo_fuel": fuel_value.get("neo_fuel", ""),
+        "center_fuel": fuel_value.get("center_fuel", ""),
+        "neo_fuel_display": _fuel_display_value(fuel_value.get("neo_fuel", "")),
+        "center_fuel_display": _fuel_display_value(fuel_value.get("center_fuel", "")),
+        "fuel_revision": fuel_value.get("revision", ""),
         "late_metrics_included": late_metrics["included"],
         "late_metrics_inclusion_source": late_metrics["source"],
         "no_return": "NO RETURN" if mission.departure_status == "departed" else "",
-        "sort_time": planned,
-        "mission_id": mission.id,
         "version": entity_version(mission),
         "delay_info": tuple(delay_entry_payload(entry) for entry in mission_delay_entries(mission)),
     }

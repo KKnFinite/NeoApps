@@ -96,6 +96,25 @@
                         else target.querySelector('.neorain-delay-existing-list').append(template.content);
                     }
                 }
+                for (const panel of root.querySelectorAll(`#delay-info-${missionId}, #mobile-flight-detail-${missionId}`)) {
+                    const mobile = panel.matches('[data-neorain-mobile-inline-detail]');
+                    const id = (mobile ? 'mobile-saved-delay-' : 'saved-delay-') + missionId;
+                    let summary = root.querySelector('#' + id);
+                    if (!summary && action !== 'delete') {
+                        summary = document.createElement(mobile ? 'div' : 'tr');
+                        summary.id = id;
+                        summary.className = 'rain-saved-delays';
+                        if (!mobile) summary.insertCell().colSpan = panel.cells[0].colSpan;
+                        panel.before(summary);
+                    }
+                    if (!summary) continue;
+                    const container = mobile ? summary : summary.cells[0];
+                    const prior = Array.from(container.children).find(el => el.dataset.delayEntry === String(result.delay_id));
+                    if (action === 'delete') prior?.remove();
+                    else if (prior) prior.outerHTML = result.saved_text_html;
+                    else container.insertAdjacentHTML('beforeend', result.saved_text_html);
+                    if (!container.childElementCount) summary.remove();
+                }
                 if (action === 'add') {
                     for (const copy of new Set([form, ...copies])) {
                         for (const name of fields) copy.elements.namedItem(name).value = '';

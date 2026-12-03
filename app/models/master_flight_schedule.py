@@ -34,6 +34,7 @@ class MasterFlightSchedule(db.Model):
     preferred_parking = db.Column(db.String(64), nullable=True)
     pure_pull_time_local = db.Column(db.Time, nullable=True)
     mix_pull_time_local = db.Column(db.Time, nullable=True)
+    planner_assignment_version = db.Column(db.Integer, nullable=False, default=0, server_default="0")
     load_planner_person_id = db.Column(
         db.Integer,
         db.ForeignKey("staffing_people.id"),

@@ -4,7 +4,7 @@ import unittest
 from sqlalchemy import event, delete
 from app.extensions import db
 from app.models import NeoRainFuelPublication, NeoScorpionFuelAssignment, NeoScorpionFuelWorkState, NeoScorpionFuelingEvent, NeoScorpionFuelTruck
-from app.services.neorain_fuel_authority import completed_scorpion_fuel_by_mission, fuel_review_pending_by_mission, acknowledge_fuel_review
+from app.services.neorain_fuel_authority import completed_scorpion_fuel_by_mission, fuel_review_pending_by_mission
 from tests import test_neorain_fuel_authority as fixtures
 
 
@@ -53,8 +53,8 @@ class FuelReviewRegressionTest(unittest.TestCase):
             prior=self.value()['revision'];setattr(self.event,field,amount);db.session.commit()
             current=self.value();self.assertNotEqual(current['revision'],prior);self.assertNotEqual(current['revision'],initial)
             self.assertTrue(self.pending())
-            with self.assertRaisesRegex(ValueError,'changed'):acknowledge_fuel_review(self.operation,self.mission.id,prior,self.user)
-            acknowledge_fuel_review(self.operation,self.mission.id,current['revision'],self.user);db.session.commit()
+            self.assertNotEqual(self.value()['revision'], prior)
+            fixtures.seed_historical_receipt(self.operation,self.mission.id,current['revision'],self.user);db.session.commit()
             self.assertFalse(self.pending())
             self.event.updated_at+=timedelta(minutes=1);db.session.commit()
             self.assertFalse(self.pending());self.assertEqual(self.value()['revision'],current['revision'])
@@ -71,7 +71,7 @@ class FuelReviewRegressionTest(unittest.TestCase):
 
     def test_unchanged_new_cycle_preserves_ack_and_changed_cycle_reopens(self):
         self.publish();self.event.neo_fuel_lbs=45100;db.session.commit()
-        reviewed=self.value()['revision'];acknowledge_fuel_review(self.operation,self.mission.id,reviewed,self.user);db.session.commit()
+        reviewed=self.value()['revision'];fixtures.seed_historical_receipt(self.operation,self.mission.id,reviewed,self.user);db.session.commit()
         second=NeoScorpionFuelingEvent(sort_date_operation_id=self.operation.id,fuel_assignment_id=self.assignment.id,
             fuel_work_state_id=self.work.id,tail_number='N1',fuel_truck_id=self.event.fuel_truck_id,sequence_number=2,
             cycle_number=2,neo_fuel_lbs=45100,center_fuel_lbs=1000)

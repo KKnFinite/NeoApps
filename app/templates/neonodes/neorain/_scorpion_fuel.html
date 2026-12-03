@@ -1,2 +1,2 @@
 {% set display = row.scorpion_fuel_display or '—' %}
-<span data-neorain-scorpion-fuel data-scorpion-status="{{ row.scorpion_fuel_status }}" data-scorpion-final="{{ 'true' if row.scorpion_fuel_final else 'false' }}" title="{{ row.scorpion_fuel_detail }}">{{ display|title|replace('Fob', 'FOB') if compact_fuel|default(false) and not row.scorpion_fuel_final else display }}</span>
+<span{% if row.fuel_review_pending %} class="rain-fuel-pending"{% endif %} data-neorain-scorpion-fuel data-scorpion-status="{{ row.scorpion_fuel_status }}" data-scorpion-final="{{ 'true' if row.scorpion_fuel_final else 'false' }}" title="{{ row.scorpion_fuel_detail }}">{{ display|title|replace('Fob', 'FOB') if compact_fuel|default(false) and not row.scorpion_fuel_final else display }}</span>

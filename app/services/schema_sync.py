@@ -11,6 +11,7 @@ LOCAL_SQLITE_GATEWAY_COLUMNS = {
 }
 
 LOCAL_SQLITE_OPTIONAL_COLUMNS = {
+    "neorain_fuel_review_acknowledgements": {"evidence": "JSON"},
     "fuel_driver_identities": {"account_type": "VARCHAR(24)"},
     "neoscorpion_sort_fuelers": {"on_break": "BOOLEAN NOT NULL DEFAULT FALSE"},
     "neorain_operational_settings": {"default_planned_fph": "INTEGER NOT NULL DEFAULT 75000"},
@@ -97,6 +98,7 @@ LOCAL_SQLITE_OPTIONAL_COLUMNS = {
         "crew_load_completed_source": "VARCHAR(32) NOT NULL DEFAULT 'unknown'",
         "late_metrics_included_override": "BOOLEAN",
         "load_planner_person_id": "INTEGER",
+        "planner_assignment_version": "INTEGER NOT NULL DEFAULT 0",
     },
     "sort_date_operations": {
         "mission_removals": "JSON",
@@ -140,6 +142,7 @@ LOCAL_SQLITE_OPTIONAL_COLUMNS = {
         "wave": "VARCHAR(16)",
         "mix_pull_time_local": "TIME",
         "load_planner_person_id": "INTEGER",
+        "planner_assignment_version": "INTEGER NOT NULL DEFAULT 0",
     },
     "neoermac_door_pulls": {
         "sort_date_operation_id": "INTEGER",
@@ -210,7 +213,9 @@ LOCAL_SQLITE_OPTIONAL_COLUMNS = {
         "sort_date_operation_id": "INTEGER",
         "requested_by_user_id": "INTEGER",
     },
+    "neorain_google_fuel_values": {"center_version": "INTEGER NOT NULL DEFAULT 0"},
     "neoscorpion_fuel_work_states": {
+        "rain_fob_evidence_version": "INTEGER NOT NULL DEFAULT 0",
         "target_frozen": "BOOLEAN NOT NULL DEFAULT FALSE",
         "continuation_review_reason": "TEXT",
         "fueler_submitted_at_utc": "DATETIME",
@@ -347,6 +352,7 @@ LOCAL_SQLITE_OPTIONAL_COLUMNS = {
 }
 
 POSTGRES_OPTIONAL_COLUMNS = {
+    "neorain_fuel_review_acknowledgements": {"evidence": "JSON"},
     "fuel_driver_identities": {"account_type": "VARCHAR(24)"},
     "neoscorpion_sort_fuelers": {"on_break": "BOOLEAN NOT NULL DEFAULT FALSE"},
     "neorain_operational_settings": {"default_planned_fph": "INTEGER NOT NULL DEFAULT 75000"},
@@ -411,6 +417,7 @@ POSTGRES_OPTIONAL_COLUMNS = {
         "ramp_load_completed_source": "VARCHAR(32) NOT NULL DEFAULT 'unknown'",
         "crew_load_completed_source": "VARCHAR(32) NOT NULL DEFAULT 'unknown'",
         "load_planner_person_id": "INTEGER",
+        "planner_assignment_version": "INTEGER NOT NULL DEFAULT 0",
     },
     "sort_date_operations": {
         "mission_removals": "JSONB",
@@ -456,6 +463,7 @@ POSTGRES_OPTIONAL_COLUMNS = {
         "wave": "VARCHAR(16)",
         "mix_pull_time_local": "TIME",
         "load_planner_person_id": "INTEGER",
+        "planner_assignment_version": "INTEGER NOT NULL DEFAULT 0",
     },
     "neoermac_door_pulls": {
         "sort_date_operation_id": "INTEGER",
@@ -526,7 +534,9 @@ POSTGRES_OPTIONAL_COLUMNS = {
         "sort_date_operation_id": "INTEGER",
         "requested_by_user_id": "INTEGER",
     },
+    "neorain_google_fuel_values": {"center_version": "INTEGER NOT NULL DEFAULT 0"},
     "neoscorpion_fuel_work_states": {
+        "rain_fob_evidence_version": "INTEGER NOT NULL DEFAULT 0",
         "target_frozen": "BOOLEAN NOT NULL DEFAULT FALSE",
         "continuation_review_reason": "TEXT",
         "fueler_submitted_at_utc": "TIMESTAMP",

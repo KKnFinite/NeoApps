@@ -105,6 +105,10 @@ class FlightBoardBrowserTest(unittest.TestCase):
             arrival.eta_datetime_utc = planned + timedelta(minutes=6)
             arrival.actual_block_in_datetime_utc = planned + timedelta(minutes=10)
             arrival.arrival_status = "arrived"
+            from app.services.neorain_delay_info import add_neorain_delay_info
+            for mission in (arrival, departure):
+                add_neorain_delay_info(mission, 8, "WX", "Weather hold")
+                add_neorain_delay_info(mission, None, None, "Dispatch note")
             departure.flight_number = "UPS08113-LONG"
             db.session.commit()
 
@@ -121,6 +125,19 @@ class FlightBoardBrowserTest(unittest.TestCase):
             page.on("request", lambda req: api.append(req.url) if "/revision?" in req.url and "/neorain/" in req.url else None)
             fixture().ready(page, "/neorain/inbound")
             board = page.locator("[data-neorain-board-page]")
+            notes = board.locator("[data-show-delay-notes]")
+            expect(notes).to_have_attribute("aria-pressed", "false")
+            expect(board.locator(".rain-saved-delays:visible")).to_have_count(0)
+            summaries = board.locator(".neorain-flight-data h2")
+            expect(summaries).to_have_text(["All Flights", "Official Included Flights"])
+            self.assertEqual(summaries.first.bounding_box()["y"], summaries.last.bounding_box()["y"])
+            requests = []
+            page.on("request", lambda request: requests.append(request.url))
+            notes.click()
+            expect(board.locator(".rain-saved-delays:visible")).to_contain_text("WX 8 min Weather hold")
+            expect(board.locator(".rain-saved-delays:visible")).to_contain_text("Dispatch note")
+            self.assertFalse([url for url in requests if "/neorain/" in url])
+            page.screenshot(path=fixture.evidence / f"arrival-{engine}.png")
             selector = board.get_by_role("navigation", name="Flight direction")
             expect(selector.locator("[aria-current=page]")).to_have_text("Arrivals")
             expect(board.locator("[data-neorain-mobile-board='outbound']")).to_have_count(0)
@@ -132,10 +149,12 @@ class FlightBoardBrowserTest(unittest.TestCase):
             expect(board.locator("[data-neorain-flight-value='combined.with_removed']")).to_have_css("font-weight", "700")
             with fixture.app.app_context():
                 arrival = db.session.get(SortDateMission, Host.ids["arrival"])
+                arrival.delay_info_rows[0].notes = "Updated weather hold"
                 arrival.late_metrics_included_override = False
                 db.session.commit()
             with page.expect_response(lambda r: "/neorain/inbound/revision" in r.url, timeout=20000):
                 page.clock.fast_forward(16000)
+            expect(board.locator(".rain-saved-delays:visible")).to_contain_text("Updated weather hold")
             expect(board.locator("[data-neorain-flight-value='combined.with_removed']")).to_be_empty()
             expect(board.locator("[data-neorain-flight-value='combined.with_removed']")).to_have_css("font-weight", "400")
             expect(board.locator("[data-neorain-flight-value='combined.average']")).to_have_text("10")
@@ -155,6 +174,11 @@ class FlightBoardBrowserTest(unittest.TestCase):
             selector.get_by_role("link", name="Departures").click()
             page.wait_for_url("**/neorain/outbound")
             expect(selector.locator("[aria-current=page]")).to_have_text("Departures")
+            expect(notes).to_have_attribute("aria-pressed", "true")
+            expect(board.locator(".rain-saved-delays:visible")).to_contain_text("Dispatch note")
+            page.screenshot(path=fixture.evidence / f"departure-{engine}.png")
+            notes.click()
+            expect(board.locator(".rain-saved-delays:visible")).to_have_count(0)
             expect(board.locator("[data-neorain-mobile-board='inbound']")).to_have_count(0)
             api.clear()
             with page.expect_response(lambda r: "/neorain/outbound/revision" in r.url, timeout=20000):

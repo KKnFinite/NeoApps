@@ -613,6 +613,8 @@ def _neorain_labels(path):
         return "OUTBOUND", "OUTBOUND"
     if path.startswith("/neorain/load-planner-lineup"):
         return "LOAD PLANNER LINEUP", "LINEUP"
+    if path.rstrip("/") == "/neorain/load-planner":
+        return "LOAD PLANNER", "LOAD PLANNER"
     if path.startswith("/neorain/settings"):
         return "SETTINGS", "SETTINGS"
     if path.rstrip("/") == "/neorain":

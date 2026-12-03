@@ -51,13 +51,13 @@ class NeoRainBoardLayoutTest(unittest.TestCase):
         self.assertIn('color: #f2a3aa',late)
         self.assertTrue(document(response).findall(**{'data-rain-override-field':'included'}))
 
-    def test_outbound_columns_fit_the_viewport_and_elmac_follows_center_fuel(self):
+    def test_outbound_columns_fit_the_viewport_and_fuel_ack_follows_fueling_status(self):
         import re
         from tests.html_contracts import document
         from tests.presentation_contracts import asset_source
         response=self.rendered()['outbound'];root=document(response)
         table=root.one('table',cls='neorain-outbound-table')
-        cols=table.findall('col');self.assertEqual(len(cols),21)
+        cols=table.findall('col');self.assertEqual(len(cols),22)
         css=asset_source(self,response,'css/csp_compatibility.css',tag='link')
         widths=[]
         for col in cols:
@@ -66,12 +66,12 @@ class NeoRainBoardLayoutTest(unittest.TestCase):
             width=re.search(r'\.'+re.escape(cls)+r'\s*\{\s*width:\s*([0-9.]+)%',css)
             self.assertIsNotNone(width,cls);widths.append(float(width.group(1)))
         self.assertAlmostEqual(sum(widths),100)
-        self.assertEqual([n.attrs['data-neorain-outbound-column'] for n in cols][11:15],['neo-fuel','center-fuel','elmac','ramp-lc'])
+        self.assertEqual([n.attrs['data-neorain-outbound-column'] for n in cols][11:16],['neo-fuel','center-fuel','fueling-status','fuel-ack','ramp-lc'])
         headers=[n.text for n in table.one('thead').findall('th')]
-        self.assertLess(headers.index('CENTER FUEL'),headers.index('eLMAC'));self.assertLess(headers.index('eLMAC'),headers.index('RAMP LC'))
+        self.assertLess(headers.index('CENTER FUEL'),headers.index('FUEL ACK'));self.assertLess(headers.index('FUEL ACK'),headers.index('RAMP LC'))
         mobile=root.one(**{'data-neorain-mobile-board':'outbound'})
         labels=[n.text for n in mobile.findall('dt')]
-        self.assertLess(labels.index('CENTER FUEL'),labels.index('eLMAC'));self.assertLess(labels.index('eLMAC'),labels.index('RAMP LC'))
+        self.assertLess(labels.index('CENTER FUEL'),labels.index('FUEL ACK'));self.assertLess(labels.index('FUEL ACK'),labels.index('RAMP LC'))
         self.assertTrue(table.findall(**{'data-neorain-delay-toggle':None}))
 
     def test_outbound_fuel_labels_not_repeated_and_both_columns_centered(self):

@@ -304,6 +304,12 @@ def _authenticated_landing_endpoint(user):
         for app in apps:
             if app['code'] == preferred.preferred_app:
                 return app['endpoint']
+    if any(app["code"] == "neogateway" for app in apps):
+        from app.services.access_control import user_can_access_node
+        from app.neonodes.neorain.services import linked_load_planner
+        if (user_can("neorain.load_planner.view", user=user) and linked_load_planner(user)
+                and user_can_access_node(user, get_current_gateway().code, "rain")):
+            return "neorain.load_planner"
     if len(available) == 1:
         return available[0]
     return 'auth.portal_dashboard' if available else 'auth.access_pending'

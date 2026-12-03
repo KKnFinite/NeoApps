@@ -435,7 +435,7 @@ class NeoRainOutboundTest(unittest.TestCase):
         for column in (
             b">WAVE<",
             b">FLIGHT #<",
-            b">eLMAC<",
+            b">FUEL ACK<", b">FUELING STATUS<",
             b">RAMP LC<",
             b">CREW LC<",
             b">BLOCK-OUT<",
@@ -585,8 +585,8 @@ class NeoRainOutboundTest(unittest.TestCase):
                         self.assertEqual(control.attrs['maxlength'],'5')
                         self.assertEqual(control.attrs['title'],'HHMM')
                         self.assertNotIn('disabled',control.attrs)
-                # Current explicit override UI also supports ETD/eLMAC; no-return is a checkbox.
-                for field in ('etd','elmac','included','no_return'):
+                # Current explicit override UI also supports ETD; no-return is a checkbox.
+                for field in ('etd','included','no_return'):
                     self.assertTrue(root.findall(**{'data-rain-override-field':field}))
                 for group in root.findall(**{'data-rain-override-field':'no_return'}):
                     self.assertEqual(group.one('input').attrs['type'],'checkbox')
@@ -725,7 +725,7 @@ class NeoRainOutboundTest(unittest.TestCase):
                     self.assertNotIn('disabled',control.attrs)
                 row=root.one('tr',**{'data-neorain-mission-id':str(mission.id)})
                 self.assertEqual('neorain-outbound-row--no-return' in row.attrs['class'],desired)
-                self.assertEqual(len(row.findall('td')),21)
+                self.assertEqual(len(row.findall('td')),22)
                 for value in ('UPS630','SDF','N630UP'):self.assertIn(value,row.text)
                 for field in ('ramp_load_complete','crew_load_complete','official_block_out'):
                     self.assertTrue(row.findall(**{'data-rain-override-field':field}))
@@ -755,7 +755,7 @@ class NeoRainOutboundTest(unittest.TestCase):
         self.assertEqual(response.status_code,200)
         row=document(response).one('tr',**{'data-neorain-mission-id':str(mission.id)})
         self.assertIn('neorain-outbound-row--cancelled',row.attrs['class'])
-        self.assertEqual(len(row.findall('td')),21)
+        self.assertEqual(len(row.findall('td')),22)
         for value in ('UPS635','N635UP'):self.assertIn(value,row.text)
         self.assertFalse(row.findall('input',**{'data-rain-override-time':None}))
         self.assertTrue(row.findall(**{'data-rain-override-readout':None}))

@@ -195,7 +195,7 @@ class CompactRainBrowserTest(unittest.TestCase):
 
     def test_clearing_all_fields_on_blur_persists_across_import_navigation_and_live_refresh(self):
         fields = {'inbound':('sta','block_in'),
-                  'outbound':('etd','elmac','ramp_load_complete','crew_load_complete','official_block_out')}
+                  'outbound':('etd','ramp_load_complete','crew_load_complete','official_block_out')}
         for engine, width in (('chromium',1920), ('webkit',390)):
             browser = getattr(self.fixture.pw, engine).launch(headless=True)
             context = browser.new_context(viewport={'width':width,'height':900},
@@ -406,7 +406,7 @@ class CompactRainBrowserTest(unittest.TestCase):
 
     def test_hhmm_normalizes_all_fields_and_numeric_keyboard_can_replace_formatted_clock(self):
         fields={'inbound':('sta','block_in'),
-                'outbound':('etd','elmac','ramp_load_complete','crew_load_complete','official_block_out')}
+                'outbound':('etd','ramp_load_complete','crew_load_complete','official_block_out')}
         for engine,width in (('chromium',1920),('webkit',390)):
             browser=getattr(self.fixture.pw,engine).launch(headless=True)
             context=browser.new_context(viewport={'width':width,'height':900},has_touch=width<900,is_mobile=width<900)

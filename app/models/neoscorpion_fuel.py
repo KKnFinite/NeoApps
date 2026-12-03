@@ -264,6 +264,7 @@ class NeoScorpionFuelWorkState(db.Model):
     tail_number = db.Column(db.String(32), nullable=False)
     fueler_submitted_at_utc = db.Column(db.DateTime, nullable=True)
     fueler_submitted_by_user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    rain_fob_evidence_version = db.Column(db.Integer, nullable=False, default=0, server_default="0")
     fueler_submission_evidence = db.Column(db.String(64), nullable=True)
     fueler_submission_version = db.Column(db.Integer, nullable=False, default=0, server_default="0")
     # NULL legacy notes have no proven mission/visit provenance; never backfill from tail.

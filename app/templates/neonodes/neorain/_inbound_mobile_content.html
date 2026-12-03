@@ -40,6 +40,7 @@
                 <div role="cell"><span data-neorain-display="mobile_status" title="{{ row.status }}">{{ row.mobile_status }}</span><span>{{ row.wave }}</span></div>
                 <div role="cell"><span data-neorain-display="connecting_flight" title="{{ row.connecting_outbound }}">{{ row.connecting_flight }}</span><span data-neorain-display="ground_time"{% if row.ground_time_warning %} class="neorain-ground-time-warning"{% endif %}>{{ row.ground_time }}</span></div>
             </div>
+            {% if row.delay_info %}<div class="rain-saved-delays" id="mobile-saved-delay-{{ row.mission_id }}">{% for delay in row.delay_info %}{% include "neonodes/neorain/_saved_delay_text.html" %}{% endfor %}</div>{% endif %}
             <div id="mobile-flight-detail-{{ row.mission_id }}" class="neorain-mobile-inline-detail" data-neorain-mobile-inline-detail hidden>
                 <header class="neorain-mobile-inline-detail-head"><strong>{{ row.flight_number or '-' }} DETAILS</strong><span data-neorain-display="status">{{ row.status }}</span></header>
                 <dl class="neorain-mobile-detail-facts">

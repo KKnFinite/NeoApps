@@ -86,6 +86,11 @@ class RainDelayEntryBrowserTest(unittest.TestCase):
                         NeoRainDelayInfo.query.delete()
                         db.session.commit()
                     self.fixture().ready(page, '/neorain/' + board)
+                    notes = page.locator("[data-show-delay-notes]")
+                    if notes.get_attribute("aria-pressed") != "true":
+                        notes.click()
+                    summaries = page.locator(".rain-saved-delays:visible")
+                    expect(summaries).to_have_count(0)
                     panel = self.open_panel(page, board, width)
                     add = self.add_form(panel)
                     add.locator('[name="notes"]').fill('Master saved entry')
@@ -97,6 +102,7 @@ class RainDelayEntryBrowserTest(unittest.TestCase):
                     if response.value.status == 302:
                         page.wait_for_load_state('domcontentloaded')
                         panel = self.open_panel(page, board, width)
+                    expect(summaries).to_contain_text("Master saved entry")
                     update = panel.locator('form').filter(has=page.locator('[name="action"][value="update"]')).first
                     expect(update.locator('button[type="submit"]')).to_be_visible()
                     update.locator('[name="notes"]').fill('Corrected complete notes')
@@ -126,6 +132,8 @@ class RainDelayEntryBrowserTest(unittest.TestCase):
                         with page.expect_response(lambda r:'/delay-info' in r.url and r.request.method == 'POST'):
                             delete.locator('button[type="submit"]').click()
                         expect(panel.locator('.neorain-delay-existing-row')).to_have_count(remaining)
+                        expect(summaries.locator("[data-delay-entry]")).to_have_count(remaining)
+                    expect(summaries).to_have_count(0)
                     with self.fixture.app.app_context():
                         self.assertEqual(NeoRainDelayInfo.query.count(), 0)
         finally:

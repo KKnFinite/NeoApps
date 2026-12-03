@@ -63,6 +63,15 @@ class RainBoardFuelTest(unittest.TestCase):
         fuel.complete_fuel_on_board(c.gateway,c.dispatcher,c.assignment.id);db.session.commit()
         self.assertEqual(self.row()['scorpion_fuel_display'],'30.0');self.assertTrue(self.row()['scorpion_fuel_final'])
         self.assertEqual(NeoScorpionFuelingEvent.query.count(),0)
+        from app.services.neorain_fuel_authority import scorpion_board_fuel_by_mission
+        def fob_evidence():
+            return scorpion_board_fuel_by_mission(c.operation,[c.mission],include_evidence=True)[c.mission.id]['fuel_evidence']
+        evidence = fob_evidence()
+        self.assertEqual(evidence['source'], 'fob')
+        work = NeoScorpionFuelWorkState.query.filter_by(fuel_assignment_id=c.assignment.id).one()
+        work.notes = 'Unrelated note'
+        db.session.commit()
+        self.assertEqual(evidence,fob_evidence())
 
     def test_pending_continuation_does_not_publish_previous_visit_as_final(self):
         from app.services.neoscorpion_pending_uplift import plan_continuation

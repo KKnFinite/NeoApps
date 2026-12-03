@@ -33,6 +33,7 @@
                 </div>
                 <div role="cell"><span data-neorain-display="ramp_load_complete">{{ row.ramp_load_complete }}</span><span data-neorain-display="crew_load_complete">{{ row.crew_load_complete }}</span></div>
             </div>
+            {% if row.delay_info %}<div class="rain-saved-delays" id="mobile-saved-delay-{{ row.mission_id }}">{% for delay in row.delay_info %}{% include "neonodes/neorain/_saved_delay_text.html" %}{% endfor %}</div>{% endif %}
             <div id="mobile-flight-detail-{{ row.mission_id }}" class="neorain-mobile-inline-detail" data-neorain-mobile-inline-detail hidden>
                 <header class="neorain-mobile-inline-detail-head"><strong>{{ row.flight_number or '-' }} DETAILS</strong><span data-neorain-display="status">{{ row.status }}</span></header>
                 <dl class="neorain-mobile-detail-facts">
@@ -65,8 +66,9 @@
                         {% else %}<span data-neorain-service-display="js_in">{{ row.js_in or '—' }}</span>{% endif %}
                     </dd></div>
                     <div><dt>NEO FUEL</dt><dd>{% include "neonodes/neorain/_scorpion_fuel.html" %}</dd></div>
-                    <div><dt>CENTER FUEL</dt><dd>{{ row.center_fuel_display or '-' }}{% if row.fuel_review_pending %}<strong class="neorain-fuel-review-warning">FUEL DATA UPDATED — PLEASE REVIEW</strong>{% if can_edit %}<form method="post" action="{{ url_for('neorain.outbound_fuel_reviewed') }}"><input type="hidden" name="mission_id" value="{{ row.mission_id }}"><input type="hidden" name="fuel_revision" value="{{ row.fuel_revision }}"><button type="submit" class="neorain-fuel-reviewed">REVIEWED</button></form>{% endif %}{% endif %}</dd></div>
-                <div><dt>eLMAC</dt><dd>{{ rain_time(row, 'elmac', 'eLMAC', row.elmac) }}</dd></div>
+                    <div><dt>CENTER FUEL</dt><dd>{{ row.center_fuel_display or '-' }}{% if row.fuel_review_pending %}<strong class="neorain-fuel-review-warning">FUEL ACK REQUIRED</strong>{% endif %}</dd></div>
+                <div><dt>FUELING STATUS</dt><dd>{{ row.fueling_status }}</dd></div>
+                <div><dt>FUEL ACK</dt><dd>{{ row.fuel_ack_label }}</dd></div>
                     <div><dt>RAMP LC</dt><dd>{{ milestone_control(row, 'ramp_load_complete', 'Ramp Load Complete') }}</dd></div>
                     <div><dt>CREW LC</dt><dd>{{ milestone_control(row, 'crew_load_complete', 'Crew Load Complete') }}</dd></div>
                     <div><dt>BLOCK-OUT</dt><dd data-neorain-display="official_block_out">{{ row.official_block_out or '-' }}</dd></div>

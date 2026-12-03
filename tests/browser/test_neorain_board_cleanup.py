@@ -55,7 +55,7 @@ class RainBoardCleanupBrowserTest(unittest.TestCase):
                         expect(root.locator('.neorain-mobile-board')).to_be_hidden()
                         row=table.locator(f'[data-neorain-{board}-row]').first
                         geometry[str(width)][board]=row.evaluate('el=>({height:el.getBoundingClientRect().height,font:getComputedStyle(el.cells[1]).fontFamily,size:getComputedStyle(el.cells[1]).fontSize})')
-                        self.assertEqual(table.locator('thead th').count(),13 if board=='inbound' else 21)
+                        self.assertEqual(table.locator('thead th').count(),13 if board=='inbound' else 22)
                         if board=='inbound':
                             self.assertEqual(table.locator('thead th').all_text_contents(), [
                                 'Wave','Flight #','Tail','Origin','Parking','STA / ETA','Block-In','+/-',

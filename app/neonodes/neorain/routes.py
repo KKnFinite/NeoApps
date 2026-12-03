@@ -30,6 +30,7 @@ from app.neonodes.neorain.services import (
     assign_master_departure_load_planner,
     current_neorain_outbound_operation,
     eligible_neorain_load_planners,
+    linked_load_planner, planner_rows, planner_revision,
     mutate_neorain_departure_milestone,
     mutate_neorain_arrival_block_in,
     neorain_departure_milestone_value,
@@ -85,10 +86,7 @@ from app.services.neorain_delay_info import (
     delay_entry_payload, delete_neorain_delay_info, find_delay_entry_for_update, mission_delay_entry_count,
 )
 from app.services.neorain_fuel_authority import (
-    RAIN_FUEL_SOURCE_NEO,
-    acknowledge_fuel_review,
-    completed_scorpion_fuel_by_mission,
-    rain_fuel_data_source,
+    acknowledge_fuel_review, planner_ack_token,
 )
 from app.services.neorain_reports import (
     save_report_entry,
@@ -105,6 +103,7 @@ class _LoadPlannerStaleError(ValueError):
 NEORAIN_PAGES = (
     ("Inbound", "neorain.inbound", "neorain.inbound.view", "neorain.inbound.edit"),
     ("Outbound", "neorain.outbound", "neorain.outbound.view", "neorain.outbound.edit"),
+    ("Load Planner", "neorain.load_planner", "neorain.load_planner.view", "neorain.load_planner.acknowledge"),
     ("Reports", "neorain.reports", None, None),
     (
         "Load Planner Lineup",
@@ -146,6 +145,8 @@ def index():
     endpoints = {item["endpoint"] for item in menu}
     remembered = session.get(NEORAIN_LAST_PAGE_SESSION_KEY)
     fallback = remembered if remembered in endpoints else menu[0]["endpoint"]
+    if "neorain.load_planner" in endpoints and remembered in (None, "neorain.load_planner"):
+        return redirect(url_for("neorain.load_planner"))
     desktop = _preferred_flight_direction() or fallback
     return node_landing(
         desktop, splash="neonodes/mobile_splash.html",
@@ -633,6 +634,7 @@ def delay_info():
         if wants_json:
             entry = None if action == "delete" else payload
             return jsonify(ok=True, action=action, delay_id=payload["id"], count=count,
+                saved_text_html=render_template("neonodes/neorain/_saved_delay_text.html", delay=entry) if entry else "",
                 html=render_template("neonodes/neorain/_delay_entry.html", delay=entry,
                     mission_id=mission_id, board=board, mobile=False) if entry else "",
                 mobile_html=render_template("neonodes/neorain/_delay_entry.html", delay=entry,
@@ -916,44 +918,62 @@ def outbound_milestone():
     return handle_override()
 
 
+@bp.get("/load-planner")
+@bp.get("/load-planner/revision", endpoint="load_planner_revision")
+@gateway_node_required("rain")
+def load_planner():
+    if not user_can("neorain.load_planner.view"):
+        abort(403)
+    person = linked_load_planner(current_user)
+    if person is None:
+        abort(403)
+    gateway = get_current_gateway()
+    operation = current_neorain_outbound_operation(gateway)
+    refresh = neorain_outbound_refresh_status(gateway, operation=operation)
+    partial = request.endpoint == "neorain.load_planner_revision"
+    if partial and request.args.get("operation_id", type=int) != getattr(operation, "id", None):
+        return jsonify(error="The current Sort changed."), 409
+    if partial and not refresh["auto_refresh_enabled"]:
+        return _refresh_stopped(refresh)
+    can_ack = user_can("neorain.load_planner.acknowledge")
+    revision = planner_revision(gateway, operation, person, can_ack)
+    context = dict(operation=operation, can_ack=can_ack)
+    if partial:
+        changed = request.args.get("revision") != revision
+        payload = dict(ok=True, changed=changed, revision=revision, refresh=refresh)
+        if changed:
+            payload["html"] = render_template("neonodes/neorain/_planner_rows.html",
+                **context, rows=planner_rows(operation, person))
+        response = jsonify(payload)
+    else:
+        session[NEORAIN_LAST_PAGE_SESSION_KEY] = "neorain.load_planner"
+        response = current_app.make_response(render_template("neonodes/neorain/load_planner.html",
+            **context, rows=planner_rows(operation, person), revision=revision, refresh_status=refresh))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @bp.route("/outbound/fuel-reviewed", methods=["POST"])
 @gateway_node_required("rain")
 def outbound_fuel_reviewed():
-    """Acknowledge one exact, published NeoScorpion fuel revision globally."""
-    page = _neorain_page("neorain.outbound")
-    access = permission_access(page[2], page[3])
-    if not access["can_edit"]:
-        flash("Edit access is required to review fuel data.", "error")
-        return redirect(url_for("neorain.outbound"))
-    gateway = get_current_gateway()
-    operation = current_neorain_outbound_operation(gateway)
-    mission_id = _positive_integer(request.form.get("mission_id"))
-    requested_revision = str(request.form.get("fuel_revision") or "").strip()
-    if operation is None or mission_id is None:
-        flash("The current Rain mission is unavailable.", "error")
-        return redirect(url_for("neorain.outbound"))
-    if rain_fuel_data_source(gateway, operation.sort_name) != RAIN_FUEL_SOURCE_NEO:
-        flash("Fuel review is available only while Rain Fuel Data Source is NEO.", "error")
-        return redirect(url_for("neorain.outbound"))
-    mission = SortDateMission.query.filter_by(
-        id=mission_id,
-        sort_date_operation_id=operation.id,
-        mission_type="departure",
-    ).with_for_update().one_or_none()
-    current = completed_scorpion_fuel_by_mission(operation).get(mission_id)
-    if mission is None or current is None or current["revision"] != requested_revision:
-        db.session.rollback()
-        flash("Fuel data changed before it could be reviewed. Please review the current values.", "error")
-        return redirect(url_for("neorain.outbound"))
+    operation = current_neorain_outbound_operation(get_current_gateway())
+    if not operation or operation.id != _positive_integer(request.form.get("operation_id")):
+        return jsonify(error="The current Sort changed."), 409
+    action = request.form.get("acknowledged")
+    if action not in {"true", "false"}:
+        return jsonify(error="A current acknowledgment choice is required."), 400
     try:
-        acknowledge_fuel_review(operation, mission.id, requested_revision, current_user)
+        receipt = acknowledge_fuel_review(operation, _positive_integer(request.form.get("mission_id")),
+            request.form.get("fuel_revision"), current_user, acknowledged=action == "true")
+        next_revision = planner_ack_token(receipt.evidence["fuel"], receipt.id)
         db.session.commit()
-        flash("Fuel data review recorded for this mission.", "success")
-    except Exception:
+    except PermissionError:
         db.session.rollback()
-        current_app.logger.exception("NeoRain fuel review failed safely: mission_id=%s", mission_id)
-        flash("NeoRain could not record the fuel review.", "error")
-    return redirect(url_for("neorain.outbound"))
+        abort(403)
+    except (IntegrityError, ValueError):
+        db.session.rollback()
+        return jsonify(error="Fuel, assignment or acknowledgment changed. Check the current values."), 409
+    return jsonify(ok=True, fuel_revision=next_revision, acknowledged=action == "true")
 
 
 @bp.route("/outbound/late-inclusion", methods=["POST"])
@@ -1344,6 +1364,7 @@ def _visible_neorain_menu_items():
         }
         for label, endpoint, view_permission, _edit_permission in NEORAIN_PAGES
         if endpoint not in FLIGHT_DIRECTIONS
+        if endpoint != "neorain.load_planner" or linked_load_planner(current_user)
         if (report_tabs() if endpoint == "neorain.reports" else user_can(view_permission))
     ]
     if _flight_directions():

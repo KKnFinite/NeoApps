@@ -58,6 +58,7 @@ class SortDateMission(db.Model):
         nullable=True,
         index=True,
     )
+    planner_assignment_version = db.Column(db.Integer, nullable=False, default=0, server_default="0")
     load_planner_person_id = db.Column(
         db.Integer,
         db.ForeignKey("staffing_people.id"),
