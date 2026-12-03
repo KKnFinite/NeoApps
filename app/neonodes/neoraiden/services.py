@@ -1,7 +1,6 @@
 """Gateway-scoped, read-only projections of committed operational facts."""
 from collections import Counter
-from datetime import timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from datetime import timedelta
 
 from sqlalchemy.orm import load_only
 
@@ -18,11 +17,17 @@ from app.models import (
 from app.models.user import ROLE_LEVELS
 from app.services.account_authority import Scope
 from app.services.account_scope_runtime import authority
-from app.services.gateway_matrix import configured_sort_window_utc, current_gateway_local_datetime, gateway_timezone
+from app.services.arrival_variance import (
+    arrival_planned_utc,
+    arrival_sort_window,
+    arrival_variance_minutes as _arrival_variance_minutes,
+    overnight_arrival_sta as _overnight_arrival_sta,
+    utc_instant as _utc_instant,
+)
+from app.services.gateway_matrix import current_gateway_local_datetime, gateway_timezone
 from app.services.neorain_fuel_authority import scorpion_board_fuel_by_mission
 from app.services.neorain_performance import (
-    ARRIVAL_COMPLETE, completed_variance_minutes,
-    flight_lateness_comparison as _flight_performance, mission_status,
+    completed_variance_minutes, flight_lateness_comparison as _flight_performance,
 )
 from app.services.neoscorpion_fueling_status import STAGE_COLORS
 from app.services.neosektor_live_counts import native_uld_summary
@@ -32,7 +37,7 @@ from app.services.neosubzero_radio import radio_pending
 from app.services.neosubzero_weather import cached_metar_observation
 from app.services.departure_labels import departure_occurrences, departure_order, destination_label, effective_departure_utc
 from app.services.time_display import format_local_hhmm
-from app.services.sort_date_operations import _planned_datetime_utc, normalize_wave
+from app.services.sort_date_operations import normalize_wave
 from .deice import treatment_by_tail, treatment_label
 from .ermac import completed_pulls
 
@@ -73,15 +78,6 @@ def _source_access(user, gateway):
         Scope("node","neogateway",gateway.id,node_id))}
 
 
-def arrival_sort_window(gateway, operation):
-    try:
-        zone = ZoneInfo(gateway_timezone(gateway))
-    except (TypeError, ValueError, ZoneInfoNotFoundError):
-        return None, None, None
-    start, end = configured_sort_window_utc(gateway, operation.sort_date, operation.sort_name, zone)
-    return zone, start, end
-
-
 def usable_pull_lineup(gateway, operation, window):
     # NeoErmac's lineup is mutable and gateway-wide. Use it only for the
     # operating date, including yesterday's overnight Sort while it is active.
@@ -94,26 +90,6 @@ def usable_pull_lineup(gateway, operation, window):
     return bool(start is not None and start <= local_now.replace(tzinfo=zone) < end)
 
 
-def _utc_instant(value):
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
-
-
-def _overnight_arrival_sta(instant, window):
-    zone, start, end = window
-    if start is None or instant >= start:
-        return instant
-    local = instant.astimezone(zone)
-    if local.date() != start.astimezone(zone).date():
-        return instant
-    # Legacy imports sometimes date a post-midnight STA on the Sort's first day.
-    next_day = local + timedelta(days=1)
-    shifted = _utc_instant(next_day)
-    alternate = _utc_instant(next_day.replace(fold=1))
-    if start <= shifted < end or start <= alternate < end:
-        return shifted if shifted == alternate else None
-    return instant
-
-
 def _arrival_sort_time(mission, planned, window):
     reported = mission.actual_block_in_datetime_utc or mission.eta_datetime_utc
     value = reported or planned
@@ -124,30 +100,6 @@ def _arrival_sort_time(mission, planned, window):
         instant = _overnight_arrival_sta(instant, window)
     _, start, end = window
     return instant if start is None or (instant is not None and start <= instant < end) else None
-
-
-def _arrival_variance_minutes(mission, planned, window):
-    status = mission_status(mission)
-    if status == "en_route":
-        observed = mission.eta_datetime_utc
-    elif status == "on_ground":
-        observed = mission.actual_block_in_datetime_utc or mission.eta_datetime_utc
-    elif status in ARRIVAL_COMPLETE:
-        observed = mission.actual_block_in_datetime_utc
-    else:
-        return None
-    if planned is None or observed is None:
-        return None
-    if mission.planned_datetime_utc is None:
-        # A wall-clock-only STA in a DST gap or fold cannot identify an instant.
-        try:
-            local = mission.planned_datetime_local.replace(tzinfo=ZoneInfo(mission.timezone or "America/Chicago"), fold=0)
-        except ZoneInfoNotFoundError:
-            return None
-        if local.utcoffset() != local.replace(fold=1).utcoffset():
-            return None
-    sta = _overnight_arrival_sta(_utc_instant(planned), window)
-    return int((_utc_instant(observed) - sta).total_seconds() / 60) if sta is not None else None
 
 
 def board_sources(user, gateway, operation):
@@ -303,9 +255,7 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None, ramp_staff
         inbound = mission.mission_type == "arrival"
         tail = normalized_tail(mission.assigned_tail_number)
         actual = mission.actual_block_in_datetime_utc if inbound else mission.actual_block_out_datetime_utc
-        planned = mission.planned_datetime_utc
-        if inbound and planned is None and mission.planned_datetime_local is not None:
-            planned = _planned_datetime_utc(mission.planned_datetime_local, mission.timezone)
+        planned = arrival_planned_utc(mission) if inbound else mission.planned_datetime_utc
         row = dict(id=mission.id, flight=mission.flight_number, tail=tail,
                    route=mission.origin if inbound else mission.destination,
                    parking=positions.get(tail), ordinal=None,

@@ -236,6 +236,7 @@ class RaidenTest(unittest.TestCase):
             ("en_route", before, None, -2),
             ("en_route", sta, None, 0),
             ("en_route", after, None, 12),
+            ("en_route", after, before, -2),
             ("on_ground", after, None, 12),
             ("on_ground", after, before, -2),
             ("on_ground", None, None, None),

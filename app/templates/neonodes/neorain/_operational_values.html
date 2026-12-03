@@ -6,3 +6,7 @@ data-rain-fuel-role="{{ role }}" data-rain-fuel-color="{{ (row.fuel_status_color
 {% macro fueling_status(row) -%}
 <span {{ fuel_attributes(row, 'status') }}>{{ row.fueling_status or '—' }}</span>
 {%- endmacro %}
+
+{% macro arrival_value(field, value) -%}
+data-rain-arrival-value="{{ field }}"{% if value not in (none, '', '-', '—', '–') %} data-rain-arrival-populated{% endif %}
+{%- endmacro %}

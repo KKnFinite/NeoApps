@@ -6,6 +6,7 @@ from app.extensions import db
 from app.models import SortDateMission
 from app.neonodes.neorain import bp
 from app.services.access_control import get_current_gateway
+from app.services.arrival_variance import arrival_sort_window
 from app.services.google_rain_integration_mode import operation_mode
 from app.services.live_collaboration import entity_version, version_conflict
 from app.services.permission_rules import user_can
@@ -62,6 +63,7 @@ def handle_override(default_field=None):
     try:
         if mission.arrival_status == 'cancelled' or mission.departure_status == 'cancelled':
             raise ValueError('Cancelled missions must be restored through authorized mission management.')
+        window = arrival_sort_window(gateway, operation) if board == 'inbound' else None
         row, changed = edit_override(mission, operation, field, payload.get('value', payload.get('included')),
             current_user, reset=action == 'reset', clear=action == 'clear', confirmed=payload.get('confirmed') is True)
         row_id, generation = (row.id, row.generation) if row else (None, None)
@@ -78,7 +80,8 @@ def handle_override(default_field=None):
         refresh_reset(row_id, generation)
     db.session.refresh(mission)
     states = override_display(mission, field)
-    formatted = routes.neorain_inbound_row(mission, operation) if board == 'inbound' else routes.neorain_outbound_row(mission, operation)
+    formatted = (routes.neorain_inbound_row(mission, operation, arrival_window=window)
+                 if board == 'inbound' else routes.neorain_outbound_row(mission, operation))
     flight_stats = {}
     if changed and field in {"sta", "block_in", "official_block_out", "included"}:
         from app.neonodes.neorain.services import neorain_direction_flight_data

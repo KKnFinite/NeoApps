@@ -60,6 +60,7 @@ from app.services.neorain_outbound_service_fields import (
     parse_outbound_service_field,
     serialize_outbound_service_state,
 )
+from app.services.arrival_variance import arrival_sort_window
 from app.services.live_collaboration import entity_version, version_conflict
 from app.services.operation_lifecycle import current_existing_operational_sort_operations
 from app.services.neoscorpion_assets import (
@@ -697,9 +698,10 @@ def inbound_late_inclusion():
     ).populate_existing().with_for_update().one_or_none()
     if mission is None:
         return _json_error("mission_not_found", "Arrival mission is not in the current sort.", 404)
+    window = arrival_sort_window(gateway, operation)
     conflict = version_conflict(mission, expected_version)
     if conflict:
-        row = neorain_inbound_row(mission, operation)
+        row = neorain_inbound_row(mission, operation, arrival_window=window)
         db.session.rollback()
         return jsonify({"ok": False, "code": "stale_version", "error": conflict["message"], "row": row}), 409
     result = set_neorain_late_metrics_included(mission, payload["included"])
@@ -710,7 +712,7 @@ def inbound_late_inclusion():
             db.session.rollback()
             current_app.logger.exception("NeoRain inbound late-inclusion save failed: mission_id=%s", mission_id)
             return _json_error("save_failed", "NeoRain could not save late-metrics inclusion.", 500)
-    row = neorain_inbound_row(mission, operation)
+    row = neorain_inbound_row(mission, operation, arrival_window=window)
     if not result["changed"]:
         db.session.rollback()
     late_summary, flight_data = neorain_inbound_flight_statistics(operation)
@@ -723,7 +725,7 @@ def inbound_late_inclusion():
         "row": row,
         "late_summary": late_summary,
         "flight_data": flight_data,
-        "revision": neorain_inbound_revision(gateway, operation=operation),
+        "revision": neorain_inbound_revision(gateway, operation=operation, arrival_window=window),
     })
 
 
