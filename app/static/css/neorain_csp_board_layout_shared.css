@@ -228,9 +228,14 @@
 .neorain-flight-data th {font-size:.86em;}
 .neorain-flight-data :is(thead,tbody tr:last-child) {border-block-end:1px solid var(--rain-board-line);}
 .neorain-flight-data td.neorain-flight-removed-total {color:var(--node-highlight);font-weight:700;}
-.neorain-official-flight-data {font-size:11px;}
-.neorain-official-flight-data summary {padding:3px 6px;cursor:pointer;color:var(--node-highlight);}
-.neorain-official-flight-data table {border-block-start:1px solid var(--rain-board-line);}
+.neorain-flight-data {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;}
+.neorain-flight-data tbody tr:last-child :is(th,td):not(:empty) {font-weight:700;}
+.neorain-flight-switch {flex-wrap:wrap;}
+[data-show-delay-notes][aria-pressed="true"] {border-color:var(--node-highlight);}
+[data-neorain-board-page]:not(.show-delay-notes) .rain-saved-delays {display:none;}
+.rain-saved-delays {grid-column:1/-1;font-size:.85em;overflow-wrap:anywhere;}
+.rain-saved-delays span {display:block;white-space:pre-wrap;text-align:left;}
+
 
 /* Pure-white neutral typography, scoped only to the two live Rain boards.
    Semantic late red, alert colors and node-accent headings remain unchanged. */
@@ -533,7 +538,12 @@ body.blueprint-neorain [data-neorain-scorpion-fuel] {font:inherit; font-variant-
     }
     body:is(.operational-mobile-header-hidden,.neo-mobile-header-hidden) .neorain-flight-switch {top:0;}
     .neorain-flight-directions {max-width:none;}
-    .neorain-flight-data h2 {padding-block:2px;}
+    .neorain-flight-data > div {display:grid;grid-template-rows:subgrid;grid-row:span 2;}
+    .neorain-flight-data h2 {display:grid;place-items:center;padding:2px 3px;}
+    .neorain-flight-data table {align-self:start;}
+    .neorain-flight-data thead {height:2.4em;}
+    .neorain-flight-data :is(th,td) {font-size:clamp(10px,2.75vw,13px);padding:1px;overflow-wrap:normal;}
+    .neorain-flight-data tbody :is(th,td) {white-space:nowrap;}
     body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] .neorain-mobile-board {
         display:block;
         box-sizing:border-box;

@@ -1,8 +1,24 @@
 {# Shared Rain board geometry and UI state; Scorpion/other nodes unaffected. #}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/neorain_csp_board_layout_shared.css', v=config.STATIC_ASSET_VERSION, rev='flight-board-122') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/neorain_csp_board_layout_shared.css', v=config.STATIC_ASSET_VERSION, rev='rain-164') }}">
 <script nonce="{{ csp_nonce() }}">
 (() => {
     const root = document.querySelector("[data-neorain-board-page]");
+    const notes = root?.querySelector("[data-show-delay-notes]");
+    if (notes) {
+        const storageKey = "neorain:show-delay-notes";
+        const set = enabled => {
+            root.classList.toggle("show-delay-notes", enabled);
+            notes.setAttribute("aria-pressed", String(enabled));
+        };
+        let enabled = false;
+        try { enabled = localStorage.getItem(storageKey) === "true"; } catch (_) {}
+        set(enabled);
+        notes.addEventListener("click", () => {
+            enabled = !root.classList.contains("show-delay-notes");
+            set(enabled);
+            try { localStorage.setItem(storageKey, String(enabled)); } catch (_) {}
+        });
+    }
     const support = root?.querySelector("[data-neorain-board-support]");
     const toggle = root?.querySelector("[data-neorain-board-collapse]");
     if (!root || !support || !toggle) return;

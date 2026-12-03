@@ -100,6 +100,7 @@
                 <td data-label="No Return">{{ rain_checkbox(row, 'no_return', 'No Return', row.no_return) }}</td>
                 <td data-label="Delay Info">{{ delay_info_toggle(row) }}</td>
             </tr>
+        {% if row.delay_info %}<tr id="saved-delay-{{ row.mission_id }}" class="rain-saved-delays"><td colspan="21">{% for delay in row.delay_info %}{% include "neonodes/neorain/_saved_delay_text.html" %}{% endfor %}</td></tr>{% endif %}
             {{ delay_info_panel(row) }}
             {% endfor %}
         </tbody>

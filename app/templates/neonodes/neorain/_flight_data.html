@@ -1,6 +1,6 @@
 {% set waves = (('first_wave', '1st'), ('second_wave', '2nd'), ('combined', 'Total')) %}
-<section class="neorain-flight-data" aria-labelledby="neorain-flight-data-heading" data-neorain-late-summary>
-    <h2 id="neorain-flight-data-heading">Flight Data</h2>
+<section class="neorain-flight-data" aria-label="Flight Data" data-neorain-late-summary>
+    <div><h2 id="neorain-flight-data-heading">All Flights</h2>
     <table aria-label="Completed flight lateness for waves 1 and 2">
         <thead><tr>
             <th scope="col">Wave</th>
@@ -22,15 +22,15 @@
             {% endfor %}
         </tbody>
     </table>
-    <details class="neorain-official-flight-data">
-        <summary>Official included-flight statistics</summary>
+    </div><div class="neorain-official-flight-data">
+        <h2>Official Included Flights</h2>
         <table aria-label="Official statistics after exclusions, including eligible unclassified flights in the total">
             <thead><tr><th scope="col">Wave</th><th scope="col">Late</th><th scope="col">Min</th><th scope="col">Avg</th></tr></thead>
             <tbody>
                 {% for key, label in waves %}
                 {% set official = 'total' if key == 'combined' else key %}
                 <tr>
-                    <th scope="row">{{ 'All flights' if official == 'total' else label }}</th>
+                    <th scope="row">{{ label }}</th>
                     {% for field in ('aircraft_late', 'late_minutes', 'average') %}
                     <td data-neorain-late-summary-value="{{ official }}.{{ field }}">{{ late_summary[official][field] }}</td>
                     {% endfor %}
@@ -38,5 +38,5 @@
                 {% endfor %}
             </tbody>
         </table>
-    </details>
+    </div>
 </section>

@@ -633,6 +633,7 @@ def delay_info():
         if wants_json:
             entry = None if action == "delete" else payload
             return jsonify(ok=True, action=action, delay_id=payload["id"], count=count,
+                saved_text_html=render_template("neonodes/neorain/_saved_delay_text.html", delay=entry) if entry else "",
                 html=render_template("neonodes/neorain/_delay_entry.html", delay=entry,
                     mission_id=mission_id, board=board, mobile=False) if entry else "",
                 mobile_html=render_template("neonodes/neorain/_delay_entry.html", delay=entry,
