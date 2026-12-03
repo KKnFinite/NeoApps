@@ -32,15 +32,29 @@ class FileSnapshotStore:
             finally:
                 staging.unlink(missing_ok=True)
 
-    def invalidate(self):
-        self._atomic(self.hint_path, os.urandom(16))
+    def _scope_hint(self, family, kind):
+        key = hashlib.sha256(json.dumps(family, separators=(",", ":")).encode()).hexdigest()
+        return self.directory / f".{kind}-{key}"
 
-    def _hint(self):
+    def invalidate(self, family=None, *, urgent=False):
+        target = self.hint_path if family is None else self._scope_hint(family, "dirty")
+        if family is not None and urgent:
+            target = self._scope_hint(family, "transition")
+        self._atomic(target, os.urandom(16))
+
+    @staticmethod
+    def _hint(path):
         try:
-            with self.hint_path.open("rb") as file:
+            with path.open("rb") as file:
                 return file.read(16).hex()
         except FileNotFoundError:
             return ""
+
+    def _hints(self, family):
+        files = [self.hint_path]
+        if family is not None:
+            files.extend(self._scope_hint(family, kind) for kind in ("transition", "dirty"))
+        return [self._hint(path) for path in files]
 
     @contextmanager
     def _publication_lock(self):
@@ -114,26 +128,32 @@ class FileSnapshotStore:
             path.unlink(missing_ok=True)
             size -= length
 
-    def deliver(self, scope, produce, *, max_age, force=False):
+    def deliver(self, scope, produce, *, max_age, force=False, usable=None, family=None, min_interval=0):
         scope_digest = hashlib.sha256(json.dumps(scope, separators=(",", ":")).encode()).hexdigest()
         path = self.directory / f"{scope_digest}.snapshot"
 
-        def fresh(entry, hint):
-            return bool(entry and entry["hint"] == hint and 0 <= time.time() - entry["published"] < max_age)
+        def fresh(entry, hints):
+            if not entry or (usable is not None and not usable(entry["value"])):
+                return False
+            age = time.time() - entry["published"]
+            previous = entry.get("hints", [])
+            return (0 <= age < max_age and (previous == hints or (
+                0 <= age < min_interval and previous[:2] == hints[:2]
+            )))
 
         previous = self._read(path)
-        hint = self._hint()
-        if not force and fresh(previous, hint):
+        hints = self._hints(family)
+        if not force and fresh(previous, hints):
             return previous["value"]
         with self._publication_lock():
-            hint = self._hint()
+            hints = self._hints(family)
             previous = self._read(path)
-            if not force and fresh(previous, hint):
+            if not force and fresh(previous, hints):
                 return previous["value"]
             value = produce(previous["value"] if previous else None)
-            if hint != self._hint():
+            if hints != self._hints(family):
                 raise SnapshotUnavailable("Operational data changed during publication.")
-            data = json.dumps({"hint": hint, "published": time.time(), "value": value},
+            data = json.dumps({"hints": hints, "published": time.time(), "value": value},
                               separators=(",", ":"), ensure_ascii=False).encode()
             if len(data) > min(self.max_entry, self.max_bytes):
                 raise SnapshotUnavailable("Operational snapshot exceeds the pilot limit.")

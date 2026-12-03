@@ -11,5 +11,43 @@
         <h2>OPERATIONAL SETTINGS</h2>
         <p>NeoErmac operational settings remain here. Live-screen timing is managed in NeoMotherBrain System Settings.</p>
     </section>
+    {% if finalization %}
+    {% set lifecycle = finalization.state %}
+    <section class="neoermac-placeholder-panel" aria-labelledby="node-finalization-title">
+        <h2 id="node-finalization-title">NODE FINALIZATION</h2>
+        <p>{{ finalization.sort_name|title }} Sort · {{ lifecycle.phase|title if lifecycle else 'Live' }}
+            {% if lifecycle and lifecycle.deadline %}
+                · Deadline {{ lifecycle.deadline.strftime('%Y-%m-%d %H:%M') }} UTC
+            {% endif %}
+        </p>
+        {% if finalization.can_manage %}
+        <form method="post">
+            {{ csrf_field() }}
+            <input type="hidden" name="action" value="duration">
+            <input type="hidden" name="sort_name" value="{{ finalization.sort_name }}">
+            <label for="finalization-minutes">Finalization period</label>
+            <select id="finalization-minutes" name="minutes">
+                {% for period in finalization.options %}
+                <option value="{{ period }}"{% if period == finalization.minutes %} selected{% endif %}>{{ period }} minutes</option>
+                {% endfor %}
+            </select>
+            <button type="submit" class="btn">SAVE PERIOD</button>
+        </form>
+        {% if finalization.window and lifecycle and lifecycle.phase == 'finalized' %}
+        <form method="post">
+            {{ csrf_field() }}
+            <input type="hidden" name="action" value="reopen">
+            <input type="hidden" name="sort_name" value="{{ finalization.sort_name }}">
+            <input type="hidden" name="operation_id" value="{{ operation.id }}">
+            <input type="hidden" name="generation" value="{{ lifecycle.generation }}">
+            <button type="submit" class="btn">REOPEN NODE</button>
+        </form>
+        {% endif %}
+        {% else %}
+        <p>Finalization period {{ finalization.minutes }} minutes</p>
+        {% endif %}
+        <p><a href="{{ url_for('neoermac.finalized_sorts') }}">Finalized Sorts</a></p>
+    </section>
+    {% endif %}
 </section>
 {% endblock %}

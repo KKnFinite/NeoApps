@@ -463,3 +463,40 @@ def _rolled_back(session, previous):
         session.info.pop('recovery_deadline_hint', None)
         session.info.pop('archive_deadline_hint', None)
         session.info.pop("krfd_schedule_hint", None)
+
+
+def arm_bounded_deadline(app, key, deadline, closes_at, callback):
+    """One-shot transition with the archive deadline mechanism's wall-clock fence."""
+    from threading import Timer
+
+    deadlines = app.extensions.setdefault("bounded_transition_deadlines", {"lock": Lock(), "entries": {}})
+    entries = deadlines["entries"]
+    with deadlines["lock"]:
+        previous = entries.get(key)
+        if previous and previous[:2] == (deadline, closes_at):
+            return
+        if previous:
+            previous[2].cancel()
+            entries.pop(key, None)
+        if deadline is None or deadline >= closes_at or utcnow() >= closes_at:
+            return
+
+        def run():
+            with deadlines["lock"]:
+                if entries.get(key, (None, None, None))[2] is not timer:
+                    return
+                entries.pop(key)
+            if utcnow() >= closes_at:
+                return
+            if utcnow() < deadline:
+                arm_bounded_deadline(app, key, deadline, closes_at, callback)
+                return
+            try:
+                callback()
+            except Exception as error:
+                app.logger.warning("Bounded node transition deferred: %s", type(error).__name__)
+
+        timer = Timer(max(0.05, (deadline - utcnow()).total_seconds()), run)
+        timer.daemon = True
+        entries[key] = (deadline, closes_at, timer)
+        timer.start()

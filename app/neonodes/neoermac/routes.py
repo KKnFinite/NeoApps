@@ -20,6 +20,7 @@ from app.neonodes.neoermac import bp
 from app.services.access_control import (
     access_initialization_changed_this_request,
     get_current_gateway,
+    user_can_access_node,
 )
 from app.services.neoermac_building_lineup import (
     LineupConflict,
@@ -77,7 +78,12 @@ from app.services.neoermac_transport import lineup_common, outbound_snapshot, ou
 from app.services.neoermac_upcoming_pulls import fill_upcoming_pull
 from app.services.permission_rules import user_can
 from app.services import neostaffing as staffing_service
-from app.services.neoermac_snapshot_pilot import pilot_page_refresh, pilot_state, pilot_store
+from app.services.neoermac_snapshot_pilot import (
+    arm_deadline, clock, open_physical_window, pilot_page_refresh, pilot_state, pilot_store, reconcile,
+)
+from app.services import node_finalization
+from app.services.neoermac_final_capsule import finalized_receipts, load_screen
+from app.services.operational_snapshots import SnapshotUnavailable
 from app.services.neoermac_live_refresh import (
     NEOERMAC_BUILDING_LINEUP_REFRESH_KEY,
     neoermac_live_refresh_status,
@@ -132,18 +138,109 @@ def index_slash():
     return redirect(url_for("neoermac.index", operation_id=request.args.get("operation_id", type=int)))
 
 
-@bp.route("/settings")
+FINALIZED_SCREEN_PERMISSIONS = {
+    "upcoming": UPCOMING_PULLS_VIEW_PERMISSION,
+    "lineup": BUILDING_LINEUP_VIEW_PERMISSION,
+    "outbound": VIEW_OUTBOUND_VIEW_PERMISSION,
+    "door": DOOR_VIEW_VIEW_PERMISSION,
+}
+
+
+@bp.route("/settings", methods=["GET", "POST"])
 @gateway_node_required("ermac")
 def settings():
     gateway = get_current_gateway()
-    access = permission_access(SETTINGS_VIEW_PERMISSION)
-    if not access["can_view"]:
+    if not user_can(SETTINGS_VIEW_PERMISSION):
+        if request.method == "POST":
+            abort(403)
         flash("Access denied.", "error")
         return redirect(url_for("neoermac.index"))
-    return render_template(
-        "neonodes/neoermac/settings.html",
-        gateway=gateway,
-    )
+    store = pilot_store()
+    if store is None:
+        if request.method == "POST":
+            abort(404)
+        return render_template("neonodes/neoermac/settings.html", gateway=gateway)
+
+    operation = current_upcoming_pulls_operation(gateway)
+    window = open_physical_window(gateway, operation)
+    sort_name = operation.sort_name if operation else "night"
+    can_manage = user_can_access_node(current_user, gateway.code, "ermac", minimum_role="simulator")
+    if request.method == "POST":
+        if not can_manage:
+            abort(403)
+        if request.form.get("sort_name") != sort_name:
+            abort(409)
+        action = request.form.get("action")
+        try:
+            if action == "duration":
+                node_finalization.change_duration(gateway.id, "ermac", sort_name,
+                    request.form.get("minutes", type=int), current_user.id, clock(gateway))
+                db.session.commit()
+            elif action == "reopen":
+                if not window or request.form.get("operation_id", type=int) != operation.id:
+                    abort(409)
+                result = reconcile(gateway, operation, window, actor=current_user.id,
+                                   expected_generation=request.form.get("generation", type=int))
+                db.session.commit()
+                try:
+                    store.invalidate(("ermac", gateway.id), urgent=True)
+                except OSError:
+                    current_app.logger.warning("Ermac reopen cache invalidation deferred to authorized demand.")
+                arm_deadline(gateway.id, operation.id, result)
+            else:
+                abort(400)
+        except (node_finalization.StaleTransition, SnapshotUnavailable) as exc:
+            db.session.rollback()
+            abort(409, str(exc))
+        except ValueError as exc:
+            db.session.rollback()
+            abort(400, str(exc))
+        return redirect(url_for("neoermac.settings"))
+
+    return render_template("neonodes/neoermac/settings.html", gateway=gateway, operation=operation,
+        finalization={"can_manage": can_manage, "window": window, "sort_name": sort_name,
+            "minutes": node_finalization.configured_duration(gateway.id, "ermac", sort_name),
+            "options": node_finalization.DURATIONS,
+            "state": node_finalization.current_state(operation.id, "ermac") if operation else None})
+
+
+@bp.route("/finalized")
+@gateway_node_required("ermac")
+def finalized_sorts():
+    if pilot_store() is None:
+        abort(404)
+    screens = [screen for screen, permission in FINALIZED_SCREEN_PERMISSIONS.items() if user_can(permission)]
+    if not screens:
+        abort(403)
+    return render_template("neonodes/neoermac/finalized.html", gateway=get_current_gateway(),
+                           receipts=finalized_receipts(get_current_gateway().id), screens=screens)
+
+
+@bp.route("/finalized/<int:operation_id>/<int:generation>/<screen>")
+@gateway_node_required("ermac")
+def finalized_snapshot(operation_id, generation, screen):
+    if pilot_store() is None or screen not in FINALIZED_SCREEN_PERMISSIONS:
+        abort(404)
+    if not user_can(FINALIZED_SCREEN_PERMISSIONS[screen]):
+        abort(403)
+    gateway = get_current_gateway()
+    cohort = ()
+    if screen == "door":
+        door = normalize_door(request.args.get("door") or "D1")
+        if door not in get_outbound_door_options():
+            abort(400)
+        supervised = tuple(sorted(_current_user_supervised_doors(gateway)))
+        cohort = (door, supervised, False)
+    try:
+        content = load_screen(gateway.id, operation_id, generation, screen, cohort)
+    except SnapshotUnavailable:
+        abort(404)
+    if screen == "door":
+        content = _restrict_door_content(content, _uld_workspace_doors(supervised, door), current_user.id)
+    response = jsonify(content)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.vary.add("Cookie")
+    return response
 
 
 @bp.route("/stats")
@@ -735,19 +832,9 @@ def door_view_state():
                     request_records=bundle.uld_requests, event_records=bundle.uld_events, _publisher_partition=True)
                 return {"state": state, "workspace": workspace}
 
-            def restrict_door(content):
-                # Never emit the internal owner/door envelope. Apply the same
-                # fresh supervision-or-requester rule before hashing or delivery.
-                workspace = content["workspace"]
-                visible = {key: [payload for door, owner, payload in workspace[key]
-                                 if door in workspace_doors or owner == viewer_id]
-                           for key in ("requests", "on_the_way_events")}
-                state = {**content["state"], **visible,
-                         "uld_workspace": {"operation_id": workspace["operation_id"], **visible}}
-                return {"state": state}
-
             return pilot_state(gateway, operation, refresh, [normalized, list(supervised), can_edit],
-                lambda g, o: door_view_poll_revision(g, normalized, None, operation=o), door_content, restrict=restrict_door)
+                lambda g, o: door_view_poll_revision(g, normalized, None, operation=o), door_content,
+                restrict=lambda content: _restrict_door_content(content, workspace_doors, viewer_id))
         revision = door_view_poll_revision(
             gateway,
             selected_door,
@@ -1048,6 +1135,17 @@ def _door_view_response(gateway, access, selected_door, status_code=200):
     response.headers["Pragma"] = "no-cache"
     response.headers["Expires"] = "0"
     return response, persistent_state_changed
+
+
+def _restrict_door_content(content, workspace_doors, viewer_id):
+    # Evaluate fresh supervision or ownership before hashing or delivery.
+    workspace = content["workspace"]
+    visible = {key: [payload for door, owner, payload in workspace[key]
+                     if door in workspace_doors or owner == viewer_id]
+               for key in ("requests", "on_the_way_events")}
+    state = {**content["state"], **visible,
+             "uld_workspace": {"operation_id": workspace["operation_id"], **visible}}
+    return {"state": state}
 
 
 def _uld_workspace_doors(supervised_doors, active_door):
