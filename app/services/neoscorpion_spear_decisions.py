@@ -626,11 +626,18 @@ def initialize_delivery_heartbeat(app):
     No provider I/O on a web request/startup, no new queue/service or operational
     mutations. Durable task leases coordinate multiple gunicorn processes.
     """
-    if app.config.get('TESTING') or not app.config.get('SQLALCHEMY_DATABASE_URI') or app.extensions.get('archive_delivery_heartbeat'):
+    if not app.config.get('SQLALCHEMY_DATABASE_URI') or app.extensions.get('archive_delivery_heartbeat'):
+        return
+    startup_only = bool(app.config.get("TESTING"))
+    if startup_only and not (app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR")
+                             and app.config.get("NEOERMAC_PILOT_ARM_DEADLINES")):
         return
     from app.services.background_deadlines import ArchiveDeadlines, EXTENSION, install_commit_signals
-    install_commit_signals()
+    if not startup_only:
+        install_commit_signals()
     app.extensions['archive_delivery_heartbeat'] = True
-    app.extensions[EXTENSION] = ArchiveDeadlines(app, threading.Timer)
+    app.extensions[EXTENSION] = ArchiveDeadlines(app, threading.Timer, startup_only=startup_only)
+    if startup_only:
+        return
     app.logger.info('Archive deadline scheduling initialized: safety_seconds=600 hourly_FROST=%s',
         app.config.get('FROST_AUTO_COLLECTION',True) is True)

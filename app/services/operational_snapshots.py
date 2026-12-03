@@ -1,11 +1,14 @@
 """Private, bounded publication on one host. A snapshot is never an access grant."""
 
+from collections import OrderedDict
 from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
+from sys import getsizeof
 import tempfile
+from threading import Lock
 import time
 
 
@@ -13,14 +16,23 @@ class SnapshotUnavailable(RuntimeError):
     pass
 
 
+class SnapshotPending(RuntimeError):
+    """Publication raced with a lifecycle update or an active publisher."""
+
+
 class FileSnapshotStore:
-    def __init__(self, directory, *, max_bytes=16 * 1024 * 1024, max_entry=512 * 1024):
+    def __init__(self, directory, *, max_bytes=16 * 1024 * 1024, max_entry=512 * 1024,
+                 memo_bytes=4 * 1024 * 1024):
         self.directory = Path(directory)
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.max_bytes = max_bytes
         self.max_entry = max_entry
         self.lock_path = self.directory / ".publisher-lock"
         self.hint_path = self.directory / ".commit-hint"
+        self._memo_limit = memo_bytes
+        self._memo_weight = 0
+        self._memo = OrderedDict()
+        self._memo_lock = Lock()
 
     def _atomic(self, path, data):
         with tempfile.NamedTemporaryFile(dir=self.directory, prefix=".pending-", delete=False) as handle:
@@ -43,12 +55,14 @@ class FileSnapshotStore:
         self._atomic(target, os.urandom(16))
 
     @staticmethod
-    def _hint(path):
+    def _identity(stat):
+        return [stat.st_ino, stat.st_mtime_ns, stat.st_size]
+
+    def _hint(self, path):
         try:
-            with path.open("rb") as file:
-                return file.read(16).hex()
+            return self._identity(path.stat())
         except FileNotFoundError:
-            return ""
+            return None
 
     def _hints(self, family):
         files = [self.hint_path]
@@ -88,22 +102,45 @@ class FileSnapshotStore:
                     if os.name != "nt":
                         raise
                 if time.monotonic() >= deadline:
-                    raise SnapshotUnavailable("Snapshot publisher busy.")
+                    raise SnapshotPending("Snapshot publisher busy.")
                 time.sleep(0.015)
             try:
                 yield
             finally:
                 release()
 
+    def _discard(self, path):
+        previous = self._memo.pop(path, None)
+        if previous:
+            self._memo_weight -= previous[2]
+
     def _read(self, path):
-        try:
-            with path.open("rb") as file:
-                data = file.read(self.max_entry + 1)
-            if len(data) <= self.max_entry:
-                return json.loads(data)
-        except (FileNotFoundError, ValueError):
-            pass
-        return None
+        # Atomic file identity is checked on every request. The local memo never
+        # outlives eviction/replacement by another Gunicorn worker.
+        with self._memo_lock:
+            try:
+                identity = self._identity(path.stat())
+                cached = self._memo.get(path)
+                if cached and cached[0] == identity:
+                    self._memo.move_to_end(path)
+                    return cached[1]
+                self._discard(path)
+                with path.open("rb") as file:
+                    identity = self._identity(os.fstat(file.fileno()))
+                    data = file.read(self.max_entry + 1)
+                if len(data) > self.max_entry:
+                    return None
+                entry = json.loads(data)
+            except (FileNotFoundError, ValueError):
+                self._discard(path)
+                return None
+            weight = _json_memory(entry) + 1024
+            if weight <= self._memo_limit:
+                while self._memo_weight + weight > self._memo_limit:
+                    self._discard(next(iter(self._memo)))
+                self._memo[path] = (identity, entry, weight)
+                self._memo_weight += weight
+            return entry
 
     def _prune(self, reserved_size, target):
         for staging in self.directory.glob(".pending-*"):
@@ -151,12 +188,29 @@ class FileSnapshotStore:
             if not force and fresh(previous, hints):
                 return previous["value"]
             value = produce(previous["value"] if previous else None)
-            if hints != self._hints(family):
-                raise SnapshotUnavailable("Operational data changed during publication.")
+            latest_hints = self._hints(family)
+            if hints[:2] != latest_hints[:2]:
+                # A lifecycle/global invalidation can change whether a client
+                # should freeze. Leave the previous packet untouched and let
+                # the existing refresh cadence observe a verified transition.
+                raise SnapshotPending("Lifecycle changed during publication.")
+            # An ordinary concurrent commit leaves its dirty marker outstanding.
+            # This committed projection keeps the ORIGINAL hints so the next
+            # eligible demand rebuilds it. It is never tagged with newer data.
             data = json.dumps({"hints": hints, "published": time.time(), "value": value},
                               separators=(",", ":"), ensure_ascii=False).encode()
             if len(data) > min(self.max_entry, self.max_bytes):
                 raise SnapshotUnavailable("Operational snapshot exceeds the pilot limit.")
             self._prune(len(data), path)
             self._atomic(path, data)
+            if hints[:2] != self._hints(family)[:2]:
+                raise SnapshotPending("Lifecycle changed during publication.")
             return value
+
+
+def _json_memory(value):
+    if isinstance(value, dict):
+        return getsizeof(value) + sum(getsizeof(key) + _json_memory(item) for key, item in value.items())
+    if isinstance(value, list):
+        return getsizeof(value) + sum(_json_memory(item) for item in value)
+    return getsizeof(value)

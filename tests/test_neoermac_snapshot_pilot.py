@@ -19,7 +19,7 @@ from app.models import Gateway, GatewayMembership, NeoErmacUldRequest, SortDateM
 from app.services.access_control import backfill_default_gateway_node_roles, ensure_default_gateway_and_nodes
 from app.services.password_policy import set_user_password
 from app.services.permission_rules import ensure_default_permission_rules
-from app.services.operational_snapshots import FileSnapshotStore, SnapshotUnavailable
+from app.services.operational_snapshots import FileSnapshotStore, SnapshotPending, SnapshotUnavailable
 from app.services.neoermac_live_refresh import NEOERMAC_REFRESH_KEYS
 from app.services.live_screen_refresh import save_live_screen_refresh_override
 from tests.test_neorain_sort_refresh import configure_sort_window
@@ -157,6 +157,25 @@ store.deliver(['scope'], lambda previous: 'after restart', max_age=10)
             self.assertEqual(one.deliver(["scope"], lambda previous: self.fail("should reuse"), max_age=10),
                              "after restart")
 
+    def test_urgent_commit_immediately_after_file_replace_defers_delivery(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            writer = FileSnapshotStore(directory)
+            publisher = FileSnapshotStore(directory)
+            atomic = publisher._atomic
+            family = ("ermac", 1)
+
+            def replace_then_reopen(path, data):
+                atomic(path, data)
+                writer.invalidate(family, urgent=True)
+
+            with patch.object(publisher, "_atomic", replace_then_reopen):
+                with self.assertRaisesRegex(SnapshotPending, "Lifecycle changed"):
+                    publisher.deliver(["scope"], lambda _: "finalized", max_age=30, family=family)
+            self.assertEqual(writer.deliver(["scope"], lambda _: "reopened", max_age=30, family=family),
+                             "reopened")
+
     def test_scoped_dirty_coalescing_uses_publication_time_and_prioritizes_transitions(self):
         from unittest.mock import patch
 
@@ -186,6 +205,51 @@ store.deliver(['scope'], lambda previous: 'after restart', max_age=10)
                 self.assertEqual(read(other), 2)
                 now.return_value = 56
                 self.assertEqual(read(first), 5)
+
+    def test_ordinary_commit_during_publish_keeps_revision_dirty_and_serves_coherent_data(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            one, two = FileSnapshotStore(directory), FileSnapshotStore(directory)
+            family, scope = ("ermac", 1), ["outbound", 1]
+
+            def raced(previous):
+                self.assertIsNone(previous)
+                two.invalidate(family)
+                return {"committed": 1}
+
+            with patch("app.services.operational_snapshots.time.time", return_value=10) as now:
+                result = one.deliver(scope, raced, max_age=30, family=family, min_interval=5)
+                self.assertEqual(result, {"committed": 1})
+                now.return_value = 14
+                self.assertEqual(two.deliver(scope, lambda _: self.fail("throttled"),
+                                             max_age=30, family=family, min_interval=5), result)
+                now.return_value = 15
+                self.assertEqual(two.deliver(scope, lambda _: {"committed": 2},
+                                             max_age=30, family=family, min_interval=5), {"committed": 2})
+                self.assertEqual(one.deliver(scope, lambda _: self.fail("memo must observe replace"),
+                                             max_age=30, family=family, min_interval=5), {"committed": 2})
+                with patch("app.services.operational_snapshots.json.loads") as decode:
+                    self.assertEqual(one.deliver(scope, lambda _: self.fail("warm read"),
+                                                 max_age=30, family=family, min_interval=5), {"committed": 2})
+                decode.assert_not_called()
+
+    def test_compiled_door_revision_only_depends_on_authorized_payload(self):
+        from app.services.neoermac_transport import door_delivery, prepare_door_delivery
+
+        def projection(hidden_count, own_count):
+            return prepare_door_delivery({"state": {"door": "D1"}, "workspace": {
+                "operation_id": 1, "on_the_way_events": [],
+                "requests": [("D2", 99, {"count": hidden_count}), ("D3", 5, {"count": own_count})],
+            }})
+
+        args = ({"D1"}, 5, ["sort-1"], {"state": "live"})
+        v1, visible = door_delivery(projection(42, 7), *args, prior="")
+        self.assertEqual(visible["state"]["requests"], [{"count": 7}])
+        self.assertEqual(door_delivery(projection(43, 7), *args, prior=v1), (v1, None))
+        v2, updated = door_delivery(projection(43, 8), *args, prior=v1)
+        self.assertNotEqual(v2, v1)
+        self.assertEqual(updated["state"]["requests"], [{"count": 8}])
 
     def test_bounded_timer_cancels_and_avoids_physical_close(self):
         from unittest.mock import patch
@@ -243,7 +307,7 @@ store.deliver(['scope'], lambda previous: 'after restart', max_age=10)
                 two.invalidate()
                 return "must not publish"
 
-            with self.assertRaisesRegex(SnapshotUnavailable, "changed"):
+            with self.assertRaisesRegex(SnapshotPending, "changed"):
                 one.deliver(["a"], interrupted, max_age=10)
             self.assertEqual(one.deliver(["a"], lambda prior: prior + ".2", max_age=10), "v1.2")
             with self.assertRaisesRegex(SnapshotUnavailable, "limit"):
@@ -329,6 +393,36 @@ class ErmacSnapshotTest(unittest.TestCase):
             for instance in (other, restarted):
                 with instance.app_context():
                     db.engine.dispose()
+
+    def test_lifecycle_publication_race_leaves_viewer_live_until_ordinary_refresh(self):
+        from unittest.mock import patch
+
+        with disposable_fixture() as (app, _, _, _):
+            client = app.test_client()
+            set_session(app, client)
+            initial = client.get(state_path("view-outbound")).get_json()
+            with patch.object(FileSnapshotStore, "deliver", side_effect=SnapshotPending("transition raced")):
+                reply = client.get(state_path("view-outbound", initial["revision"]))
+            self.assertEqual(reply.status_code, 200)
+            payload = reply.get_json()
+            self.assertTrue(payload["publication_pending"])
+            self.assertFalse(payload["changed"])
+            self.assertTrue(payload["refresh"]["auto_refresh_enabled"])
+            self.assertEqual(payload["revision"], initial["revision"])
+            self.assertNotIn("lifecycle", payload)
+            self.assertNotIn("content_html", payload)
+            self.assertEqual(client.get(state_path("view-outbound", initial["revision"])).status_code, 200)
+
+    def test_warm_lineup_common_delta_does_not_mutate_the_cached_projection(self):
+        with disposable_fixture() as (app, _, _, _):
+            client = app.test_client()
+            set_session(app, client)
+            path = state_path("building-lineup")
+            full = client.get(path).get_json()
+            self.assertIn("destination_choices", full["state"])
+            with_common = client.get(path + "&common=" + full["common_version"]).get_json()
+            self.assertNotIn("destination_choices", with_common["state"])
+            self.assertEqual(client.get(path).get_json()["state"], full["state"])
 
     def test_door_private_activity_revocation_and_physical_boundary(self):
         with disposable_fixture() as (app, operation_id, _, schema):
@@ -599,6 +693,123 @@ class ErmacSnapshotTest(unittest.TestCase):
             finally:
                 with restarted.app_context():
                     db.engine.dispose()
+
+    def test_full_restart_recovers_from_archive_startup_with_zero_viewer_requests(self):
+        import subprocess
+        import sys
+        from datetime import timezone
+        from sqlalchemy import select
+        from app.services.node_finalization import AUDIT, CAPSULE, STATE, change_duration, current_state
+        from app.services.neoermac_snapshot_pilot import clock, open_physical_window, reconcile
+
+        worker_code = r"""
+import sys
+from datetime import timedelta, timezone
+from threading import Event
+from unittest.mock import patch
+
+from sqlalchemy import event, text
+from app.extensions import db
+from app.services.background_deadlines import ArchiveDeadlines, EXTENSION
+from app.services.neoscorpion_spear_decisions import initialize_delivery_heartbeat
+from app.services.operational_snapshots import FileSnapshotStore
+from tests.test_neoermac_snapshot_pilot import OPEN, URI, make_app
+
+class StartupTimer:
+    def __init__(self, seconds, callback):
+        pass
+    def start(self):
+        pass
+    def cancel(self):
+        pass
+
+schema, path, mode = sys.argv[1:]
+app = make_app(URI, schema, pilot=path)
+app.config["NEOERMAC_PILOT_ARM_DEADLINES"] = True
+start = OPEN.astimezone(timezone.utc).replace(tzinfo=None)
+now = start + {"before": timedelta(), "after": timedelta(minutes=5),
+               "after-reopen": timedelta(minutes=12), "closed": timedelta(hours=5)}[mode]
+app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = OPEN + (now - start)
+committed = Event()
+invalidator = FileSnapshotStore.invalidate
+discovery = []
+checkouts = []
+
+def invalidated(store, *args, **kwargs):
+    invalidator(store, *args, **kwargs)
+    committed.set()
+
+with app.app_context():
+    @event.listens_for(db.engine, "before_cursor_execute")
+    def count(conn, cursor, statement, *args):
+        if "JOIN sort_date_operations" in statement and "node_finalization_pilot_state" in statement:
+            discovery.append(1)
+
+    @event.listens_for(db.engine, "checkout")
+    def checkout(*args):
+        checkouts.append(1)
+
+def normal_archive_plan(at, **kwargs):
+    db.session.execute(text("SELECT 1"))
+    return {}, at + timedelta(minutes=10)
+
+with patch("app.services.background_deadlines.utcnow", return_value=now), patch(
+        "app.services.background_deadlines.plan", normal_archive_plan), patch.object(
+        ArchiveDeadlines, "run_weather"), patch.object(FileSnapshotStore, "invalidate", invalidated):
+    if mode.startswith("after"):
+        initialize_delivery_heartbeat(app)
+        archive = app.extensions[EXTENSION]
+        assert committed.wait(10), "No finalization after recovery"
+    else:
+        archive = ArchiveDeadlines(app, StartupTimer)
+        archive.archive_deadline = archive.deadline = archive.safety = now
+        archive.wake(archive.generation)
+        timers = app.extensions.get("bounded_transition_deadlines", {}).get("entries", {})
+        assert checkouts == [1], checkouts  # Recovery shares the startup SQL checkout.
+        assert len(timers) == (1 if mode == "before" else 0), timers
+        assert not committed.is_set()
+    assert discovery == [1], discovery
+    with app.app_context():
+        archive.recover_node_deadlines(now)
+        assert discovery == [1], discovery
+"""
+        with disposable_fixture() as (app, operation_id, directory, schema):
+            with app.app_context():
+                for mission in SortDateMission.query:
+                    mission.ramp_load_completed_at_utc = datetime.utcnow()
+                db.session.commit()
+                deadline = OPEN.astimezone(timezone.utc).replace(tzinfo=None) + timedelta(minutes=4)
+                db.session.execute(STATE.update().where(STATE.c.operation_id == operation_id)
+                                   .values(deadline=deadline))
+                db.session.commit()
+                db.engine.dispose()
+            for mode in ("before", "closed", "after"):
+                # Entire worker exits between boots. Each new worker starts with
+                # an empty local directory and gets no WSGI viewer request.
+                subprocess.run([sys.executable, "-c", worker_code, schema, str(Path(directory) / mode), mode],
+                               check=True, timeout=30)
+                with app.app_context():
+                    self.assertEqual(current_state(operation_id, "ermac")["phase"],
+                                     "finalized" if mode == "after" else "grace")
+            app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = OPEN + timedelta(minutes=6)
+            with app.app_context():
+                operation = db.session.get(SortDateOperation, operation_id)
+                gateway = operation.gateway
+                actor = User.query.filter_by(username="pilot0").one()
+                state = current_state(operation_id, "ermac")
+                change_duration(gateway.id, "ermac", operation.sort_name, 5, actor.id, clock(gateway))
+                result = reconcile(gateway, operation, open_physical_window(gateway, operation), actor=actor.id,
+                                   expected_generation=state["generation"])
+                self.assertEqual(result["phase"], "reopened")
+                db.session.commit()
+                db.engine.dispose()
+            subprocess.run([sys.executable, "-c", worker_code, schema,
+                            str(Path(directory) / "after-reopen"), "after-reopen"], check=True, timeout=30)
+            with app.app_context():
+                self.assertEqual(current_state(operation_id, "ermac")["phase"], "finalized")
+                self.assertEqual(len(db.session.execute(select(CAPSULE)).all()), 2)
+                self.assertEqual(db.session.execute(select(AUDIT.c.kind).order_by(AUDIT.c.generation)).scalars().all(),
+                                 ["qualified", "grace_expired_finalized", "manually_reopened", "hold_expired_finalized"])
 
     def test_browser_final_packet_and_frozen_reload(self):
         from playwright.sync_api import expect, sync_playwright

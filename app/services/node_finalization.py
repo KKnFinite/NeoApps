@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 
-from sqlalchemy import (JSON, Column, DateTime, Integer, LargeBinary, MetaData, String, Table,
+from sqlalchemy import (JSON, Column, DateTime, Index, Integer, LargeBinary, MetaData, String, Table,
                         and_, insert, select, text, update)
 
 from app.extensions import db
@@ -19,8 +19,11 @@ STATE = Table("node_finalization_pilot_state", SCHEMA,
     Column("operation_id", Integer, primary_key=True), Column("node", String(32), primary_key=True),
     Column("gateway_id", Integer, nullable=False), Column("phase", String(16), nullable=False),
     Column("generation", Integer, nullable=False), Column("deadline", DateTime),
-    Column("qualified_at", DateTime), Column("closes_at", DateTime, nullable=False),
+    Column("qualified_at", DateTime), Column("opens_at", DateTime, nullable=False),
+    Column("closes_at", DateTime, nullable=False),
     Column("final_generation", Integer), Column("evidence", JSON, nullable=False))
+Index("ix_node_finalization_pilot_pending", STATE.c.node, STATE.c.closes_at,
+      postgresql_where=STATE.c.deadline.is_not(None))
 AUDIT = Table("node_finalization_pilot_audit", SCHEMA,
     Column("operation_id", Integer, primary_key=True), Column("node", String(32), primary_key=True),
     Column("generation", Integer, primary_key=True), Column("kind", String(32), nullable=False),
@@ -70,12 +73,13 @@ def change_duration(gateway_id, node, sort_name, minutes, actor, at):
         db.session.execute(insert(SETTINGS).values(**scope, **values))
 
 
-def advance(operation, gateway_id, node, now, closes_at, qualify, capture, *,
+def advance(operation, gateway_id, node, now, opens_at, closes_at, qualify, capture, *,
             actor=None, expected_generation=None, writer=False):
     """Caller owns the transaction, scope gate, window and authorization."""
     state = current_state(operation.id, node)
     old = dict(state) if state else dict(phase="live", generation=0, deadline=None,
-                                       qualified_at=None, final_generation=None, evidence={}, closes_at=closes_at)
+                                       qualified_at=None, final_generation=None, evidence={},
+                                       opens_at=opens_at, closes_at=closes_at)
     phase, deadline = old["phase"], old["deadline"]
     if actor is not None and (phase != "finalized" or old["generation"] != expected_generation):
         raise StaleTransition("The node changed. Reload Settings before reopening.")
@@ -111,7 +115,8 @@ def advance(operation, gateway_id, node, now, closes_at, qualify, capture, *,
         phase, kind = "grace", "qualified"
         deadline = now + timedelta(minutes=configured_duration(gateway_id, node, operation.sort_name))
 
-    if kind is None and state is not None and old["evidence"] == evidence and old["closes_at"] == closes_at:
+    if (kind is None and state is not None and old["evidence"] == evidence
+            and old["opens_at"] == opens_at and old["closes_at"] == closes_at):
         return old
     generation = old["generation"] + int(kind is not None)
     final_generation = old["final_generation"]
@@ -119,7 +124,8 @@ def advance(operation, gateway_id, node, now, closes_at, qualify, capture, *,
         capture(generation, now)
         final_generation = generation
     values = dict(gateway_id=gateway_id, phase=phase, generation=generation, deadline=deadline,
-                  qualified_at=ready_since, final_generation=final_generation, evidence=evidence, closes_at=closes_at)
+                  qualified_at=ready_since, final_generation=final_generation, evidence=evidence,
+                  opens_at=opens_at, closes_at=closes_at)
     scope = dict(operation_id=operation.id, node=node)
     if state:
         db.session.execute(update(STATE).where(_key(STATE, **scope)).values(**values))

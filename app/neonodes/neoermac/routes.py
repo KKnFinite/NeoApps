@@ -74,7 +74,9 @@ from app.services.neoermac_view_outbound import (
     view_outbound_revision,
 )
 from app.services.permission_rules import permission_access
-from app.services.neoermac_transport import lineup_common, outbound_snapshot, outbound_response
+from app.services.neoermac_transport import (
+    door_delivery, lineup_common, outbound_snapshot, outbound_response, prepare_door_delivery,
+)
 from app.services.neoermac_upcoming_pulls import fill_upcoming_pull
 from app.services.permission_rules import user_can
 from app.services import neostaffing as staffing_service
@@ -478,7 +480,7 @@ def building_lineup_state():
         refresh = neoermac_live_refresh_status(gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY)
 
         def lineup_delta(content):
-            state = content["state"]
+            state = dict(content["state"])
             common = lineup_common(state, request.args.get("common"))
             return {"state": state, "common_version": common}
 
@@ -834,7 +836,9 @@ def door_view_state():
 
             return pilot_state(gateway, operation, refresh, [normalized, list(supervised), can_edit],
                 lambda g, o: door_view_poll_revision(g, normalized, None, operation=o), door_content,
-                restrict=lambda content: _restrict_door_content(content, workspace_doors, viewer_id))
+                prepare=prepare_door_delivery,
+                viewer_delivery=lambda content, scope, status, prior: door_delivery(
+                    content, workspace_doors, viewer_id, scope, status, prior))
         revision = door_view_poll_revision(
             gateway,
             selected_door,

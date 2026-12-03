@@ -109,7 +109,7 @@ def wait_started(process, base, unit):
     raise TimeoutError("Gunicorn failed its loopback startup check.")
 
 
-def exercise(app, base, path, relay, viewers, duration, burst, display_edit):
+def exercise(app, base, path, relay, viewers, duration, burst, display_edit, burst_count):
     cookies = []
     for index in range(viewers):
         client = app.test_client()
@@ -138,17 +138,20 @@ def exercise(app, base, path, relay, viewers, duration, burst, display_edit):
                 options[index]["common"] = body["common_version"]
             counts = {key: int(reply.headers.get("X-Neo87-" + key.replace("_", "-"), 0)) for key in KEYS}
             return (counts, finish - start, finish, len(reply.content), reply.status_code,
-                    bool(body.get("changed")), probe is not None and probe.encode() in reply.content)
+                    bool(body.get("changed")), probe is not None and probe.encode() in reply.content,
+                    bool(body.get("publication_pending")))
 
     def wire():
         with relay.guard:
             return relay.counts.copy()
 
-    def edit():
+    def edit(*, last_burst_edit=False):
         with app.app_context():
-            row = SortDateMission.query.filter(SortDateMission.flight_number.in_(("UPS8700", "ALT8700"))).one()
+            row = SortDateMission.query.filter(
+                SortDateMission.flight_number.in_(("UPS8700", "ALT8700", "END8700"))).one()
             if display_edit:
-                row.flight_number = "ALT8700" if row.flight_number == "UPS8700" else "UPS8700"
+                row.flight_number = ("END8700" if last_burst_edit else
+                                     "ALT8700" if row.flight_number == "UPS8700" else "UPS8700")
                 expected = row.flight_number
             else:
                 row.ramp_load_completed_at_utc = (None if row.ramp_load_completed_at_utc else
@@ -158,9 +161,12 @@ def exercise(app, base, path, relay, viewers, duration, burst, display_edit):
         return time.monotonic(), expected
 
     def burst_edits():
-        for _ in range(16):
+        nonlocal edit_at
+        for _ in range(burst_count - 1):
             time.sleep(1)
             edit()
+        time.sleep(1)
+        edit_at, _ = edit(last_burst_edit=True)
 
     rounds, latencies, freshness, memory = [], [], [], []
     with ThreadPoolExecutor(max_workers=viewers) as pool, ThreadPoolExecutor(max_workers=1) as writer:
@@ -168,7 +174,7 @@ def exercise(app, base, path, relay, viewers, duration, burst, display_edit):
         first_cpu, first_mem = measure_cgroup(path)
         first_wire = wire()
         memory.append(first_mem)
-        edit_at, probe = None, None
+        edit_at, probe = None, "END8700" if burst and display_edit else None
         for tick in range(duration // INTERVAL):
             scheduled = origin + tick * INTERVAL
             time.sleep(max(0, scheduled - time.monotonic()))
@@ -182,7 +188,7 @@ def exercise(app, base, path, relay, viewers, duration, burst, display_edit):
             after_cpu, after_memory = measure_cgroup(path)
             memory.extend((observed, after_memory))
             counts = Counter()
-            for counters, latency, finish, length, status, changed, observed in results:
+            for counters, latency, finish, length, status, changed, observed, pending in results:
                 counts.update(counters)
                 latencies.append(latency)
                 if edit_at is not None and changed and (observed or not display_edit):
@@ -190,6 +196,7 @@ def exercise(app, base, path, relay, viewers, duration, burst, display_edit):
             rounds.append(dict(counts, tick=tick,
                 http=len(results), body_bytes=sum(row[3] for row in results),
                 status=dict(Counter(row[4] for row in results)), changed=sum(row[5] for row in results),
+                publication_pending=sum(row[7] for row in results),
                 round_cpu_sec=after_cpu - round_cpu,
                 **(wire() - before_wire)))
         time.sleep(max(0, origin + duration - time.monotonic()))
@@ -206,11 +213,12 @@ def exercise(app, base, path, relay, viewers, duration, burst, display_edit):
                 peak_cgroup_memory_mib=int((path / "memory.peak").read_text())/MIB,
                 p50_ms=1000*statistics.median(latencies),
                 p95_ms=1000*latencies[min(len(latencies)-1, int(len(latencies)*0.95))],
-                last_changed_response_sec=max(freshness, default=None), changed_responses_after_edit=len(freshness), writer_edits=16 if burst else 1,
+                last_changed_response_sec=max(freshness, default=None), changed_responses_after_edit=len(freshness),
+                writer_edits=burst_count if burst else 1,
                 rounds=rounds, **delta_wire)
 
 
-def trial(app, schema, directory, viewers, pilot, duration, logs, rebuild_interval, burst, display_edit):
+def trial(app, schema, directory, viewers, pilot, duration, logs, rebuild_interval, burst, display_edit, burst_count):
     relay = ThreadingTCPServer(("127.0.0.1", 0), WireRelay)
     url = make_url(fixture.URI)
     relay.target = ("127.0.0.1", url.port)
@@ -235,7 +243,7 @@ def trial(app, schema, directory, viewers, pilot, duration, logs, rebuild_interv
             process = subprocess.Popen(command, env=env, stdout=log, stderr=log)
             try:
                 path = wait_started(process, base, unit)
-                result = exercise(app, base, path, relay, viewers, duration, burst, display_edit)
+                result = exercise(app, base, path, relay, viewers, duration, burst, display_edit, burst_count)
                 files = list(directory.glob("*.snapshot"))
                 return dict(mode=mode, viewers=viewers, rebuild_interval=rebuild_interval, snapshot_files=len(files),
                             snapshot_bytes=sum(file.stat().st_size for file in files), **result)
@@ -255,11 +263,12 @@ def main():
     parser.add_argument("--rebuild-intervals", nargs="+", type=int, choices=(0, 1, 5, 10, 15), default=[0])
     parser.add_argument("--pilot-only", action="store_true")
     parser.add_argument("--burst", action="store_true")
+    parser.add_argument("--burst-edits", type=int, default=16)
     parser.add_argument("--display-edit", action="store_true",
                         help="Measure propagation of an actual visible flight-number change.")
     args = parser.parse_args()
-    if args.burst and (args.seconds < 25 or args.display_edit):
-        parser.error("Use at least 25 seconds for burst trials, without --display-edit.")
+    if args.burst and (args.burst_edits < 1 or args.seconds < args.burst_edits + 14):
+        parser.error("Allow at least 14 seconds in addition to the commit burst.")
     if args.seconds < INTERVAL or args.seconds % INTERVAL or any(not 1 <= x <= 100 for x in args.viewers):
         parser.error("Use 1–100 viewers and seconds in multiples of five.")
     fixture.assert_disposable(fixture.URI)
@@ -275,7 +284,7 @@ def main():
                 app.config["NEOERMAC_SNAPSHOT_PILOT_DIR"] = str(directory) if pilot else None
                 app.extensions.pop("ermac_snapshot_store", None)
                 result = trial(app, schema, directory, count, pilot, args.seconds, args.output.parent / str(interval),
-                               interval if pilot else 0, args.burst, args.display_edit)
+                               interval if pilot else 0, args.burst, args.display_edit, args.burst_edits)
                 results.append(result)
                 args.output.write_text(json.dumps(results, indent=2), encoding="utf-8")
                 print(f"{result['mode']} {count}: p95 {result['p95_ms']:.1f} ms", flush=True)

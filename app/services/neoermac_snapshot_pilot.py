@@ -11,10 +11,10 @@ from sqlalchemy.orm import Session
 from app.extensions import db
 from app.models import Gateway, SortDateMission, SortDateOperation
 from app.services.gateway_matrix import current_gateway_local_datetime, gateway_timezone, physical_poll_windows
-from app.services.node_finalization import advance, current_state, gate
+from app.services.node_finalization import STATE, advance, current_state, gate
 from app.services.operation_lifecycle import resolved_operational_sort_setting
 from app.services.request_cache import set_request_cached
-from app.services.operational_snapshots import FileSnapshotStore, SnapshotUnavailable
+from app.services.operational_snapshots import FileSnapshotStore, SnapshotPending, SnapshotUnavailable
 
 
 SCREENS = {
@@ -207,9 +207,27 @@ def reconcile(gateway, operation, window, *, actor=None, expected_generation=Non
         if writer:
             return None
         raise SnapshotUnavailable("Physical Sort closed while the node waited to reconcile.")
-    return advance(operation, gateway.id, "ermac", now, closing,
+    return advance(operation, gateway.id, "ermac", now, opening, closing,
         lambda: qualification(gateway, operation), lambda generation, now: capture(gateway, operation, generation, now),
         actor=actor, expected_generation=expected_generation, writer=writer)
+
+
+def recover_deadlines_on_archive_startup(at):
+    """One metadata lookup on the already active archive startup connection."""
+    if not (current_app.config.get("NEOERMAC_PILOT_ARM_DEADLINES") and pilot_store() is not None):
+        return
+    pending = db.session.execute(select(
+        STATE.c.gateway_id, STATE.c.operation_id, STATE.c.deadline, STATE.c.closes_at
+    ).join(SortDateOperation, SortDateOperation.id == STATE.c.operation_id)
+        .join(Gateway, Gateway.id == STATE.c.gateway_id)
+        .where(
+            STATE.c.node == "ermac", STATE.c.phase.in_(("grace", "reopened")),
+            STATE.c.opens_at <= at, STATE.c.closes_at > at, STATE.c.deadline < STATE.c.closes_at,
+            SortDateOperation.archived_at_utc.is_(None), SortDateOperation.locked_at_utc.is_(None),
+            Gateway.is_active.is_(True),
+        )).mappings().all()
+    for row in pending:
+        arm_deadline(row["gateway_id"], row["operation_id"], row)
 
 
 def arm_deadline(gateway_id, operation_id, row):
@@ -221,16 +239,17 @@ def arm_deadline(gateway_id, operation_id, row):
 
     def advance_due():
         with app.app_context():
+            gate(gateway_id, "ermac")
+            current = current_state(operation_id, "ermac")
+            if (not current or current["gateway_id"] != gateway_id
+                    or current["deadline"] != deadline or current["closes_at"] != close):
+                return
             gateway = db.session.get(Gateway, gateway_id)
             operation = db.session.get(SortDateOperation, operation_id)
             if not gateway or not operation or operation.archived_at_utc or operation.locked_at_utc:
                 return
             window = open_physical_window(gateway, operation)
             if not window:
-                return
-            gate(gateway_id, "ermac")
-            current = current_state(operation_id, "ermac")
-            if not current or current["deadline"] != deadline:
                 return
             result = reconcile(gateway, operation, window, locked=True)
             if not open_physical_window(gateway, operation):
@@ -287,7 +306,8 @@ def pilot_page_refresh(gateway, operation, refresh):
     return refresh_for_lifecycle(refresh, "live")
 
 
-def pilot_state(gateway, operation, refresh, cohort, source_revision, project, delta=None, restrict=None):
+def pilot_state(gateway, operation, refresh, cohort, source_revision, project, delta=None, *,
+                prepare=None, viewer_delivery=None):
     store = pilot_store()
     if store is None:
         return None
@@ -326,11 +346,15 @@ def pilot_state(gateway, operation, refresh, cohort, source_revision, project, d
             raise SnapshotUnavailable("Physical Sort closed during publication.")
         commit_publication()
         arm_deadline(gateway_id, operation_id, row)
+        if prepare:
+            content = prepare(content)
         return {"revision": fingerprint([scope, status, content]), "source_key": source_key,
                 "projection_checked": time.time(), "lifecycle": status, "content": content,
                 "evidence_at": datetime.now(timezone.utc).isoformat()}
 
     scope = [*snapshot_scope(gateway, operation), STATE_ENDPOINTS[request.endpoint], *cohort]
+    if prepare:
+        scope.append("compiled-delivery-v1")
     now = clock(gateway)
 
     def usable(entry):
@@ -342,6 +366,11 @@ def pilot_state(gateway, operation, refresh, cohort, source_revision, project, d
         max_age = MAX_UNCHANGED_PROJECTION_AGE_SECONDS if min_interval else MAX_AGE_SECONDS
         entry = store.deliver(scope, publish, max_age=max_age, usable=usable,
                               family=("ermac", gateway.id), min_interval=min_interval)
+    except SnapshotPending:
+        db.session.rollback()
+        if not open_physical_window(gateway, operation):
+            refresh = refresh_for_lifecycle(refresh, "outside_sort_window")
+        return _private(ok=True, changed=False, revision=prior, refresh=refresh, publication_pending=True)
     except (OSError, SnapshotUnavailable):
         db.session.rollback()
         response = _private(ok=False, error="Operational snapshot temporarily unavailable.")
@@ -359,10 +388,8 @@ def pilot_state(gateway, operation, refresh, cohort, source_revision, project, d
     refresh = refresh_for_lifecycle(refresh, status["state"])
     revision = entry["revision"]
     content = entry["content"]
-    if restrict:
-        from app.services.neoermac_transport import fingerprint
-        content = restrict(content)
-        revision = fingerprint([scope, status, content])
+    if viewer_delivery:
+        revision, content = viewer_delivery(content, scope, status, prior)
     changed = revision != prior
     if changed and delta:
         content = delta(content)

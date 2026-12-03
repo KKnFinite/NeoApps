@@ -224,12 +224,13 @@ def perform(gateway_id, kinds):
 
 class ArchiveDeadlines:
     """One existing Timer at a time, coalesced hints, no idle connection."""
-    def __init__(self, app, timer_factory):
+    def __init__(self, app, timer_factory, *, startup_only=False):
         self.app, self.timer_factory = app, timer_factory
+        self.startup_only = startup_only
         self.lock = Lock()
         self.timer = None
         self.generation = 0
-        self.deadline = utcnow() + timedelta(seconds=10)
+        self.deadline = utcnow() + timedelta(seconds=0.1 if startup_only else 10)
         self.safety = self.archive_deadline = self.deadline
         self.weather_schedule = None
         self.weather_revision = None
@@ -241,6 +242,7 @@ class ArchiveDeadlines:
         self.observed = utcnow()
         self.expedite = set()
         self.arm_failed = False
+        self.startup_recovery_done = False
         self.arm()
 
     def arm(self):
@@ -282,6 +284,15 @@ class ArchiveDeadlines:
                 type(error).__name__)
 
     def wake(self, generation):
+        if self.startup_only:
+            with self.lock:
+                if generation != self.generation or self.running:
+                    return
+                self.running = True
+            with self.app.app_context():
+                self.recover_node_deadlines(utcnow())
+            return
+
         with self.lock:
             if generation != self.generation or self.running:
                 return
@@ -319,6 +330,7 @@ class ArchiveDeadlines:
                         due, next_due = plan(at, safety=safety, hinted=hinted, expedite=self.expedite)
                         self.weather_schedule = g.get("krfd_metar_schedule")
                         self.weather_revision = g.get("krfd_schedule_revision")
+                        self.recover_node_deadlines(at)
                         db.session.remove()
                     self.run_weather()
                     if not archive_due:
@@ -357,6 +369,20 @@ class ArchiveDeadlines:
                 self.archive_deadline = min(next_due, notified_due) if self.hinted else next_due
                 self.deadline = min(self.archive_deadline, self.weather_deadline or self.archive_deadline)
                 self.rearm()
+
+    def recover_node_deadlines(self, at):
+        if self.startup_recovery_done:
+            return
+        self.startup_recovery_done = True
+        if not (self.app.testing and self.app.config.get("NEOERMAC_PILOT_ARM_DEADLINES")
+                and self.app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR")):
+            return
+        from app.services.neoermac_snapshot_pilot import recover_deadlines_on_archive_startup
+        try:
+            recover_deadlines_on_archive_startup(at)
+        except Exception as error:
+            db.session.rollback()
+            self.app.logger.warning("Node deadline startup recovery deferred: %s", type(error).__name__)
 
     def run_weather(self):
         if (self.weather_schedule is None or self.weather_revision is None
