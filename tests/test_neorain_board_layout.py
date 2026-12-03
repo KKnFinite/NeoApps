@@ -29,9 +29,10 @@ class NeoRainBoardLayoutTest(unittest.TestCase):
         from tests.presentation_contracts import asset_source
         for response in self.rendered().values():
             root=document(response)
-            self.assertEqual(len(root.findall(**{'data-neorain-summary-total':None})),1)
-            self.assertEqual(len(root.findall('th', **{'aria-label':'With Removed'})), 1)
-            self.assertTrue(root.findall(cls='neorain-official-flight-data'))
+            self.assertEqual(len(root.findall(**{'data-neorain-summary-total':None})),2)
+            self.assertEqual(len(root.findall('th', **{'aria-label':'With Removed'})), 2)
+            panels = root.one(cls="neorain-flight-data")
+            self.assertEqual([heading.text for heading in panels.findall("h2")], ["INBOUND", "OUTBOUND"])
             self.assertTrue(root.findall('button',**{'data-operational-board-toggle':None}))
             self.assertTrue(root.findall('button',**{'data-operational-board-toggle':None,'aria-label':'Exit Board View'}))
             css=asset_source(self,response,'css/neorain_csp_board_layout_shared.css',tag='link')
@@ -48,7 +49,9 @@ class NeoRainBoardLayoutTest(unittest.TestCase):
         self.assertIn('color: #fff',common)
         self.assertIn('.neorain-mobile-column-head span',common)
         self.assertIn('input::placeholder',common)
-        self.assertIn('color: #f2a3aa',late)
+        self.assertNotIn('neorain-row--late',late)
+        colors = asset_source(self,response,'css/22-neorain.css',tag='link')
+        self.assertIn('[data-rain-variance="late"] { color: #f2a3aa; }',colors)
         self.assertTrue(document(response).findall(**{'data-rain-override-field':'included'}))
 
     def test_outbound_columns_fit_the_viewport_and_fuel_ack_follows_fueling_status(self):

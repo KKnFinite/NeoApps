@@ -1214,7 +1214,7 @@ def _render_load_planner_lineup(
         {
             "planner": planner,
             "contact": contact_by_planner_id.get(planner.id),
-            "values": neorain_load_planner_contact_values(
+            "contact_values": neorain_load_planner_contact_values(
                 contact_by_planner_id.get(planner.id)
             ),
             "version": (

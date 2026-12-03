@@ -87,6 +87,7 @@ class NeoRainOperationalRefinementsTest(unittest.TestCase):
 
                     extension, radio, save = fields()
                     expect(extension).to_be_visible()
+                    self.assertNotEqual(extension.evaluate("(el) => getComputedStyle(el).backgroundColor"), "rgba(0, 0, 0, 0)")
                     self.assertGreater(extension.bounding_box()["width"], 45)
                     self.assertGreater(radio.bounding_box()["width"], 45)
                     self.assertTrue(extension.evaluate("(el) => el.form.elements.radio_channel.form === el.form"))
@@ -95,7 +96,10 @@ class NeoRainOperationalRefinementsTest(unittest.TestCase):
                         extension.press("Tab")
                         expect(radio).to_be_focused()
                     radio.fill("OPS 7")
-                    with page.expect_response(lambda r: r.request.method == "POST") as persisted:
+                    def contact_save(response):
+                        return response.request.method == "POST" and response.url.endswith("/neorain/load-planner-lineup")
+
+                    with page.expect_response(contact_save) as persisted:
                         save.click()
                     self.assertEqual(persisted.value.status, 302)
                     page.wait_for_load_state("load")
@@ -106,7 +110,7 @@ class NeoRainOperationalRefinementsTest(unittest.TestCase):
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"))
                     extension.fill("")
                     radio.fill("")
-                    with page.expect_response(lambda r: r.request.method == "POST") as cleared:
+                    with page.expect_response(contact_save) as cleared:
                         save.click()
                     self.assertEqual(cleared.value.status, 302)
                     page.wait_for_load_state("load")
@@ -115,6 +119,46 @@ class NeoRainOperationalRefinementsTest(unittest.TestCase):
                     expect(radio).to_have_value("")
                     context.close()
 
+
+    def test_concurrent_contact_creation_and_watcher_rejection_on_postgres(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from app.models import NeoRainLoadPlannerContact, StaffingPerson, User
+        from tests.html_contracts import document
+
+        with rain_browser() as host:
+            app = host.fixture.app
+            path = "/neorain/load-planner-lineup"
+
+            def client_for(username):
+                with app.app_context():
+                    user = User.query.filter_by(username=username).one()
+                    user_id, version = str(user.id), user.auth_session_version
+                client = app.test_client()
+                with client.session_transaction() as session:
+                    session.update(_user_id=user_id, _fresh=True, auth_session_version=version)
+                markup = document(client.get(path))
+                token = markup.one("meta", name="csrf-token").attrs["content"]
+                return client, token
+
+            with app.app_context():
+                planner_id = StaffingPerson.query.filter_by(employee_id="1700001").one().id
+
+            def submit(client, token, extension):
+                return client.post(path, data={"csrf_token": token, "action": "save_planner_contact",
+                    "planner_person_id": planner_id, "expected_version": "", "extension": extension,
+                    "radio_channel": "OPS"}).status_code
+
+            first = client_for("drawer-admin")
+            second = client_for("drawer-admin")
+            with ThreadPoolExecutor(2) as workers:
+                saves = [workers.submit(submit, *actor, str(index)) for index, actor in enumerate((first, second))]
+                self.assertEqual(sorted(save.result() for save in saves), [302, 409])
+            watcher = client_for("drawer-watcher")
+            self.assertEqual(submit(*watcher, "403"), 403)
+            with app.app_context():
+                contact = NeoRainLoadPlannerContact.query.one()
+                self.assertEqual(contact.staffing_person_id, planner_id)
+                self.assertIn(contact.extension, {"0", "1"})
 
     def test_direction_panels_live_text_colors_and_clock_only_urgency(self):
         from app.services.google_rain_integration_mode import NEO_ONLY, set_rain_integration_mode
