@@ -533,6 +533,9 @@ def _fuel_revision_inputs(gateway, operation, ids=None):
 def planner_revision(gateway, operation, person, can_ack):
     if operation is None:
         return ""
+    if person is None:
+        # A distinct revision clears any previously assigned rows after unlinking.
+        return "unassigned"
     from app.models import NeoScorpionTailFuelState, SortDateTailState
     mission = SortDateMission
     scope = assigned_planner_missions(operation, person.id).with_entities(mission.id, mission.assigned_tail_number,
@@ -1214,7 +1217,7 @@ def departure_display(mission, operation, parking_by_tail, display_destination):
 
 
 def planner_rows(operation, person):
-    if operation is None:
+    if operation is None or person is None:
         return []
     missions = assigned_planner_missions(operation, person.id).options(
         joinedload(SortDateMission.master_flight_schedule).joinedload(MasterFlightSchedule.load_planner_person),

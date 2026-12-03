@@ -8,5 +8,5 @@
     <div data-neorain-live-content>{% include "neonodes/neorain/_planner_rows.html" %}</div>
 </section>
 <script src="{{ url_for('static', filename='js/neorain_board_live.js', v=config.STATIC_ASSET_VERSION, rev='rain-board-178') }}"></script>
-{% if can_ack %}<script src="{{ url_for('static', filename='js/neorain_planner.js', v=config.STATIC_ASSET_VERSION) }}"></script>{% endif %}
+{% if not view_as|default(false) %}<script src="{{ url_for('static', filename='js/neorain_planner.js', v=config.STATIC_ASSET_VERSION) }}"></script>{% endif %}
 <script nonce="{{ csp_nonce() }}">window.NeoRainBoard.start(document.querySelector(".rain-planner"), {{ refresh_status|tojson }});</script>
