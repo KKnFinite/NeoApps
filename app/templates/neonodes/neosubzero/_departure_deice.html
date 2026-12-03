@@ -109,7 +109,7 @@
     <section class="neosubzero-radio-pending" data-radio-pending aria-label="Radio confirmation pending">
         <h2>CLEARED · RADIO PENDING</h2>
         <strong>AIR-TO-GROUND SCRIPT · FINAL ACTUAL PASS START</strong>
-        {% if row.script %}<p data-radio-script>{{ row.script.text }}</p>{% else %}<p>Final readback evidence unavailable. Resolve the audited fluid and pass evidence before confirming.</p>{% endif %}
+        {% if row.script %}{% include "neonodes/neosubzero/_radio_script.html" %}{% else %}<p>Final readback evidence unavailable. Resolve the audited fluid and pass evidence before confirming.</p>{% endif %}
         <p>{% if row.block_out_at_utc %}The aircraft retains the DEICE PAD{% else %}The aircraft remains active{% endif %} until the script has been read to the pilot and RADIO COMPLETE is confirmed.</p>
         {% if can_edit and user_can('neosubzero.coordinator.edit') %}
         <form method="post" action="{{ url_for('neosubzero.departure_deice_mutate') }}" data-subzero-operational-form>

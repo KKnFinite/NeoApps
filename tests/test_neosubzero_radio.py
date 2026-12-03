@@ -64,7 +64,9 @@ class RadioCompletionTest(unittest.TestCase):
         self.assertEqual(self.ramp()['pad']['mission_id'],self.f.alpha.id)
         self.assertEqual(self.ramp()['pad']['visual_state'],'radio-pending')
         row=next(r for r in operations_context(self.f.gateway,self.f.operation,'outbound')['rows'] if r['mission_id']==self.f.alpha.id)
-        self.assertIn('100% Type IV',row['script']['text']);self.assertIn('2216',row['script']['text'])
+        self.assertEqual(row['script']['text'],
+            "The post de-ice check is complete. Your aircraft has been de-iced with Type 1, then anti-iced with "
+            "100% Type IV. Your start time is 2216 local. You're clear to follow our marshaller. Rockford De-ice.")
         self.assertEqual(row['visual_state'],'radio-pending');self.assertFalse(row['terminal'])
         with patch('app.neonodes.neosubzero.routes.neosubzero_weather_context',return_value=self.f._weather_context_fixture()):
             for path in ('/neosubzero/coordinator?mission='+str(self.f.alpha.id),'/neosubzero/operations?mode=outbound&mission='+str(self.f.alpha.id)):
@@ -175,6 +177,24 @@ class RadioCompletionTest(unittest.TestCase):
         self.assertNotIn('Different later',row['script']['text'])
         self.assertEqual(self.post(event,'radio_complete').status_code,200)
         self.assertEqual(event.pass_evidence,snapshot)
+
+    def test_local_midnight_readback_and_gateway_wording(self):
+        from datetime import timedelta
+        from app.services.neosubzero_departure_deice import _departure_row, neosubzero_fluid_settings
+        event = self.finish()
+        self.mutate(self.f.alpha, "clear")
+        self.f.alpha.timezone = "America/Chicago"
+        event.pass1_started_at_utc = datetime(2026, 9, 1, 5)
+        event.pass1_ended_at_utc = event.pass1_started_at_utc + timedelta(minutes=4)
+        event.pass_evidence = {"1": dict(event.pass_evidence["1"], fluid="Test Product Type I",
+            start=event.pass1_started_at_utc.isoformat(), end=event.pass1_ended_at_utc.isoformat())}
+        settings = neosubzero_fluid_settings(self.f.gateway)
+        def script():
+            return _departure_row(self.f.alpha, self.f.operation, None, None, None,
+                                  event, settings, datetime.utcnow())["script"]["text"]
+        self.assertIn("Test Product Type I. Your start time is 0000 local", script())
+        self.f.operation.gateway_code = "SDF"
+        self.assertNotIn("Rockford", script())
 
     def test_detached_pending_tail_remains_in_throat_for_identity_review(self):
         event=self.finish();self.mutate(self.f.alpha,'clear')

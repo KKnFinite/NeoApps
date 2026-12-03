@@ -50,6 +50,15 @@ def name(first, last):
     return " ".join((first + " " + last).casefold().split()) if first and last else ""
 
 
+def active_identity_account():
+    """Identify accounts eligible to contribute claims in staffing reconciliation."""
+    return User.is_active.is_(True)
+
+
+def actionable_identity_errors():
+    return Identity.query.join(Identity.user).filter(active_identity_account(), Identity.state.in_(ERRORS))
+
+
 def linked_person(user):
     if not user or not user.id or not user.is_active:
         return None
@@ -69,7 +78,8 @@ def synchronize(session, user_ids=None, keys=(), actor_id=None, person_ids=()):
     """Resolve one transaction's affected accounts, or audit the entire population."""
     lock(session)
     users = session.query(
-        User.id, User.employee_id, User.first_name, User.last_name, User.full_name, User.is_active
+        User.id, User.employee_id, User.first_name, User.last_name, User.full_name,
+        active_identity_account().label("active"),
     )
     if user_ids is not None:
         conditions = [User.id.in_(user_ids), db.func.trim(User.employee_id).in_(keys)]
@@ -79,10 +89,12 @@ def synchronize(session, user_ids=None, keys=(), actor_id=None, person_ids=()):
             )
         users = users.filter(db.or_(*conditions))
     users = users.order_by(User.id).all()
-    ids = [u.id for u in users]
+    results = {user.id: "inactive" for user in users if not user.active}
+    active_users = [user for user in users if user.active]
+    ids = [user.id for user in active_users]
     if not ids:
-        return {}
-    keys = {(u.employee_id or "").strip() for u in users} - {""}
+        return results
+    keys = {(user.employee_id or "").strip() for user in active_users} - {""}
     people = defaultdict(list)
     for p in session.query(
         StaffingPerson.id,
@@ -94,7 +106,7 @@ def synchronize(session, user_ids=None, keys=(), actor_id=None, person_ids=()):
     owners = Counter(
         k
         for k, in session.query(db.func.trim(User.employee_id)).filter(
-            db.func.trim(User.employee_id).in_(keys)
+            active_identity_account(), db.func.trim(User.employee_id).in_(keys)
         )
     )
     restricted = {
@@ -135,7 +147,8 @@ def synchronize(session, user_ids=None, keys=(), actor_id=None, person_ids=()):
                 approved.add(account)
             else:
                 approved.discard(account)
-    # Include reservations outside this batch before selecting a person.
+    # Inactive accounts do not claim a directory number, but a saved person
+    # reservation still protects historical ownership and its unique FK.
     links = (
         session.query(Identity)
         .populate_existing()
@@ -149,8 +162,7 @@ def synchronize(session, user_ids=None, keys=(), actor_id=None, person_ids=()):
     )
     by_user = {row.user_id: row for row in links}
     reserved = {row.person_id: row.user_id for row in links if row.person_id}
-    results = {}
-    for user in users:
+    for user in active_users:
         row = by_user.get(user.id)
         if user.id in restricted:
             if row:
@@ -189,7 +201,7 @@ def synchronize(session, user_ids=None, keys=(), actor_id=None, person_ids=()):
             decision == "confirmed" or label and label == name(person.first_name, person.last_name)
         ):
             state = "conflicting"
-        elif user.id not in approved or not user.is_active:
+        elif user.id not in approved:
             state = "pending"
         else:
             state = "linked"

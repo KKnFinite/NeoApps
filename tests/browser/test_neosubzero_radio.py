@@ -30,6 +30,8 @@ class RadioBrowserTest(unittest.TestCase):
                 fixture._deice_event(negative,'negative')
                 for mission,pos in ((gone,'A07'),(negative,'A08')):
                     db.session.add(SortDateParkingAssignment(sort_date_operation_id=operation.id,tail_number=mission.assigned_tail_number,ramp_code='A',position_code=pos))
+                from app.services.neosubzero_departure_deice import set_neosubzero_fluid_settings
+                set_neosubzero_fluid_settings(operation.gateway,'Recorded Product Type I',57,'Recorded Product IV')
                 from app.services.neosubzero_trucks import manage_truck
                 manage_truck(db.session.get(Gateway,operation.gateway_id),'add_truck',{'truck_number':'RADIO-10'},actor_id=None)
                 set_neosubzero_ucc_truck(operation,'Alpha',1,'RADIO-10');db.session.commit()
@@ -69,12 +71,23 @@ class RadioBrowserTest(unittest.TestCase):
             def treatment(pane, name):
                 return pane.locator(f'.ops-outbound-pass-form [name="{name}"]:visible')
 
-            for name, value in (('treatment_plan', 'one_type_i'), ('pass1_surface_area', 'wings_only'),
-                                ('pass1_start', '22:10'), ('pass1_end', '22:15')):
+            combined = engine == 'webkit'
+            fields = [('treatment_plan', 'type_i_type_iv' if combined else 'one_type_i'),
+                      ('pass1_surface_area', 'wings_only'), ('pass1_start', '22:10'), ('pass1_end', '22:15')]
+            if combined:
+                fields.extend([('pass2_surface_area', 'wings_tail'), ('pass2_start', '22:16'), ('pass2_end', '22:20')])
+            for name, value in fields:
                 autosave(dispatch, treatment(detail, name), value)
+            fluid = '100% Recorded Product IV Type IV' if combined else '57% Recorded Product Type I'
+            start = '2216' if combined else '2210'
+            readback = f"Type 1, then anti-iced with {fluid}" if combined else fluid
             ops.OperationsBrowserTest.submit(case, dispatch, first.locator('button[value="clear"]:visible'))
             first.locator('[data-ops-radio]:visible').click()
-            expect(detail.locator('[data-radio-script]')).to_be_visible()
+            script = detail.locator('[data-radio-script]')
+            expect(script).to_have_text("The post de-ice check is complete. Your aircraft has been de-iced with "
+                f"{readback}. Your start time is {start} local. "
+                "You're clear to follow our marshaller. Rockford De-ice.")
+            expect(script.locator('strong')).to_have_text([fluid, start])
             expect(detail.locator('button[value="radio_complete"]')).to_be_visible()
             expect(detail.locator('button[value="undo_clear"]')).to_be_hidden()
             expect(detail.locator('.ops-inline-notes')).to_be_hidden()
@@ -88,7 +101,7 @@ class RadioBrowserTest(unittest.TestCase):
             expect(detail.locator('[data-ops-disclosure="evidence"] [name="pass1_end"]').first).to_have_value('22:15')
             ops.OperationsBrowserTest.submit(case, dispatch, first.locator('button[value="clear"]:visible'))
             first.locator('[data-ops-radio]:visible').click()
-            expect(detail.locator('[data-radio-script]')).to_contain_text('2210')
+            expect(detail.locator('[data-radio-script]')).to_contain_text(start)
             expect(detail.locator('button[value="radio_complete"]')).to_be_visible()
             with case.app.app_context():
                 event=NeoSubZeroDepartureDeiceEvent.query.filter_by(sort_date_mission_id=case.missions[0]).one()
@@ -113,6 +126,11 @@ class RadioBrowserTest(unittest.TestCase):
                         ops.OperationsBrowserTest.layout(case,board,layout)
                     row=board.locator(f'[data-ops-row][data-mission-id="{case.missions[0]}"]')
                     expect(row).to_be_visible();expect(row).to_have_attribute('data-status','radio-pending')
+                    row.locator('[data-ops-radio]:visible').click()
+                    expect(row.locator('[data-radio-script] strong')).to_have_text([fluid, start])
+                    if width in (390, 1920):
+                        board.screenshot(path=str(EVIDENCE/f'{engine}-readback-{layout}-{width}.png'))
+                    row.locator('[data-ops-radio]:visible').click()
                     self.assertEqual(row.evaluate('e=>getComputedStyle(e).backgroundColor'),'rgb(240, 45, 159)')
                     expect(board.locator(f'[data-ops-row][data-mission-id="{gone_id}"]')).to_have_attribute('data-status','gone')
                     expect(board.locator(f'[data-ops-row][data-mission-id="{neg_id}"]')).to_have_attribute('data-status','negative')
@@ -127,7 +145,7 @@ class RadioBrowserTest(unittest.TestCase):
                     measurements.append(dict(engine=engine,layout=layout,**geometry))
                     if width in (390,1920):board.screenshot(path=str(EVIDENCE/f'{engine}-operations-{layout}-{width}-pending.png'))
             # Opening the readback through either screen never confirms it.
-            row.locator('[data-ops-radio]:visible').click();expect(row.locator('[data-radio-script]')).to_contain_text('2210')
+            row.locator('[data-ops-radio]:visible').click();expect(row.locator('[data-radio-script]')).to_contain_text(start)
             with case.app.app_context():
                 event=db.session.get(NeoSubZeroDepartureDeiceEvent,event_id)
                 self.assertIsNone(event.radio_completed_at_utc);self.assertEqual(NeoSubZeroAuditEntry.query.count(),before)
