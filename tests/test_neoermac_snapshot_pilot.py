@@ -535,6 +535,15 @@ class ErmacSnapshotTest(unittest.TestCase):
                     self.assertEqual(after.status_code, 200)
                     self.assertEqual(after.data, response.data, screen)
                 self.assertEqual(fresh.get(root + "outbound").headers["Cache-Control"], "private, no-store")
+                with restarted.app_context():
+                    foreign_gateway = Gateway(code="SDF", name="Other", is_active=True)
+                    db.session.add(foreign_gateway)
+                    db.session.flush()
+                    foreign = dict(db.session.execute(select(CAPSULE).where(
+                        CAPSULE.c.operation_id == operation_id, CAPSULE.c.generation == first_generation)).mappings().one())
+                    foreign.update(gateway_id=foreign_gateway.id, operation_id=operation_id + 1)
+                    db.session.execute(CAPSULE.insert().values(**foreign))
+                    db.session.commit()
                 self.assertEqual(fresh.get(f"/neoermac/finalized/{operation_id + 1}/{first_generation}/outbound").status_code,
                                  404)
                 with restarted.app_context():
@@ -542,6 +551,51 @@ class ErmacSnapshotTest(unittest.TestCase):
                     employee.auth_session_version += 1
                     db.session.commit()
                 self.assertIn(fresh.get(root + "outbound").status_code, (302, 403))
+            finally:
+                with restarted.app_context():
+                    db.engine.dispose()
+
+    def test_restart_recovers_pending_one_shot_without_more_viewer_requests(self):
+        import time as walltime
+        from datetime import timezone
+        from threading import Event
+        from unittest.mock import patch
+        from app.services.node_finalization import STATE, current_state
+
+        with disposable_fixture() as (app, operation_id, directory, schema):
+            with app.app_context():
+                for mission in SortDateMission.query:
+                    mission.ramp_load_completed_at_utc = datetime.utcnow()
+                db.session.commit()
+                self.assertEqual(current_state(operation_id, "ermac")["phase"], "grace")
+            restarted = make_app(URI, schema, pilot=Path(directory) / "restart-with-pending-deadline")
+            restarted.config["NEOERMAC_PILOT_ARM_DEADLINES"] = True
+            client = restarted.test_client()
+            set_session(restarted, client)
+            start = OPEN.astimezone(timezone.utc).replace(tzinfo=None)
+            monotonic = walltime.monotonic()
+            committed = Event()
+            invalidate = FileSnapshotStore.invalidate
+
+            def now(*args):
+                return start + timedelta(seconds=walltime.monotonic() - monotonic)
+
+            def checked_invalidation(store, *args, **kwargs):
+                invalidate(store, *args, **kwargs)
+                committed.set()
+
+            with app.app_context():
+                db.session.execute(STATE.update().where(STATE.c.operation_id == operation_id)
+                                   .values(deadline=start + timedelta(seconds=1.5)))
+                db.session.commit()
+            try:
+                with patch("app.services.background_deadlines.utcnow", now), patch(
+                        "app.services.neoermac_snapshot_pilot.clock", now), patch(
+                        "app.services.operational_snapshots.FileSnapshotStore.invalidate", checked_invalidation):
+                    self.assertEqual(client.get(state_path("view-outbound")).get_json()["lifecycle"]["state"], "grace")
+                    self.assertTrue(committed.wait(8))
+                    with restarted.app_context():
+                        self.assertEqual(current_state(operation_id, "ermac")["phase"], "finalized")
             finally:
                 with restarted.app_context():
                     db.engine.dispose()
