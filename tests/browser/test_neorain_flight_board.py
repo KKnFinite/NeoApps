@@ -157,7 +157,7 @@ class FlightBoardBrowserTest(unittest.TestCase):
             expect(board.locator(".rain-saved-delays:visible")).to_contain_text("Updated weather hold")
             expect(board.locator("[data-neorain-flight-value='inbound.combined.with_removed']")).to_be_empty()
             expect(board.locator("[data-neorain-flight-value='inbound.combined.with_removed']")).to_have_css("font-weight", "400")
-            expect(board.locator("[data-neorain-flight-value='combined.average']")).to_have_text("10")
+            expect(board.locator("[data-neorain-flight-value='inbound.combined.average']")).to_have_text("10")
 
             if mobile:
                 board.locator("[data-neorain-mobile-row-open]:visible").click()
