@@ -12,6 +12,7 @@ from sqlalchemy import func, literal, select, union_all
 from sqlalchemy.orm import aliased, joinedload, selectinload
 
 from app.extensions import db
+from app.services.arrival_variance import arrival_planned_utc, arrival_sort_window, arrival_variance_minutes
 from app.models import (
     MasterFlightSchedule,
     SortDateMission,
@@ -155,8 +156,9 @@ def neorain_inbound_context(gateway, *, operation=_OPERATION_UNSET):
     }
     departures_by_tail = _inbound_departures_by_tail(departures, operation)
     ground_time_threshold = neorain_ground_time_threshold_minutes(gateway)
+    window = arrival_sort_window(gateway, operation) if arrivals else (None, None, None)
     rows = [
-        _inbound_row(mission, parking_by_tail, departures_by_tail, ground_time_threshold)
+        _inbound_row(mission, parking_by_tail, departures_by_tail, ground_time_threshold, window)
         for mission in arrivals
     ]
     rows.sort(key=lambda row: (row["sort_time"] is None, row["sort_time"] or datetime.max, row["flight_number"], row["mission_id"]))
@@ -174,7 +176,7 @@ def neorain_inbound_context(gateway, *, operation=_OPERATION_UNSET):
     }
 
 
-def neorain_inbound_revision(gateway, *, operation=_OPERATION_UNSET):
+def neorain_inbound_revision(gateway, *, operation=_OPERATION_UNSET, arrival_window=None):
     if operation is _OPERATION_UNSET:
         operation = current_neorain_outbound_operation(gateway)
     operation_id = operation.id if operation else None
@@ -190,7 +192,9 @@ def neorain_inbound_revision(gateway, *, operation=_OPERATION_UNSET):
         _revision_aggregate("arrival_mission_notes", NeoRainMissionNote, NeoRainMissionNote.updated_at,
             NeoRainMissionNote.sort_date_mission_id.in_(select(SortDateMission.id).where(criterion, SortDateMission.mission_type == "arrival"))),
     )).all(), key=lambda row: row.source)
-    payload = {"gateway_id": gateway.id, "operation_id": operation_id, "inputs": [{"source": r.source, "row_count": int(r.row_count or 0), "max_id": int(r.max_id or 0), "id_sum": int(r.id_sum or 0), "latest_updated_at": _revision_value(r.latest_updated_at)} for r in rows]}
+    window = arrival_window if arrival_window is not None else (arrival_sort_window(gateway, operation) if operation else ())
+    payload = {"gateway_id": gateway.id, "operation_id": operation_id,
+               "arrival_window": tuple(str(part) for part in window), "inputs": [{"source": r.source, "row_count": int(r.row_count or 0), "max_id": int(r.max_id or 0), "id_sum": int(r.id_sum or 0), "latest_updated_at": _revision_value(r.latest_updated_at)} for r in rows]}
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -985,12 +989,13 @@ def _mobile_flight_status(status):
     }.get(status, status.replace("_", " ").capitalize())
 
 
-def _inbound_row(mission, parking_by_tail, departures_by_tail=None, ground_time_threshold_minutes=None):
+def _inbound_row(mission, parking_by_tail, departures_by_tail, ground_time_threshold_minutes, window):
     effective = mission.eta_datetime_utc or mission.planned_datetime_utc
     arrival_anchor = mission.actual_block_in_datetime_utc or effective
     late_metrics = neorain_late_metrics_inclusion(mission)
     connection = _inbound_connection(mission, arrival_anchor, departures_by_tail or {})
     status = _normalized_status(mission.arrival_status or "scheduled")
+    planned = arrival_planned_utc(mission)
     return {
         "wave": normalize_wave(mission.wave) or "-",
         "flight_number": _text(mission.flight_number),
@@ -998,13 +1003,13 @@ def _inbound_row(mission, parking_by_tail, departures_by_tail=None, ground_time_
         "origin": _text(mission.origin),
         "parking": parking_by_tail.get(_tail_key(mission.assigned_tail_number), ""),
         "eta_sta": format_local_hhmm(effective, mission.timezone or None),
-        "sta": format_local_hhmm(mission.planned_datetime_utc, mission.timezone or None),
+        "sta": format_local_hhmm(planned, mission.timezone or None),
         "eta": format_local_hhmm(mission.eta_datetime_utc, mission.timezone or None),
         "status": status.replace("_", " ").upper(),
         "mobile_status": _mobile_flight_status(status),
         "block_in": format_local_hhmm(mission.actual_block_in_datetime_utc, mission.timezone or None),
         "arrival_status_color": status if status in {"arrived", "unloaded", "en_route", "on_ground", "cancelled"} else "",
-        **_variance_display(mission, "arrival"),
+        **_variance_display(arrival_variance_minutes(mission, planned, window), "arrival"),
         "late_metrics_included": late_metrics["included"],
         "late_metrics_inclusion_source": late_metrics["source"],
         "connecting_outbound": connection["display"],
@@ -1022,7 +1027,7 @@ def _inbound_row(mission, parking_by_tail, departures_by_tail=None, ground_time_
     }
 
 
-def neorain_inbound_row(mission, operation):
+def neorain_inbound_row(mission, operation, *, arrival_window=None):
     """Format one arrival for the in-place late-inclusion response."""
     parking_by_tail = {
         _tail_key(assignment.tail_number): _text(assignment.position_code)
@@ -1035,7 +1040,8 @@ def neorain_inbound_row(mission, operation):
         mission,
         parking_by_tail,
         _inbound_departures_by_tail(_performance_missions(operation, "departure"), operation),
-        neorain_ground_time_threshold_minutes(operation.gateway if operation else None),
+        neorain_ground_time_threshold_minutes(operation.gateway),
+        arrival_window if arrival_window is not None else arrival_sort_window(operation.gateway, operation),
     )
     row.pop("sort_time", None)
     return row
@@ -1187,7 +1193,7 @@ def departure_display(mission, operation, parking_by_tail, display_destination):
         "official_block_out": format_local_hhmm(
             mission.actual_block_out_datetime_utc, timezone_name
         ),
-        **_variance_display(mission, "departure"),
+        **_variance_display(completed_variance_minutes(mission), "departure"),
         "sort_time": planned,
         "mission_id": mission.id,
     }
@@ -1254,8 +1260,7 @@ def _outbound_row(
     }
 
 
-def _variance_display(mission, direction):
-    minutes = completed_variance_minutes(mission)
+def _variance_display(minutes, direction):
     if minutes is None:
         return {f"{direction}_variance": "-", "variance_color": ""}
     return {

@@ -130,7 +130,28 @@
         });
         root.addEventListener("input", () => { notice.hidden = true; });
     }
+    function applyArrivalValues(row, data) {
+        row.dataset.rainArrivalTone = data.variance_color || "";
+        row.classList.toggle("neorain-inbound-row--blocked-in", Boolean(data.block_in));
+        row.querySelectorAll("[data-arrival-eta]").forEach(el => { el.hidden = Boolean(data.block_in); });
+        for (const el of row.querySelectorAll("[data-rain-arrival-value]")) {
+            const field = el.dataset.rainArrivalValue;
+            const value = data[field];
+            const populated = value != null && !["", "-", "—", "–"].includes(value);
+            el.toggleAttribute("data-rain-arrival-populated", populated);
+            if (el.hasAttribute("data-neorain-display")) {
+                el.textContent = populated ? value : (el.dataset.rainArrivalEmpty || "");
+            }
+            if (field === "ground_time") {
+                el.classList.toggle("neorain-ground-time-warning", Boolean(data.ground_time_warning));
+            } else if (field === "connecting_flight") {
+                el.title = data.connecting_outbound || "";
+            }
+        }
+    }
+
     function applyOperationalRow(row, data) {
+        if (row.matches("[data-neorain-inbound-row]")) applyArrivalValues(row, data);
         for (const el of row.querySelectorAll("[data-rain-arrival-status]")) {
             el.dataset.rainArrivalStatus = data.arrival_status_color || "";
             el.textContent = data[el.dataset.neorainDisplay] || "-";

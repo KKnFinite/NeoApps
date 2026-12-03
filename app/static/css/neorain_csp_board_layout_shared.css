@@ -659,3 +659,12 @@ body.blueprint-neorain [data-neorain-board-page] :is(.rain-fuel-pending, .rain-f
     color: #ff858d;
 }
 .neorain-outbound-table--flight-board td[data-label="Fuel ACK"] {white-space:normal;overflow-wrap:anywhere;}
+
+
+/* Apply Raiden's variance foreground only to populated arrival values. */
+[data-neorain-board-page="inbound"] [data-rain-arrival-tone="on_time"] { --rain-arrival-data-color: #89e6b4; }
+[data-neorain-board-page="inbound"] [data-rain-arrival-tone="late"] { --rain-arrival-data-color: #f2a3aa; }
+body.blueprint-neorain [data-neorain-board-page="inbound"] [data-rain-arrival-tone]:not([data-rain-arrival-tone=""])
+[data-rain-arrival-populated]:not(.neorain-ground-time-warning) {
+    color: var(--rain-arrival-data-color);
+}

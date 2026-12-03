@@ -1,3 +1,4 @@
+{% from "neonodes/neorain/_operational_values.html" import arrival_value %}
 {% from "neonodes/neorain/_override_controls.html" import rain_time with context %}
 {% if operation and rows %}
 {% macro block_in_control(row) -%}{{ rain_time(row, 'block_in', 'BLOCK-IN', row.block_in) }}{%- endmacro %}
@@ -31,30 +32,30 @@
         {% for row in rows %}
         {% set row_state = 'neorain-inbound-row--cancelled' if row.status == 'CANCELLED' else ('neorain-inbound-row--blocked-in' if row.block_in else '') %}
         {% set late_class = 'neorain-row--late' if (row.arrival_variance|int) >= 1 else '' %}
-        <article id="mobile-flight-{{ row.mission_id }}" class="neorain-mobile-mission {{ row_state }} {{ late_class }}" data-neorain-inbound-row data-neorain-mission-id="{{ row.mission_id }}" data-mission-version="{{ row.version }}" data-neorain-cancelled="{{ 'true' if row.status == 'CANCELLED' else 'false' }}">
+        <article id="mobile-flight-{{ row.mission_id }}" class="neorain-mobile-mission {{ row_state }} {{ late_class }}" data-neorain-inbound-row data-rain-arrival-tone="{{ row.variance_color }}" data-neorain-mission-id="{{ row.mission_id }}" data-mission-version="{{ row.version }}" data-neorain-cancelled="{{ 'true' if row.status == 'CANCELLED' else 'false' }}">
             <div class="neorain-mobile-mission-grid" role="row">
-                <div role="cell"><button type="button" class="neorain-mobile-mission-open" data-neorain-mobile-row-open aria-label="{{ row.flight_number }} DETAILS" aria-expanded="false" aria-controls="mobile-flight-detail-{{ row.mission_id }}">{{ row.flight_number }}</button><span>{{ row.origin }}</span></div>
-                <div role="cell"><span>{{ row.tail }}</span><span>{{ row.parking }}</span></div>
-                <div role="cell"><span data-neorain-display="sta">{{ row.sta }}</span><span data-neorain-display="eta">{{ row.eta }}</span></div>
-                <div role="cell">{{ block_in_control(row) }}<span data-neorain-display="arrival_variance" data-rain-variance="{{ row.variance_color }}">{{ row.arrival_variance }}</span></div>
-                <div role="cell"><span data-neorain-display="mobile_status" data-rain-arrival-status="{{ row.arrival_status_color }}" title="{{ row.status }}">{{ row.mobile_status }}</span><span>{{ row.wave }}</span></div>
-                <div role="cell"><span data-neorain-display="connecting_flight" title="{{ row.connecting_outbound }}">{{ row.connecting_flight }}</span><span data-neorain-display="ground_time"{% if row.ground_time_warning %} class="neorain-ground-time-warning"{% endif %}>{{ row.ground_time }}</span></div>
+                <div role="cell"><button type="button" class="neorain-mobile-mission-open" data-neorain-mobile-row-open {{ arrival_value('flight_number', row.flight_number) }} aria-label="{{ row.flight_number }} DETAILS" aria-expanded="false" aria-controls="mobile-flight-detail-{{ row.mission_id }}">{{ row.flight_number }}</button><span {{ arrival_value('origin', row.origin) }}>{{ row.origin }}</span></div>
+                <div role="cell"><span {{ arrival_value('tail', row.tail) }}>{{ row.tail }}</span><span {{ arrival_value('parking', row.parking) }}>{{ row.parking }}</span></div>
+                <div role="cell"><span data-neorain-display="sta" {{ arrival_value('sta', row.sta) }}>{{ row.sta }}</span><span data-neorain-display="eta" {{ arrival_value('eta', row.eta) }}>{{ row.eta }}</span></div>
+                <div role="cell">{{ block_in_control(row) }}<span data-neorain-display="arrival_variance" data-rain-arrival-empty="-" {{ arrival_value('arrival_variance', row.arrival_variance) }}>{{ row.arrival_variance }}</span></div>
+                <div role="cell"><span data-neorain-display="mobile_status" data-rain-arrival-status="{{ row.arrival_status_color }}" title="{{ row.status }}">{{ row.mobile_status }}</span><span {{ arrival_value('wave', row.wave) }}>{{ row.wave }}</span></div>
+                <div role="cell"><span data-neorain-display="connecting_flight" {{ arrival_value('connecting_flight', row.connecting_flight) }} title="{{ row.connecting_outbound }}">{{ row.connecting_flight }}</span><span data-neorain-display="ground_time" {{ arrival_value('ground_time', row.ground_time) }}{%  if row.ground_time_warning %} class="neorain-ground-time-warning"{% endif %}>{{ row.ground_time }}</span></div>
             </div>
             {% if row.delay_info %}<div class="rain-saved-delays" id="mobile-saved-delay-{{ row.mission_id }}">{% for delay in row.delay_info %}{% include "neonodes/neorain/_saved_delay_text.html" %}{% endfor %}</div>{% endif %}
             <div id="mobile-flight-detail-{{ row.mission_id }}" class="neorain-mobile-inline-detail" data-neorain-mobile-inline-detail hidden>
-                <header class="neorain-mobile-inline-detail-head"><strong>{{ row.flight_number or '-' }} DETAILS</strong><span data-neorain-display="status" data-rain-arrival-status="{{ row.arrival_status_color }}">{{ row.status }}</span></header>
+                <header class="neorain-mobile-inline-detail-head"><strong><b {{ arrival_value('flight_number', row.flight_number) }}>{{ row.flight_number or '-' }}</b> DETAILS</strong><span data-neorain-display="status" data-rain-arrival-status="{{ row.arrival_status_color }}">{{ row.status }}</span></header>
                 <dl class="neorain-mobile-detail-facts">
-                    <div><dt>WAVE</dt><dd>{{ row.wave }}</dd></div>
-                    <div><dt>TAIL</dt><dd>{{ row.tail or '-' }}</dd></div>
-                    <div><dt>ORIGIN</dt><dd>{{ row.origin or '-' }}</dd></div>
-                    <div><dt>PARKING</dt><dd>{{ row.parking or '-' }}</dd></div>
+                    <div><dt>WAVE</dt><dd {{ arrival_value('wave', row.wave) }}>{{ row.wave }}</dd></div>
+                    <div><dt>TAIL</dt><dd {{ arrival_value('tail', row.tail) }}>{{ row.tail or '-' }}</dd></div>
+                    <div><dt>ORIGIN</dt><dd {{ arrival_value('origin', row.origin) }}>{{ row.origin or '-' }}</dd></div>
+                    <div><dt>PARKING</dt><dd {{ arrival_value('parking', row.parking) }}>{{ row.parking or '-' }}</dd></div>
                     <div><dt>STA</dt><dd>{{ rain_time(row, 'sta', 'STA', row.sta) }}</dd></div>
-                    <div data-arrival-eta {% if row.block_in %}hidden{% endif %}><dt>ETA</dt><dd>{{ row.eta or '—' }}</dd></div>
-                    <div><dt>BLOCK-IN</dt><dd data-neorain-display="block_in">{{ row.block_in or '-' }}</dd></div>
-                    <div><dt>+/-</dt><dd data-neorain-display="arrival_variance" data-rain-variance="{{ row.variance_color }}">{{ row.arrival_variance }}</dd></div>
+                    <div data-arrival-eta {% if row.block_in %}hidden{% endif %}><dt>ETA</dt><dd data-neorain-display="eta" data-rain-arrival-empty="—" {{ arrival_value('eta', row.eta) }}>{{ row.eta or '—' }}</dd></div>
+                    <div><dt>BLOCK-IN</dt><dd data-neorain-display="block_in" data-rain-arrival-empty="-" {{ arrival_value('block_in', row.block_in) }}>{{ row.block_in or '-' }}</dd></div>
+                    <div><dt>+/-</dt><dd data-neorain-display="arrival_variance" data-rain-arrival-empty="-" {{ arrival_value('arrival_variance', row.arrival_variance) }}>{{ row.arrival_variance }}</dd></div>
                     <div><dt>INCLUSION</dt><dd>{{ inclusion_control(row) }}</dd></div>
-                    <div><dt>CONNECTING OUTBOUND</dt><dd>{{ row.connecting_outbound or '-' }}</dd></div>
-                    <div><dt>GROUND TIME</dt><dd class="{% if row.ground_time_warning %}neorain-ground-time-warning{% endif %}">{{ row.ground_time or '-' }}</dd></div>
+                    <div><dt>CONNECTING OUTBOUND</dt><dd data-neorain-display="connecting_outbound" data-rain-arrival-empty="-" {{ arrival_value('connecting_outbound', row.connecting_outbound) }}>{{ row.connecting_outbound or '-' }}</dd></div>
+                    <div><dt>GROUND TIME</dt><dd data-neorain-display="ground_time" data-rain-arrival-empty="-" {{ arrival_value('ground_time', row.ground_time) }} class="{% if row.ground_time_warning %}neorain-ground-time-warning{% endif %}">{{ row.ground_time or '-' }}</dd></div>
                 </dl>
                 {{ delay_info_mobile(row) }}
             </div>
