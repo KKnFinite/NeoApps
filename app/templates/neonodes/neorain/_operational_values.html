@@ -1,12 +1,3 @@
-{% macro fuel_attributes(row, role) -%}
-{%- set show_color = role == 'status' or not row.scorpion_fuel_final -%}
-data-rain-fuel-role="{{ role }}" data-rain-fuel-color="{{ (row.fuel_status_color or '') if show_color else '' }}" data-rain-fuel-red-at="{{ (row.fuel_status_red_at_ms or '') if show_color else '' }}"
-{%- endmacro %}
-
-{% macro fueling_status(row) -%}
-<span {{ fuel_attributes(row, 'status') }}>{{ row.fueling_status or '—' }}</span>
-{%- endmacro %}
-
 {% macro arrival_value(field, value) -%}
 data-rain-arrival-value="{{ field }}"{% if value not in (none, '', '-', '—', '–') %} data-rain-arrival-populated{% endif %}
 {%- endmacro %}

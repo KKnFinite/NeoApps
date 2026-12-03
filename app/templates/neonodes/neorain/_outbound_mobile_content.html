@@ -1,4 +1,3 @@
-{% from "neonodes/neorain/_operational_values.html" import fueling_status %}
 {% from "neonodes/neorain/_override_controls.html" import rain_time, rain_checkbox with context %}
 {% if operation and rows %}
 {% macro milestone_control(row, field, label) -%}{{ rain_time(row, field, label, row[field]) }}{%- endmacro %}
@@ -68,7 +67,6 @@
                     </dd></div>
                     <div><dt>NEO FUEL</dt><dd>{% include "neonodes/neorain/_scorpion_fuel.html" %}</dd></div>
                     <div><dt>CENTER FUEL</dt><dd>{{ row.center_fuel_display or '-' }}{% if row.fuel_review_pending %}<strong class="neorain-fuel-review-warning">FUEL ACK REQUIRED</strong>{% endif %}</dd></div>
-                <div><dt>FUELING STATUS</dt><dd>{{ fueling_status(row) }}</dd></div>
                 <div><dt>FUEL ACK</dt><dd>{{ row.fuel_ack_label }}</dd></div>
                     <div><dt>RAMP LC</dt><dd>{{ milestone_control(row, 'ramp_load_complete', 'Ramp Load Complete') }}</dd></div>
                     <div><dt>CREW LC</dt><dd>{{ milestone_control(row, 'crew_load_complete', 'Crew Load Complete') }}</dd></div>

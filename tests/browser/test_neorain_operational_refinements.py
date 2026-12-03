@@ -307,10 +307,9 @@ class NeoRainOperationalRefinementsTest(unittest.TestCase):
                     expect(colored(completed_id, "data-rain-variance")).to_have_css("color", "rgb(137, 230, 180)")
                     if mobile:
                         page.locator(f'#mobile-flight-{host.ids["departure"]} [data-neorain-mobile-row-open]').click()
-                    fuel = colored(host.ids["departure"], 'data-rain-fuel-role="status"')
-                    neo = colored(host.ids["departure"], 'data-rain-fuel-role="neo"')
-                    expect(fuel).to_have_text("PENDING")
-                    expect(fuel).to_have_css("color", "rgb(181, 190, 201)")
+                    expect(page.get_by_text("Fueling Status", exact=True)).to_have_count(0)
+                    neo = colored(host.ids["departure"], "data-neorain-scorpion-fuel")
+                    self.assertEqual(neo.inner_text().upper(), "PENDING")
                     expect(neo).to_have_css("color", "rgb(181, 190, 201)")
                     capture("outbound")
 
@@ -318,8 +317,7 @@ class NeoRainOperationalRefinementsTest(unittest.TestCase):
                     with page.expect_response(lambda r: "/outbound/revision" in r.url) as unchanged:
                         page.clock.fast_forward(16 * 60 * 1000)
                     self.assertFalse(unchanged.value.json()["changed"])
-                    expect(fuel).to_have_text("PENDING")
-                    expect(fuel).to_have_css("color", "rgb(255, 145, 156)")
+                    self.assertEqual(neo.inner_text().upper(), "PENDING")
                     expect(neo).to_have_css("color", "rgb(255, 145, 156)")
                     with fixture.app.app_context():
                         db.session.get(SortDateMission, host.ids["arrival"]).actual_block_in_datetime_utc = utc + timedelta(minutes=12)

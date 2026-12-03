@@ -161,21 +161,18 @@
             el.dataset.rainVariance = data.variance_color || "";
         }
         if (!data.fuel_status_color) return;
-        for (const el of row.querySelectorAll("[data-rain-fuel-role]")) {
-            const isNeo = el.dataset.rainFuelRole === "neo";
-            const final = isNeo && data.scorpion_fuel_final;
+        for (const el of row.querySelectorAll("[data-neorain-scorpion-fuel]")) {
+            const final = Boolean(data.scorpion_fuel_final);
             el.dataset.rainFuelColor = final ? "" : data.fuel_status_color;
             el.dataset.rainFuelRedAt = final ? "" : (data.fuel_status_red_at_ms ?? "");
-            let label = (isNeo ? data.scorpion_fuel_display : data.fueling_status) || "—";
-            if (isNeo) {
-                if (!final && el.hasAttribute("data-rain-fuel-compact")) {
-                    label = label.toLowerCase().replace(/\b\w/g, letter => letter.toUpperCase()).replace("Fob", "FOB");
-                }
-                el.dataset.scorpionStatus = data.scorpion_fuel_status || "";
-                el.dataset.scorpionFinal = String(Boolean(final));
-                el.title = data.scorpion_fuel_detail || "";
-                el.classList.toggle("rain-fuel-pending", Boolean(data.fuel_review_pending));
+            let label = data.scorpion_fuel_display || "—";
+            if (!final && el.hasAttribute("data-rain-fuel-compact")) {
+                label = label.toLowerCase().replace(/\b\w/g, letter => letter.toUpperCase()).replace("Fob", "FOB");
             }
+            el.dataset.scorpionStatus = data.scorpion_fuel_status || "";
+            el.dataset.scorpionFinal = String(final);
+            el.title = data.scorpion_fuel_detail || "";
+            el.classList.toggle("rain-fuel-pending", Boolean(data.fuel_review_pending));
             el.textContent = label;
         }
     }
