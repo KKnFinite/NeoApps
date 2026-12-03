@@ -100,18 +100,26 @@ def utc_naive(value):
     return value
 
 
+def urgency_boundary(stage, departure, *, threshold=30, predicted_finish=None):
+    """First UTC instant when a changing clock alone makes the stage red."""
+    departure = utc_naive(departure)
+    if departure is None:
+        return None
+    if stage in DEPARTURE_ALERT_STAGES:
+        return departure - timedelta(minutes=threshold)
+    if stage == "fueling" and predicted_finish is not None:
+        # SPEAR treats a finish strictly after the 20-minute boundary as late.
+        return departure - timedelta(minutes=20) + timedelta(microseconds=1)
+    return None
+
+
 def status_color(stage, departure, *, now=None, threshold=30, predicted_finish=None):
     now = utc_naive(now or datetime.utcnow())
-    departure = utc_naive(departure)
-    if stage in DEPARTURE_ALERT_STAGES and departure is not None:
-        if departure <= now + timedelta(minutes=threshold):
-            return "red"
-    if stage == "fueling" and predicted_finish is not None and departure is not None:
-        # Match SPEAR's AT RISK / LATE boundary. An overdue estimate cannot
-        # predict finishing in the past while work is still active.
-        if max(utc_naive(predicted_finish), now) > departure - timedelta(minutes=20):
-            return "red"
-    return STAGE_COLORS[stage]
+    boundary = urgency_boundary(stage, departure, threshold=threshold, predicted_finish=predicted_finish)
+    if stage == "fueling" and predicted_finish is not None:
+        # An overdue estimate cannot predict a finish in the past.
+        now = max(utc_naive(predicted_finish), now)
+    return "red" if boundary is not None and now >= boundary else STAGE_COLORS[stage]
 
 
 def fueling_status(row, *, now=None, threshold=30):

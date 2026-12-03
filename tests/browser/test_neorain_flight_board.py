@@ -129,7 +129,7 @@ class FlightBoardBrowserTest(unittest.TestCase):
             expect(notes).to_have_attribute("aria-pressed", "false")
             expect(board.locator(".rain-saved-delays:visible")).to_have_count(0)
             summaries = board.locator(".neorain-flight-data h2")
-            expect(summaries).to_have_text(["All Flights", "Official Included Flights"])
+            expect(summaries).to_have_text(["INBOUND", "OUTBOUND"])
             self.assertEqual(summaries.first.bounding_box()["y"], summaries.last.bounding_box()["y"])
             requests = []
             page.on("request", lambda request: requests.append(request.url))
@@ -145,8 +145,8 @@ class FlightBoardBrowserTest(unittest.TestCase):
                 page.clock.fast_forward(16000)
             self.assertTrue(api)
             self.assertTrue(all("/inbound/revision" in url for url in api))
-            expect(board.locator("[data-neorain-flight-value='combined.with_removed']")).to_have_text("10")
-            expect(board.locator("[data-neorain-flight-value='combined.with_removed']")).to_have_css("font-weight", "700")
+            expect(board.locator("[data-neorain-flight-value='inbound.combined.with_removed']")).to_have_text("10")
+            expect(board.locator("[data-neorain-flight-value='inbound.combined.with_removed']")).to_have_css("font-weight", "700")
             with fixture.app.app_context():
                 arrival = db.session.get(SortDateMission, Host.ids["arrival"])
                 arrival.delay_info_rows[0].notes = "Updated weather hold"
@@ -155,8 +155,8 @@ class FlightBoardBrowserTest(unittest.TestCase):
             with page.expect_response(lambda r: "/neorain/inbound/revision" in r.url, timeout=20000):
                 page.clock.fast_forward(16000)
             expect(board.locator(".rain-saved-delays:visible")).to_contain_text("Updated weather hold")
-            expect(board.locator("[data-neorain-flight-value='combined.with_removed']")).to_be_empty()
-            expect(board.locator("[data-neorain-flight-value='combined.with_removed']")).to_have_css("font-weight", "400")
+            expect(board.locator("[data-neorain-flight-value='inbound.combined.with_removed']")).to_be_empty()
+            expect(board.locator("[data-neorain-flight-value='inbound.combined.with_removed']")).to_have_css("font-weight", "400")
             expect(board.locator("[data-neorain-flight-value='combined.average']")).to_have_text("10")
 
             if mobile:

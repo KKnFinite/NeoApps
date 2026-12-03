@@ -496,11 +496,13 @@
 }
 
 .neorain-load-planner-contact-table input {
+    box-sizing: border-box;
+    display: block;
     width: min(100%, 10rem);
     padding: .25rem .4rem;
-    color: var(--text-primary);
-    background: var(--surface-1);
-    border: 1px solid var(--border-color);
+    color: var(--node-text);
+    background-color: var(--node-surface, #101a27);
+    border: 1px solid rgba(var(--node-rgb), .44);
     border-radius: .2rem;
 }
 
@@ -902,3 +904,18 @@ body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page="outbound
     body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page="outbound"]
     .neorain-outbound-table--flight-board th { font-size: .58rem; padding-inline: 2px; }
 }
+
+
+/* Raiden arrival/variance and Scorpion fuel foregrounds for the dark Rain canvas. */
+.neorain-outbound-shell :is([data-rain-arrival-status="arrived"], [data-rain-arrival-status="unloaded"], [data-rain-variance="on_time"]) { color: #89e6b4; }
+.neorain-outbound-shell [data-rain-arrival-status="en_route"] { color: #9fcaff; }
+.neorain-outbound-shell [data-rain-arrival-status="on_ground"] { color: #ffcf82; }
+.neorain-outbound-shell [data-rain-arrival-status="cancelled"] { color: #ffaba5; }
+.neorain-outbound-shell [data-rain-variance="late"] { color: #f2a3aa; }
+.neorain-outbound-shell [data-rain-fuel-color="gray"] { color: #b5bec9; }
+.neorain-outbound-shell [data-rain-fuel-color="amber"] { color: #f4c66b; }
+.neorain-outbound-shell [data-rain-fuel-color="orange"] { color: #ffb176; }
+.neorain-outbound-shell [data-rain-fuel-color="yellow"] { color: #f6e37a; }
+.neorain-outbound-shell [data-rain-fuel-color="teal"] { color: #77ddd3; }
+.neorain-outbound-shell [data-rain-fuel-color="green"] { color: #94e0aa; }
+.neorain-outbound-shell [data-rain-fuel-color="red"] { color: #ff919c; }

@@ -1,4 +1,6 @@
-from datetime import datetime
+from datetime import datetime, timedelta
+
+from sqlalchemy import event, inspect
 
 from app.extensions import db
 
@@ -40,3 +42,10 @@ class NeoRainLoadPlannerContact(db.Model):
 
     gateway = db.relationship("Gateway")
     staffing_person = db.relationship("StaffingPerson")
+
+
+@event.listens_for(NeoRainLoadPlannerContact, "before_update")
+def _advance_contact_version(mapper, connection, contact):
+    fields = inspect(contact).attrs
+    if fields.extension.history.has_changes() or fields.radio_channel.history.has_changes():
+        contact.updated_at = max(datetime.utcnow(), contact.updated_at + timedelta(microseconds=1))

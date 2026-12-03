@@ -1176,7 +1176,11 @@ def _save_neorain_load_planner_contact(gateway):
         .with_for_update()
         .one_or_none()
     )
+    if locked is None and expected_version:
+        raise _LoadPlannerStaleError("The Load Planner contact changed. Refresh and try again.")
     if locked is not None and not expected_version:
+        if "expected_version" in request.form:
+            raise _LoadPlannerStaleError("The Load Planner contact changed. Refresh and try again.")
         raise ValueError("Contact version is required.")
     conflict = version_conflict(locked, expected_version) if locked else None
     if conflict is not None:
@@ -1229,7 +1233,10 @@ def _render_load_planner_lineup(
         operation=operation,
         eligible_load_planners=eligible_load_planners,
         planner_contacts=planner_contacts,
-        lineup=neorain_load_planner_lineup(gateway, operation),
+        lineup=neorain_load_planner_lineup(
+            gateway, operation, eligible_planners=eligible_load_planners,
+            planner_contacts=contact_by_planner_id,
+        ),
     ), status_code
 
 

@@ -32,7 +32,7 @@
     </div>
 
 </section>
-<script src="{{ url_for('static', filename='js/neorain_board_live.js', v=config.STATIC_ASSET_VERSION, rev='flight-board-122') }}"></script>
+<script src="{{ url_for('static', filename='js/neorain_board_live.js', v=config.STATIC_ASSET_VERSION, rev='rain-operational-v1') }}"></script>
 {% include "neonodes/neorain/_delay_panel_shared.html" %}
 {% include "neonodes/neorain/_board_layout_shared.html" %}
 {% include "neonodes/neorain/_override_assets.html" %}
@@ -141,6 +141,7 @@
                 setOutboundEditLock(view, lockedByState && view.dataset.neorainEditUnlocked !== "true");
             }
             view.classList.toggle("neorain-outbound-row--blocked-out", nextRow.status === "BLOCKED OUT" && !nextRow.no_return);
+            window.NeoRainBoard.applyOperationalRow(view, nextRow);
             view.classList.toggle("neorain-row--late", Number.parseInt(nextRow.departure_variance, 10) >= 1);
             view.classList.toggle("neorain-outbound-row--no-return", Boolean(nextRow.no_return));
             view.classList.toggle("neorain-outbound-row--cancelled", nextRow.status === "CANCELLED");

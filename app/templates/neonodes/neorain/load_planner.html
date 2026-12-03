@@ -11,7 +11,7 @@
     <output role="status" data-neorain-refresh-status hidden></output>
     <div data-neorain-live-content>{% include "neonodes/neorain/_planner_rows.html" %}</div>
 </section>
-<script src="{{ url_for('static', filename='js/neorain_board_live.js', v=config.STATIC_ASSET_VERSION, rev='planner-166') }}"></script>
+<script src="{{ url_for('static', filename='js/neorain_board_live.js', v=config.STATIC_ASSET_VERSION, rev='rain-operational-v1') }}"></script>
 <script src="{{ url_for('static', filename='js/neorain_planner.js', v=config.STATIC_ASSET_VERSION) }}"></script>
 <script nonce="{{ csp_nonce() }}">window.NeoRainBoard.start(document.querySelector(".rain-planner"), {{ refresh_status|tojson }});</script>
 {% endblock %}

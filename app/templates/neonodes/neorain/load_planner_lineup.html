@@ -84,8 +84,8 @@
                     <tr>
                         {% if can_edit %}
                         <td data-label="Load Planner">{{ row.planner.full_name }}</td>
-                        <td data-label="Extension"><label class="sr-only" for="load-planner-extension-{{ row.planner.id }}">Extension for {{ row.planner.full_name }}</label><input form="load-planner-contact-{{ row.planner.id }}" id="load-planner-extension-{{ row.planner.id }}" type="text" name="extension" value="{{ row.values.extension }}" maxlength="64"></td>
-                        <td data-label="Radio Channel"><label class="sr-only" for="load-planner-radio-{{ row.planner.id }}">Radio Channel for {{ row.planner.full_name }}</label><input form="load-planner-contact-{{ row.planner.id }}" id="load-planner-radio-{{ row.planner.id }}" type="text" name="radio_channel" value="{{ row.values.radio_channel }}" maxlength="64"></td>
+                        <td data-label="Extension"><input aria-label="Extension for {{ row.planner.full_name }}" form="load-planner-contact-{{ row.planner.id }}" id="load-planner-extension-{{ row.planner.id }}" type="text" name="extension" value="{{ row.values.extension }}" maxlength="64"></td>
+                        <td data-label="Radio Channel"><input aria-label="Radio Channel for {{ row.planner.full_name }}" form="load-planner-contact-{{ row.planner.id }}" id="load-planner-radio-{{ row.planner.id }}" type="text" name="radio_channel" value="{{ row.values.radio_channel }}" maxlength="64"></td>
                         <td data-label="Action"><form id="load-planner-contact-{{ row.planner.id }}" method="post" class="neorain-load-planner-contact-form"><input type="hidden" name="action" value="save_planner_contact"><input type="hidden" name="planner_person_id" value="{{ row.planner.id }}"><input type="hidden" name="expected_version" value="{{ row.version }}"><button type="submit">SAVE</button></form></td>
                         {% else %}
                         <td data-label="Load Planner">{{ row.planner.full_name }}</td>

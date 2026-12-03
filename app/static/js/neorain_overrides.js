@@ -79,7 +79,12 @@
           });
           row.querySelectorAll('[data-neorain-display="arrival_variance"], [data-neorain-display="departure_variance"]')
             .forEach(el => { el.textContent = payload.row.arrival_variance || payload.row.departure_variance || '-'; });
+          window.NeoRainBoard?.applyOperationalRow(row, payload.row);
         });
+        if (payload.flight_data) {
+          root.closest("[data-neorain-board-page]")?.dispatchEvent(
+            new CustomEvent("neorain:late-summary", {detail: {flightData: payload.flight_data}}));
+        }
         if (sequence === root._rainSequence) {
           const input = root.querySelector('[data-rain-override-time]');
           if (input) input.value = String(displayValue || '');

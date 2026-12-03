@@ -351,10 +351,6 @@ body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] textarea
 .neorain-outbound-shell[data-neorain-board-page="outbound"] [data-neorain-service-saving="true"] {
     opacity: .6;
 }
-body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page="outbound"] .neorain-desktop-board
-tr.neorain-row--late > td:nth-child(-n+18) .neorain-service-input {
-    color: #f2a3aa;
-}
 @media (max-width: 1440px) {
     .neorain-outbound-shell[data-neorain-board-page="outbound"] .neorain-mobile-service-field {
         display: block;
