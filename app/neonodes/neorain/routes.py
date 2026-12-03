@@ -145,8 +145,13 @@ def index():
         return redirect(url_for("neomotherbrain.rfd_hub"))
     endpoints = {item["endpoint"] for item in menu}
     remembered = session.get(NEORAIN_LAST_PAGE_SESSION_KEY)
-    fallback = remembered if remembered in endpoints else menu[0]["endpoint"]
-    if "neorain.load_planner" in endpoints and remembered in (None, "neorain.load_planner"):
+    default = next((item["endpoint"] for item in menu if item["endpoint"] != "neorain.load_planner"),
+                   menu[0]["endpoint"])
+    fallback = remembered if remembered in endpoints else default
+    if "neorain.load_planner" in endpoints and (
+        remembered == "neorain.load_planner"
+        or (remembered is None and linked_load_planner(current_user) is not None)
+    ):
         return redirect(url_for("neorain.load_planner"))
     desktop = _preferred_flight_direction() or fallback
     return node_landing(
@@ -927,8 +932,6 @@ def load_planner():
     if not user_can("neorain.load_planner.view"):
         abort(403)
     person = linked_load_planner(current_user)
-    if person is None:
-        abort(403)
     gateway = get_current_gateway()
     if request.endpoint == "neorain.load_planner_revision":
         return load_planner_workspace(gateway, person, partial=True)
@@ -950,7 +953,7 @@ def load_planner_workspace(gateway, person, *, partial=False, read_only=False):
         return jsonify(error="The current Sort changed."), 409
     if partial and not refresh["auto_refresh_enabled"]:
         return _refresh_stopped(refresh)
-    can_ack = not read_only and user_can("neorain.load_planner.acknowledge")
+    can_ack = person is not None and not read_only and user_can("neorain.load_planner.acknowledge")
     revision = planner_revision(gateway, operation, person, can_ack)
     context = dict(operation=operation, can_ack=can_ack)
     if not partial:
@@ -1383,7 +1386,6 @@ def _visible_neorain_menu_items():
         }
         for label, endpoint, view_permission, _edit_permission in NEORAIN_PAGES
         if endpoint not in FLIGHT_DIRECTIONS
-        if endpoint != "neorain.load_planner" or linked_load_planner(current_user)
         if (report_tabs() if endpoint == "neorain.reports" else user_can(view_permission))
     ]
     if _flight_directions():

@@ -96,10 +96,6 @@ def _authorized_url(user, endpoint, code, operation_id, mode):
                 return None
             if mode:
                 args["mode"] = mode
-        elif endpoint == "neorain.load_planner":
-            from app.neonodes.neorain.services import linked_load_planner
-            if not user_can(SCREENS[endpoint], user=user) or not linked_load_planner(user):
-                return None
         elif endpoint == "neorain.reports":
             from app.neonodes.neorain.routes import report_tabs
             if not report_tabs(user):
