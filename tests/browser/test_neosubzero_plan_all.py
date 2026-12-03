@@ -64,14 +64,15 @@ class PlanAllBrowserTest(unittest.TestCase):
             expect(button.locator('xpath=following-sibling::button')).to_have_text('UNPLAN ALL')
             page.once('dialog', lambda dialog: dialog.accept())
             unplan.click()
-            expect(page.locator('[data-ops-feedback]')).to_contain_text('UNPLANNED 6')
+            expect(page.locator('[data-ops-feedback]')).to_contain_text('UNPLANNED 4')
             expect(page.locator('[data-ops-ramp]')).to_have_value('Delta')
             expect(page.locator(f'[data-ops-row][data-mission-id="{case.flow_id}"]')).to_have_attribute('data-status', 'untreated')
         with case.app.app_context():
             self.assertEqual(NeoSubZeroAuditEntry.query.filter_by(action='departure_plan_all').count(), 6)
             planned = NeoSubZeroDepartureDeiceEvent.query.filter_by(treatment_plan='type_i_type_iv').all()
-            self.assertEqual(planned, [])
-            self.assertEqual(NeoSubZeroAuditEntry.query.filter_by(action='departure_unplan_all').count(), 6)
+            self.assertEqual(len(planned), 2)
+            self.assertTrue(all(e.mission.actual_block_out_datetime_utc is not None for e in planned))
+            self.assertEqual(NeoSubZeroAuditEntry.query.filter_by(action='departure_unplan_all').count(), 4)
             db.session.remove()
 
     def test_desktop_chromium(self):

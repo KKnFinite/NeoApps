@@ -487,8 +487,8 @@
         --ops-control-placeholder:#47687c;
         --ops-control-arrow:#315a70;
         --ops-control-scheme:light;
-        --ops-outbound-tracks:minmax(0,.88fr) minmax(0,.85fr) minmax(0,.82fr) minmax(0,.60fr) minmax(0,.5fr) minmax(0,2.35fr) minmax(0,1fr) minmax(0,1fr) repeat(2,minmax(0,1.9fr));
-        --ops-outbound-spacing:7px;
+        --ops-outbound-tracks:minmax(0,.85fr) minmax(0,.82fr) minmax(0,.94fr) minmax(0,.60fr) minmax(0,.5fr) minmax(0,2.53fr) minmax(0,1.1fr) minmax(0,1.02fr) repeat(2,minmax(0,1.9fr));
+        --ops-outbound-spacing:6px;
         --ops-outbound-field-height:30px;
     }
     .neosubzero-operations[data-mode="outbound"] .ops-mobile-inspection { display:none; }
@@ -500,7 +500,7 @@
         display:grid; grid-template-columns:var(--ops-outbound-tracks);
         align-items:center; column-gap:var(--ops-outbound-spacing);
     }
-    .neosubzero-operations[data-mode="outbound"][data-layout="list"] .ops-outbound-columns { padding:4px 38px 4px 9px; color:#cfdbde; font:700 .7rem/1.2 var(--font-sans); }
+    .neosubzero-operations[data-mode="outbound"][data-layout="list"] .ops-outbound-columns { padding:4px 38px 4px 9px; color:#cfdbde; font:700 clamp(.60rem,.76vw,.70rem)/1.2 var(--font-sans); }
     .neosubzero-operations[data-mode="outbound"][data-layout="list"] .ops-outbound-columns > span { min-width:0; overflow-wrap:anywhere; }
     .neosubzero-operations[data-mode="outbound"][data-layout="list"] .ops-mission-workspace { padding:4px 37px 4px 8px; border-top:0; gap:4px; }
     .neosubzero-operations[data-mode="outbound"][data-layout="list"] .ops-outbound-metadata { display:contents; }
@@ -923,7 +923,10 @@
 .neosubzero-operations .ops-deice-data dl div { display:flex; gap:4px; }
 .neosubzero-operations .ops-deice-data dd { margin:0; font-weight:700; font-variant-numeric:tabular-nums; }
 @media (max-width:900px) {
-    .neosubzero-operations .ops-dispatch-strip { top:var(--operational-mobile-header-height, 0px); }
+    .neosubzero-operations .ops-dispatch-strip {
+        top:var(--operational-mobile-header-height, 0px);
+        transition:top 180ms ease;
+    }
     .operational-mobile-header-hidden .neosubzero-operations .ops-dispatch-strip { top:0; }
     .neosubzero-operations .ops-readback {
         scroll-margin-block-start:calc(var(--operational-mobile-header-height, 0px) + 4rem);
