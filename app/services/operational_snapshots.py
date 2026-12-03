@@ -165,7 +165,8 @@ class FileSnapshotStore:
             path.unlink(missing_ok=True)
             size -= length
 
-    def deliver(self, scope, produce, *, max_age, force=False, usable=None, family=None, min_interval=0):
+    def deliver(self, scope, produce, *, max_age, force=False, usable=None, family=None, min_interval=0,
+                source_stamp=None):
         scope_digest = hashlib.sha256(json.dumps(scope, separators=(",", ":")).encode()).hexdigest()
         path = self.directory / f"{scope_digest}.snapshot"
 
@@ -174,7 +175,7 @@ class FileSnapshotStore:
                 return False
             age = time.time() - entry["published"]
             previous = entry.get("hints", [])
-            return (0 <= age < max_age and (previous == hints or (
+            return (0 <= age < max_age and ((previous == hints and entry.get("source_stamp") == source_stamp) or (
                 0 <= age < min_interval and previous[:2] == hints[:2]
             )))
 
@@ -197,7 +198,8 @@ class FileSnapshotStore:
             # An ordinary concurrent commit leaves its dirty marker outstanding.
             # This committed projection keeps the ORIGINAL hints so the next
             # eligible demand rebuilds it. It is never tagged with newer data.
-            data = json.dumps({"hints": hints, "published": time.time(), "value": value},
+            data = json.dumps({"hints": hints, "source_stamp": value["source_stamp"] if source_stamp is not None else None,
+                               "published": time.time(), "value": value},
                               separators=(",", ":"), ensure_ascii=False).encode()
             if len(data) > min(self.max_entry, self.max_bytes):
                 raise SnapshotUnavailable("Operational snapshot exceeds the pilot limit.")

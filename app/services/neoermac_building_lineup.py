@@ -186,16 +186,19 @@ def load_building_lineup_rows(gateway, *, initialize=True, for_update=False):
     )
 
 
-def get_lineup_departures(gateway, *, master_ids=None):
-    """Canonical master departures for lineup choices and applicable work."""
-    query = MasterFlightSchedule.query.filter(
+def lineup_master_scope(gateway):
+    return (
         MasterFlightSchedule.mission_type == "departure",
-        MasterFlightSchedule.active.is_(True),
         or_(
             MasterFlightSchedule.gateway_id == gateway.id,
             (MasterFlightSchedule.gateway_id.is_(None) & (MasterFlightSchedule.gateway_code == gateway.code)),
         ),
     )
+
+
+def get_lineup_departures(gateway, *, master_ids=None):
+    """Canonical active master departures available for selection."""
+    query = MasterFlightSchedule.query.filter(*lineup_master_scope(gateway), MasterFlightSchedule.active.is_(True))
     if master_ids is not None:
         query = query.filter(MasterFlightSchedule.id.in_(master_ids))
     return query.order_by(MasterFlightSchedule.destination.asc(), MasterFlightSchedule.flight_number.asc()).all()

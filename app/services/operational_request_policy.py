@@ -5,7 +5,7 @@ from __future__ import annotations
 from flask import g, has_request_context, request
 
 
-def operation_read_options():
+def operation_read_options(gateway_id=None):
     """Avoid transferring unused provider history to these read-only screens.
 
     All operation identity, chronology and revision fields remain loaded. An
@@ -26,7 +26,13 @@ def operation_read_options():
             }):
         from sqlalchemy.orm import defer
         from app.models import SortDateOperation
-        return (defer(SortDateOperation.flight_api_last_poll_snapshot_json),)
+        options = (defer(SortDateOperation.flight_api_last_poll_snapshot_json),)
+        if gateway_id is not None and request.blueprint == "neoermac" and request.endpoint.endswith("_state"):
+            from app.services.neoermac_snapshot_pilot import pilot_store
+            if pilot_store() is not None:
+                from app.services.neoermac_publication_fence import stamp_option
+                return (*options, stamp_option(gateway_id))
+        return options
     return ()
 
 # These handlers render private state but perform no operational mutation.

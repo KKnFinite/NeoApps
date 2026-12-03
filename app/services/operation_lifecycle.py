@@ -134,7 +134,7 @@ def current_existing_operational_sort_operations(
         )
         if operations is MISSING:
             operations = (
-                SortDateOperation.query.options(*operation_read_options()).filter(
+                SortDateOperation.query.options(*operation_read_options(gateway.id)).filter(
                     SortDateOperation.archived_at_utc.is_(None),
                     db.or_(
                         SortDateOperation.gateway_id == gateway.id,

@@ -1,17 +1,20 @@
 """Isolated NeoErmac STATE delivery. Enable only on a disposable test application."""
 
 from datetime import datetime, timezone
+from pathlib import Path
 import time
 from zoneinfo import ZoneInfo
 
 from flask import current_app, jsonify, request
-from sqlalchemy import event, or_, select
+from sqlalchemy import event, select, text
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import TextClause
 
 from app.extensions import db
 from app.models import Gateway, SortDateMission, SortDateOperation
 from app.services.gateway_matrix import current_gateway_local_datetime, gateway_timezone, physical_poll_windows
 from app.services.node_finalization import STATE, advance, current_state, gate
+from app.services.neoermac_publication_fence import SOURCES
 from app.services.operation_lifecycle import resolved_operational_sort_setting
 from app.services.request_cache import set_request_cached
 from app.services.operational_snapshots import FileSnapshotStore, SnapshotPending, SnapshotUnavailable
@@ -24,19 +27,14 @@ SCREENS = {
     "neoermac.door_view": "door",
 }
 STATE_ENDPOINTS = {f"{endpoint}_state": screen for endpoint, screen in SCREENS.items()}
-RELEVANT_TABLES = frozenset({
-    "sort_date_missions", "sort_date_operations", "sort_date_parking_assignments",
-    "sort_date_tail_states", "master_flight_schedules", "neoermac_building_lineups",
-    "neoermac_door_pulls", "neoermac_uld_requests", "neosektor_uld_on_the_way_events",
-    "neorain_mission_overrides",
-})
+RELEVANT_TABLES = frozenset(SOURCES) - {STATE.name}
 MAX_AGE_SECONDS = 10
 MAX_UNCHANGED_PROJECTION_AGE_SECONDS = 30
 
 
 def pilot_store():
     directory = current_app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR")
-    if not current_app.testing or not directory:
+    if not current_app.testing or not directory or (Path(directory) / ".canonical-direct").exists():
         return None
     if "ermac_snapshot_store" not in current_app.extensions:
         current_app.extensions["ermac_snapshot_store"] = FileSnapshotStore(directory)
@@ -48,56 +46,57 @@ def _configured_store():
     return pilot_store() if has_app_context() else None
 
 
-QUALIFICATION_TABLES = {"sort_date_missions", "sort_date_operations", "master_flight_schedules",
-                        "neoermac_building_lineups"}
-
-
 @event.listens_for(Session, "before_flush")
 def _note_writes(session, context, instances):
-    store = _configured_store()
-    if store is None:
+    if _configured_store() is None:
         return
-    changed = session.new.union(session.dirty).union(session.deleted)
-    relevant = [obj for obj in changed if getattr(obj, "__tablename__", "") in RELEVANT_TABLES]
-    if relevant:
-        session.info["ermac_snapshot_hint"] = store
-        session.info.setdefault("ermac_changes", []).extend(relevant)
+    if any(getattr(obj, "__tablename__", "") in RELEVANT_TABLES
+           for obj in session.new.union(session.dirty).union(session.deleted)):
+        session.info["ermac_source_dml"] = True
+
+
+@event.listens_for(Session, "do_orm_execute")
+def _note_bulk_writes(state):
+    stmt = state.statement
+    if state.execution_options.get("ermac_internal"):
+        return
+    if isinstance(stmt, TextClause):
+        # A CTE or stored procedure can write through a textual statement. PostgreSQL
+        # decides whether any relevant rows actually changed in this transaction.
+        possible = True
+    else:
+        possible = ((state.is_insert or state.is_update or state.is_delete)
+                    and getattr(getattr(stmt, "table", None), "name", "") in RELEVANT_TABLES)
+    if possible and _configured_store() is not None:
+        state.session.info["ermac_source_dml"] = True
 
 
 @event.listens_for(Session, "before_commit")
 def _qualify_in_writer_transaction(session):
-    if session.in_nested_transaction() or _configured_store() is None:
+    store = _configured_store()
+    if store is None or session.in_nested_transaction() or session is not db.session():
         return
     session.flush()
-    changes = session.info.pop("ermac_changes", ())
-    gateway_ids = set()
-    gateway_codes = set()
-    for change in changes:
-        gateway_ids.add(getattr(change, "gateway_id", None))
-        gateway_codes.add(getattr(change, "gateway_code", None))
-        operation_id = getattr(change, "sort_date_operation_id", None)
-        if operation_id and not (getattr(change, "gateway_id", None) or getattr(change, "gateway_code", None)):
-            operation = session.get(SortDateOperation, operation_id)
-            if operation:
-                gateway_ids.add(operation.gateway_id)
-                gateway_codes.add(operation.gateway_code)
-    gateway_ids.discard(None)
-    gateway_codes.discard(None)
-    if not gateway_ids and not gateway_codes:
+    if not session.info.pop("ermac_source_dml", False):
+        return
+    marks = session.scalar(text(
+        "SELECT coalesce(nullif(current_setting('neoapps.ermac_writes', true), ''), '{}')::jsonb"
+    ).execution_options(ermac_internal=True))
+    if not marks:
         return
     from app.services.operation_lifecycle import current_existing_operational_sort_operations
-    gateways = Gateway.query.filter(or_(Gateway.id.in_(gateway_ids), Gateway.code.in_(gateway_codes))
-        ).order_by(Gateway.id).all()
+    session.info["ermac_snapshot_hint"] = store
     invalidations = session.info.setdefault("ermac_invalidations", {})
-    for gateway in gateways:
-        gate(gateway.id, "ermac")
-        invalidations.setdefault(gateway.id, False)
-    if not any(change.__tablename__ in QUALIFICATION_TABLES for change in changes):
+    for key in marks:
+        invalidations.setdefault(int(key), False)
+    qualifying = [int(key) for key, relevant in marks.items() if relevant]
+    if not qualifying:
         return
-    for gateway in gateways:
+    for gateway in session.scalars(select(Gateway).where(Gateway.id.in_(qualifying)).order_by(Gateway.id)):
+        # The statement triggers already locked the affected gateways in this transaction.
         for operation in current_existing_operational_sort_operations(gateway):
             window = open_physical_window(gateway, operation)
-            if window and not operation.archived_at_utc and not operation.locked_at_utc:
+            if window:
                 row = reconcile(gateway, operation, window, writer=True, locked=True)
                 if row is not None:
                     invalidations[gateway.id] |= bool(row.get("transition"))
@@ -126,7 +125,7 @@ def _invalidate(session):
 @event.listens_for(Session, "after_rollback")
 def _forget_hint(session):
     if not session.in_nested_transaction():
-        for key in ("ermac_snapshot_hint", "ermac_changes", "ermac_after_commit_deadlines", "ermac_invalidations"):
+        for key in ("ermac_snapshot_hint", "ermac_source_dml", "ermac_after_commit_deadlines", "ermac_invalidations"):
             session.info.pop(key, None)
 
 
@@ -152,25 +151,22 @@ def open_physical_window(gateway, operation):
 def qualification(gateway, operation):
     """Only canonical lineup identities for this Gateway/Sort require R-LC."""
     from app.services.mission_removal import removed_master
-    from app.services.neoermac_building_lineup import get_building_lineup_assignments, get_lineup_departures
+    from app.models import MasterFlightSchedule
+    from app.services.neoermac_building_lineup import get_building_lineup_assignments, get_lineup_departures, lineup_master_scope
     from app.services.sort_date_operations import master_schedule_runs_on_date
 
     slots = get_building_lineup_assignments(gateway, include_blank=True, initialize=False)
     selected = {slot["master_flight_schedule_id"] for slot in slots if slot["master_flight_schedule_id"]}
-    scoped = {}
-    if selected:
-        receipts = db.session.scalar(select(SortDateOperation.mission_removals)
-                                     .where(SortDateOperation.id == operation.id)) or ()
-        scoped = {master.id: master for master in get_lineup_departures(gateway, master_ids=selected)
-                  if master.sort_name == operation.sort_name and not removed_master(receipts, master)}
     blockers, required = set(), {}
     if any(slot["destination"] and not slot["master_flight_schedule_id"] for slot in slots):
         blockers.add("unresolved-lineup-flight")
     mission = SortDateMission
     rows = db.session.execute(select(mission.id, mission.master_flight_schedule_id, mission.departure_status,
-        mission.master_retirement, mission.ramp_load_completed_at_utc).where(
+        mission.master_retirement, mission.ramp_load_completed_at_utc)
+        .join(MasterFlightSchedule, MasterFlightSchedule.id == mission.master_flight_schedule_id).where(
+        *lineup_master_scope(gateway),
         mission.sort_date_operation_id == operation.id, mission.gateway_code == gateway.code,
-        mission.mission_type == "departure", mission.master_flight_schedule_id.in_(scoped))).all() if scoped else ()
+        mission.mission_type == "departure", mission.master_flight_schedule_id.in_(selected))).all() if selected else ()
     materialized = set()
     for row in rows:
         materialized.add(row.master_flight_schedule_id)
@@ -180,8 +176,14 @@ def qualification(gateway, operation):
         required[str(row.id)] = actual.isoformat() if actual else None
         if not actual:
             blockers.add("missing-ramp-load-complete")
-    for master_id, master in scoped.items():
-        if master_id not in materialized and master_schedule_runs_on_date(master, operation.sort_date):
+    # As on Door View, a materialized operating flight survives a master edit
+    # affecting future Sorts. Only missing missions depend on the current schedule.
+    missing = selected - materialized
+    if missing:
+        receipts = db.session.scalar(select(SortDateOperation.mission_removals)
+                                     .where(SortDateOperation.id == operation.id)) or ()
+        if any(master.sort_name == operation.sort_name and master_schedule_runs_on_date(master, operation.sort_date)
+               and not removed_master(receipts, master) for master in get_lineup_departures(gateway, master_ids=missing)):
             blockers.add("missing-master-departure")
     if not required:
         blockers.add("no-applicable-departures")
@@ -231,7 +233,7 @@ def recover_deadlines_on_archive_startup(at):
 
 
 def arm_deadline(gateway_id, operation_id, row):
-    if not current_app.config.get("NEOERMAC_PILOT_ARM_DEADLINES"):
+    if not current_app.config.get("NEOERMAC_PILOT_ARM_DEADLINES") or pilot_store() is None:
         return
     from app.services.background_deadlines import arm_bounded_deadline
     app = current_app._get_current_object()
@@ -239,6 +241,8 @@ def arm_deadline(gateway_id, operation_id, row):
 
     def advance_due():
         with app.app_context():
+            if pilot_store() is None:
+                return
             gate(gateway_id, "ermac")
             current = current_state(operation_id, "ermac")
             if (not current or current["gateway_id"] != gateway_id
@@ -252,10 +256,11 @@ def arm_deadline(gateway_id, operation_id, row):
             if not window:
                 return
             result = reconcile(gateway, operation, window, locked=True)
-            if not open_physical_window(gateway, operation):
+            store = pilot_store()
+            if store is None or not open_physical_window(gateway, operation):
                 return
             db.session.commit()
-            pilot_store().invalidate(("ermac", gateway_id), urgent=True)
+            store.invalidate(("ermac", gateway_id), urgent=True)
             arm_deadline(gateway_id, operation_id, result)
 
     arm_bounded_deadline(app, ("node-finalization", gateway_id, operation_id), deadline, close, advance_due)
@@ -306,7 +311,7 @@ def pilot_page_refresh(gateway, operation, refresh):
     return refresh_for_lifecycle(refresh, "live")
 
 
-def pilot_state(gateway, operation, refresh, cohort, source_revision, project, delta=None, *,
+def pilot_state(gateway, operation, refresh, cohort, project, delta=None, *,
                 prepare=None, viewer_delivery=None):
     store = pilot_store()
     if store is None:
@@ -319,6 +324,12 @@ def pilot_state(gateway, operation, refresh, cohort, source_revision, project, d
         return _private(ok=True, changed=False, revision=prior, refresh=refresh_for_lifecycle(refresh, reason))
     refresh = {**refresh, "physical_sort_end_ms": window[1], "snapshot_operation_id": operation.id}
 
+    stamp = operation.ermac_publication_stamp
+    if stamp is None:
+        # An operation supplied by a caller outside the normal scoped lookup cannot authorize a cache hit.
+        from app.services.neoermac_publication_fence import stamp_expression
+        stamp = db.session.scalar(select(stamp_expression(gateway.id, operation.id)))
+
     def publish(previous):
         from app.services.neoermac_final_capsule import load_screen
         from app.services.neoermac_transport import fingerprint
@@ -327,13 +338,17 @@ def pilot_state(gateway, operation, refresh, cohort, source_revision, project, d
         # application writers share the Gateway gate with durable capture.
         gateway_id, operation_id = gateway.id, operation.id
         row = reconcile(gateway, operation, window)
+        from app.services.neoermac_publication_fence import stamp_expression
+        # Reconcile can itself advance the durable lifecycle. Read the committed-source
+        # marker under the gate rather than publishing under a pre-lock generation.
+        sealed_stamp = db.session.scalar(select(stamp_expression(gateway_id, operation_id)))
         status = public_lifecycle(row)
         if row["phase"] == "finalized":
             content = load_screen(gateway.id, operation.id, row["final_generation"],
                                   STATE_ENDPOINTS[request.endpoint], cohort)
             source_key = "final:" + str(row["final_generation"])
         else:
-            source_key = fingerprint([scope, source_revision(gateway, operation), status])
+            source_key = fingerprint([scope, sealed_stamp, status])
             checked = time.time()
             if (previous and previous.get("source_key") == source_key
                     and 0 <= checked - previous.get("projection_checked", 0) < MAX_UNCHANGED_PROJECTION_AGE_SECONDS):
@@ -349,7 +364,7 @@ def pilot_state(gateway, operation, refresh, cohort, source_revision, project, d
         if prepare:
             content = prepare(content)
         return {"revision": fingerprint([scope, status, content]), "source_key": source_key,
-                "projection_checked": time.time(), "lifecycle": status, "content": content,
+                "projection_checked": time.time(), "lifecycle": status, "content": content, "source_stamp": sealed_stamp,
                 "evidence_at": datetime.now(timezone.utc).isoformat()}
 
     scope = [*snapshot_scope(gateway, operation), STATE_ENDPOINTS[request.endpoint], *cohort]
@@ -359,13 +374,17 @@ def pilot_state(gateway, operation, refresh, cohort, source_revision, project, d
 
     def usable(entry):
         deadline = entry["lifecycle"]["deadline"]
+        # A frozen or expiring packet can stop a browser. Reconcile a different committed
+        # source generation immediately, even after an independent SQL writer exits.
+        if entry["lifecycle"]["state"] != "live" and entry.get("source_stamp") != stamp:
+            return False
         return deadline is None or datetime.fromisoformat(deadline.rstrip("Z")) > now
 
     try:
         min_interval = current_app.config.get("NEOERMAC_PILOT_REBUILD_INTERVAL", 0)
         max_age = MAX_UNCHANGED_PROJECTION_AGE_SECONDS if min_interval else MAX_AGE_SECONDS
         entry = store.deliver(scope, publish, max_age=max_age, usable=usable,
-                              family=("ermac", gateway.id), min_interval=min_interval)
+                              family=("ermac", gateway.id), min_interval=min_interval, source_stamp=stamp)
     except SnapshotPending:
         db.session.rollback()
         if not open_physical_window(gateway, operation):

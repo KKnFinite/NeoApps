@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from datetime import timezone
 import os
+import re
 from pathlib import Path
 import socket
 from socketserver import ThreadingTCPServer
@@ -17,7 +18,8 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 import requests
-from flask import g, has_request_context
+from flask import abort, g, has_request_context, request
+from flask_login import current_user
 from sqlalchemy import event
 from sqlalchemy.engine import make_url
 
@@ -67,6 +69,28 @@ def application():
 
     FileSnapshotStore._atomic = measured_replace
 
+    if os.environ.get("NEO87_SERVICE_WRITERS") == "1":
+        # Only exists in the disposable loopback benchmark application. Ordinary
+        # sign-in, session and CSRF checks run before these fixed fixture operations.
+        fixture.assert_disposable(app.config["SQLALCHEMY_DATABASE_URI"])
+        @app.post("/_fixture/ermac/work")
+        def fixture_work():
+            if not current_user.is_authenticated or current_user.username != "pilot0":
+                abort(403)
+            action = request.form.get("action")
+            if action == "checkpoint":
+                from app.services.background_deadlines import plan
+                plan(fixture.OPEN.astimezone(timezone.utc).replace(tzinfo=None), safety=True)
+            elif action in {"edit", "end"}:
+                row = SortDateMission.query.filter(
+                    SortDateMission.flight_number.in_(("UPS8700", "ALT8700", "END8700"))).one()
+                row.flight_number = ("END8700" if action == "end" else
+                                     "ALT8700" if row.flight_number == "UPS8700" else "UPS8700")
+                db.session.commit()
+            else:
+                abort(400)
+            return "", 204
+
     @app.after_request
     def instrument(response):
         for key, value in g.get("bench", {}).items():
@@ -109,7 +133,7 @@ def wait_started(process, base, unit):
     raise TimeoutError("Gunicorn failed its loopback startup check.")
 
 
-def exercise(app, base, path, relay, viewers, duration, burst, display_edit, burst_count):
+def exercise(app, base, path, relay, http_relay, viewers, duration, burst, display_edit, burst_count, service_writers):
     cookies = []
     for index in range(viewers):
         client = app.test_client()
@@ -117,6 +141,21 @@ def exercise(app, base, path, relay, viewers, duration, burst, display_edit, bur
         name = app.config["SESSION_COOKIE_NAME"]
         cookies.append({name: client.get_cookie(name).value})
     revisions, options = ["initial"] * viewers, [{} for _ in range(viewers)]
+    writer_counts = Counter()
+    if service_writers:
+        service = requests.Session()
+        page = service.get(base + "/neoermac/view-outbound", cookies=cookies[0], timeout=15)
+        page.raise_for_status()
+        token = re.search(r'name="csrf-token" content="([^"]+)"', page.text).group(1)
+
+    def service_work(action):
+        with service.post(base + "/_fixture/ermac/work", data={"action": action},
+                          headers={"X-CSRF-Token": token}, timeout=15, allow_redirects=False) as reply:
+            if reply.status_code != 204:
+                raise ValueError(f"Disposable {action} returned {reply.status_code}")
+            writer_counts[action] += 1
+            for key in KEYS:
+                writer_counts[key] += int(reply.headers.get("X-Neo87-" + key.replace("_", "-"), 0))
 
     def send(index, scheduled):
         # Deterministic offsets avoid an unrealistic synchronized 100-viewer burst.
@@ -146,6 +185,9 @@ def exercise(app, base, path, relay, viewers, duration, burst, display_edit, bur
             return relay.counts.copy()
 
     def edit(*, last_burst_edit=False):
+        if service_writers:
+            service_work("end" if last_burst_edit else "edit")
+            return time.monotonic(), "END8700" if last_burst_edit else None
         with app.app_context():
             row = SortDateMission.query.filter(
                 SortDateMission.flight_number.in_(("UPS8700", "ALT8700", "END8700"))).one()
@@ -162,8 +204,10 @@ def exercise(app, base, path, relay, viewers, duration, burst, display_edit, bur
 
     def burst_edits():
         nonlocal edit_at
-        for _ in range(burst_count - 1):
+        for number in range(burst_count - 1):
             time.sleep(1)
+            if service_writers and number == 0:
+                service_work("checkpoint")
             edit()
         time.sleep(1)
         edit_at, _ = edit(last_burst_edit=True)
@@ -173,6 +217,8 @@ def exercise(app, base, path, relay, viewers, duration, burst, display_edit, bur
         origin = time.monotonic()
         first_cpu, first_mem = measure_cgroup(path)
         first_wire = wire()
+        with http_relay.guard:
+            first_http = http_relay.counts.copy()
         memory.append(first_mem)
         edit_at, probe = None, "END8700" if burst and display_edit else None
         for tick in range(duration // INTERVAL):
@@ -202,6 +248,8 @@ def exercise(app, base, path, relay, viewers, duration, burst, display_edit, bur
         time.sleep(max(0, origin + duration - time.monotonic()))
         last_cpu, end_memory = measure_cgroup(path)
         delta_wire = wire() - first_wire
+        with http_relay.guard:
+            http_bytes = http_relay.counts - first_http
         elapsed = time.monotonic() - origin
         if burst:
             burst_work.result()
@@ -215,10 +263,14 @@ def exercise(app, base, path, relay, viewers, duration, burst, display_edit, bur
                 p95_ms=1000*latencies[min(len(latencies)-1, int(len(latencies)*0.95))],
                 last_changed_response_sec=max(freshness, default=None), changed_responses_after_edit=len(freshness),
                 writer_edits=burst_count if burst else 1,
+                browser_request_wire_bytes=http_bytes["db_tx_bytes"],
+                browser_response_wire_bytes=http_bytes["db_rx_bytes"],
+                fixture_service_counts=dict(writer_counts),
                 rounds=rounds, **delta_wire)
 
 
-def trial(app, schema, directory, viewers, pilot, duration, logs, rebuild_interval, burst, display_edit, burst_count):
+def trial(app, schema, directory, viewers, pilot, duration, logs, rebuild_interval, burst, display_edit, burst_count,
+          service_writers=False):
     relay = ThreadingTCPServer(("127.0.0.1", 0), WireRelay)
     url = make_url(fixture.URI)
     relay.target = ("127.0.0.1", url.port)
@@ -230,9 +282,16 @@ def trial(app, schema, directory, viewers, pilot, duration, logs, rebuild_interv
     unit = f"neo87-er-{uuid4().hex[:8]}.scope"
     port = free_port()
     base = f"http://127.0.0.1:{port}"
+    http_relay = ThreadingTCPServer(("127.0.0.1", 0), WireRelay)
+    http_relay.target = ("127.0.0.1", port)
+    http_relay.counts, http_relay.guard = Counter(), Lock()
+    http_relay.daemon_threads = True
+    Thread(target=http_relay.serve_forever, daemon=True).start()
+    measured_http = f"http://127.0.0.1:{http_relay.server_address[1]}"
     env = {**os.environ, "NEO87_BENCH_URL": proxied, "NEO87_BENCH_SCHEMA": schema,
            "NEO87_BENCH_DIRECTORY": str(directory) if pilot else "",
-           "NEO87_BENCH_REBUILD_INTERVAL": str(rebuild_interval)}
+           "NEO87_BENCH_REBUILD_INTERVAL": str(rebuild_interval),
+           "NEO87_SERVICE_WRITERS": str(int(service_writers))}
     command = ["systemd-run", "--scope", "--quiet", "--unit", unit, "-p", "CPUQuota=50%", "-p", "MemoryMax=512M",
                sys.executable, "-m", "gunicorn", "-c", "/dev/null",
                "--workers", "2", "--threads", "2", "--bind", f"127.0.0.1:{port}",
@@ -243,7 +302,8 @@ def trial(app, schema, directory, viewers, pilot, duration, logs, rebuild_interv
             process = subprocess.Popen(command, env=env, stdout=log, stderr=log)
             try:
                 path = wait_started(process, base, unit)
-                result = exercise(app, base, path, relay, viewers, duration, burst, display_edit, burst_count)
+                result = exercise(app, measured_http, path, relay, http_relay, viewers, duration, burst, display_edit,
+                                  burst_count, service_writers)
                 files = list(directory.glob("*.snapshot"))
                 return dict(mode=mode, viewers=viewers, rebuild_interval=rebuild_interval, snapshot_files=len(files),
                             snapshot_bytes=sum(file.stat().st_size for file in files), **result)
@@ -251,6 +311,8 @@ def trial(app, schema, directory, viewers, pilot, duration, logs, rebuild_interv
                 subprocess.run(["systemctl", "stop", unit], timeout=25, check=False, capture_output=True)
                 process.wait(timeout=20)
     finally:
+        http_relay.shutdown()
+        http_relay.server_close()
         relay.shutdown()
         relay.server_close()
 
@@ -261,8 +323,13 @@ def main():
     parser.add_argument("--viewers", nargs="+", type=int, default=[1, 10, 25, 50, 100])
     parser.add_argument("--seconds", type=int, default=60)
     parser.add_argument("--rebuild-intervals", nargs="+", type=int, choices=(0, 1, 5, 10, 15), default=[0])
-    parser.add_argument("--pilot-only", action="store_true")
+    arms = parser.add_mutually_exclusive_group()
+    arms.add_argument("--pilot-only", action="store_true")
+    arms.add_argument("--baseline-only", action="store_true",
+                      help="Use a fresh fixture for the independent direct-read control.")
     parser.add_argument("--burst", action="store_true")
+    parser.add_argument("--service-writers", action="store_true",
+                        help="Charge edits and one real archive discovery pass to the measured application and SQL relay.")
     parser.add_argument("--burst-edits", type=int, default=16)
     parser.add_argument("--display-edit", action="store_true",
                         help="Measure propagation of an actual visible flight-number change.")
@@ -272,11 +339,14 @@ def main():
     if args.seconds < INTERVAL or args.seconds % INTERVAL or any(not 1 <= x <= 100 for x in args.viewers):
         parser.error("Use 1–100 viewers and seconds in multiples of five.")
     fixture.assert_disposable(fixture.URI)
+    if args.service_writers and not (args.burst and args.display_edit and (args.pilot_only or args.baseline_only)):
+        parser.error("Use separate fresh baseline/pilot fixtures with --burst --display-edit.")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     results = []
-    with fixture.disposable_fixture(missions=60, users=10, populated=True) as (app, _, root, schema):
+    with fixture.disposable_fixture(missions=60, users=10, populated=True,
+                                    install_pilot=not args.baseline_only) as (app, _, root, schema):
         for count in args.viewers:
-            trials = [(True, interval) for interval in args.rebuild_intervals]
+            trials = [] if args.baseline_only else [(True, interval) for interval in args.rebuild_intervals]
             if not args.pilot_only:
                 trials.insert(0, (False, 0))
             for pilot, interval in trials:
@@ -284,7 +354,8 @@ def main():
                 app.config["NEOERMAC_SNAPSHOT_PILOT_DIR"] = str(directory) if pilot else None
                 app.extensions.pop("ermac_snapshot_store", None)
                 result = trial(app, schema, directory, count, pilot, args.seconds, args.output.parent / str(interval),
-                               interval if pilot else 0, args.burst, args.display_edit, args.burst_edits)
+                               interval if pilot else 0, args.burst, args.display_edit, args.burst_edits,
+                               args.service_writers)
                 results.append(result)
                 args.output.write_text(json.dumps(results, indent=2), encoding="utf-8")
                 print(f"{result['mode']} {count}: p95 {result['p95_ms']:.1f} ms", flush=True)

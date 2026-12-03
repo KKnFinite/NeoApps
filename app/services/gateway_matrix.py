@@ -193,7 +193,7 @@ def current_operations_for_gateway(gateway, now=None):
     def resolve_operations():
         if not current_request_is_lightweight_live_state():
             return (
-                SortDateOperation.query.options(*operation_read_options()).filter(
+                SortDateOperation.query.options(*operation_read_options(gateway.id)).filter(
                     SortDateOperation.gateway_code == gateway.code,
                     SortDateOperation.archived_at_utc.is_(None),
                     SortDateOperation.sort_date.in_((current_date, previous_date)),
@@ -202,7 +202,7 @@ def current_operations_for_gateway(gateway, now=None):
             )
 
         rows = (
-            db.session.query(SortDateOperation, SortTimelineSortSetting).options(*operation_read_options())
+            db.session.query(SortDateOperation, SortTimelineSortSetting).options(*operation_read_options(gateway.id))
             .outerjoin(
                 SortTimelineSortSetting,
                 and_(

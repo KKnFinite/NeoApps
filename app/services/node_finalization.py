@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 
-from sqlalchemy import (JSON, Column, DateTime, Index, Integer, LargeBinary, MetaData, String, Table,
+from sqlalchemy import (JSON, BigInteger, Boolean, Column, DateTime, Index, Integer, LargeBinary, MetaData, String, Table,
                         and_, insert, select, text, update)
 
 from app.extensions import db
@@ -11,6 +11,8 @@ from app.extensions import db
 DURATIONS = (5, 10, 15, 30, 45, 60)
 PROVISIONAL_MINUTES = 15
 SCHEMA = MetaData()
+EPOCH = Table("node_finalization_pilot_epochs", SCHEMA,
+    Column("scope", BigInteger, primary_key=True), Column("revision", BigInteger, nullable=False))
 SETTINGS = Table("node_finalization_pilot_settings", SCHEMA,
     Column("gateway_id", Integer, primary_key=True), Column("node", String(32), primary_key=True),
     Column("sort_name", String(32), primary_key=True), Column("minutes", Integer, nullable=False),
@@ -21,7 +23,8 @@ STATE = Table("node_finalization_pilot_state", SCHEMA,
     Column("generation", Integer, nullable=False), Column("deadline", DateTime),
     Column("qualified_at", DateTime), Column("opens_at", DateTime, nullable=False),
     Column("closes_at", DateTime, nullable=False),
-    Column("final_generation", Integer), Column("evidence", JSON, nullable=False))
+    Column("final_generation", Integer), Column("evidence", JSON, nullable=False),
+    Column("continuity_broken", Boolean, nullable=False, server_default=text("false")))
 Index("ix_node_finalization_pilot_pending", STATE.c.node, STATE.c.closes_at,
       postgresql_where=STATE.c.deadline.is_not(None))
 AUDIT = Table("node_finalization_pilot_audit", SCHEMA,
@@ -48,7 +51,7 @@ def _key(table, operation_id, node):
 def gate(gateway_id, node):
     # Shared with application writes to master/lineup/operation before they commit.
     if db.session.get_bind().dialect.name == "postgresql":
-        db.session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:scope), :gateway)"),
+        db.session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:scope), :gateway)").execution_options(ermac_internal=True),
                            {"scope": "node-finalization:" + node, "gateway": gateway_id})
 
 
@@ -95,9 +98,17 @@ def advance(operation, gateway_id, node, now, opens_at, closes_at, qualify, capt
         phase, kind = "reopened", "manually_reopened"
         deadline = now + timedelta(minutes=configured_duration(gateway_id, node, operation.sort_name))
     elif phase == "reopened":
-        if deadline <= now and not writer:
+        if deadline < now and eligible and old["evidence"].get("blockers"):
+            # The hold expired without verified eligibility. A late callback must
+            # not backdate the new qualifying evidence to the end of that hold.
+            phase, kind, ready_since = "grace", "qualified_after_hold", now
+            deadline = now + timedelta(minutes=configured_duration(gateway_id, node, operation.sort_name))
+        elif deadline <= now and (not writer or not eligible):
             phase, kind = ("finalized", "hold_expired_finalized") if eligible else ("live", "hold_expired")
             deadline = None
+    elif old.get("continuity_broken") and eligible and phase in ("grace", "finalized"):
+        phase, kind, ready_since = "grace", "qualification_interrupted", now
+        deadline = now + timedelta(minutes=configured_duration(gateway_id, node, operation.sort_name))
     elif phase == "grace":
         if not eligible:
             phase, kind, deadline = "live", "qualification_lost", None
@@ -123,7 +134,7 @@ def advance(operation, gateway_id, node, now, opens_at, closes_at, qualify, capt
     if kind and phase == "finalized":
         capture(generation, now)
         final_generation = generation
-    values = dict(gateway_id=gateway_id, phase=phase, generation=generation, deadline=deadline,
+    values = dict(gateway_id=gateway_id, phase=phase, generation=generation, deadline=deadline, continuity_broken=False,
                   qualified_at=ready_since, final_generation=final_generation, evidence=evidence,
                   opens_at=opens_at, closes_at=closes_at)
     scope = dict(operation_id=operation.id, node=node)

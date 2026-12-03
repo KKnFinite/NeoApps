@@ -23,7 +23,6 @@ from app.services.operational_snapshots import FileSnapshotStore, SnapshotPendin
 from app.services.neoermac_live_refresh import NEOERMAC_REFRESH_KEYS
 from app.services.live_screen_refresh import save_live_screen_refresh_override
 from tests.test_neorain_sort_refresh import configure_sort_window
-from app.services.node_finalization import SCHEMA
 from app.services.neoermac_building_lineup import BUILDING_LINEUP_BELT_GROUPS, DESTINATION_FIELDS
 from tests.neoermac_flight_fixture import bind, master, select as select_lineup
 
@@ -70,18 +69,21 @@ def add_mission(operation, index, **overrides):
 
 
 @contextmanager
-def disposable_fixture(missions=4, users=3, *, populated=False):
+def disposable_fixture(missions=4, users=3, *, populated=False, install_pilot=True, roles=()):
     assert_disposable(URI)
     schema = f"neo87_{uuid4().hex}"
     admin = create_engine(URI)
     with admin.begin() as conn:
         conn.execute(text(f"CREATE SCHEMA {schema}"))
     with tempfile.TemporaryDirectory(prefix="neo87-private-") as directory:
-        app = make_app(URI, schema, pilot=directory)
+        app = make_app(URI, schema, pilot=directory if install_pilot else None)
         try:
             with app.app_context():
                 db.create_all()
-                SCHEMA.create_all(db.engine)
+                from app.services.neoermac_publication_fence import install
+                if install_pilot:
+                    with db.engine.begin() as migration:
+                        install(migration)
                 gateway = ensure_default_gateway_and_nodes()
                 ensure_default_permission_rules()
                 configure_sort_window(gateway, SORT_DATE)
@@ -101,7 +103,7 @@ def disposable_fixture(missions=4, users=3, *, populated=False):
                         select_lineup(gateway, BUILDING_LINEUP_BELT_GROUPS[runout][0],
                                       DESTINATION_FIELDS[field], schedule.id)
                 for index in range(users):
-                    role = "grandmaster" if index % 5 == 0 else "watcher"
+                    role = roles[index] if roles else ("grandmaster" if index % 5 == 0 else "watcher")
                     user = User(username=f"pilot{index}", email=f"pilot{index}@example.test",
                                 first_name=f"Pilot {index}", last_name="Fixture", role=role,
                                 email_verified_at=datetime.utcnow())

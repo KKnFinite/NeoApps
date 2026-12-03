@@ -336,8 +336,7 @@ def upcoming_pulls_state():
             from app.services.csrf import csrf_field
             return {"board_html": content["board_html"].replace("<!-- neoermac-csrf -->", str(csrf_field()))}
 
-        pilot = pilot_state(gateway, operation, refresh_status, [can_edit],
-            lambda g, o: upcoming_pulls_revision(g, operation=o), pull_board, bind_csrf)
+        pilot = pilot_state(gateway, operation, refresh_status, [can_edit], pull_board, bind_csrf)
         if pilot is not None:
             return pilot
     revision = upcoming_pulls_revision(gateway, operation=operation)
@@ -485,7 +484,6 @@ def building_lineup_state():
             return {"state": state, "common_version": common}
 
         pilot = pilot_state(gateway, operation, refresh, [],
-            lambda g, o: upcoming_pulls_revision(g, operation=o, include_lineup_choices=True),
             lambda g, o: {"state": building_lineup_state_payload(g, operation=o)}, lineup_delta)
         if pilot is not None:
             return pilot
@@ -582,8 +580,7 @@ def view_outbound_state():
             return outbound_response(None, content["snapshot"], request.args.get("rows"), fallback=content["full"])
         return content["full"]
 
-    pilot = pilot_state(gateway, operation, refresh_status, [],
-        lambda g, o: view_outbound_revision(g, operation=o), outbound_content, outbound_delta)
+    pilot = pilot_state(gateway, operation, refresh_status, [], outbound_content, outbound_delta)
     if pilot is not None:
         return pilot
     revision = view_outbound_revision(gateway, operation=operation)
@@ -835,7 +832,7 @@ def door_view_state():
                 return {"state": state, "workspace": workspace}
 
             return pilot_state(gateway, operation, refresh, [normalized, list(supervised), can_edit],
-                lambda g, o: door_view_poll_revision(g, normalized, None, operation=o), door_content,
+                door_content,
                 prepare=prepare_door_delivery,
                 viewer_delivery=lambda content, scope, status, prior: door_delivery(
                     content, workspace_doors, viewer_id, scope, status, prior))
