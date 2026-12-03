@@ -693,16 +693,18 @@ def neorain_outbound_late_summary(operation):
     return _outbound_late_summary(_outbound_departure_missions(operation))
 
 
+def _active_load_planner_people():
+    return StaffingPerson.query.join(StaffingWorkAssignment).filter(
+        StaffingPerson.active.is_(True),
+        StaffingWorkAssignment.active.is_(True),
+        StaffingWorkAssignment.work_area_unit_id.in_(_load_planner_work_area_ids()),
+    )
+
+
 def eligible_neorain_load_planners():
     """Return active people assigned to the canonical Load Planners Work Area."""
-    work_area_ids = _load_planner_work_area_ids()
     return (
-        StaffingPerson.query.join(StaffingWorkAssignment)
-        .filter(
-            StaffingPerson.active.is_(True),
-            StaffingWorkAssignment.active.is_(True),
-            StaffingWorkAssignment.work_area_unit_id.in_(work_area_ids),
-        )
+        _active_load_planner_people()
         .order_by(
             StaffingPerson.last_name,
             StaffingPerson.first_name,
@@ -712,16 +714,28 @@ def eligible_neorain_load_planners():
     )
 
 
+def _linked_load_planner_people():
+    from app.models.staffing_account_identity import StaffingAccountIdentity as Identity
+
+    return _active_load_planner_people().join(Identity, Identity.person_id == StaffingPerson.id).filter(
+        Identity.state == 'linked',
+    )
+
+
+def linked_load_planner_account_ids():
+    """Narrow subject pickers to the same linked staffing eligibility as the workspace."""
+    from app.models.staffing_account_identity import StaffingAccountIdentity as Identity
+
+    return _linked_load_planner_people().with_entities(Identity.user_id).statement
+
+
 def linked_load_planner(user, *, lock=False):
     """Use only reconciled identity and active membership in the lineup's work area."""
     from app.models.staffing_account_identity import StaffingAccountIdentity as Identity
     from app.services.staffing_identity import ID
     if not user.is_active or not ID.fullmatch((user.employee_id or "").strip()):
         return None
-    query = StaffingPerson.query.join(Identity, Identity.person_id == StaffingPerson.id).join(
-        StaffingWorkAssignment).filter(Identity.user_id == user.id, Identity.state == 'linked',
-            StaffingPerson.active.is_(True), StaffingWorkAssignment.active.is_(True),
-            StaffingWorkAssignment.work_area_unit_id.in_(_load_planner_work_area_ids()))
+    query = _linked_load_planner_people().filter(Identity.user_id == user.id)
     if lock:
         return query.with_for_update(read=True).first()
     from app.services.request_cache import request_cached

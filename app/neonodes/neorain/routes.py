@@ -930,27 +930,37 @@ def load_planner():
     if person is None:
         abort(403)
     gateway = get_current_gateway()
+    if request.endpoint == "neorain.load_planner_revision":
+        return load_planner_workspace(gateway, person, partial=True)
+    context = load_planner_workspace(gateway, person)
+    operation = context["operation"]
+    session[NEORAIN_LAST_PAGE_SESSION_KEY] = "neorain.load_planner"
+    response = current_app.make_response(render_template("neonodes/neorain/load_planner.html",
+        **context, planner_revision_url=url_for("neorain.load_planner_revision", automatic=1,
+                                                operation_id=operation.id if operation else None)))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+def load_planner_workspace(gateway, person, *, partial=False, read_only=False):
+    """Share Sort scope, revision and assigned rows between personal and preview screens."""
     operation = current_neorain_outbound_operation(gateway)
     refresh = neorain_outbound_refresh_status(gateway, operation=operation)
-    partial = request.endpoint == "neorain.load_planner_revision"
     if partial and request.args.get("operation_id", type=int) != getattr(operation, "id", None):
         return jsonify(error="The current Sort changed."), 409
     if partial and not refresh["auto_refresh_enabled"]:
         return _refresh_stopped(refresh)
-    can_ack = user_can("neorain.load_planner.acknowledge")
+    can_ack = not read_only and user_can("neorain.load_planner.acknowledge")
     revision = planner_revision(gateway, operation, person, can_ack)
     context = dict(operation=operation, can_ack=can_ack)
-    if partial:
-        changed = request.args.get("revision") != revision
-        payload = dict(ok=True, changed=changed, revision=revision, refresh=refresh)
-        if changed:
-            payload["html"] = render_template("neonodes/neorain/_planner_rows.html",
-                **context, rows=planner_rows(operation, person))
-        response = jsonify(payload)
-    else:
-        session[NEORAIN_LAST_PAGE_SESSION_KEY] = "neorain.load_planner"
-        response = current_app.make_response(render_template("neonodes/neorain/load_planner.html",
-            **context, rows=planner_rows(operation, person), revision=revision, refresh_status=refresh))
+    if not partial:
+        return dict(context, rows=planner_rows(operation, person), revision=revision, refresh_status=refresh)
+    changed = request.args.get("revision") != revision
+    payload = dict(ok=True, changed=changed, revision=revision, refresh=refresh)
+    if changed:
+        payload["html"] = render_template("neonodes/neorain/_planner_rows.html",
+            **context, rows=planner_rows(operation, person))
+    response = jsonify(payload)
     response.headers["Cache-Control"] = "private, no-store"
     return response
 
