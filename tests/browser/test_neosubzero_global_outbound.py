@@ -121,13 +121,14 @@ class GlobalOutboundBrowserTest(TestCase):
                                 position = chevron.evaluate('''el => {
                                     const b = el.getBoundingClientRect();
                                     const r = el.closest('[data-ops-row]').getBoundingClientRect();
-                                    return {top:b.top-r.top,right:r.right-b.right,height:b.height};
+                                    const summary = el.closest('summary');
+                                    return {top:b.top-r.top,right:r.right-b.right,height:b.height,
+                                            summaryHeight:summary?.getBoundingClientRect().height};
                                 }''')
                                 if layout == 'list':
                                     self.assertLess(position['top'],9)
                                 else:
-                                    summary = planned.locator('.ops-mission-summary').bounding_box()
-                                    self.assertLessEqual(position['top'] + position['height'], summary['height'] + 1)
+                                    self.assertLessEqual(position['top'] + position['height'], position['summaryHeight'] + 1)
                                 self.assertLess(position['right'],9)
                                 self.assertLessEqual(position['height'],28)
                                 plan = planned.locator('[name="treatment_plan"]:visible')
