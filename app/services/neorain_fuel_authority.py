@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 
 from sqlalchemy import event as orm_event, inspect, select, or_
 from sqlalchemy.orm import Session
@@ -10,12 +11,14 @@ from sqlalchemy.orm import Session
 from app.extensions import db
 from app.models import (
     MotherBrainGoogleIntegrationSetting,
+    MasterFlightSchedule,
     NeoRainFuelReviewAcknowledgement,
     NeoRainFuelPublication,
     NeoRainGoogleFuelValue,
     NeoScorpionFuelAssignment,
     NeoScorpionFuelingEvent,
     NeoScorpionDirectEntry,
+    NeoScorpionFuelWorkState,
     SortDateMission,
 )
 from app.services.google_rain_integration_mode import (
@@ -61,13 +64,15 @@ def set_rain_fuel_data_source(gateway, sort_name, source):
     return setting
 
 
-def completed_scorpion_fuel_by_mission(operation, *, include_identity=False):
+def completed_scorpion_fuel_by_mission(operation, *, include_identity=False, mission_ids=None):
     """Return final fuel snapshots keyed only by canonical mission id.
 
     A Scorpion event is publishable only when its exact assignment is complete;
     fueler OFF alone deliberately cannot pass this boundary.
     """
     if operation is None:
+        return {}
+    if mission_ids is not None and not mission_ids:
         return {}
     rows = (
         db.session.query(NeoScorpionFuelAssignment, NeoScorpionFuelingEvent)
@@ -85,16 +90,22 @@ def completed_scorpion_fuel_by_mission(operation, *, include_identity=False):
             NeoScorpionFuelingEvent.sequence_number.desc(),
             NeoScorpionFuelingEvent.id.desc(),
         )
-        .populate_existing().all()
+        .populate_existing()
     )
+    publications_query = NeoRainFuelPublication.query.filter_by(sort_date_operation_id=operation.id)
+    if mission_ids is not None:
+        rows = rows.filter(NeoScorpionFuelAssignment.sort_date_mission_id.in_(mission_ids))
+        publications_query = publications_query.filter(NeoRainFuelPublication.sort_date_mission_id.in_(mission_ids))
     publications = {
         row.sort_date_mission_id: row
-        for row in NeoRainFuelPublication.query.filter_by(sort_date_operation_id=operation.id).populate_existing().all()
+        for row in publications_query.populate_existing().all()
     }
 
     values = {}
+    latest_events = {}
     for assignment, event in rows:
         mission_id = assignment.sort_date_mission_id
+        latest_events.setdefault(mission_id, event.id)
         if mission_id in values:
             continue
         if event.neo_fuel_lbs is None and event.center_fuel_lbs is None:
@@ -113,16 +124,20 @@ def completed_scorpion_fuel_by_mission(operation, *, include_identity=False):
             "center_fuel": _fuel_value(event.center_fuel_lbs),
             "revision": revision,
             "is_correction": change_number > 0,
-            **({"tail": event.tail_number, "cycle": event.cycle_number} if include_identity else {}),
+            **({"tail": event.tail_number, "cycle": event.cycle_number, "event_id": event.id,
+                "latest_event": latest_events[mission_id] == event.id} if include_identity else {}),
         }
     # Direct-entry attestations are a canonical completed source, but never a
     # physical fueling event or inventory transfer. Unknown APU stays unknown.
     from app.services.neoscorpion_direct_entry import completed_values
-    for record,mission in db.session.query(NeoScorpionDirectEntry,SortDateMission).join(
+    direct_entries = db.session.query(NeoScorpionDirectEntry,SortDateMission).join(
             SortDateMission,SortDateMission.id==NeoScorpionDirectEntry.sort_date_mission_id).filter(
             NeoScorpionDirectEntry.sort_date_operation_id==operation.id,
             NeoScorpionDirectEntry.gateway_id==operation.gateway_id,
-            SortDateMission.fuel_status=='complete').all():
+            SortDateMission.fuel_status=='complete')
+    if mission_ids is not None:
+        direct_entries = direct_entries.filter(SortDateMission.id.in_(mission_ids))
+    for record, mission in direct_entries:
         if record.tail_number != str(mission.assigned_tail_number or '').strip().upper():
             continue
         neo,center=completed_values(record)
@@ -132,7 +147,7 @@ def completed_scorpion_fuel_by_mission(operation, *, include_identity=False):
     return values
 
 
-def scorpion_board_fuel_by_mission(operation, missions):
+def scorpion_board_fuel_by_mission(operation, missions, *, finals=None, include_evidence=False):
     """Read-only board display; canonical Scorpion states, never tail-only joins.
 
     Keep Rain's source-selected Center, review/publication and reporting data
@@ -146,7 +161,7 @@ def scorpion_board_fuel_by_mission(operation, missions):
         return {}
     from app.models import NeoScorpionSettings
     from app.services import neoscorpion as scorpion
-    assignments = scorpion._assignments_by_mission(operation)
+    assignments = scorpion._assignments_by_mission(operation, mission_ids=[m.id for m in missions])
     works = scorpion._fuel_work_states_by_assignment_tail(assignments.values())
     settings = NeoScorpionSettings.query.filter_by(gateway_id=operation.gateway_id).first()
     rates, limits = scorpion._effective_aircraft_fuel_configuration(operation.gateway_id)
@@ -154,7 +169,8 @@ def scorpion_board_fuel_by_mission(operation, missions):
         fuel_work_states_by_assignment_tail=works, status_settings=settings,
         apu_rates_by_aircraft_type=rates, lateral_imbalance_limits_by_aircraft_type=limits,
         tail_swap_sources=scorpion._tail_swap_sources_by_work(operation, works))
-    finals = completed_scorpion_fuel_by_mission(operation, include_identity=True)
+    if finals is None:
+        finals = completed_scorpion_fuel_by_mission(operation, include_identity=True)
     result = {}
     for row in rows:
         mission = row['mission']; assignment = assignments.get(mission.id)
@@ -174,22 +190,117 @@ def scorpion_board_fuel_by_mission(operation, missions):
         result[mission.id] = dict(
             scorpion_fuel_display=quantity if verified else row['dispatch_status_label'],
             scorpion_fuel_status=row['dispatch_status_key'], scorpion_fuel_final=verified,
+            fueling_status=row['dispatch_status_label'],
             scorpion_fuel_detail=row.get('mission_data_summary') or row.get('dispatch_status_detail') or '')
+        if include_evidence and verified and not row.get('effective_hold'):
+            evidence = None
+            tail = scorpion._normalize_tail(mission.assigned_tail_number)
+            direct = row.get('direct_entry_record')
+            if direct and direct.tail_number == tail and row['administratively_complete']:
+                evidence = dict(source='direct', record=direct.id, fingerprint=direct.request_fingerprint,
+                                neo=row['neo_fuel_lbs'])
+            elif assignment and row['fuel_on_board_complete'] and row['fob_verified'] and tail and not row.get('tail_mismatch'):
+                work = row.get('fuel_work_state')
+                evidence = dict(source='fob', assignment=assignment.id, cycle=assignment.current_cycle_number,
+                    verified_at=str(assignment.fuel_on_board_at_utc), neo=row['fob_projected_neo_lbs'],
+                    work=work.id if work else None, inherited_event=row.get('tail_swap_inherited_event_id'),
+                    apu=row.get('apu_allowance_lbs'), work_version=work.rain_fob_evidence_version if work else None,
+                    tanks=sorted([t.id, str(t.updated_at)] for t in work.tank_states) if work else [])
+            elif assignment and final.get('latest_event') and tail and scorpion._normalize_tail(final.get('tail')) == tail and (
+                    final['cycle'] == assignment.current_cycle_number):
+                evidence = dict(source=assignment.current_cycle_type, assignment=assignment.id,
+                    cycle=final['cycle'], event=final['event_id'], publication=final['revision'],
+                    neo=final['neo_fuel'], center=final['center_fuel'])
+            if evidence:
+                evidence.update(operation=operation.id, gateway=operation.gateway_id, mission=mission.id, tail=tail)
+                result[mission.id]['fuel_evidence'] = evidence
     return result
 
 
-def google_rain_fuel_by_mission(operation):
-    if operation is None:
+@orm_event.listens_for(SortDateMission, 'before_update')
+@orm_event.listens_for(MasterFlightSchedule, 'before_update')
+def _mark_assignment_change(mapper, connection, target):
+    fields = ['load_planner_person_id']
+    if isinstance(target, SortDateMission):
+        fields.extend(('assigned_tail_number', 'master_flight_schedule_id'))
+    if any(inspect(target).attrs[field].history.has_changes() for field in fields):
+        target.planner_assignment_version = (target.planner_assignment_version or 0) + 1
+
+
+@orm_event.listens_for(NeoScorpionFuelWorkState, 'before_update')
+def _mark_fob_measurement_change(mapper, connection, work):
+    fields = ('apu_running', 'apu_source_tank_code', 'apu_override_allowance_lbs',
+              'automatic_apu_allowance_lbs', 'apu_override_enabled', 'physical_finalized_at_utc')
+    if any(inspect(work).attrs[field].history.has_changes() for field in fields):
+        work.rain_fob_evidence_version = (work.rain_fob_evidence_version or 0) + 1
+
+
+@orm_event.listens_for(NeoRainGoogleFuelValue, 'before_update')
+def _mark_center_change(mapper, connection, row):
+    if inspect(row).attrs.center_fuel.history.has_changes():
+        row.center_version = (row.center_version or 0) + 1
+
+
+def planner_ack_token(evidence, previous_receipt_id):
+    payload = json.dumps([evidence, previous_receipt_id], sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def planner_fuel_states(operation, missions, board_fuel, center_values, fuel_source, eligible_ids):
+    """Bind the display, receipt and form token to the same evidence and assignment."""
+    from app.models.staffing_account_identity import StaffingAccountIdentity as Identity
+    from app.neonodes.neorain.services import effective_neorain_load_planner
+    ack = NeoRainFuelReviewAcknowledgement
+    ids = [m.id for m in missions if board_fuel.get(m.id, {}).get('fuel_evidence')]
+    latest = {}
+    if ids:
+        last = db.select(db.func.max(ack.id)).where(ack.sort_date_operation_id == operation.id,
+            ack.sort_date_mission_id.in_(ids)).group_by(ack.sort_date_mission_id)
+        for receipt, person_id in db.session.query(ack, Identity.person_id).outerjoin(Identity,
+                db.and_(Identity.user_id == ack.reviewed_by_user_id, Identity.state == 'linked')
+                ).filter(ack.id.in_(last)).all():
+            latest[receipt.sort_date_mission_id] = (receipt, person_id)
+    result = {}
+    for mission in missions:
+        projection = dict(board_fuel.get(mission.id, {}))
+        evidence = projection.pop('fuel_evidence', None)
+        planner = effective_neorain_load_planner(mission, eligible_person_ids=eligible_ids)
+        master = mission.master_flight_schedule
+        if master and (not master.active or master.mission_type != 'departure' or master.gateway_code != operation.gateway_code
+                       or master.gateway_id not in (None, operation.gateway_id) or master.sort_name != operation.sort_name):
+            planner = None
+        token, acknowledged = '', False
+        if evidence and planner:
+            evidence = dict(evidence, planner=planner.id, mission_assignment=mission.planner_assignment_version,
+                master=mission.master_flight_schedule_id, master_assignment=master.planner_assignment_version if master else None,
+                center_source=fuel_source, center_version=center_values.get(mission.id, {}).get('center_version'),
+                displayed_center=center_values.get(mission.id, {}).get('center_fuel', ''))
+            receipt, linked_person_id = latest.get(mission.id, (None, None))
+            previous = receipt.evidence if receipt and receipt.evidence else {}
+            acknowledged = bool(linked_person_id == planner.id and previous.get('acknowledged')
+                                and previous.get('fuel') == evidence)
+            token = planner_ack_token(evidence, receipt.id if receipt else None)
+        projection.update(fuel_revision=token, fuel_acknowledged=acknowledged,
+            fuel_review_pending=bool(evidence and not acknowledged),
+            fuel_ack_label='Acknowledged' if acknowledged else 'Pending' if evidence else '—')
+        result[mission.id] = (projection, evidence)
+    return result
+
+
+def google_rain_fuel_by_mission(operation, *, mission_ids=None, include_version=False):
+    if operation is None or mission_ids is not None and not mission_ids:
         return {}
+    query = NeoRainGoogleFuelValue.query.filter_by(sort_date_operation_id=operation.id)
+    if mission_ids is not None:
+        query = query.filter(NeoRainGoogleFuelValue.sort_date_mission_id.in_(mission_ids))
     return {
         row.sort_date_mission_id: {
             "neo_fuel": row.neo_fuel or "",
             "center_fuel": row.center_fuel or "",
+            **({"center_version": row.center_version} if include_version else {}),
             "revision": "",
         }
-        for row in NeoRainGoogleFuelValue.query.filter_by(
-            sort_date_operation_id=operation.id
-        ).all()
+        for row in query
     }
 
 
@@ -231,26 +342,41 @@ def fuel_review_pending_by_mission(operation, fuel_by_mission):
     }
 
 
-def acknowledge_fuel_review(operation, mission_id, fuel_revision, user):
-    value = str(fuel_revision or "").strip()
-    if not value:
-        raise ValueError("The current fuel revision is required.")
-    current = completed_scorpion_fuel_by_mission(operation).get(mission_id)
-    if current is None or current["revision"] != value:
-        raise ValueError("Fuel data changed before it could be reviewed. Please review the current values.")
-    row = NeoRainFuelReviewAcknowledgement.query.filter_by(
-        sort_date_mission_id=mission_id, fuel_revision=value
-    ).with_for_update().first()
-    if row is None:
-        row = NeoRainFuelReviewAcknowledgement(
-            sort_date_operation_id=operation.id,
-            sort_date_mission_id=mission_id,
-            fuel_revision=value,
-            reviewed_by_user_id=user.id,
-        )
-        db.session.add(row)
-        db.session.flush()
-    return row
+def acknowledge_fuel_review(operation, mission_id, fuel_revision, user, *, acknowledged=True):
+    from app.neonodes.neorain.services import assigned_planner_missions, board_fuel_states, linked_load_planner
+    from app.services.neoscorpion_assets import lock_nightly_asset_scope_for_mutation
+    from app.services.permission_rules import user_can
+    from app.services.access_control import user_can_access_node
+
+    if operation is None or not user_can_access_node(user, operation.gateway_code, 'rain') or not (
+            user_can('neorain.load_planner.view', user=user) and user_can('neorain.load_planner.acknowledge', user=user)):
+        raise PermissionError
+    operation, _ = lock_nightly_asset_scope_for_mutation(operation)
+    if operation.archived_at_utc or operation.locked_at_utc:
+        raise ValueError("The Sort is closed.")
+    person = linked_load_planner(user, lock=True)
+    if person is None:
+        raise PermissionError
+    mission = assigned_planner_missions(operation, person.id).filter(SortDateMission.id == mission_id
+        ).populate_existing().with_for_update(of=SortDateMission).one_or_none()
+    if mission is None:
+        raise PermissionError
+    if mission.master_flight_schedule_id:
+        master = MasterFlightSchedule.query.filter_by(id=mission.master_flight_schedule_id).populate_existing().with_for_update().one()
+        if master.load_planner_person_id != person.id or not master.active:
+            raise PermissionError
+    _, _, states = board_fuel_states(operation, [mission], {person.id})
+    state, evidence = states[mission.id]
+    if not evidence or not fuel_revision or state['fuel_revision'] != fuel_revision:
+        raise ValueError("Fuel or assignment changed. Check the current values.")
+    if state['fuel_acknowledged'] == acknowledged:
+        raise ValueError("Acknowledgment changed. Check the current state.")
+    receipt = NeoRainFuelReviewAcknowledgement(sort_date_operation_id=operation.id,
+        sort_date_mission_id=mission.id, fuel_revision=fuel_revision, reviewed_by_user_id=user.id,
+        evidence={'fuel': evidence, 'acknowledged': acknowledged})
+    db.session.add(receipt)
+    db.session.flush()
+    return receipt
 
 
 def _fuel_revision(mission_id, change_number, neo_fuel_lbs, center_fuel_lbs):

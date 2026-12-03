@@ -16,6 +16,20 @@ class FuelReviewBrowserTest(unittest.TestCase):
                 gateway=Gateway.query.filter_by(code='RFD').one()
                 set_rain_fuel_data_source(gateway,'night','neo')
                 mission=db.session.get(SortDateMission,R.ids['departure']);mission.wave='1'
+                from app.models import User, StaffingUnit, StaffingPerson, StaffingWorkAssignment
+                from app.neonodes.neorain.services import linked_load_planner
+                user = User.query.filter_by(username='drawer-admin').one()
+                user.employee_id = '0000166'
+                unit = None
+                for kind, name in [('sort','Night'), ('operation','Ramp'), ('department','Load Planning'), ('work_area','Load Planners')]:
+                    unit = StaffingUnit(unit_type=kind, name=name, parent=unit)
+                    db.session.add(unit)
+                person = StaffingPerson(employee_id=user.employee_id, first_name=user.first_name,
+                    last_name=user.last_name, classification='seasonal')
+                db.session.add(StaffingWorkAssignment(person=person, work_area=unit))
+                mission.load_planner_person = person
+                db.session.commit()
+                self.assertEqual(linked_load_planner(user).id, person.id)
                 truck=NeoScorpionFuelTruck(gateway_id=gateway.id,truck_number='92',capacity_gallons=20000)
                 a=NeoScorpionFuelAssignment(sort_date_operation_id=R.operation_id,sort_date_mission_id=mission.id,
                     completed_at_utc=datetime(2026,10,16,6))
@@ -37,37 +51,64 @@ class FuelReviewBrowserTest(unittest.TestCase):
                             if button.get_attribute('aria-expanded')!='true':button.click()
                     reveal()
                     warning=page.locator('.neorain-fuel-review-warning:visible')
+                    expect(warning).to_have_count(1)
+                    expect(page.get_by_role('button',name='REVIEWED')).to_have_count(0)
+                    def token():
+                        from app.neonodes.neorain.services import neorain_outbound_row
+                        with F.app.app_context():
+                            mission = db.session.get(SortDateMission, R.ids['departure'])
+                            return neorain_outbound_row(mission,mission.sort_date_operation)['fuel_revision']
+                    def submit(revision, enabled=True):
+                        return page.request.post(F.origin+'/neorain/outbound/fuel-reviewed', form={
+                            'mission_id':R.ids['departure'], 'operation_id':R.operation_id, 'fuel_revision':revision,
+                            'acknowledged':str(enabled).lower(), 'csrf_token':page.locator('[name=csrf_token]').first.input_value()})
+                    initial = token()
+                    self.assertTrue(initial)
+                    statuses = page.evaluate("""async data => {
+                        const post = () => fetch('/neorain/outbound/fuel-reviewed', {
+                            method:'POST', body:new URLSearchParams(data)}).then(r => r.status);
+                        return await Promise.all([post(), post()]);
+                    }""", dict(operation_id=R.operation_id, mission_id=R.ids['departure'],
+                        fuel_revision=initial, acknowledged='true', csrf_token=page.locator('[name=csrf_token]').first.input_value()))
+                    self.assertEqual(sorted(statuses), [200,409])
+                    self.assertEqual(submit(initial).status, 409)
+                    F().ready(page,'/neorain/outbound')
+                    reveal()
                     expect(warning).to_have_count(0)
+                    indicator = page.get_by_label("Fuel acknowledged", exact=True) if width>900 else page.get_by_text("Acknowledged",exact=True)
+                    expect(indicator.filter(visible=True).first).to_be_visible()
+                    page.screenshot(path=F.evidence / f'fuel-ack-{engine}.png')
                     with F.app.app_context():
-                        event=db.session.get(NeoScorpionFuelingEvent,eid);event.updated_at+=timedelta(hours=1)
-                        event.required_fuel_lbs=55000;db.session.commit()
-                    page.reload();page.wait_for_load_state('load');reveal();expect(warning).to_have_count(0)
+                        event=db.session.get(NeoScorpionFuelingEvent,eid)
+                        event.neo_fuel_lbs += 100
+                        db.session.commit()
+                    with page.expect_response(lambda r: '/outbound/revision' in r.url):
+                        page.clock.fast_forward(16000)
+                    expect(warning).to_have_count(1)
+                    changed = token()
+                    self.assertNotEqual(changed, initial)
+                    self.assertEqual(submit(initial).status,409)
+                    self.assertEqual(submit(changed).status,200)
+                    self.assertEqual(submit(token(), False).status,200)
+                    previous = token()
                     with F.app.app_context():
-                        event=db.session.get(NeoScorpionFuelingEvent,eid);event.neo_fuel_lbs+=100;db.session.commit()
-                    # Existing Rain live polling refreshes the visible row/details.
-                    expect(warning).to_have_count(1,timeout=15000)
-                    review=page.locator('form:visible').filter(has=page.locator('input[name="fuel_revision"]'))
-                    revision=review.locator('[name="fuel_revision"]').input_value()
-                    with page.expect_response(lambda r:'/outbound/fuel-reviewed' in r.url and r.request.method=='POST') as ack:
-                        review.locator('button').click()
-                    self.assertEqual(ack.value.status,302);page.wait_for_load_state('load');reveal();expect(warning).to_have_count(0)
+                        event = db.session.get(NeoScorpionFuelingEvent,eid)
+                        event.neo_fuel_lbs -= 100
+                        db.session.commit()
+                        event.neo_fuel_lbs += 100
+                        db.session.commit()
+                    self.assertNotEqual(token(), previous)
                     with F.app.app_context():
-                        event=db.session.get(NeoScorpionFuelingEvent,eid);event.updated_at+=timedelta(minutes=10);db.session.commit()
-                    page.reload();page.wait_for_load_state('load');reveal();expect(warning).to_have_count(0)
+                        mission = db.session.get(SortDateMission, R.ids['departure'])
+                        original = mission.load_planner_person_id
+                        mission.load_planner_person_id = None
+                        db.session.commit()
+                    self.assertEqual(submit(previous).status,403)
                     with F.app.app_context():
-                        event=db.session.get(NeoScorpionFuelingEvent,eid);event.center_fuel_lbs+=100;db.session.commit()
-                    expect(warning).to_have_count(1,timeout=15000)
-                    token=page.locator('meta[name="csrf-token"]').get_attribute('content')
-                    response=page.request.post(F.origin+'/neorain/outbound/fuel-reviewed',form=dict(
-                        mission_id=R.ids['departure'],fuel_revision=revision,csrf_token=token))
-                    self.assertEqual(response.status,200)
-                    self.assertIn('Fuel data changed before it could be reviewed',response.text())
-                    page.reload();page.wait_for_load_state('load');reveal();expect(warning).to_have_count(1)
-                    self.assertFalse(page.evaluate('document.documentElement.scrollWidth>innerWidth+1'))
-                    page.screenshot(path=str(F.evidence/f'rain-fuel-review-{engine}.png'),full_page=True)
-                    # Clear only through the current revision, then verify a fresh page has no warning.
-                    page.locator('form:visible').filter(has=page.locator('input[name="fuel_revision"]')).locator('button').click()
-                    page.wait_for_load_state('load');reveal();expect(warning).to_have_count(0)
-                    context.close()
+                        mission = db.session.get(SortDateMission, R.ids['departure'])
+                        mission.load_planner_person_id = original
+                        db.session.commit()
+                    self.assertNotEqual(token(), previous)
+                    self.assertEqual(submit(previous).status,409)
                 finally:browser.close()
         finally:R.tearDownClass()

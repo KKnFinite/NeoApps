@@ -10,7 +10,7 @@
 {%- endmacro %}
 {% macro delay_info_panel(row) -%}
 <tr id="delay-info-{{ row.mission_id }}" class="neorain-delay-panel-row" data-neorain-delay-panel data-neorain-delay-mission-id="{{ row.mission_id }}" hidden>
-    <td colspan="21" class="neorain-delay-panel-cell">
+    <td colspan="22" class="neorain-delay-panel-cell">
         <div class="neorain-delay-panel">
             {% with mission_id=row.mission_id, board="outbound", mobile=false %}{% include "neonodes/neorain/_delay_forms.html" %}{% endwith %}
         </div>
@@ -25,26 +25,27 @@
             <col data-neorain-outbound-column="flight" class="neo-column-width-60">
             <col data-neorain-outbound-column="tail" class="neo-column-width-48">
             <col data-neorain-outbound-column="dest" class="neo-column-width-31">
-            <col data-neorain-outbound-column="parking" class="neo-column-width-45">
+            <col data-neorain-outbound-column="parking" class="neo-column-width-40">
             <col data-neorain-outbound-column="std" class="neo-column-width-48">
-            <col data-neorain-outbound-column="status" class="neo-column-width-64">
-            <col data-neorain-outbound-column="planner" class="neo-column-width-68">
+            <col data-neorain-outbound-column="status" class="neo-column-width-56">
+            <col data-neorain-outbound-column="planner" class="neo-column-width-56">
             <col data-neorain-outbound-column="meal" class="neo-column-width-30">
             <col data-neorain-outbound-column="jump" class="neo-column-width-29">
             <col data-neorain-outbound-column="js-in" class="neo-column-width-48">
             <col data-neorain-outbound-column="neo-fuel" class="neo-column-width-47">
             <col data-neorain-outbound-column="center-fuel" class="neo-column-width-44">
-            <col data-neorain-outbound-column="elmac" class="neo-column-width-46">
+            <col data-neorain-outbound-column="fueling-status" class="neo-column-width-56">
+            <col data-neorain-outbound-column="fuel-ack" class="neo-column-width-40">
             <col data-neorain-outbound-column="ramp-lc" class="neo-column-width-56">
             <col data-neorain-outbound-column="crew-lc" class="neo-column-width-56">
             <col data-neorain-outbound-column="block-out" class="neo-column-width-56">
             <col data-neorain-outbound-column="variance" class="neo-column-width-30">
             <col data-neorain-outbound-column="include" class="neo-column-width-49">
-            <col data-neorain-outbound-column="no-return" class="neo-column-width-45">
-            <col data-neorain-outbound-column="delay" class="neo-column-width-70">
+            <col data-neorain-outbound-column="no-return" class="neo-column-width-40">
+            <col data-neorain-outbound-column="delay" class="neo-column-width-50">
         </colgroup>
         <thead><tr>
-            <th>WAVE</th><th>FLIGHT #</th><th>TAIL</th><th title="Destination">DEST</th><th>PARKING</th><th>STD/ETD</th><th>STATUS</th><th title="Load Planner">PLANNER</th><th>MEAL</th><th>JUMP</th><th>JS IN</th><th>NEO FUEL</th><th>CENTER FUEL</th><th>eLMAC</th><th title="Ramp Load Complete">RAMP LC</th><th title="Crew Load Complete">CREW LC</th><th title="Official Block-Out">BLOCK-OUT</th><th>+/-</th><th title="Include/Exclude">INCLUDE</th><th>NO RETURN</th><th title="Delay Info">DELAY INFO</th>
+            <th>WAVE</th><th>FLIGHT #</th><th>TAIL</th><th title="Destination">DEST</th><th>PARKING</th><th>STD/ETD</th><th>STATUS</th><th title="Load Planner">PLANNER</th><th>MEAL</th><th>JUMP</th><th>JS IN</th><th>NEO FUEL</th><th>CENTER FUEL</th><th>FUELING STATUS</th><th>FUEL ACK</th><th title="Ramp Load Complete">RAMP LC</th><th title="Crew Load Complete">CREW LC</th><th title="Official Block-Out">BLOCK-OUT</th><th>+/-</th><th title="Include/Exclude">INCLUDE</th><th>NO RETURN</th><th title="Delay Info">DELAY INFO</th>
         </tr></thead>
         <tbody>
             {% for row in rows %}
@@ -89,9 +90,10 @@
                     <output class="neorain-service-message" data-neorain-service-message aria-live="polite" hidden></output>
                     {% else %}<span data-neorain-service-display="js_in">{{ row.js_in or '—' }}</span>{% endif %}
                 </td>
-                <td data-label="Neo Fuel" class="neorain-fuel-cell">{% include "neonodes/neorain/_scorpion_fuel.html" %}{% if row.fuel_review_pending %}<strong class="neorain-fuel-review-warning">FUEL DATA UPDATED — PLEASE REVIEW</strong>{% endif %}</td>
-                <td data-label="Center Fuel" class="neorain-fuel-cell"><span>{{ row.center_fuel_display or '-' }}</span>{% if row.fuel_review_pending and can_edit %}<form method="post" action="{{ url_for('neorain.outbound_fuel_reviewed') }}"><input type="hidden" name="mission_id" value="{{ row.mission_id }}"><input type="hidden" name="fuel_revision" value="{{ row.fuel_revision }}"><button type="submit" class="neorain-fuel-reviewed">REVIEWED</button></form>{% endif %}</td>
-                <td data-label="eLMAC">{{ rain_time(row, 'elmac', 'eLMAC', row.elmac) }}</td>
+                <td data-label="Neo Fuel" class="neorain-fuel-cell{% if row.fuel_review_pending %} rain-fuel-pending{% endif %}">{% include "neonodes/neorain/_scorpion_fuel.html" %}</td>
+                <td data-label="Center Fuel" class="neorain-fuel-cell{% if row.fuel_review_pending %} rain-fuel-pending{% endif %}"><span>{{ row.center_fuel_display or '-' }}</span></td>
+                <td data-label="Fueling Status">{{ row.fueling_status }}</td>
+                <td data-label="Fuel ACK">{% if row.fuel_review_pending %}<strong class="neorain-fuel-review-warning" title="Assigned planner acknowledgment required" aria-label="Fuel ACK pending">!</strong>{% elif row.fuel_acknowledged %}<span aria-label="Fuel acknowledged" title="Acknowledged">✓</span>{% else %}—{% endif %}</td>
                 {{ milestone_cell(row, 'ramp_load_complete', 'Ramp Load Complete') }}
                 {{ milestone_cell(row, 'crew_load_complete', 'Crew Load Complete') }}
                 {{ milestone_cell(row, 'official_block_out', 'Official Block-Out') }}
@@ -100,7 +102,7 @@
                 <td data-label="No Return">{{ rain_checkbox(row, 'no_return', 'No Return', row.no_return) }}</td>
                 <td data-label="Delay Info">{{ delay_info_toggle(row) }}</td>
             </tr>
-        {% if row.delay_info %}<tr id="saved-delay-{{ row.mission_id }}" class="rain-saved-delays"><td colspan="21">{% for delay in row.delay_info %}{% include "neonodes/neorain/_saved_delay_text.html" %}{% endfor %}</td></tr>{% endif %}
+        {% if row.delay_info %}<tr id="saved-delay-{{ row.mission_id }}" class="rain-saved-delays"><td colspan="22">{% for delay in row.delay_info %}{% include "neonodes/neorain/_saved_delay_text.html" %}{% endfor %}</td></tr>{% endif %}
             {{ delay_info_panel(row) }}
             {% endfor %}
         </tbody>

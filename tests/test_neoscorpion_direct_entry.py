@@ -157,7 +157,8 @@ class DirectEntryTest(unittest.TestCase):
         self.complete(self.form(apu_running='no'))
         final=completed_scorpion_fuel_by_mission(self.operation)[self.mission.id]
         self.assertEqual(str(final['neo_fuel']).replace(',',''),'28000')
-        board=scorpion_board_fuel_by_mission(self.operation,[self.mission])[self.mission.id]
+        board=scorpion_board_fuel_by_mission(self.operation,[self.mission],include_evidence=True)[self.mission.id]
+        self.assertEqual(board["fuel_evidence"]["source"], "direct")
         self.assertTrue(board['scorpion_fuel_final']);self.assertEqual(board['scorpion_fuel_display'],'28.0')
         self.assertEqual(NeoScorpionFuelingEvent.query.count(),0)
 

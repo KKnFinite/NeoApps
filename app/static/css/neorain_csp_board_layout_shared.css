@@ -658,3 +658,8 @@ body.blueprint-neorain [data-neorain-scorpion-fuel] {font:inherit; font-variant-
         font-size:13px;
     }
 }
+
+body.blueprint-neorain [data-neorain-board-page] :is(.rain-fuel-pending, .rain-fuel-pending > span, .neorain-fuel-review-cue, .neorain-fuel-review-warning) {
+    color: #ff858d;
+}
+.neorain-outbound-table--flight-board td[data-label="Fuel ACK"] {white-space:normal;overflow-wrap:anywhere;}

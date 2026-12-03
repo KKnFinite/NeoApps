@@ -248,6 +248,9 @@ class NeoScorpionUpliftDefuelTest(unittest.TestCase):
             NeoScorpionFuelingEvent.sequence_number
         ).all()
         self.assertEqual([(row.sequence_number, row.event_type) for row in events], [(1, "fuel"), (2, "uplift")])
+        from app.services.neorain_fuel_authority import scorpion_board_fuel_by_mission
+        evidence = scorpion_board_fuel_by_mission(operation, [_mission], include_evidence=True)[_mission.id]["fuel_evidence"]
+        self.assertEqual((evidence["source"], evidence["cycle"], evidence["event"]), ("uplift",2,events[1].id))
         self.assertEqual(nightly.current_gallons, 410)
         self.assertEqual(
             [
@@ -500,6 +503,9 @@ class NeoScorpionUpliftDefuelTest(unittest.TestCase):
             NeoScorpionFuelingEvent.sequence_number.desc()
         ).first()
         self.assertEqual(event.event_type, "defuel")
+        from app.services.neorain_fuel_authority import scorpion_board_fuel_by_mission
+        evidence = scorpion_board_fuel_by_mission(operation, [_mission], include_evidence=True)[_mission.id]["fuel_evidence"]
+        self.assertEqual((evidence["source"], evidence["cycle"], evidence["event"]), ("defuel",2,event.id))
         self.assertEqual(event.transfer_fuel_gallons, 40)
         self.assertEqual(nightly.current_gallons, 315)
         self.assertEqual(nightly.status, "needs_sump")

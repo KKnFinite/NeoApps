@@ -8294,13 +8294,13 @@ def format_dispatch_parking_position(ramp_code, position_code):
     return f"{ramp}{position}" if ramp else position
 
 
-def _assignments_by_mission(operation):
+def _assignments_by_mission(operation, *, mission_ids=None):
+    query = NeoScorpionFuelAssignment.query.filter_by(sort_date_operation_id=operation.id)
+    if mission_ids is not None:
+        query = query.filter(NeoScorpionFuelAssignment.sort_date_mission_id.in_(mission_ids))
     return {
         assignment.sort_date_mission_id: assignment
-        for assignment in NeoScorpionFuelAssignment.query.filter_by(
-            sort_date_operation_id=operation.id,
-        )
-        .options(
+        for assignment in query.options(
             joinedload(NeoScorpionFuelAssignment.sort_date_mission),
             joinedload(NeoScorpionFuelAssignment.assigned_fueler),
             joinedload(NeoScorpionFuelAssignment.assigned_truck),

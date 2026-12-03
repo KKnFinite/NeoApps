@@ -15,6 +15,7 @@ class NeoRainGoogleFuelValue(db.Model):
     sort_date_operation_id = db.Column(db.Integer, db.ForeignKey("sort_date_operations.id"), nullable=False, index=True)
     sort_date_mission_id = db.Column(db.Integer, db.ForeignKey("sort_date_missions.id"), nullable=False, index=True)
     neo_fuel = db.Column(db.String(64), nullable=True)
+    center_version = db.Column(db.Integer, nullable=False, default=0, server_default="0")
     center_fuel = db.Column(db.String(64), nullable=True)
     updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 

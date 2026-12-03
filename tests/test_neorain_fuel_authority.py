@@ -15,7 +15,6 @@ from app.models import (
 )
 from app.services.neorain_fuel_authority import (
     RAIN_FUEL_SOURCE_NEO,
-    acknowledge_fuel_review,
     completed_scorpion_fuel_by_mission,
     fuel_review_pending_by_mission,
     google_rain_fuel_by_mission,
@@ -23,6 +22,12 @@ from app.services.neorain_fuel_authority import (
     record_google_rain_fuel_value,
     set_rain_fuel_data_source,
 )
+
+
+def seed_historical_receipt(operation, mission_id, revision, user):
+    from app.models import NeoRainFuelReviewAcknowledgement
+    db.session.add(NeoRainFuelReviewAcknowledgement(sort_date_operation_id=operation.id,
+        sort_date_mission_id=mission_id, fuel_revision=revision, reviewed_by_user_id=user.id))
 
 
 class NeoRainFuelAuthorityTest(unittest.TestCase):
@@ -81,7 +86,7 @@ class NeoRainFuelAuthorityTest(unittest.TestCase):
         changed = completed_scorpion_fuel_by_mission(self.operation)
         self.assertTrue(changed[self.mission.id]["is_correction"])
         self.assertTrue(fuel_review_pending_by_mission(self.operation, changed)[self.mission.id])
-        acknowledge_fuel_review(
+        seed_historical_receipt(
             self.operation, self.mission.id, changed[self.mission.id]["revision"], self.user
         )
         db.session.commit()
@@ -140,7 +145,7 @@ class NeoRainFuelAuthorityTest(unittest.TestCase):
         self.assertEqual(values[self.mission.id]["neo_fuel"], "12,000")
         self.assertNotIn(self.other.id, values)
         self.assertFalse(fuel_review_pending_by_mission(self.operation, values)[self.mission.id])
-        acknowledge_fuel_review(self.operation, self.mission.id, values[self.mission.id]["revision"], self.user); db.session.commit()
+        seed_historical_receipt(self.operation, self.mission.id, values[self.mission.id]["revision"], self.user); db.session.commit()
         event.neo_fuel_lbs = 12100
         event.updated_at = event.created_at + timedelta(seconds=10)
         db.session.commit()

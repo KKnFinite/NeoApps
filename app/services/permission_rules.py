@@ -443,6 +443,8 @@ DEFAULT_PERMISSION_RULES = (
         "simulator",
         "Edit NeoRain Inbound workspace.",
     ),
+    ("neorain.load_planner.view", "watcher", "View personally assigned NeoRain departures."),
+    ("neorain.load_planner.acknowledge", "simulator", "Acknowledge fuel on personally assigned departures."),
     (
         "neorain.outbound.view",
         "watcher",
