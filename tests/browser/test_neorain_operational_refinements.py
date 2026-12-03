@@ -62,6 +62,61 @@ def rain_browser():
 
 @unittest.skipUnless(URI, "Requires disposable PostgreSQL.")
 class NeoRainOperationalRefinementsTest(unittest.TestCase):
+    def test_flight_data_geometry_matches_for_empty_populated_and_refreshed_values(self):
+        with rain_browser() as host:
+            fixture = host.fixture
+            local = host.sort_time.replace(tzinfo=ZoneInfo("America/Chicago"))
+            utc = local.astimezone(timezone.utc).replace(tzinfo=None)
+
+            def arrival(block_in):
+                with fixture.app.app_context():
+                    mission = db.session.get(SortDateMission, host.ids["arrival"])
+                    mission.planned_datetime_utc = utc
+                    mission.actual_block_in_datetime_utc = block_in
+                    mission.arrival_status = "arrived" if block_in else "scheduled"
+                    mission.wave = "1"
+                    db.session.commit()
+
+            for engine, width in (("chromium", 1440), ("webkit", 360)):
+                with self.subTest(engine=engine), getattr(fixture.pw, engine).launch() as browser:
+                    page = browser.new_page(viewport={"width": width, "height": 900},
+                                            is_mobile=width < 600, has_touch=width < 600)
+                    page.clock.install(time=local)
+                    fixture().login(page)
+                    panels = page.locator(".neorain-flight-data")
+                    inbound = panels.locator('[data-neorain-flight-value="inbound.combined.with_removed"]')
+                    outbound = panels.locator('[data-neorain-flight-value="outbound.combined.with_removed"]')
+
+                    def assert_geometry():
+                        first, second = panels.locator(":scope > div").evaluate_all(
+                            'panels => panels.map(panel => [...panel.querySelectorAll("h2,tr")].map(row => {'
+                            ' const box = row.getBoundingClientRect();'
+                            ' return [box.top,box.height,box.bottom,...Array.from(row.cells || [],'
+                            ' cell => cell.getBoundingClientRect().width)]; }))'
+                        )
+                        for left, right in zip(first, second, strict=True):
+                            for value, corresponding in zip(left, right, strict=True):
+                                self.assertAlmostEqual(value, corresponding, delta=0.6)
+                        self.assertTrue(panels.locator("tbody tr:last-child").evaluate_all(
+                            'rows => rows.every(row => getComputedStyle(row).borderBottomWidth === "0px")'))
+
+                    arrival(None)
+                    fixture().ready(page, "/neorain/inbound")
+                    expect(inbound).to_have_text("")
+                    expect(outbound).to_have_text("")
+                    assert_geometry()
+                    with page.expect_response(lambda response: "/inbound/revision" in response.url):
+                        arrival(utc + timedelta(minutes=8))
+                        page.clock.fast_forward(16000)
+                    expect(inbound).to_have_text("8")
+                    expect(outbound).to_have_text("")
+                    assert_geometry()
+                    fixture().ready(page, "/neorain/outbound")
+                    expect(inbound).to_have_text("8")
+                    expect(outbound).to_have_text("")
+                    assert_geometry()
+                    panels.screenshot(path=fixture.evidence / f"flight-data-178-{engine}.png")
+
     def test_contacts_can_be_edited_with_desktop_keyboard_and_mobile_touch(self):
         with rain_browser() as host:
             fixture = host.fixture
