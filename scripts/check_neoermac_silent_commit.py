@@ -1,6 +1,6 @@
-"""Exit nonzero if a silent independent PostgreSQL commit misses the Ermac grace deadline."""
+"""Exercise unattended completion and physical-close gates using disposable PostgreSQL."""
 
-from datetime import timedelta, timezone
+from datetime import time, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -9,7 +9,7 @@ import subprocess
 import sys
 from unittest.mock import Mock, patch
 
-from sqlalchemy import text
+from sqlalchemy import event, text, update
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.extensions import db
@@ -84,9 +84,47 @@ def check_survivor():
                 "on_time": row["phase"] == "finalized"}
 
 
+def check_external_close():
+    from app.models import SortDateMission, SortTimelineSortSetting
+    from app.services.neoermac_snapshot_pilot import arm_deadline
+
+    with disposable_fixture() as (app, op, directory, schema):
+        with app.app_context():
+            db.session.execute(update(SortDateMission).values(ramp_load_completed_at_utc=OPEN.replace(tzinfo=None)))
+            db.session.commit()
+            initial = dict(current_state(op, "ermac"))
+        worker = make_app(URI, schema, pilot=directory)
+        worker.config["NEOERMAC_PILOT_ARM_DEADLINES"] = True
+        checkouts = []
+        try:
+            with worker.app_context(), patch("app.services.background_deadlines.arm_bounded_deadline") as arm:
+                arm_deadline(initial["gateway_id"], op, initial)
+                callback = arm.call_args.args[4]
+                event.listen(db.engine, "checkout", lambda *args: checkouts.append(1))
+            with app.app_context(), db.engine.begin() as independent:
+                affected = independent.execute(update(SortTimelineSortSetting)
+                    .where(SortTimelineSortSetting.sort_name == "night")
+                    .values(sort_window_end_local=time(0, 18))).rowcount
+                assert affected == 1
+            worker.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] += timedelta(minutes=16)
+            callback()
+            with app.app_context():
+                later = current_state(op, "ermac")
+            return {"checkouts_after_external_close": len(checkouts), "phase_after_callback": later["phase"],
+                    "generation_unchanged": later["generation"] == initial["generation"],
+                    "no_off_hours_checkout": not checkouts}
+        finally:
+            with worker.app_context():
+                db.engine.dispose()
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--fixture-writer"]:
         commit_then_exit(*sys.argv[2:])
-    result = {"independent_sql": check(), "participating_writer_exit": check_survivor()}
+    result = {"independent_sql": check(), "participating_writer_exit": check_survivor(),
+              "external_physical_close": check_external_close()}
     print(json.dumps(result))
-    sys.exit(0 if all(arm["on_time"] for arm in result.values()) else 1)
+    passed = (result["independent_sql"]["on_time"] and result["participating_writer_exit"]["on_time"]
+              and result["external_physical_close"]["no_off_hours_checkout"]
+              and result["external_physical_close"]["generation_unchanged"])
+    sys.exit(0 if passed else 1)

@@ -1,5 +1,7 @@
 # NeoErmac snapshot pilot validation (#87)
 
+The [December 3 readiness decision and soak](neoermac-readiness-87.md) follow the earlier trials below.
+
 ## Follow-up — CPU, publication races, and unattended restart
 
 **HOLD for production.** The follow-up passed the 100-viewer CPU target under both a visible edit and a sustained write burst. Existing database-writer coverage, retention governance, and a production-shaped soak remain rollout gates.
