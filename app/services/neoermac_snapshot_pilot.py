@@ -1,13 +1,14 @@
 """Isolated NeoErmac STATE delivery. Enable only on a disposable test application."""
 
-from datetime import datetime, timezone
+from contextlib import nullcontext
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import time
 from zoneinfo import ZoneInfo
 
 from flask import current_app, jsonify, request
 from sqlalchemy import event, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 from sqlalchemy.sql.elements import TextClause
 
 from app.extensions import db
@@ -84,7 +85,6 @@ def _qualify_in_writer_transaction(session):
     ).execution_options(ermac_internal=True))
     if not marks:
         return
-    from app.services.operation_lifecycle import current_existing_operational_sort_operations
     session.info["ermac_snapshot_hint"] = store
     invalidations = session.info.setdefault("ermac_invalidations", {})
     for key in marks:
@@ -99,7 +99,15 @@ def _qualify_in_writer_transaction(session):
         return
     for gateway in session.scalars(select(Gateway).where(Gateway.id.in_(qualifying)).order_by(Gateway.id)):
         # The statement triggers already locked the affected gateways in this transaction.
-        for operation in current_existing_operational_sort_operations(gateway):
+        # The planning/lifecycle window can exclude a physically open Sort. Only the
+        # canonical matrix and physical clock below decide eligibility for a writer.
+        day = current_gateway_local_datetime(gateway).date()
+        op = SortDateOperation
+        candidates = select(op).options(load_only(op.id, op.gateway_id, op.gateway_code, op.sort_date, op.sort_name,
+                                                op.archived_at_utc, op.locked_at_utc)).where(
+            op.gateway_code == gateway.code, op.sort_date.in_((day - timedelta(days=1), day)),
+            op.archived_at_utc.is_(None), op.locked_at_utc.is_(None)).order_by(op.id)
+        for operation in session.scalars(candidates):
             window = open_physical_window(gateway, operation)
             if window:
                 row = reconcile(gateway, operation, window, writer=True, locked=True)
@@ -218,9 +226,21 @@ def reconcile(gateway, operation, window, *, actor=None, expected_generation=Non
         if writer:
             return None
         raise SnapshotUnavailable("Physical Sort closed while the node waited to reconcile.")
+    def prepare(generation, provisional_deadline):
+        reserve = current_app.extensions.get("ermac_reserve_deadline")
+        proposal = dict(generation=generation, deadline=provisional_deadline, closes_at=closing)
+        if reserve is None or not reserve(gateway.id, operation.id, proposal):
+            raise SnapshotUnavailable("No independent worker accepted the proposed deadline.")
+        accepted = clock(gateway)
+        if not now <= accepted < closing:
+            raise SnapshotUnavailable("Physical Sort or clock changed during deadline preparation.")
+        return accepted
+
+    coordinated = current_app.testing and current_app.config.get("NEOERMAC_PILOT_COORDINATED_WRITES")
     return advance(operation, gateway.id, "ermac", now, opening, closing,
         lambda: qualification(gateway, operation), lambda generation, now: capture(gateway, operation, generation, now),
-        actor=actor, expected_generation=expected_generation, writer=writer)
+        actor=actor, expected_generation=expected_generation, writer=writer,
+        prepare_deadline=prepare if coordinated else None)
 
 
 def recover_deadlines_on_archive_startup(at):
@@ -241,24 +261,29 @@ def recover_deadlines_on_archive_startup(at):
         arm_deadline(row["gateway_id"], row["operation_id"], row)
 
 
-def arm_deadline(gateway_id, operation_id, row, *, replace=False):
-    if not current_app.config.get("NEOERMAC_PILOT_ARM_DEADLINES") or pilot_store() is None:
-        return
-    from app.services.background_deadlines import arm_bounded_deadline
+def deadline_callback(gateway_id, operation_id, row, *, expected_generation=None):
+    """Build the same guarded transition for local timers and a prepared peer handoff."""
     app = current_app._get_current_object()
     deadline, close = row["deadline"], row["closes_at"]
     family = ("ermac", gateway_id)
     schedule_revision = pilot_store().schedule_revision(family)
 
     def advance_due():
-        with app.app_context():
+        with app.app_context(), admission() as allowed:
+            if not allowed:
+                return
             store = pilot_store()
-            if store is None or store.schedule_revision(family) != schedule_revision:
+            if store is None or (expected_generation is None and store.schedule_revision(family) != schedule_revision):
                 return
             gate(gateway_id, "ermac")
             current = current_state(operation_id, "ermac")
-            if (not current or current["gateway_id"] != gateway_id
-                    or current["deadline"] != deadline or current["closes_at"] != close):
+            if (not current or current["gateway_id"] != gateway_id or current["closes_at"] != close
+                    or (expected_generation is not None and current["generation"] != expected_generation)):
+                return
+            if current["deadline"] != deadline:
+                if (expected_generation is not None and current["deadline"]
+                        and deadline < current["deadline"] < close):
+                    arm_prepared_deadline(gateway_id, operation_id, current)
                 return
             gateway = db.session.get(Gateway, gateway_id)
             operation = db.session.get(SortDateOperation, operation_id)
@@ -275,6 +300,37 @@ def arm_deadline(gateway_id, operation_id, row, *, replace=False):
             store.invalidate(("ermac", gateway_id), urgent=True)
             arm_deadline(gateway_id, operation_id, result)
 
+    def admission():
+        if not app.config.get("NEOERMAC_PILOT_COORDINATED_WRITES"):
+            return nullcontext(True)
+        physical_gate = app.extensions.get("ermac_physical_admission")
+        # A restarted or partially configured worker has no permission to check
+        # PostgreSQL to discover whether it may check PostgreSQL.
+        return physical_gate(gateway_id, operation_id) if physical_gate else nullcontext(False)
+
+    return advance_due
+
+
+def arm_prepared_deadline(gateway_id, operation_id, row):
+    """Reserve a peer one-shot before COMMIT; rolled-back generations cannot finalize."""
+    if not (current_app.testing and current_app.config.get("NEOERMAC_PILOT_COORDINATED_WRITES")
+            and current_app.config.get("NEOERMAC_PILOT_ARM_DEADLINES") and pilot_store()
+            and current_app.extensions.get("ermac_physical_admission")):
+        return False
+    from app.services.background_deadlines import arm_bounded_deadline
+    deadline = row["deadline"]
+    key = ("prepared-ermac", gateway_id, operation_id, row["generation"], deadline, row["closes_at"])
+    return arm_bounded_deadline(current_app._get_current_object(), key, deadline, row["closes_at"],
+        deadline_callback(gateway_id, operation_id, row, expected_generation=row["generation"]))
+
+
+def arm_deadline(gateway_id, operation_id, row, *, replace=False):
+    if not current_app.config.get("NEOERMAC_PILOT_ARM_DEADLINES") or pilot_store() is None:
+        return
+    from app.services.background_deadlines import arm_bounded_deadline
+    app = current_app._get_current_object()
+    deadline, close = row["deadline"], row["closes_at"]
+    advance_due = deadline_callback(gateway_id, operation_id, row)
     arm_bounded_deadline(app, ("node-finalization", gateway_id, operation_id), deadline, close, advance_due,
                          replace=replace)
 

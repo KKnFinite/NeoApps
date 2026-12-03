@@ -243,6 +243,12 @@ class ArchiveDeadlines:
         self.expedite = set()
         self.arm_failed = False
         self.startup_recovery_done = False
+        if app.testing and app.config.get("NEOERMAC_PILOT_COORDINATED_WRITES"):
+            from app.services.neoermac_deadline_handoff import start_for_archive_worker
+            try:
+                start_for_archive_worker(app)
+            except (OSError, ValueError, RuntimeError) as error:
+                app.logger.warning("Ermac deadline handoff unavailable: %s", type(error).__name__)
         self.arm()
 
     def arm(self):
@@ -374,6 +380,10 @@ class ArchiveDeadlines:
         if self.startup_recovery_done:
             return
         self.startup_recovery_done = True
+        if self.app.config.get("NEOERMAC_PILOT_COORDINATED_WRITES"):
+            # The peer replays local tickets. Missing proof of physical hours
+            # cannot authorize a separate database discovery on startup.
+            return
         if not (self.app.testing and self.app.config.get("NEOERMAC_PILOT_ARM_DEADLINES")
                 and self.app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR")):
             return
@@ -501,13 +511,13 @@ def arm_bounded_deadline(app, key, deadline, closes_at, callback, *, replace=Fal
     entries = deadlines["entries"]
     with deadlines["lock"]:
         previous = entries.get(key)
-        if previous and previous[:2] == (deadline, closes_at) and not replace:
-            return
-        if previous:
-            previous[2].cancel()
-            entries.pop(key, None)
         if deadline is None or deadline >= closes_at or utcnow() >= closes_at:
-            return
+            if previous:
+                previous[2].cancel()
+                entries.pop(key, None)
+            return False
+        if previous and previous[:2] == (deadline, closes_at) and not replace:
+            return True
 
         def run():
             with deadlines["lock"]:
@@ -526,5 +536,10 @@ def arm_bounded_deadline(app, key, deadline, closes_at, callback, *, replace=Fal
 
         timer = Timer(max(0.05, (deadline - utcnow()).total_seconds()), run)
         timer.daemon = True
-        entries[key] = (deadline, closes_at, timer)
+        # The new thread cannot pass the lock above until ownership is recorded.
+        # If start raises, keep the old owner and never acknowledge a dead timer.
         timer.start()
+        entries[key] = (deadline, closes_at, timer)
+        if previous:
+            previous[2].cancel()
+        return True

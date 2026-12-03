@@ -77,7 +77,7 @@ def change_duration(gateway_id, node, sort_name, minutes, actor, at):
 
 
 def advance(operation, gateway_id, node, now, opens_at, closes_at, qualify, capture, *,
-            actor=None, expected_generation=None, writer=False):
+            actor=None, expected_generation=None, writer=False, prepare_deadline=None):
     """Caller owns the transaction, scope gate, window and authorization."""
     state = current_state(operation.id, node)
     old = dict(state) if state else dict(phase="live", generation=0, deadline=None,
@@ -130,6 +130,15 @@ def advance(operation, gateway_id, node, now, opens_at, closes_at, qualify, capt
             and old["opens_at"] == opens_at and old["closes_at"] == closes_at):
         return old
     generation = old["generation"] + int(kind is not None)
+    if prepare_deadline and deadline and deadline < closes_at and (
+            kind or state is None or old["closes_at"] != closes_at):
+        accepted = prepare_deadline(generation, deadline)
+        if kind:
+            # A slow pre-commit acknowledgment cannot consume a new grace or reopen period.
+            deadline += accepted - now
+            if ready_since == now:
+                ready_since = accepted
+            now = accepted
     final_generation = old["final_generation"]
     if kind and phase == "finalized":
         capture(generation, now)

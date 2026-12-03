@@ -1,5 +1,7 @@
 # Ermac pilot readiness, December 3
 
+The [writer coordination follow-up](neoermac-writer-contract-87.md) records the three original control failures, the tested permission boundary and pre-commit handoff, and the outstanding clock-outcome decision.
+
 **Production decision: HOLD.** This draft includes production main `2dde1a52d6dd68d31836f0dea7a829561686b707`. The test application can serve fewer PostgreSQL bytes, but a silent independent writer can still miss an unattended finalization deadline.
 
 ## Release gate

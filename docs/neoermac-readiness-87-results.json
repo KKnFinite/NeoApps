@@ -1,5 +1,34 @@
 {
   "evidence": "Disposable mixed-write Ermac soak, 2026-12-03 America/Chicago",
+  "coordinated_writer_followup_read_workload": {
+    "wall_seconds": 600.0002503099997,
+    "workers": 2,
+    "viewers": 100,
+    "requests": 12000,
+    "statuses": {
+      "200": 12000
+    },
+    "mixed_commits": 300,
+    "checkpoints": 1,
+    "db_tx_bytes": 160105111,
+    "db_rx_bytes": 132712662,
+    "http_response_bytes": 81553982,
+    "http_request_bytes": 12856883,
+    "total_sql": 102491,
+    "operational_sql": 3839,
+    "viewer_checkouts": 12000,
+    "writer_checkouts": 301,
+    "cpu_seconds": 76.975885,
+    "peak_mib": 266.52734375,
+    "p95_ms": 342.0069720000356,
+    "marker_sec": 1.8737365580000187,
+    "marker_viewers": 51,
+    "reverts": {
+      "same_workers": 2,
+      "screens_per_worker": 4,
+      "redeploys": 0
+    }
+  },
   "application_revisions": {
     "canonical": "2dde1a52d6dd68d31836f0dea7a829561686b707",
     "pilot": "46a7fd4a1cbfbc008458fa3232b5ad6d8e87d518"
