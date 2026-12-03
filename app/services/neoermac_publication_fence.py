@@ -114,6 +114,11 @@ def install(connection):
                             marks := marks || jsonb_build_object(target.gateway::text, priority);
                             PERFORM set_config('neoapps.ermac_writes', marks::text, true);
                         END IF;"""
+            if table == "neoermac_building_lineups":
+                mark += """
+                        PERFORM set_config('neoapps.ermac_lineup_edits',
+                            (coalesce(nullif(current_setting('neoapps.ermac_lineup_edits', true), ''), '{}')::jsonb
+                             || jsonb_build_object(target.gateway::text, true))::text, true);"""
             connection.exec_driver_sql(f"""
                 CREATE OR REPLACE FUNCTION {quoted}.{name}() RETURNS trigger LANGUAGE plpgsql
                 SET search_path = pg_catalog, {quoted} AS $body$
@@ -158,3 +163,31 @@ def install(connection):
         ON {quoted}.sort_date_missions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
         WHEN (OLD.ramp_load_completed_at_utc IS NOT NULL AND NEW.ramp_load_completed_at_utc IS NULL)
         EXECUTE FUNCTION {quoted}.ermac_remember_lost_rlc()""")
+    _install_lineup_continuity(connection, quoted)
+
+
+def _install_lineup_continuity(connection, quoted):
+    from app.services.neoermac_building_lineup import BUILDING_LINEUP_BELT_GROUPS, DESTINATION_FIELDS
+    # Use the same registered runouts and slots as the in-application lineup.
+    runouts = ", ".join(f"'{group[0]}'" for group in BUILDING_LINEUP_BELT_GROUPS)
+    slots = ", ".join(f"(l.{field}, l.flight_assignments->>'{field}')" for field in DESTINATION_FIELDS)
+    connection.exec_driver_sql(f"""
+        CREATE OR REPLACE FUNCTION {quoted}.ermac_remember_lost_lineup() RETURNS trigger LANGUAGE plpgsql
+        SET search_path = pg_catalog, {quoted} AS $body$
+        DECLARE gateway integer := -NEW.scope;
+        BEGIN
+            IF NOT (coalesce(nullif(current_setting('neoapps.ermac_lineup_edits', true), ''), '{{}}')::jsonb
+                    ? gateway::text) THEN RETURN NULL; END IF;
+            UPDATE node_finalization_pilot_state s SET continuity_broken=true
+            WHERE s.gateway_id=gateway AND s.node='ermac' AND s.phase IN ('grace','finalized') AND NOT s.continuity_broken
+            AND (SELECT count(*) FILTER (WHERE v.master_id IS NOT NULL AND v.master_id NOT IN ('','0'))=0 OR
+                        bool_or(nullif(trim(v.destination),'') IS NOT NULL AND
+                                (v.master_id IS NULL OR v.master_id IN ('','0')))
+                 FROM neoermac_building_lineups l CROSS JOIN LATERAL (VALUES {slots}) v(destination,master_id)
+                 WHERE l.gateway_id=gateway AND l.runout_key IN ({runouts}));
+            RETURN NULL;
+        END $body$""")
+    connection.exec_driver_sql(f"DROP TRIGGER IF EXISTS ermac_verify_lineup ON {quoted}.node_finalization_pilot_epochs")
+    connection.exec_driver_sql(f"""CREATE CONSTRAINT TRIGGER ermac_verify_lineup AFTER INSERT OR UPDATE
+        ON {quoted}.node_finalization_pilot_epochs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+        WHEN (NEW.scope < 0) EXECUTE FUNCTION {quoted}.ermac_remember_lost_lineup()""")

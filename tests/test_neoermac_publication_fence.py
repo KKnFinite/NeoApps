@@ -26,6 +26,36 @@ from tests.test_neoermac_snapshot_pilot import (
 
 @unittest.skipUnless(URI, "Requires a disposable loopback PostgreSQL database")
 class PublicationFenceTest(unittest.TestCase):
+    def test_committed_unresolved_lineup_interrupts_grace_even_after_external_restore(self):
+        import json
+        from app.services.neoermac_snapshot_pilot import qualification
+        from app.models import SortDateOperation
+        with disposable_fixture() as (app, op, _, _):
+            client = app.test_client()
+            set_session(app, client)
+            with app.app_context():
+                db.session.execute(update(SortDateMission).values(ramp_load_completed_at_utc=OPEN.replace(tzinfo=None)))
+                db.session.commit()
+                engine = db.engine
+                slot = text("UPDATE neoermac_building_lineups SET flight_assignments=CAST(:slots AS json) WHERE id=:id")
+                with engine.begin() as writer:
+                    row = writer.execute(text("SELECT id, flight_assignments FROM neoermac_building_lineups "
+                                              "WHERE runout_key='green_runout'")).one()
+                    original = row.flight_assignments
+                    incomplete = dict(original)
+                    incomplete[next(key for key, value in original.items() if value)] = None
+                    writer.execute(slot, {"slots": json.dumps(incomplete), "id": row.id})
+                    writer.execute(slot, {"slots": json.dumps(original), "id": row.id})
+                self.assertFalse(current_state(op, "ermac")["continuity_broken"])
+                with engine.begin() as writer:
+                    writer.execute(slot, {"slots": json.dumps(incomplete), "id": row.id})
+                operation = db.session.get(SortDateOperation, op)
+                self.assertIn("unresolved-lineup-flight", qualification(operation.gateway, operation)["blockers"])
+                with engine.begin() as writer:
+                    writer.execute(slot, {"slots": json.dumps(original), "id": row.id})
+            app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] += timedelta(minutes=15)
+            self.assertEqual(client.get(state_path("view-outbound")).get_json()["lifecycle"]["state"], "grace")
+
     def test_failed_startup_recovery_retries_on_existing_archive_work(self):
         from unittest.mock import Mock, patch
         from app.services.background_deadlines import ArchiveDeadlines
@@ -235,6 +265,7 @@ class PublicationFenceTest(unittest.TestCase):
             self.assertEqual(client.get(state_path("view-outbound")).get_json()["lifecycle"]["state"], "finalized")
 
     def test_all_registered_sources_mark_the_expected_operation_or_gateway(self):
+        from app.models import SortDateOperation
         with disposable_fixture(populated=True) as (app, op, _, _), app.app_context():
             gateway = Gateway.query.filter_by(code="RFD").one()
             gid = gateway.id
@@ -276,6 +307,21 @@ class PublicationFenceTest(unittest.TestCase):
                 previous = writer.scalar(select(EPOCH.c.revision).where(EPOCH.c.scope == op))
                 writer.exec_driver_sql("DELETE FROM sort_date_google_mission_links")
                 self.assertNotEqual(writer.scalar(select(EPOCH.c.revision).where(EPOCH.c.scope == op)), previous)
+            alternate = Gateway(code="SDF", name="Second scope", is_active=True)
+            db.session.add(alternate)
+            db.session.flush()
+            other = SortDateOperation(gateway=alternate, gateway_code="SDF", sort_name="night",
+                                      sort_date=mission.sort_date)
+            db.session.add(other)
+            db.session.commit()
+            other_id = other.id
+            with engine.begin() as writer:
+                original_marks = dict(writer.execute(select(EPOCH.c.scope, EPOCH.c.revision)).all())
+                writer.execute(text("UPDATE sort_date_parking_assignments SET sort_date_operation_id=:other "
+                                    "WHERE sort_date_operation_id=:op"), {"other": other_id, "op": op})
+                moved_marks = dict(writer.execute(select(EPOCH.c.scope, EPOCH.c.revision)).all())
+                self.assertEqual({key for key, revision in moved_marks.items() if original_marks.get(key) != revision},
+                                 {op, other_id})
 
     def test_migration_atomicity_idempotence_and_retention(self):
         with disposable_fixture() as (app, _, _, schema), app.app_context():
