@@ -87,7 +87,7 @@ class NeoRainBoardLayoutTest(unittest.TestCase):
         self.assertFalse(table.findall(cls='neorain-fuel-source'))
         self.assertTrue(root.one(**{'data-neorain-mobile-board':'outbound'}).findall('dt'))
         css=asset_source(self,response,'css/neorain_csp_board_layout_shared.css',tag='link')
-        self.assertIn('td[data-label="Neo Fuel"], td[data-label="Center Fuel"]',css)
+        self.assertIn('tbody > tr:is([data-neorain-inbound-row],[data-neorain-outbound-row]) > td',css)
         self.assertIn('text-align: center;',css)
 
     def test_inbound_mobile_status_does_not_truncate_and_headers_align(self):

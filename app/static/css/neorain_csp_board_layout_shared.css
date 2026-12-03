@@ -83,6 +83,11 @@
         white-space: normal;
         vertical-align: middle;
     }
+    body.blueprint-neorain .neorain-desktop-board .neorain-outbound-table thead th,
+    body.blueprint-neorain .neorain-desktop-board .neorain-outbound-table
+    tbody > tr:is([data-neorain-inbound-row],[data-neorain-outbound-row]) > td {
+        text-align: center;
+    }
     body.blueprint-neorain .neorain-desktop-board .neorain-outbound-table thead th {
         position: sticky;
         top: 0;
@@ -390,17 +395,6 @@ body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] textarea
         white-space: normal;
     }
     body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page="outbound"]
-    .neorain-outbound-table--flight-board :is(
-        th:nth-child(1), th:nth-child(9), th:nth-child(10), th:nth-child(11),
-        th:nth-child(14), th:nth-child(15), th:nth-child(16),
-        th:nth-child(17), th:nth-child(18), th:nth-child(19), th:nth-child(20),
-        td:nth-child(1), td:nth-child(9), td:nth-child(10), td:nth-child(11),
-        td:nth-child(14), td:nth-child(15), td:nth-child(16),
-        td:nth-child(17), td:nth-child(18), td:nth-child(19), td:nth-child(20)
-    ) {
-        text-align: center;
-    }
-    body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page="outbound"]
     .neorain-outbound-table--flight-board .neorain-service-input {
         width: 88%;
         min-height: 26px;
@@ -480,13 +474,6 @@ body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] textarea
 /* Outbound fuel figures and blanks are centered under their single headers.
    The source is metadata, not a label repeated in every mission row. */
 body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page="outbound"]
-.neorain-outbound-table--flight-board :is(
-    th:nth-child(12), th:nth-child(13),
-    td[data-label="Neo Fuel"], td[data-label="Center Fuel"]
-) {
-    text-align: center;
-}
-body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page="outbound"]
 .neorain-outbound-table--flight-board .neorain-fuel-cell > span {
     display: block;
     width: 100%;
@@ -510,7 +497,7 @@ body.blueprint-neorain .neorain-arrival-clocks > .neorain-eta {
     width:54px; min-width:0; text-align:center; font:inherit; font-variant-numeric:tabular-nums;
 }
 body.blueprint-neorain .neorain-arrival-clocks > .neorain-clock-divider {text-align:center; opacity:.65;}
-body.blueprint-neorain .neorain-arrival-clocks .rain-override {width:54px;}
+body.blueprint-neorain .neorain-arrival-clocks .rain-override {width:54px;min-width:0;}
 body.blueprint-neorain [data-neorain-scorpion-fuel] {font:inherit; font-variant-numeric:tabular-nums;}
 @media (min-width:901px) {
     body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] .neorain-desktop-board {display:block;}
@@ -629,7 +616,7 @@ body.blueprint-neorain [data-neorain-scorpion-fuel] {font:inherit; font-variant-
         padding:6px;
         overflow-wrap:anywhere;
     }
-    body.blueprint-neorain .neorain-mobile-inline-detail .rain-override {justify-content:flex-start;}
+    body.blueprint-neorain .neorain-mobile-detail-facts :is(dt,dd) {text-align:center;}
     .neorain-mobile-detail-facts dd > small {display:block;}
     body.blueprint-neorain .neorain-mobile-inline-detail .neorain-delay-line-form {
         grid-template-columns:repeat(2,minmax(0,1fr));
