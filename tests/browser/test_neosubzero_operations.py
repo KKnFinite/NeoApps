@@ -322,7 +322,7 @@ class OperationsBrowserTest(unittest.TestCase):
             field=pane.locator('[name="pass1_start"]');field.fill('21:45');field.focus()
             with self.app.app_context():
                 mission=db.session.get(SortDateMission,self.missions[1]);mission.eta_datetime_utc=datetime(2026,10,23,6,40);db.session.commit()
-            expect(page.locator(f'[data-ops-row][data-mission-id="{self.missions[1]}"] .ops-outbound-location')).to_contain_text('01:40',timeout=10000)
+            expect(page.locator(f'[data-ops-row][data-mission-id="{self.missions[1]}"] .ops-outbound-etd')).to_have_text('01:40',timeout=10000)
             expect(field).to_have_value('21:45');expect(field).to_be_focused()
             # Reload restores persisted drafts and fetches their current rows.
             # Complete that fetch before simulating the independent tail swap.

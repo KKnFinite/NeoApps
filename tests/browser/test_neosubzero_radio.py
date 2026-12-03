@@ -82,7 +82,6 @@ class RadioBrowserTest(unittest.TestCase):
             start = '2216' if combined else '2210'
             readback = f"Type 1, then anti-iced with {fluid}" if combined else fluid
             ops.OperationsBrowserTest.submit(case, dispatch, first.locator('button[value="clear"]:visible'))
-            first.locator('[data-ops-radio]:visible').click()
             script = detail.locator('[data-radio-script]')
             expect(script).to_have_text("The post de-ice check is complete. Your aircraft has been de-iced with "
                 f"{readback}. Your start time is {start} local. "
@@ -100,7 +99,6 @@ class RadioBrowserTest(unittest.TestCase):
             expect(first).to_have_attribute('data-status', 'fin')
             expect(detail.locator('[data-ops-disclosure="evidence"] [name="pass1_end"]').first).to_have_value('22:15')
             ops.OperationsBrowserTest.submit(case, dispatch, first.locator('button[value="clear"]:visible'))
-            first.locator('[data-ops-radio]:visible').click()
             expect(detail.locator('[data-radio-script]')).to_contain_text(start)
             expect(detail.locator('button[value="radio_complete"]')).to_be_visible()
             with case.app.app_context():
