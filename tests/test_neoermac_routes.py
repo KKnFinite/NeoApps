@@ -3986,7 +3986,7 @@ class NeoErmacRoutesTest(unittest.TestCase):
         )
         self.assertIn(b'id="lineup-feedback-lineup_green_runout_east_destination_2"', response.data)
         self.assertIn(b'aria-describedby="lineup-feedback-lineup_green_runout_west_destination_2"', response.data)
-        self.assertIn(b'data-lineup-slot-feedback role="status" hidden', response.data)
+        self.assertRegex(response.data, rb'data-lineup-slot-feedback[^>]*role="status" hidden')
         self.assertNotIn(
             b'name="lineup_green_runout_east_destination_2" disabled',
             response.data,

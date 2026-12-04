@@ -14,6 +14,8 @@
             const slot = select.closest('[data-lineup-assignment-slot]');
             const el = slot?.querySelector('[data-lineup-slot-feedback]');
             global.NeoFormFeedback.status(el, text, state);
+            if (state === 'error') select.setAttribute('aria-invalid', 'true');
+            else select.removeAttribute('aria-invalid');
         };
         const paintTimes = (select) => select.closest('[data-lineup-assignment-slot]')
             ?.querySelectorAll('[data-pull-time-key]').forEach(el => {
@@ -105,6 +107,7 @@
                 void drain(select);
             });
         }
+        form.querySelector('select[aria-invalid="true"]')?.focus();
         const poll = async () => {
             const ticket = order.beginPoll();
             const url = new URL(root.dataset.stateUrl, global.location.origin);

@@ -1,5 +1,9 @@
+        {% from "_form_feedback.html" import feedback, invalid_field, receipts %}
         {% set all_pulls_complete = destinations|selectattr("pulls_complete")|list|length == destinations|length %}
         <form method="post" class="neoermac-door-pull-form{% if all_pulls_complete %} is-all-pulls-complete{% endif %}" data-door-pull-form {% if not destinations %}hidden{% endif %}>
+            {{ csrf_field() }}
+            {{ receipts('ermac-door-pulls') }}
+            {% if door_draft is defined and door_draft.action == 'save_pulls' and not door_error_field %}{{ feedback(door_error, 'error') }}{% endif %}
             <input type="hidden" name="door" value="{{ selected_door }}">
             <input type="hidden" name="action" value="save_pulls">
             <input type="hidden" name="destination_count" value="{{ destinations|length }}">
@@ -19,8 +23,11 @@
             <div class="neoermac-door-destination-list" data-door-destination-list>
                 {% for card in destinations %}
                 {% set destination_index = loop.index0 %}
+                {% set draft_index = pull_draft_indices.get(card.mission_id|string) if pull_draft_indices is defined and card.mission_id else none %}
+                {% set retained = draft_index is not none %}
+                {% set edited = retained and (door_error_field|default('')|string).endswith('_' ~ draft_index) %}
                 <article
-                    class="neoermac-door-destination-card neoermac-door-destination-frame{% if card.pulls_complete %} is-pulls-complete is-pulls-collapsed{% endif %}"
+                    class="neoermac-door-destination-card neoermac-door-destination-frame{% if card.pulls_complete %} is-pulls-complete{% if not edited %} is-pulls-collapsed{% endif %}{% endif %}"
                     data-door-destination-card
                     data-door-flight-id="{{ card.master_flight_schedule_id }}"
                     data-door-destination="{{ card.destination }}"
@@ -28,10 +35,10 @@
                     data-tail-presence="{{ card.tail_presence.state if card.tail_presence else '' }}"
                 >
                     <input type="hidden" name="destination_{{ destination_index }}" value="{{ card.destination }}">
-                    <input type="hidden" name="operation_id_{{ destination_index }}" data-pull-operation value="{{ card.operation_id or '' }}">
+                    <input type="hidden" name="operation_id_{{ destination_index }}" data-pull-operation value="{{ door_draft.get('operation_id_' ~ draft_index, '') if retained else card.operation_id or '' }}">
                     <input type="hidden" name="mission_id_{{ destination_index }}" data-pull-mission value="{{ card.mission_id or '' }}">
                     {% for key in ['pure', 'mix'] %}
-                    <input type="hidden" name="original_{{ key }}_{{ destination_index }}" data-pull-original="{{ key }}" value="{{ card.original[key] }}">
+                    <input type="hidden" name="original_{{ key }}_{{ destination_index }}" data-pull-original="{{ key }}" value="{{ door_draft.get('original_' ~ key ~ '_' ~ draft_index, '') if retained else card.original[key] }}">
                     {% endfor %}
                     <div class="neoermac-door-card-head neoermac-door-flight-info-row" data-door-flight-info-row>
                         <div class="neoermac-door-destination" data-door-flight-info-cell="destination">
@@ -64,8 +71,8 @@
                         >EDIT PULLS</button>
                         {% endif %}
                     </div>
-                    <p class="neoermac-door-autosave-error" data-pull-autosave-error hidden></p>
-                    <p class="neoermac-door-autosave-status" data-pull-autosave-status aria-live="polite" hidden></p>
+                    <p class="neoermac-door-autosave-error form-feedback" data-pull-autosave-error hidden></p>
+                    <p class="neoermac-door-autosave-status form-feedback" data-pull-autosave-status role="status" hidden></p>
 
                     <div class="neoermac-door-pull-grid" data-pull-details>
                         {% for pull in pull_fields %}
@@ -96,14 +103,17 @@
                                 >{% if show_base_window %}BASE {{ card.base_planned[pull.key] }} +{{ card.window_minutes }} MIN{% endif %}</em>
                             </div>
                             {% if can_edit %}
+                            {% set actual_name = pull.actual_field ~ '_' ~ destination_index %}
+                            {% set invalid = retained and door_error_field == pull.actual_field ~ '_' ~ draft_index %}
+                            {% set no_pull = door_draft.get(pull.no_field ~ '_' ~ draft_index) == 'on' if retained else card.no_pull[pull.key] %}
                             <label class="neoermac-door-actual">
                                 <span class="neoermac-label-desktop">ACTUAL {{ pull.label }}</span>
                                 <span class="neoermac-label-mobile">ACTUAL</span>
                                 <input
                                     class="neoermac-ios-safe-input"
                                     type="text"
-                                    name="{{ pull.actual_field }}_{{ destination_index }}"
-                                    value="{{ card.actual[pull.key] }}"
+                                    name="{{ actual_name }}"
+                                    value="{{ door_draft.get(pull.actual_field ~ '_' ~ draft_index, '') if retained else card.actual[pull.key] }}"
                                     inputmode="numeric"
                                     autocomplete="off"
                                     maxlength="5"
@@ -113,8 +123,11 @@
                                     data-pull-key="{{ pull.key }}"
                                     data-door-destination="{{ card.destination }}"
                                     data-no-pull-input="{{ pull.key }}-{{ destination_index }}"
-                                    {% if card.no_pull[pull.key] %}disabled{% endif %}
+                                    {% if retained %}data-local-dirty="true"{% endif %}
+                                    {% if invalid %}{{ invalid_field(actual_name ~ '-feedback') }}{% endif %}
+                                    {% if no_pull %}disabled{% endif %}
                                 >
+                                {% if invalid %}{{ feedback(door_error, 'error', actual_name ~ '-feedback', true) }}{% endif %}
                             </label>
                             <label class="neoermac-door-toggle neoermac-none-toggle neoermac-large-checkbox-toggle">
                                 <input
@@ -123,7 +136,8 @@
                                     data-pull-key="{{ pull.key }}"
                                     data-door-destination="{{ card.destination }}"
                                     data-no-pull-toggle="{{ pull.key }}-{{ destination_index }}"
-                                    {% if card.no_pull[pull.key] %}checked{% endif %}
+                                    {% if retained %}data-local-dirty="true"{% endif %}
+                                    {% if no_pull %}checked{% endif %}
                                 >
                                 <span class="neoermac-label-desktop">NO {{ pull.label }}</span>
                                 <span class="neoermac-label-mobile">NO</span>

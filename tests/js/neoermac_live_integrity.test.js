@@ -15,6 +15,7 @@ function lineup() {
         const feedback = {};
         return {
             name, feedback, value: '', disabled: false, dataset: {}, options: [{textContent: 'DEST 1'}],
+            setAttribute() {}, removeAttribute() {},
             addEventListener(event, fn) { listeners[event] = fn; },
             change(value) { this.value = value; listeners.change(); },
             replaceChildren(...options) { this.options = options; },
@@ -184,6 +185,7 @@ function doorSaves() {
         document:{addEventListener(){}},
         FormData,fieldWrites:new WeakMap(),saveSequences:new WeakMap(),saveUrl:'/save',root:{querySelector(){return {value:'D1'};}},
         findActualInput:(c,k)=>inputs[k],findNoPullToggle:(c,k)=>toggles[k],scopeInput:{value:'0'},hhmmPattern:/^\d\d:\d\d$/,
+        fieldFeedback:()=>({clear(){},mark(input,error){errors.push(error);}}),
         setCardError(c,error){if(error)errors.push(error);},setCardStatus(){},
         applyCardState(c,state,key,submitted,paint){originals[key].value=state.original;paints.push({key,paint});},
         fetch(url,options){const d=deferred();requests.push({options,resolve(payload,ok=true){d.resolve({ok,json:async()=>payload});}});return d.promise;}};

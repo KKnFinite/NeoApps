@@ -88,8 +88,15 @@
         applySide();
     };
 
-    const feedback = (input, message) => {
-        input.closest("form").querySelector("[data-upcoming-save-status]").textContent = message;
+    const receipt = root.querySelector("[data-upcoming-receipt]");
+    const fields = new WeakMap();
+    const fieldsFor = input => {
+        const form = input.form;
+        if (!fields.has(form)) fields.set(form, window.NeoFormFeedback.attach(form));
+        return fields.get(form);
+    };
+    const feedback = (input, message, state = "") => {
+        window.NeoFormFeedback.status(input.form.querySelector("[data-upcoming-save-status]"), message, state);
     };
     const refreshAfterEdit = () => poll().catch(() => {
         const status = root.querySelector("[data-live-update-status]");
@@ -104,7 +111,8 @@
         }
         const value = window.NeoAppsClockTime.normalizeInput(input, false);
         if (value === null) {
-            feedback(input, "Use HHMM (0000–2359)");
+            fieldsFor(input).mark(input, "Use HHMM (0000–2359)");
+            feedback(input, "");
             return;
         }
         input.value = value;
@@ -112,24 +120,33 @@
         input.dataset.saving = "true";
         input.readOnly = true;
         ++epoch;
+        fieldsFor(input).clear(input);
+        window.NeoFormFeedback.status(receipt, "");
         feedback(input, "Saving…");
+        let payload;
         try {
             const response = await fetch(root.dataset.saveUrl, {
                 method: "POST", credentials: "same-origin",
                 headers: {"Accept": "application/json"}, body: new FormData(form),
             });
-            const payload = await response.json().catch(() => ({}));
+            payload = await response.json().catch(() => ({}));
             if (!response.ok || !payload.ok) throw new Error(payload.error || "Save failed. Try again.");
             currentRevision = "refresh-after-save";
             if (input.value === value) {
                 input.value = "";
                 input.blur();
-                feedback(input, "Saved");
+                const label = input.getAttribute("aria-label").replace(/ actual time$/, "");
+                window.NeoFormFeedback.status(receipt, payload.filled
+                    ? label + " saved." : label + " already accounted for.", payload.filled ? "success" : "");
+                feedback(input, "");
             } else {
                 feedback(input, "Unsaved change");
             }
         } catch (error) {
-            feedback(input, error.message || "Save failed. Try again.");
+            if (payload?.field === 'actual_pull') {
+                fieldsFor(input).mark(input, error.message);
+                feedback(input, "");
+            } else feedback(input, error.message || "Save failed. Try again.", "error");
         } finally {
             input.dataset.saving = "false";
             input.readOnly = false;
@@ -138,7 +155,10 @@
         await refreshAfterEdit();
     };
     boardHost.addEventListener("input", event => {
-        if (event.target.matches("[data-upcoming-actual]")) feedback(event.target, event.target.value ? "Unsaved" : "");
+        if (event.target.matches("[data-upcoming-actual]")) {
+            fieldsFor(event.target).clear(event.target);
+            feedback(event.target, event.target.value ? "Unsaved" : "");
+        }
     });
     boardHost.addEventListener("change", event => {
         if (event.target.matches("[data-upcoming-actual]")) save(event.target);

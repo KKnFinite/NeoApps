@@ -29,19 +29,17 @@ class UpcomingActualTest(unittest.TestCase):
 
     def setUp(self):
         fixtures.NeoErmacRoutesTest.setUp(self)
-        for runout, slot in (("green_runout", "east_destination_1"),
-                             ("runout_10", "east_destination_1"),
-                             ("runout_10", "west_destination_1"),
-                             ("runout_10", "west_destination_2")):
-            self._assign_lineup_destination(runout, slot, "SDF")
         self.mission = self._add_operation_departure("UPS501", "SDF")
         master = MasterFlightSchedule(gateway_id=self.gateway.id, gateway_code=self.gateway.code,
             sort_name='night', mission_type='departure', flight_number='UPS501', origin=self.gateway.code,
             destination='SDF', active=True, active_days='monday', planned_time_local=time(2))
         db.session.add(master); db.session.flush()
         self.mission.master_flight_schedule_id = master.id
-        from app.services.neoermac_building_lineup import backfill_lineup_flight_identities
-        backfill_lineup_flight_identities()
+        for runout, slot in (("green_runout", "east_destination_1"),
+                             ("runout_10", "east_destination_1"),
+                             ("runout_10", "west_destination_1"),
+                             ("runout_10", "west_destination_2")):
+            self._assign_lineup_destination(runout, slot, "SDF", master_id=master.id)
         db.session.commit()
         self._login_approved_user(role="operator")
 

@@ -53,10 +53,12 @@
     };
   }
 
-  window.NeoFormFeedback = {attach, focus, status};
   // These forms use normal POST navigation. Keep native validation rules and
   // render their messages at the controls without submitting invalid drafts.
-  document.querySelectorAll('form[data-field-validation]').forEach(form => {
+  const nativeForms = new WeakSet();
+  function bindNative(form) {
+    if (nativeForms.has(form)) return;
+    nativeForms.add(form);
     const fields = attach(form);
     form.noValidate = true;
     form.addEventListener('input', event => fields.clear(event.target));
@@ -82,5 +84,8 @@
       }
       focus(rejected);
     }
-  });
+  }
+
+  window.NeoFormFeedback = {attach, focus, status, bindNative};
+  document.querySelectorAll('form[data-field-validation]').forEach(bindNative);
 })();

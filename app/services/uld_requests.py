@@ -5,6 +5,7 @@ from sqlalchemy import select, text
 
 from app.extensions import db
 from app.models import Gateway, NeoErmacUldRequest, NeoSektorUldOnTheWayEvent
+from app.services.form_feedback import FormFieldError
 from app.services.gateway_matrix import current_operations_for_gateway, gateway_timezone
 from app.services.time_display import format_local_hhmm
 
@@ -547,7 +548,13 @@ def active_on_the_way_event_views(gateway, door=None, now=None, operation=None):
 
 def normalize_uld_counts(counts):
     counts = counts or {}
-    return {uld_type: clean_count(counts.get(uld_type)) for uld_type in ULD_TYPES}
+    normalized = {}
+    for uld_type in ULD_TYPES:
+        try:
+            normalized[uld_type] = clean_count(counts.get(uld_type))
+        except ValueError as exc:
+            raise FormFieldError(f"uld_{uld_type.lower()}_count", str(exc)) from exc
+    return normalized
 
 
 def clean_count(value, default=0):
