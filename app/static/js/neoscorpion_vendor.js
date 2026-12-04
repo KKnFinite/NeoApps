@@ -25,6 +25,14 @@
     const now = Date.now();
     return windows.some(([start, end]) => start <= now && now < end);
  }
+ function hasDraft(scope) {
+    return !!scope && (scope.querySelector('[data-vendor-rejected-draft]') ||
+        Array.from(scope.querySelectorAll('form input:not([type=hidden]), form select')).some(control => {
+            if (!(control instanceof HTMLSelectElement)) return control.value !== control.defaultValue;
+            const initial = Array.from(control.options).find(option => option.defaultSelected) || control.options[0];
+            return control.value !== (initial?.value ?? '');
+        }));
+ }
 
  function showDenied(message) {
     denied = true;
@@ -40,6 +48,7 @@
     const controls = access.querySelector('[data-vendor-truck-controls]');
     const nextControls = pendingPage.querySelector('[data-vendor-truck-controls]');
     if (controls && nextControls && controls.dataset.vendorTruckControls !== nextControls.dataset.vendorTruckControls) {
+        if (hasDraft(controls)) return;
         controls.replaceChildren(...nextControls.childNodes);
         controls.dataset.vendorTruckControls = nextControls.dataset.vendorTruckControls;
     }
@@ -81,12 +90,12 @@
             const controlsChanged = ['operation_id', 'status', 'supervisor', 'claim', 'trucks'].some(
                 key => JSON.stringify(previous[key]) !== JSON.stringify(state[key]));
             if (controlsChanged) {
-                if (withinSort()) window.location.reload();
+                if (withinSort() && !hasDraft(access)) window.location.reload();
                 return;
             }
         }
         if (!withinSort()) return;
-        const page = await fetch(location.href, options);
+        const page = await fetch(root.dataset.refreshPage || location.href, options);
         if (page.redirected || page.status === 403) {
             showDenied('Operational access changed. Return to Fuel Truck Driver for your status.');
             if (page.redirected) window.location.replace(root.dataset.loginUrl);

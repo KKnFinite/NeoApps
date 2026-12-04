@@ -52,6 +52,11 @@
 
     const baselines = new WeakMap();
     const draftReviews = new WeakMap();
+    const fieldFeedback = new WeakMap();
+    const feedbackFor = form => {
+        if (!fieldFeedback.has(form)) fieldFeedback.set(form, window.NeoFormFeedback.attach(form));
+        return fieldFeedback.get(form);
+    };
     const dialog = document.querySelector("[data-fuel-data-dialog]");
     const content = dialog?.querySelector("[data-fuel-data-content]");
     let panelUrl = null;
@@ -72,9 +77,13 @@
         });
         controls(scope).forEach(control => baselines.set(control, control.value));
     };
-    const status = (scope, message) => {
+    const status = (scope, message, state = "") => {
+        if (!scope) return;
         const outputs = scope.querySelectorAll("[data-fuel-data-status], [data-fuel-action-feedback], [data-direct-entry-feedback]");
-        outputs.forEach(output => { output.textContent = message; });
+        outputs.forEach(output => {
+            output.classList.add("form-feedback");
+            window.NeoFormFeedback.status(output, message, state);
+        });
         const output = outputs[0];
         if (!output && scope === content) content.textContent = message;
     };
@@ -82,12 +91,12 @@
         "Accept": "application/json", "X-Requested-With": "XMLHttpRequest",
         "X-CSRFToken": document.querySelector('meta[name="csrf-token"]')?.content || "",
     });
-    const renderPanel = (payload, message = "") => {
+    const renderPanel = (payload, message = "", state = "") => {
         content.innerHTML = payload.html || "";
         if (!payload.html) content.textContent = `${message ? message + " · " : ""}Assignment is no longer active.`;
         panelRevision = `${payload.operation_id}:${payload.revision}`;
         initialize(content);
-        status(content, message);
+        if (payload.html) status(content, message, state);
     };
     const refreshGate = createRefreshGate({
         isDirty: () => !dialog?.open || hasDirty(content),
@@ -113,7 +122,7 @@
         isOpen: () => Boolean(dialog?.open),
         hasDirty,
         initialize,
-        revisionChanged: (revision, operationId, manual = false) => refreshGate.changed(`${operationId}:${revision}`, manual).catch(error => status(content, error.message)),
+        revisionChanged: (revision, operationId, manual = false) => refreshGate.changed(`${operationId}:${revision}`, manual).catch(error => status(content, error.message, "error")),
     };
     initialize(document);
 
@@ -200,7 +209,7 @@
         }
         status(card, hasCurrent
             ? "Fuel data changed. Review the latest visit before trying the action again."
-            : "This visit is unavailable. Review any retained draft, then reload Fueler Assignments.");
+            : "This visit is unavailable. Review any retained draft, then reload Fueler Assignments.", "error");
         return card;
     };
     const scheduleEntrySave = (form, delay=650) => {
@@ -209,6 +218,10 @@
         const state=autoState(card);
         clearTimeout(state.timer);
         if(state.busy || card.dataset.fuelDataBusy==='true') { state.again=true; return; }
+        if (!hasDirty(form)) {
+            if (card.querySelector("[data-fuel-data-status]")?.dataset.feedbackState !== "success") status(card, "");
+            return;
+        }
         status(card,'Pending autosave…');
         state.timer=setTimeout(()=>saveEntryAutomatically(form),delay);
     };
@@ -217,7 +230,13 @@
         if(!card?.isConnected || draftReviews.has(card)) return;
         const state=autoState(card);
         if(state.busy || card.dataset.fuelDataBusy==='true') { state.again=true; return; }
-        if(!form.checkValidity()) { status(card,'Autosave pending · complete the indicated APU source / input.'); return; }
+        feedbackFor(form).clearAll();
+        const invalid = Array.from(form.elements).find(control => control.willValidate && !control.validity.valid);
+        if (invalid) {
+            feedbackFor(form).mark(invalid, invalid.validationMessage);
+            status(card, "Autosave pending · complete the indicated APU source / input.", "error");
+            return;
+        }
         const fields=controls(form), snapshot=new Map(fields.map(c=>[c.name,c.value]));
         const body=new FormData(); body.set('expected',card.dataset.editBaseline);
         body.set('assignment_id',form.elements.assignment_id.value);
@@ -226,7 +245,8 @@
             const isReading = input.matches("[data-fuel-reading], [data-apu-override-value]");
             const value = isReading ? fuelReading(input.value) : input.value;
             if (value === null) {
-                status(card, fieldLabel(input) + " · Use a nonnegative K-LB value with up to two decimal places (e.g. 6.25). Draft retained.");
+                feedbackFor(form).mark(input, "Use a nonnegative K-LB value with up to two decimal places (e.g. 6.25).");
+                status(card, fieldLabel(input) + " · Correct the highlighted field. Draft retained.", "error");
                 return;
             }
             if (isReading && document.activeElement === input && (value === "" || input.value.trim().endsWith("."))) {
@@ -237,7 +257,7 @@
             body.set(input.name, value);
         }
         if(body.has('apu_override_enabled') || body.has('apu_override_allowance')) body.set('apu_override_present','1');
-        if(Array.from(body.keys()).length===2) { status(card,hasDirty(form)?'Manual APU draft · press APPLY to use it.':'Saved'); return; }
+        if(Array.from(body.keys()).length===2) { status(card,hasDirty(form)?'Manual APU draft · press APPLY to use it.':'No changes to save.'); return; }
         state.busy=true;state.again=false;state.apu=false;
         card.dataset.fuelDataBusy='true';status(card,'Saving…');
         const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),30000);
@@ -249,8 +269,11 @@
             const holder = document.createElement("div");
             holder.innerHTML = payload.html || "";
             const incoming = holder.querySelector("[data-fuel-data-card]");
-            if (response.status !== 409 && (!response.ok || payload.ok !== true))
+            if (response.status !== 409 && (!response.ok || payload.ok !== true)) {
+                const rejected = fields.find(input => input.name === payload.field && input.value === snapshot.get(input.name));
+                if (rejected) feedbackFor(form).mark(rejected, payload.error);
                 throw new Error(payload.error || "Autosave failed.");
+            }
             if (response.status === 409 || !incoming || !sameVisit(currentState(card), currentState(incoming))) {
                 conflict = true;
                 const draft = captureDraft(card);
@@ -276,10 +299,10 @@
             if(next) {next.focus({preventScroll:true});if(focus.start!==null && next.setSelectionRange) next.setSelectionRange(focus.start,focus.end);}
             window.scrollTo(scroll.x,scroll.y);
             accepted = true;
-            status(incoming, drafts.length ? "Saved · newer draft retained" : "Saved");
+            status(incoming, drafts.length ? "Saved · newer draft retained" : "Saved", "success");
             document.dispatchEvent(new CustomEvent('neoscorpion:fuel-data-saved',{detail:payload}));
         } catch(error) {
-            status(card,`Autosave failed · ${error.name==='AbortError'?'result unknown; check current readings before retrying':error.message}. Draft retained; edit to retry.`);
+            status(card,`Autosave failed · ${error.name==='AbortError'?'result unknown; check current readings before retrying':error.message}. Draft retained; edit to retry.`, "error");
         } finally {
             clearTimeout(timer);state.busy=false;card.dataset.fuelDataBusy='false';
             const nextState = autoState(currentCard);
@@ -296,6 +319,7 @@
     };
     ['input','change'].forEach(name=>document.addEventListener(name,event=>{
         const form=event.target.closest?.('[data-fuel-autosave]');
+        if (form) fieldFeedback.get(form)?.clear(event.target);
         if(form && !event.target.matches('[data-apu-override-value]')) scheduleEntrySave(form);
     }));
 
@@ -371,7 +395,7 @@
         document.dispatchEvent(new CustomEvent("neoscorpion:fuel-data-closed"));
     });
     ["input", "change"].forEach(name => document.addEventListener(name, () => {
-        refreshGate.resume().catch(error => status(content, error.message));
+        refreshGate.resume().catch(error => status(content, error.message, "error"));
     }));
 
     document.addEventListener("submit", async (event) => {
@@ -403,14 +427,14 @@
                     error:'Unable to read completion response. Draft retained; retry the unchanged entry to recover its receipt.'})));
                 if(dialog?.open && content.contains(card) && generation===requestGeneration && panelUrl===requestPanel) {
                     generation+=1;
-                    renderPanel(payload,'COMPLETE · Dispatcher direct entry recorded');
+                    renderPanel(payload,'COMPLETE · Dispatcher direct entry recorded', "success");
                     refreshGate.reset();
                 }
                 document.dispatchEvent(new CustomEvent('neoscorpion:fuel-data-saved',{detail:payload}));
             } catch(error) {
                 status(card,error.name==='AbortError'
                     ? 'Response timed out. Draft retained; retry this unchanged entry to check its completion receipt.'
-                    : (error.message || 'Completion failed. Draft retained.'));
+                    : (error.message || 'Completion failed. Draft retained.'), "error");
             } finally {
                 clearTimeout(timer);card.dataset.fuelDataBusy='false';enabled.forEach(c=>c.disabled=false);
             }
@@ -430,7 +454,7 @@
             return;
         }
         if (form.matches("[data-new-visit-form], [data-fueler-submit-form]") && hasDirty(card)) {
-            status(card, form.matches("[data-fueler-submit-form]") ? "Wait for autosave, or resolve its error / APPLY the manual APU draft before COMPLETE ASSIGNMENT." : "Finish autosaving the existing fuel entry before starting another visit.");
+            status(card, form.matches("[data-fueler-submit-form]") ? "Wait for autosave, or resolve its error / APPLY the manual APU draft before COMPLETE ASSIGNMENT." : "Finish autosaving the existing fuel entry before starting another visit.", "error");
             return;
         }
         const physicalAction = form.matches(".neoscorpion-fueler-off-form, [data-truck-on-form]");
@@ -500,7 +524,7 @@
             if (response.ok && physicalAction && !payload.html && draft.values.length) {
                 enabled.forEach(control => { control.disabled = false; });
                 showDraft(card, draft, false);
-                status(card, "Physical action recorded. Copy your retained draft before reloading.");
+                status(card, "Physical action recorded. Copy your retained draft before reloading.", "success");
                 return;
             }
             if (response.ok && form.matches("[data-fueler-submit-form]") && !payload.submission_receipt) {
@@ -513,14 +537,14 @@
                 if (response.ok && physicalAction) message = `${form.matches(".neoscorpion-fueler-off-form") ? "TRUCK OFF" : "TRUCK ON"} recorded${draft.values.length ? " · Unsaved Fuel Entry kept" : ""}`;
                 if (dialog?.open && content.contains(card)) {
                     generation += 1; // Discard any older GET still in flight.
-                    renderPanel(state, message);
+                    renderPanel(state, message, "success");
                     if (response.ok) restoreUnsaved(content.querySelector("[data-fuel-data-card]"));
                     refreshGate.reset();
                 } else if (card.isConnected) {
                     const holder = document.createElement("div");
                     holder.innerHTML = state.html || "";
                     initialize(holder);
-                    status(holder, message);
+                    status(holder, message, "success");
                     if (!state.html) holder.textContent = "Assignment is no longer active.";
                     const incoming = holder.querySelector("[data-fuel-data-card]");
                     card.replaceWith(...holder.childNodes);
@@ -528,7 +552,7 @@
                 }
                 document.dispatchEvent(new CustomEvent("neoscorpion:fuel-data-saved", {detail: state}));
             });
-        } catch (error) { status(card, error.message || "Save failed."); }
+        } catch (error) { status(card, error.message || "Save failed.", "error"); }
         finally {
             card.dataset.fuelDataBusy = "false";
             const heldControls = draftReviews.get(card)?.disabled || [];

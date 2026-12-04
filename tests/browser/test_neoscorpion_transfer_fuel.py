@@ -44,12 +44,14 @@ class TransferFuelBrowserTest(unittest.TestCase):
                         field.fill(raw)
                         expect(card.locator('[data-fuel-data-status]')).to_have_text('Autosave pending · complete the indicated APU source / input.')
                         expect(field).to_have_value(raw)
+                        expect(card.locator('[name=transfer_fuel_gallons] + .form-feedback-field')).to_have_css('color', 'rgb(255, 176, 184)')
                         self.assertFalse(field.evaluate('e=>e.validity.valid'))
                         self.assertEqual(posts,[])
                         self.assertTrue(page.evaluate('window.NeoScorpionFuelData.hasDirty(document.querySelector("[data-fuel-autosave]"))'))
                     for raw in ('0','9999','17000',''):
                         field.fill(raw)
                         wait_for_fuel_saved(card)
+                        expect(card.locator('[data-fuel-data-status]')).to_have_css('color', 'rgb(162, 242, 196)')
                         expect(field).to_have_value(raw)
                         with app.app_context():
                             expected=int(raw) if raw else None
@@ -64,6 +66,7 @@ class TransferFuelBrowserTest(unittest.TestCase):
                     self.assertEqual(rejected.value.status,400)
                     expect(field).to_have_value('985925558080')
                     expect(card.locator('[data-fuel-data-status]')).to_contain_text('Draft retained')
+                    expect(card.locator('[name=transfer_fuel_gallons] + .form-feedback-field')).to_contain_text('whole number')
                     field.evaluate('(e,pattern)=>e.setAttribute("pattern",pattern)',pattern)
                     field.fill('3000');wait_for_fuel_saved(card)
                     expect(field).to_have_value('3000')

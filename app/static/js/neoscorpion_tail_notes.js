@@ -17,9 +17,11 @@
         const input = form.elements.notes;
         const draft = input.value;
         const status = form.querySelector('[data-tail-note-status]');
+        const feedback = window.NeoFormFeedback;
         form.dataset.saving = 'true';
         form.querySelectorAll('button').forEach(button => { button.disabled = true; });
-        status.textContent = 'SAVING…';
+        status.classList.add('form-feedback');
+        feedback.status(status, 'SAVING…');
         try {
             const response = await fetch(form.action, {method: 'POST', body: new FormData(form),
                 credentials: 'same-origin', headers: {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'}});
@@ -42,11 +44,9 @@
                 const preview = other.closest('details[data-console-section="tail-notes"]')?.querySelector('[data-tail-note-preview]');
                 if (preview) { preview.textContent = payload.note.notes; preview.hidden = !payload.note.notes; }
             });
-            status.textContent = input.value === input.defaultValue ? 'SAVED' : 'SAVED · new draft unsaved';
-            status.classList.remove('is-error');
+            feedback.status(status, input.value === input.defaultValue ? 'SAVED' : 'SAVED · new draft unsaved', 'success');
         } catch (error) {
-            status.textContent = error.message || 'Unable to save Tail Notes.';
-            status.classList.add('is-error');
+            feedback.status(status, error.message || 'Unable to save Tail Notes.', 'error');
         } finally {
             form.dataset.saving = 'false';
             form.querySelectorAll('button').forEach(button => { button.disabled = false; });

@@ -90,6 +90,18 @@ class AdminReliabilityBrowserTest(unittest.TestCase):
                     b.get_by_role('button',name='SAVE SPEAR SETTINGS',exact=True).click()
                     expect(b.locator('[data-admin-form-error]')).to_be_visible()
                     expect(b.locator('[name=minimum_truck_reserve_gallons]')).to_have_value('750')
+                    for path, field, button in (
+                        ('settings', 'apu_rate_b757', 'Save APU Rates'),
+                        ('settings', 'assignment_setup_minutes', 'Save Assignment Planning'),
+                        ('settings/spear', 'minimum_truck_reserve_gallons', 'SAVE SPEAR SETTINGS'),
+                    ):
+                        b.goto(F.origin+'/neoscorpion/'+path)
+                        rejected = b.locator(f'[name="{field}"]')
+                        rejected.fill('-1')
+                        b.get_by_role('button', name=button, exact=True).click()
+                        expect(b.locator(f'[name="{field}"] + .form-feedback-field')).to_have_css('color', 'rgb(255, 176, 184)')
+                        expect(rejected).to_be_focused()
+                        expect(rejected).to_have_value('-1')
                     # Existing uppercase/trim identity; no nightly assets created.
                     a.goto(F.origin+'/neoscorpion/truck-manager');new=a.locator('[data-admin-form=truck-new]')
                     new.locator('[name=truck_number]').fill('SAFE-'+engine)
@@ -102,7 +114,10 @@ class AdminReliabilityBrowserTest(unittest.TestCase):
                     with b.expect_response(lambda r:r.request.method=='POST' and r.url.endswith('/truck-manager')) as duplicate:
                         new.get_by_role('button',name='Add Truck',exact=True).click()
                     self.assertEqual(duplicate.value.status,400)
-                    expect(b.locator('.flash-error').first).to_contain_text('already exists')
+                    duplicate_error = new.locator('[name="truck_number"] + .form-feedback-field')
+                    expect(duplicate_error).to_contain_text('already exists')
+                    expect(duplicate_error).to_have_css('color', 'rgb(255, 176, 184)')
+                    expect(new.locator('[name=truck_number]')).to_be_focused()
                     expect(new.locator('[name=truck_number]')).to_have_value(' safe-'+engine+' ')
                     expect(new.locator('[name=description]')).to_have_value('Keep my failed truck draft')
                     expect(new.get_by_role('button',name='Add Truck',exact=True)).to_be_enabled()

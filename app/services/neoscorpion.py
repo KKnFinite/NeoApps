@@ -14,7 +14,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.extensions import db
 from app.services.departure_labels import departure_occurrences, destination_label, operation_departure_occurrences
-from app.services.form_feedback import FormFieldError
+from app.services.form_feedback import FormFieldError, parse_form_field
 from app.services.request_cache import request_cached
 from app.services.neoscorpion_transfer_fuel import parse_transfer_fuel_gallons
 from app.models import (
@@ -6052,7 +6052,7 @@ def save_truck(gateway, form, user=None):
     truck_id = _int_or_none(form.get("truck_id"))
     truck_number = (form.get("truck_number") or "").strip().upper()
     if not truck_number:
-        raise ValueError("Truck number is required.")
+        raise FormFieldError("truck_number", "Truck number is required.")
     # Keep the established trim/uppercase, gateway-scoped identity contract.
     # The unique constraint still arbitrates simultaneous creates/renames.
     with db.session.no_autoflush:
@@ -6060,7 +6060,7 @@ def save_truck(gateway, form, user=None):
         if truck_id:
             duplicate = duplicate.filter(NeoScorpionFuelTruck.id != truck_id)
         if duplicate.first() is not None:
-            raise ValueError('A truck with this number already exists at this gateway. Use its existing record or enter a different truck number.')
+            raise FormFieldError("truck_number", 'A truck with this number already exists at this gateway. Use its existing record or enter a different truck number.')
 
     truck = None
     if truck_id:
@@ -6095,12 +6095,12 @@ def save_truck(gateway, form, user=None):
     if 'capacity_gallons' in form:
         text_capacity = str(form.get('capacity_gallons') or '').strip()
         if text_capacity and not re.fullmatch(r'\d{1,9}', text_capacity):
-            raise ValueError('Truck capacity must be positive whole gallons.')
+            raise FormFieldError("capacity_gallons", 'Truck capacity must be positive whole gallons.')
         capacity = int(text_capacity) if text_capacity else None
         if capacity is None and not truck.id:
             capacity = 10000
         if capacity is not None and capacity <= 0:
-            raise ValueError('Truck capacity must be positive whole gallons.')
+            raise FormFieldError("capacity_gallons", 'Truck capacity must be positive whole gallons.')
         if capacity is not None:
             if truck.id and capacity != truck.capacity_gallons:
                 # TOP OFF and inventory actions also lock this master truck.
@@ -6242,13 +6242,9 @@ def save_settings(gateway, form):
         settings.fuel_density_lbs_per_gallon = float(
             _positive_decimal(density, "Fuel density must be greater than zero.")
         )
-    settings.planning_inbound_fuel_fallback_lbs = display_thousands_to_lbs(
-        form.get("planning_inbound_fuel_fallback")
-    )
-    settings.fob_difference_threshold_lbs = _int_or_none(form.get("fob_difference_threshold_lbs"))
-    settings.tf_vs_estimated_threshold_lbs = _int_or_none(
-        form.get("tf_vs_estimated_threshold_lbs")
-    )
+    settings.planning_inbound_fuel_fallback_lbs = parse_form_field(form, "planning_inbound_fuel_fallback", display_thousands_to_lbs)
+    settings.fob_difference_threshold_lbs = parse_form_field(form, "fob_difference_threshold_lbs", _int_or_none)
+    settings.tf_vs_estimated_threshold_lbs = parse_form_field(form, "tf_vs_estimated_threshold_lbs", _int_or_none)
     if current_user and getattr(current_user, "is_authenticated", False):
         settings.updated_by_user_id = current_user.id
     if (threshold_changed or old_density != settings.fuel_density_lbs_per_gallon
@@ -6284,7 +6280,7 @@ def save_aircraft_fuel_settings(gateway, user, form):
         target_rate = (
             DEFAULT_APU_RATE_THOUSAND_LBS_PER_HOUR
             if not submitted
-            else _parse_apu_rate(submitted)
+            else parse_form_field(form, field_name, _parse_apu_rate)
         )
         setting = existing.get(aircraft_type)
         if target_rate == DEFAULT_APU_RATE_THOUSAND_LBS_PER_HOUR:
@@ -6329,20 +6325,11 @@ def save_assignment_planning_settings(gateway, user, form):
     if "advance_setup_window_minutes" in form:
         raw = (form.get("advance_setup_window_minutes") or "").strip()
         if raw and (not raw.isdigit() or int(raw) > 2147483647):
-            raise ValueError("Advance Setup Window must be a valid nonnegative whole number of minutes.")
+            raise FormFieldError("advance_setup_window_minutes", "Advance Setup Window must be a valid nonnegative whole number of minutes.")
         advance = int(raw) if raw else None
-    setup_minutes = _parse_optional_minutes(
-        form.get("assignment_setup_minutes"),
-        "Setup Time",
-    )
-    finishing_minutes = _parse_optional_minutes(
-        form.get("assignment_finishing_minutes"),
-        "Finishing Time",
-    )
-    eta_safety_buffer_minutes = _parse_optional_minutes(
-        form.get("assignment_eta_safety_buffer_minutes"),
-        "Arrival ETA Safety Buffer",
-    )
+    setup_minutes = parse_form_field(form, "assignment_setup_minutes", _parse_optional_minutes, "Setup Time")
+    finishing_minutes = parse_form_field(form, "assignment_finishing_minutes", _parse_optional_minutes, "Finishing Time")
+    eta_safety_buffer_minutes = parse_form_field(form, "assignment_eta_safety_buffer_minutes", _parse_optional_minutes, "Arrival ETA Safety Buffer")
     changed = False
     for attribute, value in (
         ("advance_setup_window_minutes", advance),
@@ -6373,15 +6360,12 @@ def save_assignment_planning_settings(gateway, user, form):
         if pump_field not in form and imbalance_field not in form:
             continue
         target_rate = (
-            _parse_optional_pump_rate(form.get(pump_field), aircraft_type)
+            parse_form_field(form, pump_field, _parse_optional_pump_rate, aircraft_type)
             if pump_field in form
             else None
         )
         target_imbalance = (
-            _parse_optional_lateral_imbalance(
-                form.get(imbalance_field),
-                aircraft_type,
-            )
+            parse_form_field(form, imbalance_field, _parse_optional_lateral_imbalance, aircraft_type)
             if imbalance_field in form
             else None
         )

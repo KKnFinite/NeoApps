@@ -1217,7 +1217,7 @@
                         // action executable against changed evidence.
                         item.querySelectorAll('button[type="submit"], button:not([type])').forEach(button=>button.disabled=true);
                         const status=item.querySelector('[data-lifecycle-status]');
-                        if (status) status.textContent='ACTION CHANGED — review refreshed state before submitting.';
+                        dispatchFeedback(status, 'ACTION CHANGED — review refreshed state before submitting.', 'error');
                     }
                     incoming.delete(item.dataset.actionKey);
                 });
@@ -1294,7 +1294,7 @@
                 } else {
                     item.querySelectorAll('button[type="submit"],button:not([type])').forEach(button=>button.disabled=true);
                     const status=item.querySelector('[data-lifecycle-status]');
-                    if(status)status.textContent='STATE CHANGED — refresh this request before submitting.';
+                    dispatchFeedback(status, 'STATE CHANGED — refresh this request before submitting.', 'error');
                 }
                 incoming.delete(item.dataset.assetsUnit);
                 if (fresh) item.querySelectorAll('[data-fueler-break-form]').forEach(form => {
@@ -1875,7 +1875,7 @@
         if (lifecycleSaving) return;
         if (form.matches("[data-pending-uplift-form]") && button?.value === "retry"
                 && protectedControls().some(control => control.form === form && initialControlValues.get(control) !== controlValue(control))) {
-            setStatus(form.querySelector("[data-lifecycle-status]"), "Save pending uplift changes before retrying promotion.", "error");
+            dispatchFeedback(form.querySelector("[data-lifecycle-status]"), "Save pending uplift changes before retrying promotion.", "error");
             return;
         }
         const pendingControls = [];
@@ -1891,8 +1891,9 @@
         if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) return;
         lifecycleSaving = true;
         if (button) button.disabled = true;
-        setStatus(status, "Saving...");
+        dispatchFeedback(status, "Saving...");
         syncDirtyState();
+        let confirmed = false;
         try {
             const body = new FormData(form);
             if(assetsWorkspace) {
@@ -1913,6 +1914,7 @@
             });
             const payload = await response.json().catch(() => ({}));
             if (!response.ok || payload.ok !== true) throw new Error(payload.error || "Action failed.");
+            confirmed = true;
             lifecycleSaving = false;
             // Accept only the values actually submitted in this action, not
             // newer typing or drafts elsewhere. Resolved review forms can then
@@ -1929,7 +1931,8 @@
                     .forEach(control => initialControlValues.set(control, controlValue(control)));
             }
             const accountConfirmation = accountRow && accountConfirmations[body.get('action')];
-            setStatus(status, payload.message || accountConfirmation || (payload.changed ? "Saved" : "No change"));
+            dispatchFeedback(status, payload.message || accountConfirmation || (payload.changed ? "Saved" : "No change"),
+                payload.changed === false ? "" : "success");
             if (accountRow && payload.account_html && String(payload.operation_id ?? '') === assetsWorkspace.dataset.assetsOperationId) {
                 const template = document.createElement('template');
                 template.innerHTML = payload.account_html.trim();
@@ -1949,7 +1952,9 @@
                 await handleChangedFingerprint(String(payload.operation_id ?? 'none'),Number(payload.revision || 0),String(payload.tail_revision || ''));
             } else await reloadPage();
         } catch (error) {
-            setStatus(status, `Save Failed: ${error.message || "Unable to save."}`, "error");
+            dispatchFeedback(status, confirmed
+                ? "Action confirmed. Live status is unavailable; check it before taking another action."
+                : `Save Failed: ${error.message || "Unable to save."}`, "error");
         } finally {
             pendingControls.forEach(control => { control.disabled = false; });
             lifecycleSaving = false;
@@ -1965,7 +1970,7 @@
         const status = form.querySelector("[data-dispatch-truck-card-status], [data-lifecycle-status]");
         form.dataset.truckCardBusy = "true";
         if (button) button.disabled = true;
-        setStatus(status, "Saving...");
+        dispatchFeedback(status, "Saving...");
         const submitted = new FormData(form);
         const controller = new AbortController();
         const timeout = window.setTimeout(() => controller.abort(), 30000);
@@ -1995,11 +2000,11 @@
             // full-panel replacement. Never leave Saving tied to that refresh.
             form.dataset.truckCardSettled = "saved";
             const action = submitted.get('action');
-            setStatus(status, action === 'mark_topping_off' ? 'TOP OFF saved · TOPPING OFF'
-                : action === 'complete_top_off' ? 'RETURN saved · AVAILABLE' : 'Saved', 'saved');
+            dispatchFeedback(status, action === 'mark_topping_off' ? 'TOP OFF saved · TOPPING OFF'
+                : action === 'complete_top_off' ? 'RETURN saved · AVAILABLE' : 'Saved', 'success');
         } catch (error) {
             if (!acknowledged) form.dataset.truckCardSettled = "uncertain";
-            setStatus(status, acknowledged ? `Save Failed: ${error.message || "Unable to update this truck."}`
+            dispatchFeedback(status, acknowledged ? `Save Failed: ${error.message || "Unable to update this truck."}`
                 : 'RESULT UNKNOWN — check live truck status before retrying. No automatic retry.', "error");
         } finally {
             window.clearTimeout(timeout);
@@ -2020,7 +2025,7 @@
             // The acknowledgement need not include the operation/tail
             // fingerprint. Obtain it with a read, never a mutation retry.
             void poll(true).catch(() => {
-                if(form.isConnected) setStatus(status, (form.dataset.truckCardSettled === 'saved' ? 'Saved' : 'Check truck status')
+                if(form.isConnected) dispatchFeedback(status, (form.dataset.truckCardSettled === 'saved' ? 'Saved' : 'Check truck status')
                     + ' — live status unavailable; refresh before another action.', 'error');
             });
         }

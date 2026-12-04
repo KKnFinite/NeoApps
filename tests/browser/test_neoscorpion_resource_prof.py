@@ -68,6 +68,7 @@ class ResourceProfBrowserTest(unittest.TestCase):
                         page.evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.__copied=text}})")
                         page.get_by_role('button',name='COPY REPORT').click()
                         expect(page.locator('[data-prof-copy-status]')).to_have_text('Copied')
+                        expect(page.locator('[data-prof-copy-status]')).to_have_css('color', 'rgb(162, 242, 196)')
                         self.assertEqual(page.evaluate('window.__copied'),page.locator('[data-prof-copy-text]').input_value())
                         self.assertIn('PARTICIPATION UNVERIFIED',page.evaluate('window.__copied'))
                         with page.expect_download() as download: page.get_by_role('button',name='CSV',exact=True).click()

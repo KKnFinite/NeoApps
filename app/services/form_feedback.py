@@ -8,5 +8,12 @@ class FormFieldError(ValueError):
         self.field = field
 
 
+def parse_form_field(form, name, parse, *args):
+    try:
+        return parse(form.get(name), *args)
+    except ValueError as error:
+        raise FormFieldError(name, str(error)) from error
+
+
 def flash_form_feedback(key, message, state="success"):
     flash(message, f"form:{key}:{state}")

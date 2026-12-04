@@ -34,7 +34,7 @@
             <label class="neoscorpion-check"><input type="checkbox" name="is_active" value="1" checked> Active</label>
             <label class="neoscorpion-check"><input type="checkbox" name="is_out_of_service" value="1"> Out of Service</label>
             <button class="action-button neoscorpion-save-button" type="submit">Add Truck</button>
-            {{ receipts("scorpion-trucks") }}
+            {{ receipts("scorpion-trucks-new") }}
         </form>
         {% endif %}
         <div class="neoscorpion-truck-list">
@@ -70,6 +70,7 @@
                 </label>
                 <button class="action-button" type="submit" name="action" value="mark_sumped">MARK SUMPED</button>
                 {% endif %}
+                {{ receipts("scorpion-trucks-" ~ truck.id) }}
                 {% endif %}
             </form>
             {% else %}
