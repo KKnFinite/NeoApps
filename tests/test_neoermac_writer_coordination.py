@@ -42,7 +42,7 @@ def socket_app(uri, schema, directory):
 
 
 def socket_archiver(schema, directory, uri, pipe, attempted, finished):
-    app = socket_app(uri, schema, directory)
+    app = make_app(uri, schema, pilot=directory, commissioned=True)
     started = monotonic()
     checks = []
 
@@ -77,7 +77,7 @@ def socket_archiver(schema, directory, uri, pipe, attempted, finished):
 
 
 def socket_writer(schema, directory, gateway, operation, uri, rollback):
-    app = socket_app(uri, schema, directory)
+    app = make_app(uri, schema, pilot=directory, commissioned=True)
     peer = DeadlinePeers(app)
     with file_gate(peer.root / f"gateway-{gateway}.lock", True), app.app_context():
         class RejectedBusinessTransaction(Exception):
@@ -339,6 +339,7 @@ class CoordinatedWriters(unittest.TestCase):
     def trial(self, *, rollback=False, replace_owner=False, schedule=None):
         with disposable_fixture() as (app, op, directory, schema):
             _, actor_uri, archive_uri = self.contract_roles(schema, bind=True)
+            (Path(directory) / ".snapshot-enabled").touch()
             with app.app_context():
                 initial = current_state(op, "ermac")
                 gateway = initial["gateway_id"]
