@@ -2,12 +2,14 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Thread
+from unittest.mock import patch
 from uuid import uuid4
 import unittest
 
 from werkzeug.serving import make_server
 from app.extensions import db
-from app.models import Gateway, PortalAppAccess, StaffingPerson, User
+from app.models import Gateway, PortalAppAccess, StaffingLeadershipAssignment, StaffingPerson, StaffingUnit, User
+from app.services import neostaffing as staffing
 from app.services.permission_rules import ensure_default_permission_rules
 from app.services.staffing_identity import Identity, actionable_identity_errors, linked_person, synchronize
 from app.services.staffing_identity_reconciliation import reconcile_accounts, _access_records
@@ -106,6 +108,170 @@ class StaffingIdentityTest(unittest.TestCase):
             list(pool.map(change, [True, False]))
         with self.app.app_context():
             self.assertEqual(linked_person(db.session.get(User, user_id)).employee_id, key)
+
+    def test_people_create_matches_padded_legacy_id_without_changing_access(self):
+        client = self.app.test_client()
+        with self.app.app_context():
+            key = employee()
+            user = applicant()
+            user.employee_id = f"\t{key}\u00a0"
+            owner = fixture_user("owner" + uuid4().hex[:8], platform="grandmaster")
+            db.session.add(PortalAppAccess(
+                user_id=owner.id, app_code="neostaffing", status="approved", role="master",
+                is_active=True,
+            ))
+            suffix = uuid4().hex[:8]
+            unit = None
+            for kind, label in (
+                ("sort", "Night"), ("operation", "Hub"),
+                ("department", "Outbound"), ("work_area", "Primary"),
+            ):
+                unit = staffing.create_unit({
+                    "unit_type": kind, "name": f"{label} {suffix}",
+                    "parent_id": unit.id if unit else None,
+                })
+            db.session.commit()
+            form = dict(creation_flow="employee", employee_id=key, first_name=user.first_name,
+                        last_name=user.last_name, classification="seasonal",
+                        initial_work_area_unit_id=unit.id, shared_editor="1")
+            uid, email = user.id, owner.email
+            before = _access_records()
+        client.post("/login", data={"email": email, "password": PASSWORD})
+        result = client.post("/neostaffing/app-management/people", data=form)
+        self.assertEqual(result.status_code, 200, result.text)
+        with self.app.app_context():
+            user = db.session.get(User, uid)
+            self.assertEqual(db.session.get(Identity, uid).state, "linked")
+            self.assertEqual(linked_person(user).id, result.json["person_id"])
+            self.assertEqual(user.employee_id, f"\t{key}\u00a0")
+            self.assertEqual(_access_records(), before)
+
+    def test_people_actions_and_board_supervisors_in_both_browsers(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        server = make_server("127.0.0.1", 0, self.app, threaded=True)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        origin = f"http://127.0.0.1:{server.server_port}"
+        try:
+            with sync_playwright() as pw:
+                for engine, width in (("chromium", 1440), ("webkit", 390)):
+                    with self.subTest(engine=engine):
+                        with self.app.app_context():
+                            owner = fixture_user("owner" + uuid4().hex[:8], platform="grandmaster")
+                            db.session.add(PortalAppAccess(
+                                user_id=owner.id, app_code="neostaffing", status="approved",
+                                role="master", is_active=True,
+                            ))
+                            account = applicant()
+                            union_id, supervisor_id = employee(), employee()
+                            account.employee_id = f"\t{union_id}\u00a0"
+                            account.first_name = "Taylor"
+                            sort = StaffingUnit.query.filter_by(unit_type="sort", name="Night").one_or_none()
+                            if sort is None:
+                                sort = staffing.create_unit({"unit_type": "sort", "name": "Night"})
+                            operation = staffing.create_unit(dict(unit_type="operation", name=f"Hub {engine}", parent_id=sort.id))
+                            department = staffing.create_unit(dict(unit_type="department", name="Outbound", parent_id=operation.id))
+                            main_area = staffing.create_unit(dict(unit_type="work_area", name="Primary", parent_id=department.id))
+                            other_area = staffing.create_unit(dict(unit_type="work_area", name="Secondary", parent_id=department.id))
+                            db.session.commit()
+                            area_id, other_id, uid, email = main_area.id, other_area.id, account.id, owner.email
+                        browser = getattr(pw, engine).launch()
+                        try:
+                            page = browser.new_page(viewport={"width": width, "height": 900}, has_touch=width == 390)
+                            page.goto(origin + "/login")
+                            page.locator("[name=email]").fill(email)
+                            page.locator("[name=password]").fill(PASSWORD)
+                            page.locator("form button[type=submit]").first.click()
+                            page.wait_for_url(lambda url: "/login" not in url)
+                            people_url = f"{origin}/neostaffing/people?work_area_id={area_id}"
+                            page.goto(people_url)
+                            union = page.get_by_role("button", name="Add Union Employee", exact=True)
+                            management = page.get_by_role("button", name="Add Management Employee", exact=True)
+                            assign = page.get_by_role("button", name="Assign Management Work Area", exact=True)
+                            for button in (union, management, assign):
+                                expect(button).to_be_visible()
+                            if width > 500:
+                                self.assertEqual(len({button.bounding_box()["y"] for button in (union, management, assign)}), 1)
+                            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+
+                            union.click()
+                            form = page.locator('[data-people-add-drawer="employee"] form')
+                            form.locator("[name=employee_id]").fill(union_id)
+                            form.locator("[name=first_name]").fill("Taylor")
+                            form.locator("[name=last_name]").fill("Fixture")
+                            form.locator("[name=classification]").select_option("seasonal")
+                            form.locator("[name=seniority_date]").press_sequentially("01012020")
+                            self.assertEqual(form.evaluate("(form) => [...form.querySelectorAll(':invalid')].map(el => el.name)"), [])
+                            with page.expect_response(lambda r: r.request.method == "POST"
+                                                      and r.url.endswith("/app-management/people"), timeout=10000) as saved:
+                                form.get_by_role("button", name="SAVE EMPLOYEE", exact=True).click()
+                            self.assertEqual(saved.value.status, 302)
+                            with self.app.app_context():
+                                self.assertEqual(linked_person(db.session.get(User, uid)).employee_id, union_id)
+
+                            page.goto(origin + "/neostaffing/people")
+                            management.click()
+                            form = page.locator('[data-people-add-drawer="management"] form')
+                            form.locator("[name=employee_id]").fill(supervisor_id)
+                            form.locator("[name=first_name]").fill("Morgan")
+                            form.locator("[name=last_name]").fill("Example")
+                            form.locator("[name=classification]").select_option("part_time_supervisor")
+                            form.locator("[name=seniority_date]").fill("01/01/2020")
+                            with page.expect_response(lambda r: r.request.method == "POST"
+                                                      and r.url.endswith("/app-management/people"), timeout=10000) as saved:
+                                form.locator("button[type=submit]").click()
+                            self.assertEqual(saved.value.status, 302)
+                            with self.app.app_context():
+                                person_id = StaffingPerson.query.filter_by(employee_id=supervisor_id).one().id
+
+                            page.goto(origin + "/neostaffing/people")
+                            assign.click()
+                            form = page.locator('[data-people-add-drawer="assign-management"] form')
+                            form.locator("[name=person_id]").select_option(str(person_id))
+                            form.locator("[name=unit_id]").select_option(str(area_id))
+                            with page.expect_response(lambda r: r.request.method == "POST"
+                                                      and r.url.endswith("/management-assignments"), timeout=10000) as saved:
+                                form.get_by_role("button", name="ASSIGN MANAGEMENT", exact=True).click()
+                            self.assertEqual(saved.value.status, 302)
+
+                            page.goto(origin + "/neostaffing/board")
+                            primary = page.locator(f'[data-board-area="{area_id}"]')
+                            secondary = page.locator(f'[data-board-area="{other_id}"]')
+                            expect(primary.locator(".v11-board-supervisor")).to_have_text("PT Sup: M. Example")
+                            expect(primary.locator("header h2")).to_have_text("Primary")
+                            expect(primary.locator("header > strong")).to_have_text("1")
+                            expect(secondary.locator(".v11-board-supervisor")).to_be_empty()
+                            with self.app.app_context():
+                                assignment = StaffingLeadershipAssignment.query.filter_by(
+                                    person_id=person_id, unit_id=area_id, active=True,
+                                ).one()
+                                staffing.delete_leadership_assignment(assignment)
+                                staffing.create_leadership_assignment(assignment.person, db.session.get(StaffingUnit, other_id))
+                                db.session.commit()
+                            page.reload()
+                            expect(primary.locator(".v11-board-supervisor")).to_be_empty()
+                            expect(secondary.locator(".v11-board-supervisor")).to_have_text("PT Sup: M. Example")
+                        finally:
+                            browser.close()
+
+                        signup = dict(first_name="Morgan", last_name="Example", employee_id=supervisor_id,
+                                      email=f"{uuid4().hex}@example.test", password=PASSWORD, confirm_password=PASSWORD,
+                                      supervisor_name="Synthetic Supervisor", work_area="Hub", access_reason="Staffing",
+                                      app_codes=["neostaffing"])
+                        client = self.app.test_client()
+                        with patch("app.auth.routes.email_service.send_email_verification", return_value={"sent": False}):
+                            result = client.post("/create-account", data=signup)
+                        self.assertEqual(result.status_code, 200, result.text[:500])
+                        with self.app.app_context():
+                            user = User.query.filter_by(email=signup["email"]).one()
+                            self.assertEqual(db.session.get(Identity, user.id).state, "pending")
+                            PortalAppAccess.query.filter_by(user_id=user.id, app_code="neostaffing").one().status = "approved"
+                            db.session.commit()
+                            self.assertEqual(linked_person(user).id, person_id)
+        finally:
+            server.shutdown()
+            thread.join()
 
     def test_ambiguity_pending_and_restricted(self):
         from app.models import FuelDriverIdentity, GatewayMembership

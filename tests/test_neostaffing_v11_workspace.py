@@ -1,5 +1,5 @@
 """Authorization, sort identity and historical facts behind the V11 views."""
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from html import unescape
 import re
 
@@ -39,6 +39,30 @@ def board_move_values(site, person, destination, source):
         "destination_work_area_id": destination.id,
         "confirm_transfer": "yes",
     }
+
+
+def test_board_identifies_ambiguous_supervisors_without_using_inactive_assignments(site):
+    _, _, _, area, _ = site._hierarchy()
+    assignment_rows = []
+    for index in range(3):
+        person = StaffingPerson(employee_id=f"PT-{index}", first_name="Pat", last_name=f"Example{index}",
+                                seniority_date=date(2020, 1, 1), classification="part_time_supervisor",
+                                active=index != 2)
+        assignment = StaffingLeadershipAssignment(person=person, unit=area, leadership_level="work_area")
+        db.session.add(assignment)
+        assignment_rows.append(assignment)
+    site._user("board-supervisor-view", "watcher")
+    db.session.commit()
+    site._login("board-supervisor-view")
+    page = site.client.get("/neostaffing/board")
+    assert page.status_code == 200
+    assert "PT Sup: Multiple assigned" in page.text
+    assert "data-board-dialog" not in page.text
+    assignment_rows[1].active = False
+    db.session.commit()
+    page = site.client.get("/neostaffing/board")
+    assert "PT Sup: P. Example0" in page.text
+    assert "PT Sup: P. Example2" not in page.text
 
 
 def test_board_transfer_preserves_combo_placement_history_and_attendance(site, monkeypatch):
