@@ -1,8 +1,8 @@
 # Ermac pilot readiness, December 3
 
-The [writer coordination follow-up](neoermac-writer-contract-87.md) records the three original control failures, the tested permission boundary and pre-commit handoff, and the outstanding clock-outcome decision.
+The current production recommendation is **HOLD**. The owner has resolved the previous missed-deadline policy question. The outstanding wire-level failure occurs when a second operator immediately shortens the physical Sort while another browser is open. The current decision and disposable measurements are in the [writer coordination follow-up](neoermac-writer-contract-87.md).
 
-**Production decision: HOLD.** This draft includes production main `2dde1a52d6dd68d31836f0dea7a829561686b707`. The test application can serve fewer PostgreSQL bytes, but a silent independent writer can still miss an unattended finalization deadline.
+The historical results below use production main `2dde1a52d6dd68d31836f0dea7a829561686b707` as the canonical control and describe the draft before the revised policy.
 
 ## Release gate
 

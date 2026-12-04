@@ -1,8 +1,63 @@
 # Ermac writer coordination and deadline ownership
 
-**Production decision — HOLD. Use canonical direct reads.** The three original checks still fail when an independent database login can commit critical changes outside the application. The draft now exercises an alternative with actual database permissions and two independent timer owners. Its opt-in hooks and disposable transport do not install a production command service or change any grants.
+**Production recommendation — HOLD for tonight’s Sort.** The owner approved missing an early finalization when its deadline cannot be owned safely. Desktop Chromium and mobile WebKit still sent one automatic STATE request each after another operator immediately closed a previously open Sort. Both requests stopped at the application boundary with zero PostgreSQL checkouts and no operational payload. At the previously advertised close, both clients sent zero Ermac refresh requests.
 
-## What a sleeping worker can know
+## December 3 decision under the approved priority order
+
+| Condition | Implemented behavior | Evidence |
+| --- | --- | --- |
+| Last applicable R-LC saves while the second worker is unavailable | The employee’s save, suspended lifecycle and audit commit together. The four screens serve current canonical data. | Four of four R-LCs persisted. Upcoming Pulls, Building Lineup, View Outbound and Door View retained separately configured 5, 10, 15 and 30 second intervals. |
+| Normal deadline with no viewers | A second process arms a one-shot before commit. Finalization also needs the committed generation and a local confirmation written after SQL commit. Concurrent callbacks serialize final capture. | Writer exit, two timer owners, worker replacement, aborted business transaction and delayed acknowledgement exercised on local PostgreSQL. A four-minute delay at commit extended the earliest capture by four minutes. Removing confirmation prevented capture. |
+| Runtime or independent writer | In a bound database, checked-in application writes coordinate through the normal commit hook. PostgreSQL verifies membership for critical changes and checks the handoff at commit. An unbound pilot database cannot authorize an automatic finalization. | Separate non-owning logins exercised ordinary status/tail writes, denied critical writes, an omitted coordinator handoff, successful coordinated R-LC and physical clock changes. Reinstall retained the binding. |
+| Physical hours change or commit outcome becomes uncertain | Keep the intersection of old and proposed hours. Only a confirmed window can admit a timer. A newly verified manual view after host loss can restore canonical reads without granting an orphaned timer permission to run. | Two real timer processes raced confirmed shortening, rollback and loss of the SQL commit reply. Shortening and the unknown outcome each yielded zero callback checkouts. |
+| A deadline is missed | Keep the original deadline and generation. Append one missed-finalization receipt during an existing permitted request or lifecycle transaction. Record both due time and detection time. | Duplicate reads produced one receipt and zero final capsules. A previous Sort’s orphaned deadline remained untouched outside hours and settled during the next authorized Sort. |
+| A worker loses its snapshot store or an operator invokes immediate rollback | Operational reads use the canonical handlers. Ordinary saves still commit. Signed per-screen scope preserves the physical cutoff on an already-open tab. | The disposable workload exercises all four screens on both running workers and verifies the same worker identities across rollback. |
+| A correction leaves the lineup qualified after finalization | A current screen uses the committed source revision when a viewer returns. The historical viewer keeps serving the sealed generation. The finalized screen stays quiet. | Correcting the synthetic flight number previously returned `changed=false` and left the old number on screen. The current response now contains the corrected number, the same finalization generation and disabled refresh. The archived response matched its original content. |
+
+**Remaining release gate.** Each pull-based browser knows the close from its last authorized response. Two identical tabs can have different real schedules after another operator changes one schedule. Until the tab receives new information it must make the same decision in both cases. The ingress guard prevents a database checkout when the cutoff has already arrived. A strict wire-level check still detects the request. Run the signed-in browser test with `NEO87_REQUIRE_ZERO_REVOKED_HTTP=1` to reproduce it. A smaller interval would still leave this race.
+
+One enforceable alternative for owner review is to save the schedule edit immediately and make a new, earlier close effective only after already-issued refresh permissions expire. This changes the effective-time semantics of a clock edit. Each permission would have to stop the browser locally at its own expiry. Immediate physical closure retains the current HOLD unless clients receive an acknowledged revocation before the change takes effect. Neither alternative is activated in this draft.
+
+The Windows browser fixture uses signed-in sessions and a real PostgreSQL schedule commit. An in-memory host permit receives the window from the application's commit hook. The separate Linux tests exercise the physical permit files, socket handoff, independent database identities, process death and simultaneous workers. Database checkout counters and browser HTTP requests are measured independently.
+
+### Regression results
+
+| Check | Result |
+| --- | --- |
+| Linux and disposable PostgreSQL 16, writer coordination, publication fencing and background deadlines | 61 passed |
+| Disposable PostgreSQL snapshot and uncertainty suites, including signed-in desktop Chromium and phone WebKit | 23 passed |
+| JavaScript refresh controllers, draft handling and four Ermac screen transports | 49 passed |
+| Additional strict wire gate after an unannounced close | Failed in both engines. One request, zero database checkouts and zero operational payloads per engine. Advancing the tab clock another minute produced zero retries. |
+| Source compilation and Git whitespace checks | Passed |
+
+To repeat the regression checks, use a loopback database named `neoermac_test_*` in `NEOERMAC_TEST_POSTGRES_URL`. Run `tests.test_neoermac_writer_coordination`, `tests.test_neoermac_publication_fence` and `tests.test_background_deadlines` on Linux. Run `tests.test_neoermac_snapshot_pilot` and `tests.test_neoermac_uncertainty` with both Playwright engines installed. The optional strict gate adds the zero-HTTP assertion to the same browser scenario.
+
+The regression cases and instrumentation are available in the [independent-worker tests](../tests/test_neoermac_writer_coordination.py), [browser and uncertainty tests](../tests/test_neoermac_uncertainty.py) and [Linux benchmark](../scripts/benchmark_neoermac_linux.py).
+
+**Commissioning boundary.** Binding a dedicated non-login role is an explicit migration step. Authorized DBA maintenance, effective grants, external writer routing and custody of the coordinator login need verification before any production activation. The commit check detects omitted coordination by a trusted writer. A database owner or person controlling the coordinator credential remains trusted. A failed pre-commit cutoff fence can prevent a physical-clock edit from committing when old callbacks could still be admitted. Rebuilding an unavailable snapshot takes lower priority than preserving these boundaries. The local benchmark measures HTTP/SQL/CPU savings separately from these failure cases.
+
+### Resource comparison at implementation commit `342e157b`
+
+The ten-minute disposable trial served all 12,000 authenticated STATE requests, completed 300 mixed writes and ran one archive checkpoint. Two Gunicorn workers shared a 0.5 CPU / 512 MiB limit. The 100 viewers used the real signed operation scope. Both arms used the same 60-departure fixture, five-second viewer workload and TCP-relay definitions. The direct control is the previously measured main commit `2dde1a52`. The dedicated writer binding was enabled for the measured pilot.
+
+| Measured locally | Canonical direct | Coordinated pilot | Change |
+| --- | ---: | ---: | ---: |
+| Application → PostgreSQL | 255.03 MiB | 157.90 MiB | -38.1% |
+| PostgreSQL → application | 404.58 MiB | 143.88 MiB | -64.4% |
+| HTTP responses | 135.45 MiB | 81.12 MiB | -40.1% |
+| HTTP requests, including signed scope | 12.72 MiB | 13.89 MiB | 9.2% |
+| Client SQL statements | 145,502 | 106,450 | -26.8% |
+| SQL referencing operational tables | 47,721 | 6,478 | -86.4% |
+| Connection checkouts | 12,301 | 12,301 | 0.0% |
+| Application CPU | 118.66 s | 82.38 s | -30.6% |
+| Peak service memory | 261.91 MiB | 277.27 MiB | 5.9% |
+| HTTP p95 | 1,481 ms | 573 ms | -61.3% |
+
+Combined database traffic fell 54.2%. All 51 affected viewers observed the final flight-number change. The last observation arrived 5.11 seconds after the fixture edit, compared with 3.21 seconds on the control. This includes the viewer's next configured interval and response handling. Both original worker processes switched all four screens to direct reads without redeploying. The stronger freshness and scope checks used more resources than the preceding draft. The table measures application CPU and client-issued SQL. Database engine CPU, production transfer and billed dollars remain unmeasured.
+
+An earlier rehearsal lost the fixture writer’s authenticated cookie. Its results were discarded. The benchmark now retains the writer session and surfaces a failed write during the workload. [Exact counters and control evidence](neoermac-readiness-87-results.json)
+
+## Historical baseline before the owner decision
 
 The unchanged release gate was run on `8e2b6180` and again after the changes. A raw transaction set the four required R-LCs. PostgreSQL updated the publication revision, but the idle worker had no deadline. The first viewer started grace 15 simulated minutes later. A participating writer that died immediately after commit had a durable deadline but left no timer on its survivor. A separate raw transaction shortened the Sort to 00:18. The previously armed callback made one checkout at 00:31 before discovering the new close. It left the generation intact.
 
@@ -31,7 +86,7 @@ The inventory follows the predicate and clock inputs back to their canonical mut
 
 Parking assignments, ULD requests, On The Way, door pulls, tail-state and Google link changes still invalidate the applicable display. They do not independently establish R-LC or revoke grace unless the same transaction also changes a predicate or clock input.
 
-## Enforceable alternative tested on disposable PostgreSQL
+## Earlier coordinated-writer trial at d742ac0d
 
 1. **Restrict direct mutation.** In the trial, separate non-owning logins issue ordinary writes, coordinated writes and archive finalization. The ordinary login can change a tail and advance a noncancelled status. PostgreSQL rejects direct R-LC, cancellation, physical-clock, matrix, master, lineup, removal-receipt and protected-ledger writes. A value-aware trigger guards cancellation on the shared status column. Column grants default to denial for new fields. The marker trigger runs in a trusted, fixed schema so the ordinary identity cannot write its own publication epoch. The trial checks destructive privileges on referential parents. The fixture's read grants support evidence collection and are not a proposed production grant list.
 2. **Accept a deadline before commit.** Hold the host's gateway lock before taking database locks. Compute eligibility from the writer's transaction. Journal the scope, generation, provisional deadline and close in private storage. A separately running worker acknowledges only after installing its bounded one-shot. A missing acknowledgment aborts the business transaction. After acknowledgment, record the qualified time and full grace or reopened interval in the same PostgreSQL transaction as the change and audit. A provisional callback that discovers a later sealed deadline re-arms once against it. This removes acknowledgment delay from the interval. The recorded time is a transaction event, not a measurement of PostgreSQL WAL flush latency.
@@ -40,21 +95,21 @@ Parking assignments, ULD requests, On The Way, door pulls, tail-state and Google
 
 The Linux draft implements the handoff inside the existing archive worker. A local Unix socket accepts a hashed ticket identifier. The two processes verify a different PID and the service UID using kernel credentials. The writer allows two seconds for acknowledgments. A process cannot acknowledge itself. The owner-only directory holds fsynced, atomically replaced tickets, capped at 512. Replacement workers recover them on startup without a database discovery query. Process death releases the gateway lock. No periodic discovery or database listener is involved. PostgreSQL remains authoritative for state, audit and generation content.
 
-The trial uses separate non-owning PostgreSQL identities. A fixture control channel observes readiness, checkout counts and shutdown; **no deadline, acknowledgment or wake-up travels through it**. Production command ingress, role isolation and recovery after the Render host loses its local filesystem still need an owner decision. A socket peer authenticated as the service UID is not a replacement for checking the database actor or the employee's gateway authorization. The draft starts this transport only with explicit disposable-test flags.
+The trial uses separate non-owning PostgreSQL identities. A fixture control channel observes readiness, checkout counts and shutdown. The Unix socket carries the deadline handoff. Production command ingress and effective role isolation still require separate commissioning. The approved host-loss behavior is canonical delivery during verified hours with deferred audit of missed deadlines. The draft starts this transport only with explicit disposable-test flags.
 
 The schedule primitive accepts multiple gateway/operation pairs, locks gateways in stable order, verifies all original permits and installs all intersections before yielding to the database writer. A shared Matrix, timezone, gateway change or rekey command must supply **all** affected old and new scopes and revalidate their canonical versions under lock. That production routing has not been commissioned. A fresh or ambiguous permit requires a deliberate, authorized reconstruction. Heavy simultaneous grace/reopen churn at the journal limit is outside the measured viewer workload.
 
-## Where even coordinated writes need a decision
+## Historical failure and revised disposition
 
-The test also disconnects a schedule writer before its commit outcome is certified locally. In this run PostgreSQL rolled back. The workers still had to honor the smaller permit. Both made zero checkouts, and a valid unattended finalization remained pending. Opening the permit speculatively would violate physical hours in the otherwise identical committed case. This is a failing production availability requirement, even though the fail-closed regression assertion passes.
+The test also disconnects a schedule writer before its commit outcome is certified locally. In this run PostgreSQL rolled back. Both workers honored the smaller permit, made zero checkouts and missed an unattended finalization. That outcome now satisfies the approved exceptional-failure policy.
 
 A PostgreSQL outage through the deadline also prevents an on-time durable capture. Process restart on an intact filesystem can replay the ticket inside verified hours. This trial does not establish a deadline guarantee across a database outage or destruction of the host journal.
 
-**Decision requested from the owner:** authorize a command-only boundary for lifecycle-critical writes, including external importers and emergency SQL. Direct noncritical employee writes retain canonical persistence. Decide whether pilot availability can yield to canonical operations if the clock outcome is uncertain, the entire host is replaced, or no second worker can accept a deadline. In the trial an unacknowledged critical write rolls back. The alternative would explicitly suspend pilot finalization for that gateway, permit authorized work on canonical data, and require authorized schedule reconciliation before resuming. Any missed generation must be recorded as such. Under a stricter policy, physical-hours changes that strand a pending deadline must instead wait for coordinated maintenance. While arbitrary unannounced SQL and unconditional unattended capture are both required, production stays on HOLD. No production grant, migration or activation is included in this decision.
+The preceding candidate rolled back R-LC when no second worker accepted it. The current bound writer commits the operational change and suspends optional finalization for that operation. Separate production authorization would be required to configure the writer boundary.
 
 This draft also corrects a writer-selection defect independent of the proposed contract. A physically open Night operation outside its planning window formerly stayed live after the qualifying write. Candidate dates now come from the gateway's current and previous local day, and the actual Matrix and Sort Timeline decide whether to evaluate. A second correction preserves the previous timer when starting its replacement fails. The original draft cancelled the old timer, retained a dead replacement and skipped the retry.
 
-## Read-path performance check
+## Earlier read-path benchmark at d742ac0d
 
 The December 3 follow-up repeated the existing ten-minute, two-worker mixed workload under a 0.5 CPU / 512 MiB Linux service cap. It reused the measured canonical control on main (`2dde1a52`). Both arms served 12,000 authenticated viewer requests for 60 departures, committed 300 changes and ran one archive checkpoint. The pilot returned HTTP 200 for all 12,000. All 51 affected viewers received the final marker. Both running workers switched back to direct reads on all four screens without a deployment.
 

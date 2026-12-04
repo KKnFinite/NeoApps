@@ -1,5 +1,48 @@
 {
   "evidence": "Disposable mixed-write Ermac soak, 2026-12-03 America/Chicago",
+  "approved_failure_policy_soak": {
+    "implementation": "342e157b84b91eede5312f5e6452b34e655d297c",
+    "canonical_control": "2dde1a52d6dd68d31836f0dea7a829561686b707",
+    "workload": "600 seconds, 60 departures, 100 viewers, four screens, ten accounts, 0.5 CPU and 512 MiB",
+    "coordinator_binding": true,
+    "viewer_scope": "signed operation from authenticated page load",
+    "duration": 600.00025964,
+    "viewers": 100,
+    "http": 12000,
+    "success": 12000,
+    "writes": 300,
+    "checkpoints": 1,
+    "db_tx": 165573998,
+    "db_rx": 150864355,
+    "http_tx": 85057020,
+    "http_req": 14566016,
+    "sql": 106450,
+    "operational_sql": 6478,
+    "checkouts": 12301,
+    "cpu": 82.37619400000001,
+    "peak": 277.2734375,
+    "p95": 572.6112020001892,
+    "marker": 51,
+    "marker_seconds": 5.111330240999905,
+    "rollback": {
+      "same_workers": 2,
+      "screens_per_worker": 4,
+      "redeploys": 0
+    },
+    "known_close_refresh_requests": {
+      "chromium": 0,
+      "webkit": 0
+    },
+    "unannounced_close_refresh_requests": {
+      "chromium": 1,
+      "webkit": 1
+    },
+    "unannounced_close_database_checkouts": {
+      "chromium": 0,
+      "webkit": 0
+    },
+    "runtime_recommendation": "HOLD"
+  },
   "coordinated_writer_followup_read_workload": {
     "wall_seconds": 600.0002503099997,
     "workers": 2,
