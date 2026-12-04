@@ -2,7 +2,10 @@
 .neosubzero-shell { color:#dcecff; background:linear-gradient(180deg,#08121d,#0b1724); min-height:70vh; padding:14px; }
 .neosubzero-head { display:flex; justify-content:space-between; align-items:end; border-bottom:1px solid #2d668c; padding-bottom:8px; }
 .neosubzero-head p,.neosubzero-head h1 { margin:0; }.neosubzero-head p { color:#55bfff; font-size:.72rem; letter-spacing:.12em; }
-.neosubzero-nav { display:flex; gap:8px; padding:10px 0; }.neosubzero-nav a { color:#a9c8df; border:1px solid #31536d; padding:6px 12px; text-decoration:none; }.neosubzero-nav a.active { color:white; border-color:#56bdff; }
+:is(.neosubzero-nav,.neosubzero-deicer-tabs) { display:flex; gap:8px; padding:10px 0; }
+:is(.neosubzero-nav,.neosubzero-deicer-tabs) a { color:#a9c8df; border:1px solid #31536d; padding:6px 12px; text-decoration:none; }
+:is(.neosubzero-nav,.neosubzero-deicer-tabs) a.active { color:white; border-color:#56bdff; }
+.neosubzero-deicer-tabs { flex-wrap:wrap; }
 .neosubzero-table { width:100%; border-collapse:collapse; font-size:.78rem; }.neosubzero-table th,.neosubzero-table td { border-bottom:1px solid #23394b; padding:6px; vertical-align:top; }.neosubzero-table th { color:#83cfff; text-align:left; }
 .neosubzero-editor form { display:flex; flex-wrap:wrap; gap:5px; }.neosubzero-editor button,.neosubzero-editor input,.neosubzero-editor select,.neosubzero-editor textarea { min-height:32px; }
 .neosubzero-pass { display:grid; grid-template-columns:repeat(3,minmax(85px,1fr)); gap:5px; margin:4px 0; padding:5px; }.neosubzero-pass label { display:grid; gap:2px; }.neosubzero-pass.type-i { border-color:#e98a32; }.neosubzero-pass.type-i legend { color:#ffab52; }.neosubzero-pass.type-iv { border-color:#3aae72; }.neosubzero-pass.type-iv legend { color:#68d99b; }
