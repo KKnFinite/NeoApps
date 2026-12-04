@@ -218,9 +218,13 @@ def exercise(app, base, path, relay, http_relay, viewers, duration, burst, displ
             for key in KEYS:
                 writer_counts[key] += int(reply.headers.get("X-Neo87-" + key.replace("_", "-"), 0))
 
+    next_refresh = [0] * viewers
+
     def send(index, scheduled):
-        # Deterministic offsets avoid an unrealistic synchronized 100-viewer burst.
-        time.sleep(max(0, scheduled + (index * 37 % 100) / 100 - time.monotonic()))
+        # Preserve configured cadence after each response for the commissioned
+        # browser model. Fixed wall-clock bursts can make the effective gap too short.
+        due = scheduled + (index * 37 % 100) / 100
+        time.sleep(max(0, max(due, next_refresh[index]) - time.monotonic()))
         screen = ("view-outbound" if display_edit and index == 0
                   else fixture.SCREENS[index % len(fixture.SCREENS)])
         url = base + fixture.state_path(screen, revisions[index])
@@ -232,6 +236,8 @@ def exercise(app, base, path, relay, http_relay, viewers, duration, burst, displ
         start = time.monotonic()
         with requests.get(url, cookies=cookies[index], timeout=15) as reply:
             finish = time.monotonic()
+            if os.environ.get("NEO87_BENCH_COMMISSIONING") == "1":
+                next_refresh[index] = finish + INTERVAL
             body = reply.json() if reply.ok else {}
             revisions[index] = body.get("revision", revisions[index])
             if body.get("row_manifest"):
