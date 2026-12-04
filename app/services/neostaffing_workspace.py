@@ -24,6 +24,17 @@ SCOPE_KEYS = ("sort_id", "operation_id", "department_id", "work_area_id")
 BOARD_VIEW_PERMISSION = "neostaffing.board.view"
 
 
+def scope_breadcrumbs(scope, unit):
+    units = scope["hierarchy"]["by_id"]
+    chain = []
+    seen = set()
+    while unit and unit.id not in seen:
+        seen.add(unit.id)
+        chain.append((unit.id, unit.name, bool(scope["descendants"].get(unit.id))))
+        unit = units.get(unit.parent_id)
+    return list(reversed(chain))
+
+
 def organization_filters(scope, *, default_sort=True):
     values = {}
     if scope["sort"] and (default_sort or scope["selected"]):
@@ -127,8 +138,10 @@ def workspace_scope(user):
     return scope
 
 
-def set_workspace_scope(user, selected_id):
+def set_workspace_scope(user, selected_id, *, expected_gateway=None):
     scope = workspace_scope(user)
+    if expected_gateway is not None and expected_gateway != scope["gateway_code"]:
+        raise ValueError("Gateway changed. Select the work area again.")
     if selected_id is not None and selected_id not in {unit.id for unit in scope["options"]}:
         raise ValueError("Select an area within your staffing scope.")
     from app.services.neostaffing_assignments import sort_of
@@ -425,6 +438,7 @@ def reports(scope, args):
     operation = scope["operation"]
     today = operation.sort_date if operation else current_gateway_local_datetime().date()
     result = {"view": view, "classification": classification, "date": today, "scope_args": keys,
+              "scope_unit": scope["selected"],
               "scope_label": staffing.unit_path(scope["selected"]) if scope["selected"] else "All My Areas",
               "from_date": today, "through_date": today, "rows": [], "query": "", "people": []}
     if view != "seniority" and history_enabled():

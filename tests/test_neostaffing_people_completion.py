@@ -88,6 +88,29 @@ class PeopleCompletionTest(unittest.TestCase):
         self.assertEqual(StaffingPerson.query.filter_by(employee_id="BULK1").one().seniority_date, date(2004, 8, 15))
         self.assertEqual(StaffingPerson.query.filter_by(employee_id="BULK2").one().seniority_date, date(1997, 4, 30))
 
+    def test_creation_return_keeps_department_and_roster_filters(self):
+        for flow in ("employee", "management", "bulk"):
+            with self.subTest(flow=flow):
+                filters = dict(people_filter_department_id=str(self.department.id), people_filter_search="Roster",
+                               people_filter_classification="part_time", people_filter_work_area_id="")
+                if flow == "bulk":
+                    response = self.client.post("/neostaffing/app-management/people/bulk-create", data=dict(
+                        **filters, initial_work_area_unit_id=self.area.id, inline_create="1",
+                        employee_rows="BULK3\tTest\tThree\t08/15/04\t\tpart_time\tactive"))
+                else:
+                    response = self.post(
+                        **filters, employee_id="NEW-" + flow, inline_create="1", creation_flow=flow,
+                        initial_work_area_unit_id=str(self.area.id),
+                        classification="part_time" if flow == "employee" else "twenty_c_full_time_supervisor",
+                    )
+                self.assertTrue(response.json["ok"], response.json)
+                parsed = parse_qs(urlparse(response.json["redirect_url"]).query)
+                self.assertEqual(parsed["department_id"], [str(self.department.id)])
+                self.assertEqual(parsed["search"], ["Roster"])
+                self.assertEqual(parsed["classification"], ["part_time"])
+                self.assertNotIn("work_area_id", parsed)
+                self.assertNotIn("person_id", parsed)
+
     def test_twenty_c_requires_primary_and_rejects_invalid_secondary_atomically(self):
         day = service.create_unit({'unit_type':'sort', 'name':'Day'})
         day_operation = service.create_unit({'unit_type':'operation','name':'Ramp','parent_id':day.id})

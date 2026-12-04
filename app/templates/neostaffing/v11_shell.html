@@ -23,6 +23,22 @@
 {% macro metric(label, value, detail="", accent=false) %}
 <div class="v11-metric{% if accent %} v11-metric-accent{% endif %}"><span>{{ label }}</span><strong>{{ value }}</strong>{% if detail %}<small>{{ detail }}</small>{% endif %}</div>
 {% endmacro %}
+{% macro scope_breadcrumbs(label="Viewing scope") %}
+{% if scope_crumbs %}
+<nav class="v11-scope-crumbs" aria-label="{{ label }}">
+    <ol>
+        {% for id, name, allowed in scope_crumbs %}
+        <li>
+            {% if not loop.first %}<span aria-hidden="true">/</span>{% endif %}
+            {% if loop.last %}<strong aria-current="location">{{ name }}</strong>
+            {% elif allowed %}<button type="submit" form="staffing-workspace-scope" name="unit_id" value="{{ id }}">{{ name }}</button>
+            {% else %}<span>{{ name }}</span>{% endif %}
+        </li>
+        {% endfor %}
+    </ol>
+</nav>
+{% endif %}
+{% endmacro %}
 {% macro scope_choice(unit) %}
 <button {% if unit.id in workspace_scope.picker_branch_ids %}type="button" data-scope-open="{{ unit.id }}"{% else %}type="submit" name="unit_id" value="{{ unit.id }}"{% endif %} data-scope-choice>
     <span>{{ unit.name }}<small>{{ unit.type_label }}</small></span>
@@ -39,7 +55,7 @@
 </a>
 {% endmacro %}
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/neostaffing_v11.css', v=config.STATIC_ASSET_VERSION, rev='04196d066e7b') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/neostaffing_v11.css', v=config.STATIC_ASSET_VERSION, rev='scope-breadcrumbs') }}">
 <div class="v11-app" data-staffing-v11>
     <aside class="v11-sidebar">
         {{ workspace_brand() }}
@@ -67,13 +83,15 @@
             {% with character_switcher_modifier="character-switcher-header operational-character-switcher", character_switcher_use_neofont=true, character_switcher_current=true %}
                 {% include "_change_characters.html" %}
             {% endwith %}
-            <form class="v11-scope" method="post" action="{{ url_for('neostaffing.save_workspace_scope') }}">
+            <form class="v11-scope" id="staffing-workspace-scope" method="post" action="{{ url_for('neostaffing.save_workspace_scope') }}">
                 {% if workspace_scope.operation %}<span class="v11-sort-chip">{{ workspace_scope.operation.sort_date.strftime('%a %b %d') }} · {{ workspace_scope.operation.sort_name|title }} Sort</span>{% endif %}
                 {{ csrf_field() }}<input type="hidden" name="endpoint" value="{{ request.endpoint }}">
+                <input type="hidden" name="scope_gateway" value="{{ workspace_scope.gateway_code }}">
                 {% for key in workspace_filter_keys if request.args.get(key) %}<input type="hidden" name="{{ key }}" value="{{ request.args[key] }}">{% endfor %}
+                {{ scope_breadcrumbs() }}
                 <details id="v11-scope" class="v11-scope-picker" data-scope-picker>
                     <summary>
-                        <span><small>Current work area scope</small><strong data-scope-current>{{ workspace_scope.selected_path }}</strong></span>
+                        <span><small>{{ 'Change scope' if scope_crumbs else 'Current work area scope' }}</small><strong data-scope-current>{{ workspace_scope.selected_path }}</strong></span>
                         <span aria-hidden="true">⌄</span>
                     </summary>
                     <div class="v11-scope-popover">

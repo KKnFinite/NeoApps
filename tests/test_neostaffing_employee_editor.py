@@ -83,6 +83,22 @@ class EmployeeEditorTest(unittest.TestCase):
         self.assertEqual(self.update(person, values).status_code, 400)
         db.session.expire_all(); self.assertIsNone(person.shift_flow_plan)
 
+    def test_classification_change_requires_confirmation_and_current_assignment_version(self):
+        person = self.employee()
+        values = self.values(person)
+        values["classification"] = "full_time_combo"
+        response = self.update(person, values)
+        self.assertIn("classification", response.json["field_errors"])
+        values.update(confirm_classification_change="yes", expected_assignment_version="stale")
+        self.assertEqual(self.update(person, values).status_code, 400)
+        db.session.refresh(person)
+        self.assertEqual(person.classification, "part_time")
+        values["expected_assignment_version"] = service.assignment_service.version(person)
+        self.assertEqual(self.update(person, values).status_code, 200)
+        db.session.refresh(person)
+        self.assertEqual(person.classification, "full_time_combo")
+        self.assertEqual(service.assignment_service.shift_home(person).work_area_unit_id, self.area.id)
+
     def test_shift_creation_requires_start_and_seasonal_receives_work_and_flow(self):
         values = dict(employee_id='NEW-SEASONAL', first_name='New', last_name='Seasonal',
             seniority_date='01/02/2020', classification='seasonal', employee_status='active',
