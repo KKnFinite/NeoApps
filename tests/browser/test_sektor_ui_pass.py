@@ -2,16 +2,97 @@
 import json
 import subprocess
 import unittest
+from datetime import date, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
+from playwright.sync_api import expect
 from tests.browser import test_ballmat_spotters_mobile, test_mobile_drawer
 from app.extensions import db
-from app.models import NeoSektorOperationalSetting, NeoErmacUldRequest
+from app.models import NeoSektorOperationalSetting, NeoErmacUldRequest, SortDateOperation
 from app.services.access_control import ensure_default_gateway_and_nodes
 from app.services.neosektor_live_counts import apply_standalone_compat_values
 from tests.test_neosektor_integration_modes import _complete_sheet_values
 
 
 class SektorUIPassTest(unittest.TestCase):
+    def test_contextual_operational_feedback_on_desktop_and_phone(self):
+        from tests.test_neorain_sort_refresh import configure_sort_window
+
+        fixture = test_mobile_drawer.MobileDrawerBrowserTest
+        fixture.setUpClass()
+        self.addCleanup(fixture.tearDownClass)
+        with fixture.app.app_context():
+            gateway = ensure_default_gateway_and_nodes()
+            db.session.add(NeoSektorOperationalSetting(gateway_id=gateway.id,
+                gateway_code=gateway.code, integration_mode='neo_only'))
+            sort_date = date(2026, 10, 22)
+            _, opening = configure_sort_window(gateway, sort_date)
+            physical_now = opening.replace(tzinfo=ZoneInfo('America/Chicago')) + timedelta(hours=1)
+            fixture.app.config['CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE'] = physical_now
+            operation = SortDateOperation(sort_date=sort_date, gateway_id=gateway.id,
+                gateway_code=gateway.code, sort_name='night')
+            db.session.add(operation)
+            db.session.flush()
+            apply_standalone_compat_values(gateway, _complete_sheet_values())
+            request_row = NeoErmacUldRequest(gateway_id=gateway.id, sort_date_operation_id=operation.id,
+                door='D34', a2_count=7, a1_count=2, amp_count=1)
+            db.session.add(request_row)
+            db.session.commit()
+            request_id = request_row.id
+
+        for engine, width in (('chromium', 1440), ('webkit', 390)):
+            with self.subTest(engine=engine), getattr(fixture.pw, engine).launch() as browser:
+                page = browser.new_page(viewport={'width': width, 'height': 900}, service_workers='block')
+                page.clock.install(time=physical_now)
+                fixture().login(page)
+                fixture().ready(page, '/neosektor/tunnel-conductor')
+                wave = page.locator('[data-tunnel-wave-input]:visible').first
+                wave.evaluate('(input) => { input.value = "7"; input.dispatchEvent(new Event("change", {bubbles: true})); }')
+                expect(wave.locator('xpath=following-sibling::*[1]')).to_have_css('color', 'rgb(162, 242, 196)')
+                page.route('**/tunnel-conductor/wave', lambda route: route.fulfill(status=400,
+                    json={'ok': False, 'error': 'Rejected fixture update.'}))
+                with page.expect_response(lambda r: r.url.endswith('/tunnel-conductor/wave') and r.status == 400):
+                    wave.evaluate('(input) => { input.value = "8"; input.dispatchEvent(new Event("change", {bubbles: true})); }')
+                rejected = wave.locator('xpath=following-sibling::*[1]')
+                expect(rejected).to_have_css('color', 'rgb(255, 176, 184)')
+                expect(rejected).to_contain_text('Entered: 8.')
+                page.unroute('**/tunnel-conductor/wave')
+
+                fixture().ready(page, '/neosektor/ebm')
+                count = page.locator('[data-bm-input][data-bm-value="first:total"]' if width < 900
+                                     else '[data-ballmat-side="east"] [data-wave-count]').first
+                if width < 900:
+                    count.fill('-1')
+                    count.blur()
+                    expect(count.locator('xpath=following-sibling::*[1]')).to_have_css('color', 'rgb(255, 176, 184)')
+                    expect(count).to_have_value('-1')
+                count.fill('5')
+                count.blur()
+                expect(count.locator('xpath=following-sibling::*[1]')).to_have_css('color', 'rgb(162, 242, 196)')
+
+                fixture().ready(page, f'/neosektor/discharge?request_id={request_id}')
+                send = page.locator('[data-discharge-send]')
+                a2 = send.locator('[name="send_a2_count"]')
+                amp = send.locator('[name="send_amp_count"]')
+                a2.fill('2')
+                amp.fill('-1')
+                send.get_by_role('button', name='SEND ON THE WAY').click()
+                expect(amp.locator('xpath=following-sibling::*[1]')).to_have_css('color', 'rgb(255, 176, 184)')
+                expect(amp).to_be_focused()
+                expect(a2).to_have_value('2')
+                amp.fill('0')
+                a2.fill('0')
+                send.get_by_role('button', name='SEND ON THE WAY').click()
+                expect(send.get_by_text('Send at least one ULD.')).to_have_css('color', 'rgb(255, 176, 184)')
+                a2.fill('2')
+                send.get_by_role('button', name='SEND ON THE WAY').click()
+                expect(page.get_by_text('ULDs for D34 marked on the way.')).to_have_css('color', 'rgb(162, 242, 196)')
+
+                for path in ('/neosektor/driver-routing', '/neosektor/live-counts', '/neosektor/settings'):
+                    fixture().ready(page, path)
+                    expect(page.locator('main form[method="post" i]:not([action="/logout"])')).to_have_count(0)
+                    expect(page.locator('main input:not([type=hidden]):not([readonly]):not([disabled])')).to_have_count(0)
+
     def test_driver_text_and_priority_visibility(self):
         """Check painted text bounds, not merely a scroll-free document."""
         for engine in ('chromium', 'webkit'):

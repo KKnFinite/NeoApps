@@ -318,13 +318,13 @@
             </div>
         </section>
         </div>
-        <div class="neosektor-inline-edit-error" data-neosektor-edit-error hidden aria-live="polite"></div>
+        <div class="form-feedback" data-neosektor-edit-error hidden role="status"></div>
     </main>
 </section>
 
-<script src="{{ url_for('static', filename='js/neosektor_live.js', v=config.STATIC_ASSET_VERSION, live='20261121-hours') }}"></script>
-<script src="{{ url_for('static', filename='js/neosektor_spotter_modes.js', mode='20260909-v1') }}"></script>
-<script src="{{ url_for('static', filename='js/neosektor_discharge_controls.js', controls='20261119-stop-sign') }}"></script>
+<script src="{{ url_for('static', filename='js/neosektor_live.js', v=config.STATIC_ASSET_VERSION, live='sektor-feedback-191') }}"></script>
+<script src="{{ url_for('static', filename='js/neosektor_spotter_modes.js', mode='sektor-feedback-191') }}"></script>
+<script src="{{ url_for('static', filename='js/neosektor_discharge_controls.js', controls='sektor-feedback-191') }}"></script>
 <script nonce="{{ csp_nonce() }}">
 (() => {
     const root = document.querySelector("[data-tunnel-conductor]");
@@ -350,6 +350,9 @@
     const waveSaveTimers = {};
     const pendingEdits = new Map();
     const editError = root.querySelector("[data-neosektor-edit-error]");
+    const editFeedback = window.NeoSektorLive.editFeedback(root);
+    const controlsByKey = new Map(Array.from(root.querySelectorAll("[data-neosektor-edit-key]"),
+        control => [control.dataset.neosektorEditKey, control]));
     const refreshPaused = root.querySelector("[data-neosektor-refresh-paused]");
     let pendingSequence = 0;
     let offsetSaveTimer = null;
@@ -407,21 +410,27 @@
         .map((input) => [editKeyFor(input), pendingToken(editKeyFor(input))])
         .filter(([key, token]) => key && token !== null);
 
-    const showEditError = (message) => {
-        if (!editError) {
-            return;
+    const showEditError = (message, control) => {
+        if (control) editFeedback(control, message, "error");
+        else window.NeoFormFeedback.status(editError, message || "Update failed.", "error");
+    };
+
+    const reportTokens = (tokens, message, state) => {
+        for (const [key, token] of tokens) {
+            const draft = pendingEdits.get(key);
+            if (draft && draft.sequence === token) {
+                const control = controlsByKey.get(key);
+                const value = control.dataset.tunnelRouteOverrideInput ? routeOverrideValues[Number(draft.value)]
+                    : control.type === "checkbox" ? (control.checked ? "on" : "off") : draft.value;
+                editFeedback(control, state === "error" ? `${message} Entered: ${value || "(blank)"}.` : message, state);
+            }
         }
-        editError.textContent = message || "Update failed. Restored the latest server value.";
-        editError.hidden = false;
-        window.clearTimeout(showEditError.timer);
-        showEditError.timer = window.setTimeout(() => {
-            editError.hidden = true;
-        }, 5200);
     };
 
     const restoreAfterFailure = (tokens, message) => {
+        reportTokens(tokens, message, "error");
+        if (!tokens.length) showEditError(message);
         clearPendingTokens(tokens);
-        showEditError(message);
         refreshState({manual: true});
     };
 
@@ -618,6 +627,7 @@
                 return;
             }
             if (payload.ok) {
+                reportTokens(tokens, "Saved.", "success");
                 clearPendingTokens(tokens);
                 applyMutationState(payload, requestSequence);
             }
@@ -692,6 +702,7 @@
                 return;
             }
             if (payload.ok) {
+                reportTokens(tokens, "Saved.", "success");
                 clearPendingTokens(tokens);
                 applyMutationState(payload, requestSequence);
             }
@@ -733,6 +744,7 @@
                 return;
             }
             if (payload.ok) {
+                reportTokens(tokens, "Saved.", "success");
                 clearPendingTokens(tokens);
                 applyMutationState(payload, requestSequence);
             }
@@ -789,6 +801,7 @@
                 return;
             }
             if (payload.ok) {
+                reportTokens(tokens, "Saved.", "success");
                 clearPendingTokens(tokens);
                 applyMutationState(payload, requestSequence);
             }
@@ -959,6 +972,7 @@
 
     spotterModes = window.NeoSektorSpotterModes.create(root, {
         state: {{ state|tojson }}, canEdit, onError: showEditError,
+        onSaved: control => editFeedback(control, "Saved.", "success"),
         send: async command => {
             const requestSequence = ++mutationRequestSequence;
             const response = await fetch(root.dataset.modeUrl, {
@@ -972,6 +986,7 @@
     });
     dischargeControls = window.NeoSektorDischargeControls?.create(root, {
         state: {{ state|tojson }}, canEdit, onError: showEditError,
+        onSaved: control => editFeedback(control, "Saved.", "success"),
         send: async command => {
             const requestSequence = ++mutationRequestSequence;
             mutationEpoch += 1;

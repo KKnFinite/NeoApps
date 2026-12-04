@@ -30,7 +30,8 @@ function harness() {
     const root = {
         dataset: {canEdit: 'true', stateUrl: '/state', settingsUrl: '/settings', offsetUrl: '/offset'},
         querySelector: query => query === '[data-tunnel-offset-input]' ? offset : null,
-        querySelectorAll: query => query === '[data-tunnel-route-override-input]' ? overrides : [],
+        querySelectorAll: query => query === '[data-tunnel-route-override-input]' ? overrides :
+            query === '[data-neosektor-edit-key]' ? [...overrides, offset] : [],
         addEventListener(name, callback) { (listeners[name] ||= []).push(callback); },
     };
     const context = {URL, document: {
@@ -46,6 +47,9 @@ function harness() {
     }};
     vm.createContext(context);
     vm.runInContext(read('app/static/js/neosektor_live.js'), context);
+    context.window.NeoSektorLive.editFeedback = () => (control, message, state) => {
+        Object.assign(control, {message, state});
+    };
     vm.runInContext(read('app/static/js/neosektor_spotter_modes.js'), context);
     const source = ownedInlineScript(read('app/templates/neonodes/neosektor/tunnel_conductor.html'), '[data-tunnel-conductor]')
         .replace(/{{ state.refresh\|tojson }}/g, JSON.stringify(snapshot().refresh))

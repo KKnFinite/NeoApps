@@ -1,6 +1,6 @@
 /* Conductor authority only; consumes the existing page refresh, no poller. */
 window.NeoSektorSpotterModes = {
-    create(root, {state, canEdit, send, confirm = message => window.confirm(message), onError}) {
+    create(root, {state, canEdit, send, confirm = message => window.confirm(message), onError, onSaved}) {
         let modes = state.ballmat_modes || {};
         const pending = new Set();
         const render = () => root.querySelectorAll('[data-conductor-mode]').forEach(panel => {
@@ -29,8 +29,8 @@ window.NeoSektorSpotterModes = {
                 expected_mode_version: detail.mode_version, request_version: detail.request_version,
                 confirm_clear_right: clearing};
             pending.add(side); render();
-            try { await send(command); }
-            catch (error) { onError(error.message); } // No automatic write retry.
+            try { await send(command); onSaved?.(button); }
+            catch (error) { onError(error.message, button); } // No automatic write retry.
             finally { pending.delete(side); render(); }
         });
         render();

@@ -42,11 +42,13 @@ function harness({available = true, mode = 1, canEdit = true} = {}) {
         sides: Object.fromEntries(['east','west'].map(k => [k,{waves:[{count:0},{count:0}],open_bays:0,bays:['Bay 1','Bay 2'].map(bay_name=>({bay_name,status:'Empty'}))}])),
         waves:[{left:0,left_to_arrive:0},{left:0,left_to_arrive:0}], ballmat_routing:{first:'-',second:'-'}};
     const calls = [], pending = [];
+    const feedback = [];
     const timers = [];
     const context = {window: {setTimeout:fn=>timers.push(fn), clearTimeout:()=>{}}, document: {activeElement:null}};
     vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../app/static/js/neosektor_ballmat_mobile.js'),'utf8'),context);
     const api = context.window.NeoBallmatMobile.create({querySelector:()=>panel}, {
         state: structuredClone(server), canEdit, statusLabels:['Empty','Light','Moderate','Full','Overflowing'],
+        feedback: (control, text, state) => feedback.push({control, text, state}),
         send: payload => new Promise(resolve => { calls.push(payload); pending.push({payload,resolve}); }),
     });
     const click = (key='first',position=mode === 1 ? 'total' : 'left',delta=1) => listeners.click({target:elements.find(e=>e.dataset.metric===key && e.dataset.position===position && e.dataset.bmStep===String(delta))});
@@ -85,7 +87,7 @@ function harness({available = true, mode = 1, canEdit = true} = {}) {
         assert.equal(panel.attrs['aria-busy'],undefined);
         assert.ok(elements.filter(e=>e.dataset.bmStep || e.dataset.bmBay).every(e=>!e.disabled));
     };
-    return {api,server,panel,calls,pending,click,bay,type,finish,text,unlocked,select,listeners,timers};
+    return {api,server,panel,calls,pending,click,bay,type,finish,text,unlocked,select,listeners,timers,feedback};
 }
 
 test('Spotter ignores retired Back Pickup controls and keeps count input working', async () => {
@@ -162,7 +164,9 @@ test('failed write rebases later absolute entry and deltas without retrying; num
     const n=h.calls.length;
     h.type('first','left',''); h.type('first','left','1.5');
     assert.equal(h.calls.length,n);
-    assert.equal(h.text('[data-bm-value="first:left"]'),78);
+    assert.equal(h.text('[data-bm-value="first:left"]'),1.5);
+    assert.equal(h.server.spotters.counts.first.left,78);
+    assert.equal(h.feedback.at(-1).state,'error');
 });
 
 test('rapid deltas preserve every tap, optimistic values survive polls and intermediate replies', async () => {
