@@ -813,6 +813,17 @@
         element.textContent = message;
         element.dataset.state = state;
     };
+    const dispatchFeedback = (output, message, state) => {
+        output?.classList.add("form-feedback");
+        window.NeoFormFeedback.status(output, message, state);
+    };
+    const assignmentFeedback = new WeakMap();
+    const assignmentFeedbackControl = control => control.closest(".neoscorpion-dispatch-combobox")?.trigger || control;
+    for (const eventName of ["input", "change"]) {
+        root.addEventListener(eventName, ({target}) => {
+            if (target.form) assignmentFeedback.get(target.form)?.clear(assignmentFeedbackControl(target));
+        });
+    }
 
     const accountRowSelector = '.scorpion-asset-account';
     const accountFeedbackSelector = '[data-vendor-account-feedback]';
@@ -1653,7 +1664,7 @@
         const status = input.parentElement?.querySelector("[data-autosave-status]");
         const missionId = input.dataset.missionId || "";
         input.dataset.autosaveSaving = "true";
-        setStatus(status, "Saving...");
+        dispatchFeedback(status, "Saving...");
         const body = new FormData();
         body.set("mission_id", missionId);
         body.set("field_name", input.dataset.autosaveField || "");
@@ -1662,6 +1673,7 @@
         if (Object.prototype.hasOwnProperty.call(input.dataset, "savedLbs")) {
             body.set("expected_lbs", input.dataset.savedLbs);
         }
+        let confirmed = false;
         try {
             const response = await fetch(autosaveUrl, {
                 method: "POST",
@@ -1677,6 +1689,7 @@
             if (!response.ok || payload.ok !== true) {
                 throw new Error(payload.error || "Save failed.");
             }
+            confirmed = payload.changed;
             input.dataset.savedValue = payload.display_value || "";
             input.dataset.savedLbs = payload.saved_lbs === null || payload.saved_lbs === undefined
                 ? "" : String(payload.saved_lbs);
@@ -1696,11 +1709,11 @@
                 await refreshCriticalCompletion(String(payload.operation_id ?? 'none'),
                     Number(payload.revision || 0),String(payload.tail_revision || ''));
             }
-            setStatus(status, payload.changed ? "Saved" : "No change");
+            dispatchFeedback(status, payload.changed ? "Saved" : "No change", payload.changed ? "success" : "");
             return true;
         } catch (error) {
             input.dataset.autosaveFailed = "true";
-            setStatus(
+            dispatchFeedback(
                 status,
                 `Save Failed: ${error.message || "Unable to save this field."}`,
                 "error"
@@ -1709,7 +1722,15 @@
         } finally {
             input.dataset.autosaveSaving = "false";
             syncDirtyState();
-            if (pendingFuelDataRefresh && !hasUnsavedControls()) await reloadPage();
+            if (pendingFuelDataRefresh && !hasUnsavedControls()) {
+                await reloadPage();
+                if (confirmed && !input.isConnected) {
+                    const field = root.querySelector(
+                        `[data-dispatch-mission-id="${CSS.escape(missionId)}"] [data-autosave-field="${input.dataset.autosaveField}"]`
+                    );
+                    dispatchFeedback(field?.parentElement.querySelector("[data-autosave-status]"), "Saved", "success");
+                }
+            }
         }
     };
 
@@ -1769,12 +1790,12 @@
         if (form.dataset.assignmentSaving === "true") {
             return;
         }
-        // The compact table uses external form-associated controls. Feedback
-        // lives in the ACTION cell, not inside its hidden-input-only form.
-        const status = form.closest('[data-dispatch-mission-id]')?.querySelector("[data-assignment-save-status]")
+        const row = form.closest('[data-dispatch-mission-id]');
+        const status = row?.querySelector("[data-assignment-save-status]")
             || form.querySelector("[data-assignment-save-status]");
-        const errors = root.querySelector('[data-assignment-errors]');
-        const previousError = errors?.querySelector(`[data-assignment-error-form="${form.id}"]`);
+        if (!assignmentFeedback.has(form)) assignmentFeedback.set(form, window.NeoFormFeedback.attach(form));
+        const fields = assignmentFeedback.get(form);
+        fields.clearAll();
         const resetApu = button.matches("[data-dispatch-apu-reset]");
         const editingApu = Boolean(button.closest("[data-dispatch-apu-editor]"));
         const apuEnabled = form.elements.namedItem("apu_override_enabled");
@@ -1785,30 +1806,15 @@
         } else if (apuEnabled && editingApu) {
             apuEnabled.value = "1";
         }
-        const expectedFuelerBefore = String(
-            form.elements.namedItem("expected_assigned_fueler_user_id")?.value || ""
-        );
-        const expectedTruckBefore = String(
-            form.elements.namedItem("expected_assigned_truck_id")?.value || ""
-        );
-        const requestedFuelerBefore = String(
-            form.elements.namedItem("assigned_fueler_user_id")?.value || ""
-        );
-        const requestedTruckBefore = String(
-            form.elements.namedItem("assigned_truck_id")?.value || ""
-        );
-        const resourceChangeRequested = (
-            expectedFuelerBefore !== requestedFuelerBefore
-            || expectedTruckBefore !== requestedTruckBefore
-        );
-
         form.dataset.assignmentSaving = "true";
         form.dataset.assignmentFailed = "false";
         button.disabled = true;
-        setStatus(status, "Saving...");
+        dispatchFeedback(status, "Saving...");
         const controller = new AbortController();
         const timeout = window.setTimeout(() => controller.abort(), 30000);
         let rejected = false;
+        let rejectedField;
+        let confirmed = false;
         try {
             const response = await fetch(form.action, {
                 method: "POST",
@@ -1824,41 +1830,44 @@
             const payload = await response.json().catch(() => ({}));
             if (!response.ok || payload.ok !== true) {
                 rejected = response.status >= 400 && response.status < 500 && payload.ok === false;
+                if (rejected && payload.field) rejectedField = form.elements.namedItem(payload.field);
                 throw new Error(payload.error || "Assignment save failed.");
             }
+            confirmed = payload.changed;
             adoptFingerprint(payload);
             updateAssignmentBaseline(form, payload);
-            previousError?.remove();
-            if (errors) errors.hidden = !errors.children.length;
             updateApuAllowanceDisplay(form, payload, button);
             updateNeoFuel(form.elements.namedItem("mission_id")?.value, payload.neo_fuel);
             if (payload.changed) pendingFuelDataRefresh = true;
             button.textContent = payload.button_label || "UPDATE ASSIGNMENT";
-            setStatus(status, payload.changed ? "Saved" : "No change");
-            if (payload.changed && resourceChangeRequested) {
-                await reloadPage();
-                return;
-            }
+            dispatchFeedback(status, payload.changed ? "Saved" : "No change", payload.changed ? "success" : "");
         } catch (error) {
             form.dataset.assignmentFailed = "true";
             const message = rejected
                     ? `NOT SAVED: ${error.message || "Unable to update this assignment."} Your selections are unsaved. Reload Fuel Dispatch to check the saved assignment before trying again.`
                     : "RESULT UNKNOWN: Assignment confirmation was not received. Your selections are unsaved. Reload Fuel Dispatch and check the saved assignment before trying again; do not resend blindly.";
-            setStatus(status, errors ? (rejected ? 'NOT SAVED · SEE ERROR' : 'RESULT UNKNOWN · SEE ERROR') : message, "error");
-            if (errors) {
-                const item = previousError || document.createElement('p');
-                item.dataset.assignmentErrorForm = form.id;
-                item.textContent = `Mission ${form.elements.namedItem('mission_id')?.value || ''}: ${message}`;
-                if (!previousError) errors.appendChild(item);
-                errors.hidden = false;
-                errors.focus();
+            if (rejectedField instanceof HTMLElement && rejectedField.type !== "hidden") {
+                rejectedField = assignmentFeedbackControl(rejectedField);
+                fields.mark(rejectedField, error.message);
+                dispatchFeedback(status, "Not saved. Check the highlighted field.", "error");
+            } else {
+                dispatchFeedback(status, message, "error");
             }
         } finally {
             window.clearTimeout(timeout);
             form.dataset.assignmentSaving = "false";
             button.disabled = false;
+            if (rejectedField instanceof HTMLElement && rejectedField.type !== "hidden") {
+                window.NeoFormFeedback.focus(rejectedField);
+            }
             syncDirtyState();
-            if (pendingFuelDataRefresh && !hasUnsavedControls()) await reloadPage();
+            if (pendingFuelDataRefresh && !hasUnsavedControls()) {
+                await reloadPage();
+                const rowId = row?.dataset.dispatchMissionId;
+                if (confirmed && !status?.isConnected && rowId) dispatchFeedback(root.querySelector(
+                    `[data-dispatch-mission-id="${CSS.escape(rowId)}"] [data-assignment-save-status]`
+                ), "Saved", "success");
+            }
         }
     };
 

@@ -14,6 +14,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.extensions import db
 from app.services.departure_labels import departure_occurrences, destination_label, operation_departure_occurrences
+from app.services.form_feedback import FormFieldError
 from app.services.request_cache import request_cached
 from app.services.neoscorpion_transfer_fuel import parse_transfer_fuel_gallons
 from app.models import (
@@ -2067,17 +2068,15 @@ def _save_dispatch_assignment(gateway, form, *, include_legacy_fields):
                 )
 
     if requested_fueler_id != current_fueler_id and requested_fueler_id is not None:
-        _validate_nightly_fueler_assignment(
-            gateway,
-            operation,
-            requested_fueler_id,
-        )
+        try:
+            _validate_nightly_fueler_assignment(gateway, operation, requested_fueler_id)
+        except ValueError as error:
+            raise FormFieldError("assigned_fueler_user_id", str(error)) from error
     if requested_truck_id != current_truck_id and requested_truck_id is not None:
-        _validate_nightly_truck_assignment(
-            gateway,
-            operation,
-            requested_truck_id,
-        )
+        try:
+            _validate_nightly_truck_assignment(gateway, operation, requested_truck_id)
+        except ValueError as error:
+            raise FormFieldError("assigned_truck_id", str(error)) from error
 
     changed = False
     now_utc = datetime.utcnow()
@@ -6182,7 +6181,6 @@ def deactivate_truck(gateway, form, user=None):
 
 
 def save_settings(gateway, form):
-    from app.services.form_feedback import FormFieldError
 
     row_height = None
     if "mission_row_height_percent" in form:
