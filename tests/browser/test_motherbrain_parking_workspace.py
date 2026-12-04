@@ -68,6 +68,7 @@ class ParkingWorkspaceBrowserTest(unittest.TestCase):
                         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
                         if name == "plan":
                             self.check_plan(page, width, env, op_id)
+                            self.check_optimizer_feedback(page)
                         else:
                             self.check_rules(page, width)
                 finally:
@@ -166,6 +167,28 @@ class ParkingWorkspaceBrowserTest(unittest.TestCase):
             remove.locator("[name=tail_number]").select_option("N404UP")
             remove.get_by_role("button").click()
             expect(lane).to_have_attribute("data-occupied-tail", "")
+
+    def check_optimizer_feedback(self, page):
+        optimizer = page.locator("#parking-optimizer")
+        options = optimizer.locator(".parking-optimizer-form")
+        options.locator("[name=include_remote]").check()
+        options.locator("[name=include_throat]").uncheck()
+        with page.expect_navigation(wait_until="load"):
+            options.get_by_role("button", name="Suggest Plan").click()
+        expect(optimizer.get_by_text("Parking preview ready.")).to_have_css("color", "rgb(162, 242, 196)")
+        apply = optimizer.get_by_role("button", name="Apply Suggested Plan")
+        confirmation = optimizer.locator("[name=confirm_apply]")
+        apply.click()
+        field_error = optimizer.locator("[name=confirm_apply] + .form-feedback-field")
+        expect(field_error).to_have_css("color", "rgb(255, 176, 184)")
+        expect(confirmation).to_be_focused()
+        confirmation.check()
+        optimizer.locator("[name=expected_plan_revision]").evaluate("field => field.value = 'old-test-revision'")
+        with page.expect_navigation(wait_until="load"):
+            apply.click()
+        expect(optimizer.locator("[data-feedback-state=error]")).to_be_visible()
+        expect(options.locator("[name=include_remote]")).to_be_checked()
+        expect(options.locator("[name=include_throat]")).not_to_be_checked()
 
     def check_rules(self, page, width):
         for group in ("flight-rules", "physical-restrictions", "optimizer-configuration"):

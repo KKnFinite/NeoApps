@@ -132,3 +132,12 @@
     }
     .mb-parking .parking-rules-row-actions button { min-height: 40px; }
 }
+.parking-optimizer-apply-form .parking-checkbox:has(.form-feedback-field) {
+    display: flex;
+    flex-wrap: wrap;
+}
+
+.parking-optimizer-apply-form .form-feedback-field {
+    flex-basis: 100%;
+    order: 1;
+}

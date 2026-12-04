@@ -1210,11 +1210,16 @@ def parking_plan_operation(operation_id):
     live_context = _parking_plan_live_context(gateway, context, bundle=bundle)
     if context.get("parking_physical_alert_sync", {}).get("changed"):
         db.session.commit()
+    optimizer_defaults = parking_optimizer_default_options(gateway)
+    for option in ("include_remote", "include_throat"):
+        value = request.args.get(option)
+        if value in ("0", "1"):
+            optimizer_defaults[option] = value == "1"
     return render_template(
         "neomotherbrain/parking_plan.html",
         gateway=gateway,
         selection_mode=False,
-        optimizer_defaults=parking_optimizer_default_options(gateway),
+        optimizer_defaults=optimizer_defaults,
         optimizer_preview=None,
         can_run_parking_optimizer=user_can(PARKING_OPTIMIZER_RUN_PERMISSION),
         can_apply_parking_optimizer=user_can(PARKING_OPTIMIZER_APPLY_PERMISSION),
@@ -1266,7 +1271,10 @@ def optimize_parking_plan(operation_id):
             tail_rows=context["tail_rows"],
             message="Optimizer failed before solver completed. Please try again.",
         )
-        flash("Suggest Plan failed safely. Existing assignments were preserved.", "error")
+        flash_form_feedback("parking-optimizer", "Suggest Plan failed safely. Existing assignments were preserved.", "error")
+    else:
+        if optimizer_preview["can_apply_preview"]:
+            flash_form_feedback("parking-optimizer", "Parking preview ready.")
     if context.get("parking_physical_alert_sync", {}).get("changed"):
         db.session.commit()
     return render_template(
@@ -1302,22 +1310,23 @@ def apply_parking_plan_optimizer(operation_id):
 
     include_remote = request.form.get("include_remote") == "1"
     include_throat = request.form.get("include_throat") == "1"
+    return_to_optimizer = url_for(
+        "neomotherbrain.parking_plan_operation", operation_id=operation.id,
+        include_remote=int(include_remote), include_throat=int(include_throat), _anchor="parking-optimizer",
+    )
     if request.form.get("confirm_apply") != "1":
-        flash("Confirm optimizer apply before writing suggested assignments.", "error")
-        return redirect(url_for("neomotherbrain.parking_plan_operation", operation_id=operation.id))
+        flash_form_feedback("parking-optimizer", "Confirm optimizer apply before writing suggested assignments.", "error")
+        return redirect(return_to_optimizer)
 
     conflict = optimizer_revision_conflict(
         operation,
         request.form.get("expected_plan_revision"),
     )
     if conflict:
-        return _parking_plan_response(
-            False,
-            conflict["message"],
-            status=409,
-            payload={"conflict": conflict},
-            operation_id=operation.id,
-        )
+        if _wants_json_response():
+            return _parking_plan_response(False, conflict["message"], status=409, payload={"conflict": conflict})
+        flash_form_feedback("parking-optimizer", conflict["message"], "error")
+        return redirect(return_to_optimizer)
 
     try:
         result = apply_parking_optimizer_plan(
@@ -1333,11 +1342,10 @@ def apply_parking_plan_optimizer(operation_id):
             operation.id,
         )
         db.session.rollback()
-        flash("Optimizer apply failed safely. Existing assignments were preserved.", "error")
-        return redirect(url_for("neomotherbrain.parking_plan_operation", operation_id=operation.id))
+        flash_form_feedback("parking-optimizer", "Optimizer apply failed safely. Existing assignments were preserved.", "error")
+        return redirect(return_to_optimizer)
     context = parking_plan_context(gateway, operation=operation)
-    category = "info" if result["ok"] else "error"
-    flash(result["message"], category)
+    flash_form_feedback("parking-optimizer", result["message"], "success" if result["ok"] else "error")
     for skipped in result.get("skipped", [])[:3]:
         flash(f"{skipped['tail']}: {skipped['reason']}", "warning")
     if result.get("preview", {}).get("unassigned_tails"):
@@ -1346,7 +1354,7 @@ def apply_parking_plan_optimizer(operation_id):
             "warning",
         )
     db.session.commit()
-    return redirect(url_for("neomotherbrain.parking_plan_operation", operation_id=operation.id))
+    return redirect(return_to_optimizer)
 
 
 @bp.route("/motherbrain/parking-plan/<int:operation_id>/state")
