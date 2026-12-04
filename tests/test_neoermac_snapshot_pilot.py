@@ -141,6 +141,23 @@ def set_session(app, client, index=0):
         session.update(_user_id=user_id, _fresh=True, auth_session_version=version)
 
 
+@contextmanager
+def disposable_writer_binding(app):
+    from app.services.neoermac_publication_fence import bind_coordinator
+    assert_disposable(app.config["SQLALCHEMY_DATABASE_URI"])
+    group = "neo87_fixture_" + uuid4().hex
+    with app.app_context(), db.engine.begin() as conn:
+        login = conn.scalar(text("SELECT quote_ident(session_user)"))
+        conn.exec_driver_sql(f"CREATE ROLE {group} NOLOGIN")
+        conn.exec_driver_sql(f"GRANT {group} TO {login}")
+        bind_coordinator(conn, group)
+    try:
+        yield
+    finally:
+        with app.app_context(), db.engine.begin() as conn:
+            conn.exec_driver_sql(f"DROP ROLE {group}")
+
+
 class FileSnapshotTest(unittest.TestCase):
     def test_independent_process_reads_and_invalidates_the_same_file(self):
         import subprocess

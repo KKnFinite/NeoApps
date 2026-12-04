@@ -1,6 +1,6 @@
 """Opt-in PostgreSQL migration for the Ermac pilot. Never part of web startup."""
 
-from sqlalchemy import func, inspect
+from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import with_expression
 
 from app.models import SortDateOperation
@@ -22,6 +22,22 @@ QUALIFICATION = frozenset(("sort_date_missions", "sort_date_operations", "master
                            "neoermac_building_lineups", "gateway_sort_matrix", "sort_timeline_sort_settings"))
 MISSION_QUALIFIERS = ("id", "sort_date_operation_id", "gateway_code", "mission_type", "master_flight_schedule_id",
                       "ramp_load_completed_at_utc", "master_retirement::jsonb")
+
+
+def bind_coordinator(connection, role):
+    """Explicit migration step. Never create a login or grant role membership."""
+    group = connection.execute(text("""SELECT quote_literal(rolname) FROM pg_roles
+        WHERE rolname=:role AND NOT (rolcanlogin OR rolsuper OR rolcreaterole OR rolcreatedb
+            OR rolreplication OR rolbypassrls) AND left(rolname, 3) <> 'pg_'"""), {"role": role}).scalar_one()
+    schema = connection.dialect.identifier_preparer.quote_identifier(connection.scalar(text("SELECT current_schema()")))
+    body = connection.scalar(text("SELECT quote_literal(:body)"), {"body": f"SELECT {group}::name"})
+    connection.exec_driver_sql(f"CREATE OR REPLACE FUNCTION {schema}.ermac_writer_policy() RETURNS name "
+                               f"LANGUAGE sql STABLE SET search_path=pg_catalog AS {body}")
+
+
+def seal_coordinated_write(connection):
+    connection.execute(text("SELECT set_config('neoapps.ermac_commit_guard','sealed',true)")
+                       .execution_options(ermac_internal=True))
 
 
 def stamp_expression(gateway_id, operation_id):
@@ -59,6 +75,10 @@ def install(connection):
     connection.exec_driver_sql("SET LOCAL lock_timeout = '3s'")
     schema = connection.exec_driver_sql("SELECT current_schema()").scalar_one()
     quoted = connection.dialect.identifier_preparer.quote_identifier(schema)
+    # Reapplying the schema must never remove an existing coordinator binding.
+    if not connection.scalar(text("SELECT to_regprocedure(:fn)"), {"fn": f"{quoted}.ermac_writer_policy()"}):
+        connection.exec_driver_sql(f"CREATE FUNCTION {quoted}.ermac_writer_policy() RETURNS name "
+                                   "LANGUAGE sql STABLE SET search_path=pg_catalog AS 'SELECT NULL::name'")
     SCHEMA.create_all(connection)
     connection.exec_driver_sql(f"ALTER TABLE {quoted}.node_finalization_pilot_state ADD COLUMN IF NOT EXISTS "
                                "continuity_broken boolean NOT NULL DEFAULT false")
@@ -74,8 +94,12 @@ def install(connection):
     connection.exec_driver_sql(f"""
         CREATE OR REPLACE FUNCTION {quoted}.ermac_publication_stamp(integer, integer) RETURNS text
         LANGUAGE sql STABLE STRICT SET search_path = pg_catalog, {quoted} AS $body$
-        SELECT concat(coalesce((SELECT revision FROM node_finalization_pilot_epochs WHERE scope=-$1::bigint), 0),
-                      '/', coalesce((SELECT revision FROM node_finalization_pilot_epochs WHERE scope=$2), 0))
+        SELECT concat(CASE WHEN ermac_writer_policy() IS NULL THEN 'unbound:' END,
+                      coalesce((SELECT revision FROM node_finalization_pilot_epochs WHERE scope=-$1::bigint), 0),
+                      '/', coalesce((SELECT revision FROM node_finalization_pilot_epochs WHERE scope=$2), 0),
+                      (SELECT concat('/direct:', extract(epoch FROM deadline)::text)
+                         FROM node_finalization_pilot_state
+                        WHERE operation_id=$2 AND node='ermac' AND gateway_id=$1 AND phase='suspended'))
         $body$""")
     for table in sorted(SOURCES):
         for action, relations in (("INSERT", ("new_rows",)), ("DELETE", ("old_rows",)),
@@ -107,8 +131,28 @@ def install(connection):
                 if action == "UPDATE":
                     fields = ("id", "gateway_id", "gateway_code", "sort_date", "sort_name", "archived_at_utc", "locked_at_utc")
                     old, new = (", ".join(f"{alias}.{f}" for f in fields) for alias in ("o", "n"))
-                    priority = (f"CASE WHEN EXISTS (SELECT 1 FROM old_rows o FULL JOIN new_rows n ON o.id=n.id "
-                                f"WHERE ROW({old}) IS DISTINCT FROM ROW({new})) THEN 2 ELSE 1 END")
+                    priority = (f"coalesce((SELECT max(CASE WHEN ROW({old}) IS DISTINCT FROM ROW({new}) THEN 2 "
+                                "WHEN o.mission_removals::jsonb IS DISTINCT FROM n.mission_removals::jsonb THEN 1 "
+                                "ELSE 0 END) FROM old_rows o FULL JOIN new_rows n ON o.id=n.id),0)")
+            if action == "UPDATE" and table in (
+                    "gateways", "gateway_sort_matrix", "sort_timeline_settings", "sort_timeline_sort_settings",
+                    "master_flight_schedules", "neoermac_building_lineups"):
+                from app.services.neoermac_building_lineup import DESTINATION_FIELDS
+                fields = {
+                    "gateways": ("id", "code", "is_active"),
+                    "gateway_sort_matrix": ("id", "gateway_id", "gateway_code", "day_of_week", "sort_name", "is_active"),
+                    "sort_timeline_settings": ("id", "gateway_id", "gateway_code"),
+                    "sort_timeline_sort_settings": ("id", "settings_id", "gateway_id", "gateway_code", "sort_name",
+                                                   "sort_window_start_local", "sort_window_end_local"),
+                    "master_flight_schedules": ("id", "gateway_id", "gateway_code", "sort_name", "mission_type",
+                                               "flight_number", "origin", "destination", "active", "active_days"),
+                    "neoermac_building_lineups": ("id", "gateway_id", "runout_key", *DESTINATION_FIELDS,
+                                                 "flight_assignments::jsonb"),
+                }[table]
+                old, new = (", ".join(f"{alias}.{f}" for f in fields) for alias in ("o", "n"))
+                level = 1 if table in ("master_flight_schedules", "neoermac_building_lineups") else 2
+                priority = (f"CASE WHEN EXISTS (SELECT 1 FROM old_rows o FULL JOIN new_rows n ON o.id=n.id "
+                            f"WHERE ROW({old}) IS DISTINCT FROM ROW({new})) THEN {level} ELSE 0 END")
             mark = "" if table == "node_finalization_pilot_state" else f"""
                         IF priority > coalesce((marks ->> (target.gateway::text))::integer, -1) THEN
                             marks := marks || jsonb_build_object(target.gateway::text, priority);
@@ -122,11 +166,20 @@ def install(connection):
             connection.exec_driver_sql(f"""
                 CREATE OR REPLACE FUNCTION {quoted}.{name}() RETURNS trigger LANGUAGE plpgsql
                 SET search_path = pg_catalog, {quoted} AS $body$
-                DECLARE target record; xid bigint := txid_current(); priority integer := {priority};
+                DECLARE target record; xid bigint := txid_current(); priority integer := {priority}; writer_group name;
                         marks jsonb := coalesce(nullif(current_setting('neoapps.ermac_writes', true), ''), '{{}}')::jsonb;
                 BEGIN
                     FOR target IN SELECT DISTINCT gateway, scope FROM ({targets}) s
                                   WHERE gateway IS NOT NULL AND scope IS NOT NULL ORDER BY gateway, scope LOOP
+                        IF priority > 0 THEN
+                            writer_group := ermac_writer_policy();
+                            IF writer_group IS NOT NULL THEN
+                                IF NOT pg_has_role(session_user, writer_group, 'MEMBER') THEN
+                                    RAISE insufficient_privilege USING MESSAGE='Use the coordinated lifecycle writer';
+                                END IF;
+                                PERFORM set_config('neoapps.ermac_commit_guard','pending',true);
+                            END IF;
+                        END IF;
                         PERFORM pg_advisory_xact_lock(hashtext('node-finalization:ermac'), target.gateway);
                         INSERT INTO node_finalization_pilot_epochs AS e (scope, revision) VALUES (target.scope, xid)
                         ON CONFLICT (scope) DO UPDATE SET revision = excluded.revision WHERE e.revision <> excluded.revision;
@@ -164,6 +217,17 @@ def install(connection):
         WHEN (OLD.ramp_load_completed_at_utc IS NOT NULL AND NEW.ramp_load_completed_at_utc IS NULL)
         EXECUTE FUNCTION {quoted}.ermac_remember_lost_rlc()""")
     _install_lineup_continuity(connection, quoted)
+    connection.exec_driver_sql(f"""CREATE OR REPLACE FUNCTION {quoted}.ermac_verify_write_handoff() RETURNS trigger
+        LANGUAGE plpgsql SET search_path=pg_catalog AS $$ BEGIN
+            IF current_setting('neoapps.ermac_commit_guard',true)='pending' THEN
+                RAISE EXCEPTION 'Lifecycle write reached commit without a handoff or canonical fallback';
+            END IF;
+            RETURN NULL;
+        END $$""")
+    connection.exec_driver_sql(f"DROP TRIGGER IF EXISTS ermac_verify_handoff ON {quoted}.node_finalization_pilot_epochs")
+    connection.exec_driver_sql(f"""CREATE CONSTRAINT TRIGGER ermac_verify_handoff AFTER INSERT OR UPDATE
+        ON {quoted}.node_finalization_pilot_epochs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+        EXECUTE FUNCTION {quoted}.ermac_verify_write_handoff()""")
 
 
 def _install_lineup_continuity(connection, quoted):

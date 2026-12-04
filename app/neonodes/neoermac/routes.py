@@ -81,7 +81,7 @@ from app.services.neoermac_upcoming_pulls import fill_upcoming_pull
 from app.services.permission_rules import user_can
 from app.services import neostaffing as staffing_service
 from app.services.neoermac_snapshot_pilot import (
-    arm_deadline, clock, open_physical_window, pilot_page_refresh, pilot_state, pilot_store, reconcile,
+    arm_deadline, clock, coordinated, open_physical_window, pilot_page_refresh, pilot_state, pilot_store, reconcile,
 )
 from app.services import node_finalization
 from app.services.neoermac_final_capsule import finalized_receipts, load_screen
@@ -475,8 +475,8 @@ def building_lineup_state():
     if not access["can_view"]:
         return jsonify({"ok": False, "error": "Access denied."}), 403
     operation = current_upcoming_pulls_operation(gateway)
+    refresh = neoermac_live_refresh_status(gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY)
     if pilot_store() is not None:
-        refresh = neoermac_live_refresh_status(gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY)
 
         def lineup_delta(content):
             state = dict(content["state"])
@@ -500,7 +500,7 @@ def building_lineup_state():
             "changed": changed,
             **changed_payload,
             "revision": revision,
-            "refresh": neoermac_live_refresh_status(gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY),
+            "refresh": refresh,
         }
     )
 
@@ -810,6 +810,7 @@ def door_view_state():
     try:
         selected_door = request.args.get("door", "")
         operation = current_door_view_operation(gateway)
+        refresh_status = neoermac_refresh_status(gateway, operation=operation)
         if pilot_store() is not None:
             normalized = normalize_door(selected_door)
             if normalized not in get_outbound_door_options():
@@ -818,7 +819,7 @@ def door_view_state():
             supervised = tuple(sorted(_current_user_supervised_doors(gateway)))
             workspace_doors = _uld_workspace_doors(supervised, normalized)
             can_edit = access["can_edit"]
-            refresh = neoermac_refresh_status(gateway, operation=operation)
+            refresh = refresh_status
 
             def door_content(pub_gateway, pub_operation):
                 from app.services.uld_requests import uld_workspace_state_payload
@@ -831,18 +832,19 @@ def door_view_state():
                     request_records=bundle.uld_requests, event_records=bundle.uld_events, _publisher_partition=True)
                 return {"state": state, "workspace": workspace}
 
-            return pilot_state(gateway, operation, refresh, [normalized, list(supervised), can_edit],
+            pilot = pilot_state(gateway, operation, refresh, [normalized, list(supervised), can_edit],
                 door_content,
                 prepare=prepare_door_delivery,
                 viewer_delivery=lambda content, scope, status, prior: door_delivery(
                     content, workspace_doors, viewer_id, scope, status, prior))
+            if pilot is not None:
+                return pilot
         revision = door_view_poll_revision(
             gateway,
             selected_door,
             current_user.id,
             operation=operation,
         )
-        refresh_status = neoermac_refresh_status(gateway, operation=operation)
         client_revision = str(request.args.get("revision") or "").strip()
         if client_revision and client_revision == revision:
             return jsonify(
@@ -1037,7 +1039,7 @@ def _building_lineup_response(gateway, access, rows=None, status_code=200):
         can_view=access["can_view"],
         can_edit=access["can_edit"],
         refresh_status=pilot_page_refresh(gateway, current_upcoming_pulls_operation(gateway),
-            neoermac_live_refresh_status(gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY)) if request.method == "GET" and pilot_store() is not None
+            neoermac_live_refresh_status(gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY)) if request.method == "GET" and (pilot_store() is not None or coordinated())
             else neoermac_live_refresh_status(gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY),
         building_lineup_revision=upcoming_pulls_revision(gateway, include_lineup_choices=True),
     )

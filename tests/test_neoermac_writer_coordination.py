@@ -19,9 +19,10 @@ from app.models import SortDateMission, SortTimelineSortSetting
 from app.services import background_deadlines
 from app.services.neoermac_deadline_handoff import DeadlinePeers, atomic_json, file_gate
 from app.services.neoermac_snapshot_pilot import deadline_callback
-from app.services.operational_snapshots import SnapshotUnavailable
 from app.services.node_finalization import AUDIT, CAPSULE, current_state
-from tests.test_neoermac_snapshot_pilot import OPEN, URI, assert_disposable, disposable_fixture, make_app
+from tests.test_neoermac_snapshot_pilot import (
+    OPEN, URI, assert_disposable, disposable_fixture, disposable_writer_binding, make_app, set_session, state_path,
+)
 
 
 START = OPEN.astimezone(timezone.utc).replace(tzinfo=None)
@@ -78,11 +79,16 @@ def socket_writer(schema, directory, gateway, operation, uri, rollback):
     app = socket_app(uri, schema, directory)
     peer = DeadlinePeers(app)
     with file_gate(peer.root / f"gateway-{gateway}.lock", True), app.app_context():
+        class RejectedBusinessTransaction(Exception):
+            pass
+
         def reserve(gateway_id, operation_id, row):
             accepted = peer.reserve(gateway_id, operation_id, row)
             if rollback and not accepted:
                 raise AssertionError("The test requires an acknowledged proposal before rollback")
-            return accepted and not rollback
+            if rollback:
+                raise RejectedBusinessTransaction()
+            return accepted
 
         app.extensions["ermac_reserve_deadline"] = reserve
         with patch("app.services.neoermac_snapshot_pilot.arm_deadline", side_effect=lambda *a, **kw: os._exit(87)):
@@ -90,7 +96,7 @@ def socket_writer(schema, directory, gateway, operation, uri, rollback):
                                .values(ramp_load_completed_at_utc=START))
             try:
                 db.session.commit()
-            except SnapshotUnavailable:
+            except RejectedBusinessTransaction:
                 db.session.rollback()
                 if rollback:
                     return
@@ -126,15 +132,25 @@ class CoordinatedWriters(unittest.TestCase):
         assert_disposable(URI)
         self.spawn = multiprocessing.get_context("spawn")
 
-    def contract_roles(self, schema):
+    def contract_roles(self, schema, *, bind=False):
         """Actual separate logins on a generated schema. No live migration or application grants."""
         ordinary, coordinator, archiver = ("neo87_" + uuid4().hex for _ in range(3))
+        group = "neo87_" + uuid4().hex
         engine = create_engine(URI, connect_args={"options": f"-csearch_path={schema}"})
         with engine.begin() as conn:
             for role in (ordinary, coordinator, archiver):
                 conn.exec_driver_sql(f"CREATE ROLE {role} LOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB")
                 conn.exec_driver_sql(f"GRANT USAGE ON SCHEMA {schema} TO {role}")
                 conn.exec_driver_sql(f"GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {role}")
+            if bind:
+                from app.services.neoermac_publication_fence import bind_coordinator, install
+                conn.exec_driver_sql(f"CREATE ROLE {group} NOLOGIN")
+                conn.exec_driver_sql(f"GRANT {group} TO {coordinator}")
+                bind_coordinator(conn, group)
+                install(conn)
+                self.assertEqual(conn.scalar(text("SELECT ermac_writer_policy()")), group)
+                # Exercise the real trigger even when SQL privileges alone permit the column write.
+                conn.exec_driver_sql(f"GRANT UPDATE(ramp_load_completed_at_utc) ON sort_date_missions TO {ordinary}")
             # A narrow sample of noncritical DML, including same-column status changes.
             conn.exec_driver_sql(f"GRANT UPDATE (assigned_tail_number, departure_status) ON sort_date_missions TO {ordinary}")
             conn.exec_driver_sql(f"""CREATE FUNCTION fixture_cancellation_guard() RETURNS trigger
@@ -166,9 +182,49 @@ class CoordinatedWriters(unittest.TestCase):
             with engine.begin() as conn:
                 for role in (ordinary, coordinator, archiver):
                     conn.exec_driver_sql(f"DROP ROLE {role}")
+                if bind:
+                    conn.exec_driver_sql(f"DROP ROLE {group}")
             engine.dispose()
         self.addCleanup(cleanup)
         return tuple(make_url(URI).set(username=role) for role in (ordinary, coordinator, archiver))
+
+    def test_bound_writer_saves_with_no_owner_and_fences_physical_schedule_in_direct_mode(self):
+        from pathlib import Path
+        with disposable_fixture() as (app, op, directory, schema):
+            ordinary, coordinator, _ = self.contract_roles(schema, bind=True)
+            statement = update(SortDateMission).where(SortDateMission.sort_date_operation_id == op).values(
+                ramp_load_completed_at_utc=START)
+            for uri, expected in ((ordinary, "42501"), (coordinator, "P0001")):
+                engine = create_engine(uri, connect_args={"options": f"-csearch_path={schema}"})
+                try:
+                    with self.assertRaises(DBAPIError) as denied, engine.begin() as conn:
+                        conn.execute(statement)
+                    self.assertEqual(denied.exception.orig.pgcode, expected)
+                finally:
+                    engine.dispose()
+            writer = socket_app(coordinator, schema, directory)
+            with writer.app_context():
+                initial = current_state(op, "ermac")
+                gateway = initial["gateway_id"]
+                peer = DeadlinePeers(writer)
+                peer.first_window(gateway, op, (initial["opens_at"], initial["closes_at"]))
+                db.session.execute(statement)
+                db.session.commit()
+                self.assertEqual(current_state(op, "ermac")["phase"], "suspended")
+                self.assertEqual(db.session.scalar(select(func.count()).select_from(SortDateMission)
+                    .where(SortDateMission.ramp_load_completed_at_utc == START)), 4)
+                (Path(directory) / ".canonical-direct").touch()
+                writer.config["NEOERMAC_PILOT_ARM_DEADLINES"] = False
+                db.session.execute(update(SortTimelineSortSetting).where(SortTimelineSortSetting.sort_name=="night")
+                                   .values(sort_window_end_local=time(0, 18)))
+                db.session.commit()
+                self.assertEqual(peer.window_status(gateway, op), ((initial["opens_at"], START + timedelta(minutes=3)), True))
+                db.session.execute(statement.values(ramp_load_completed_at_utc=START + timedelta(minutes=1)))
+                db.session.commit()
+                self.assertEqual(db.session.scalar(select(func.count()).select_from(SortDateMission)
+                    .where(SortDateMission.ramp_load_completed_at_utc == START + timedelta(minutes=1))), 4)
+                db.session.remove()
+                db.engine.dispose()
 
     def test_uncoordinated_login_denied_critical_dml_can_save_ordinary_updates(self):
         with disposable_fixture() as (_, op, _, schema):
@@ -237,7 +293,7 @@ class CoordinatedWriters(unittest.TestCase):
 
     def trial(self, *, rollback=False, replace_owner=False, schedule=None):
         with disposable_fixture() as (app, op, directory, schema):
-            _, actor_uri, archive_uri = self.contract_roles(schema)
+            _, actor_uri, archive_uri = self.contract_roles(schema, bind=True)
             with app.app_context():
                 initial = current_state(op, "ermac")
                 gateway = initial["gateway_id"]
@@ -278,6 +334,8 @@ class CoordinatedWriters(unittest.TestCase):
                         # The server rolls back; from the workers' perspective it might have committed.
                         conn.close()
                     else:
+                        from app.services.neoermac_publication_fence import seal_coordinated_write
+                        seal_coordinated_write(conn)
                         conn.commit()
                         seal(committed=True)
             if replace_owner:
@@ -359,6 +417,32 @@ class CoordinatedWriters(unittest.TestCase):
     def test_worker_replacement_recovers_without_viewer(self):
         self.trial(replace_owner=True)
 
+    def test_manual_open_after_host_loss_recovers_live_direct_reads_only(self):
+        with disposable_fixture() as (app, op, _, _):
+            with app.app_context():
+                db.session.execute(update(SortDateMission).values(ramp_load_completed_at_utc=START))
+                db.session.commit()
+                row = current_state(op, "ermac")
+                gateway = row["gateway_id"]
+            with disposable_writer_binding(app):
+                app.config.update(NEOERMAC_PILOT_COORDINATED_WRITES=True, NEOERMAC_PILOT_ARM_DEADLINES=True)
+                peer = DeadlinePeers(app)
+                self.assertEqual(peer.window_status(gateway, op), (None, False))
+                client = app.test_client()
+                set_session(app, client)
+                self.assertEqual(client.get("/neoermac/view-outbound").status_code, 200)
+                self.assertEqual(peer.window_status(gateway, op), ((row["opens_at"], row["closes_at"]), False))
+                atomic_json(peer._window_path(gateway, op), {"intersection": None})
+                self.assertEqual(client.get("/neoermac/view-outbound").status_code, 200)
+                self.assertEqual(peer.window_status(gateway, op), ((row["opens_at"], row["closes_at"]), False))
+                packet = client.get(state_path("view-outbound") + f"&snapshot_operation={op}").get_json()
+                self.assertTrue(packet["changed"])
+                self.assertTrue(packet["refresh"]["auto_refresh_enabled"])
+                self.assertNotIn("lifecycle", packet)
+                with patch.object(background_deadlines, "utcnow", return_value=row["deadline"]):
+                    with peer.admission(gateway, op) as allowed:
+                        self.assertFalse(allowed)
+
     def test_concurrent_shortening_suppresses_both_workers_before_checkout(self):
         self.trial(schedule="commit")
 
@@ -368,17 +452,18 @@ class CoordinatedWriters(unittest.TestCase):
     def test_uncertain_clock_outcome_fails_closed_and_can_miss_a_real_deadline(self):
         self.trial(schedule="unknown")
 
-    def test_missing_owner_aborts_qualification_and_mission_update(self):
+    def test_missing_owner_commits_mission_and_suspends_optional_finalization(self):
         with disposable_fixture() as (app, op, _, _), app.app_context():
             app.config["NEOERMAC_PILOT_COORDINATED_WRITES"] = True
-            before = current_state(op, "ermac")
             db.session.execute(update(SortDateMission).values(ramp_load_completed_at_utc=START))
-            with self.assertRaises(SnapshotUnavailable):
-                db.session.commit()
-            db.session.rollback()
-            self.assertEqual(dict(current_state(op, "ermac")), dict(before))
+            db.session.commit()
+            row = current_state(op, "ermac")
+            self.assertEqual((row["phase"], row["deadline"]), ("suspended", START + timedelta(minutes=15)))
+            audit = db.session.execute(select(AUDIT).where(AUDIT.c.kind=="finalization_suspended")).one()
+            self.assertEqual(audit.details["reason"], "deadline_ownership_uncertain")
+            self.assertEqual(db.session.scalar(select(func.count()).select_from(CAPSULE)), 0)
             self.assertEqual(db.session.scalar(select(func.count()).select_from(SortDateMission)
-                .where(SortDateMission.ramp_load_completed_at_utc.is_not(None))), 0)
+                .where(SortDateMission.ramp_load_completed_at_utc.is_not(None))), 4)
 
     def test_writer_uses_physical_window_even_when_planning_window_excludes_operation(self):
         with disposable_fixture() as (app, op, _, _), app.app_context():
@@ -391,7 +476,7 @@ class CoordinatedWriters(unittest.TestCase):
             self.assertEqual((row["phase"], row["qualified_at"]), ("grace", START))
 
     def test_delayed_ack_keeps_full_grace_and_rearms_once_at_committed_deadline(self):
-        with disposable_fixture() as (app, op, _, _), app.app_context():
+        with disposable_fixture() as (app, op, _, _), disposable_writer_binding(app), app.app_context():
             app.config["NEOERMAC_PILOT_COORDINATED_WRITES"] = True
             proposed = {}
             def reserve(gateway, operation, ticket):
@@ -400,6 +485,10 @@ class CoordinatedWriters(unittest.TestCase):
                 return True
             app.extensions["ermac_reserve_deadline"] = reserve
             app.extensions["ermac_physical_admission"] = lambda *_: nullcontext(True)
+            app.config["NEOERMAC_PILOT_ARM_DEADLINES"] = True
+            initial = current_state(op, "ermac")
+            peer = DeadlinePeers(app)
+            peer.first_window(initial["gateway_id"], op, (initial["opens_at"], initial["closes_at"]))
             db.session.execute(update(SortDateMission).values(ramp_load_completed_at_utc=START))
             db.session.commit()
             row = current_state(op, "ermac")
@@ -415,5 +504,40 @@ class CoordinatedWriters(unittest.TestCase):
                 self.assertEqual(due, row["deadline"])
                 self.assertEqual(current_state(op, "ermac")["phase"], "grace")
                 app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] += timedelta(seconds=40)
+                callback()
+            self.assertEqual(current_state(op, "ermac")["phase"], "finalized")
+
+    def test_delayed_commit_or_missing_commit_confirmation_cannot_shorten_grace(self):
+        with disposable_fixture() as (app, op, _, _), disposable_writer_binding(app), app.app_context():
+            app.config.update(NEOERMAC_PILOT_COORDINATED_WRITES=True, NEOERMAC_PILOT_ARM_DEADLINES=True)
+            app.extensions["ermac_reserve_deadline"] = lambda *_: True
+            app.extensions["ermac_physical_admission"] = lambda *_: nullcontext(True)
+            initial = current_state(op, "ermac")
+            gateway = initial["gateway_id"]
+            peer = DeadlinePeers(app)
+            peer.first_window(gateway, op, (initial["opens_at"], initial["closes_at"]))
+            def delay_commit(connection):
+                app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = OPEN + timedelta(minutes=4)
+            event.listen(db.engine, "commit", delay_commit, once=True)
+            db.session.execute(update(SortDateMission).values(ramp_load_completed_at_utc=START))
+            db.session.commit()
+            row = current_state(op, "ermac")
+            self.assertEqual(row["deadline"], START + timedelta(minutes=15))
+            self.assertEqual(peer.confirmed_deadline(gateway, op, row["generation"], row["deadline"]),
+                             START + timedelta(minutes=19))
+            app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = OPEN + timedelta(minutes=15)
+            with patch.object(background_deadlines, "arm_bounded_deadline", return_value=True) as arm:
+                deadline_callback(gateway, op, row, expected_generation=row["generation"])()
+                arm.assert_called_once()
+                _, _, due, _, callback = arm.call_args.args
+                self.assertEqual(due, START + timedelta(minutes=19))
+                self.assertEqual(current_state(op, "ermac")["phase"], "grace")
+                app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = OPEN + timedelta(minutes=19)
+                receipt = peer._window_path(gateway, op).with_suffix(".committed")
+                saved = receipt.read_bytes()
+                receipt.unlink()
+                callback()
+                self.assertEqual(db.session.scalar(select(func.count()).select_from(CAPSULE)), 0)
+                receipt.write_bytes(saved)
                 callback()
             self.assertEqual(current_state(op, "ermac")["phase"], "finalized")

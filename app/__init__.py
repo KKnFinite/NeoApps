@@ -88,6 +88,9 @@ def create_app(config_class=Config, auto_bootstrap=False):
     register_liveness(app)
     from app.services.frost_resources import initialize as initialize_frost_priority
     initialize_frost_priority(app)
+    if app.testing:
+        from app.services.neoermac_snapshot_pilot import stop_closed_browser_request
+        app.before_request(stop_closed_browser_request)
     app.before_request(enforce_live_refresh_request_cadence)
     register_pwa_assets(app)
     from app.services.image_assets import register_image_assets

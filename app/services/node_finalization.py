@@ -76,6 +76,27 @@ def change_duration(gateway_id, node, sort_name, minutes, actor, at):
         db.session.execute(insert(SETTINGS).values(**scope, **values))
 
 
+def record_missed_deadlines(gateway_id, node, now):
+    """Called in an already authorized physical window under the gateway gate.
+
+    A past cutoff (or an explicitly abandoned deadline) is evidence that the
+    scheduled evaluation was missed. It is not evidence of flight completion.
+    """
+    rows = db.session.execute(select(STATE).where(
+        STATE.c.gateway_id == gateway_id, STATE.c.node == node, STATE.c.deadline <= now,
+        (STATE.c.phase == "suspended") | ((STATE.c.phase.in_(("grace", "reopened"))) & (STATE.c.closes_at <= now)),
+    ).order_by(STATE.c.operation_id).with_for_update()).mappings().all()
+    for row in rows:
+        scope = dict(operation_id=row["operation_id"], node=node)
+        generation = row["generation"] + 1
+        db.session.execute(update(STATE).where(_key(STATE, **scope)).values(
+            phase="suspended", generation=generation, deadline=None))
+        db.session.execute(insert(AUDIT).values(**scope, generation=generation, kind="finalization_missed",
+            recorded_at=now, details={"from": row["phase"], "scheduled_for": row["deadline"].isoformat(),
+                "scheduled_generation": row["generation"], "sort_close": row["closes_at"].isoformat()}))
+    return len(rows)
+
+
 def advance(operation, gateway_id, node, now, opens_at, closes_at, qualify, capture, *,
             actor=None, expected_generation=None, writer=False, prepare_deadline=None):
     """Caller owns the transaction, scope gate, window and authorization."""
@@ -86,6 +107,8 @@ def advance(operation, gateway_id, node, now, opens_at, closes_at, qualify, capt
     phase, deadline = old["phase"], old["deadline"]
     if actor is not None and (phase != "finalized" or old["generation"] != expected_generation):
         raise StaleTransition("The node changed. Reload Settings before reopening.")
+    if phase == "suspended":
+        return old
 
     evidence = qualify()
     eligible = not evidence["blockers"]
@@ -130,15 +153,25 @@ def advance(operation, gateway_id, node, now, opens_at, closes_at, qualify, capt
             and old["opens_at"] == opens_at and old["closes_at"] == closes_at):
         return old
     generation = old["generation"] + int(kind is not None)
-    if prepare_deadline and deadline and deadline < closes_at and (
-            kind or state is None or old["closes_at"] != closes_at):
-        accepted = prepare_deadline(generation, deadline)
-        if kind:
+    suspend_reason = None
+    if prepare_deadline and deadline and (
+            kind or state is None or old["opens_at"] != opens_at or old["closes_at"] != closes_at):
+        accepted = prepare_deadline(generation, deadline) if deadline < closes_at else None
+        if accepted is None:
+            suspend_reason = "physical_cutoff" if deadline >= closes_at else "deadline_ownership_uncertain"
+        elif kind:
             # A slow pre-commit acknowledgment cannot consume a new grace or reopen period.
             deadline += accepted - now
             if ready_since == now:
                 ready_since = accepted
             now = accepted
+            if deadline >= closes_at:
+                suspend_reason = "physical_cutoff"
+        if suspend_reason:
+            # Seal the abandoned deadline alongside the successful operational
+            # write. Other workers and restarted processes must see direct mode.
+            generation = old["generation"] + 1
+            phase, kind = "suspended", "finalization_suspended"
     final_generation = old["final_generation"]
     if kind and phase == "finalized":
         capture(generation, now)
@@ -156,5 +189,6 @@ def advance(operation, gateway_id, node, now, opens_at, closes_at, qualify, capt
             recorded_at=now, details={"from": old["phase"], "to": phase, "qualification": evidence,
                 "qualified_at": ready_since.isoformat() if ready_since else None,
                 "deadline": deadline.isoformat() if deadline else None,
-                "sort_close": closes_at.isoformat(), "final_generation": final_generation}))
+                "sort_close": closes_at.isoformat(), "final_generation": final_generation,
+                **({"reason": suspend_reason} if suspend_reason else {})}))
     return {**scope, **values, "transition": kind}

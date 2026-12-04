@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 import json
 from datetime import timezone
 import os
@@ -14,7 +15,7 @@ import subprocess
 import sys
 from threading import Lock, Thread
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
 
 import requests
@@ -39,6 +40,10 @@ def application():
     app = fixture.make_app(os.environ["NEO87_BENCH_URL"], os.environ["NEO87_BENCH_SCHEMA"],
                            pilot=os.environ.get("NEO87_BENCH_DIRECTORY") or None)
     app.config["NEOERMAC_PILOT_REBUILD_INTERVAL"] = int(os.environ.get("NEO87_BENCH_REBUILD_INTERVAL", "0"))
+    if app.config["NEOERMAC_SNAPSHOT_PILOT_DIR"] and os.environ.get("NEO87_BENCH_COORDINATED") == "1":
+        from app.services.neoermac_deadline_handoff import start_for_archive_worker
+        app.config.update(NEOERMAC_PILOT_COORDINATED_WRITES=True, NEOERMAC_PILOT_ARM_DEADLINES=True)
+        start_for_archive_worker(app)
 
     def count(name):
         if has_request_context():
@@ -165,10 +170,29 @@ def exercise(app, base, path, relay, http_relay, viewers, duration, burst, displ
         name = app.config["SESSION_COOKIE_NAME"]
         cookies.append({name: client.get_cookie(name).value})
     revisions, options = ["initial"] * viewers, [{} for _ in range(viewers)]
+    scoped_operation = None
+    if app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR") and os.environ.get("NEO87_BENCH_COORDINATED") == "1":
+        from app.models import SortDateOperation
+        with app.app_context():
+            scoped_operation = SortDateOperation.query.one().id
+        # Get the same signed scope an actual authenticated tab receives. Page
+        # loads precede the timed state-request workload in both benchmark arms.
+        sessions = {}
+        for index in range(viewers):
+            account = index % 10
+            if account not in sessions:
+                with requests.Session() as tab:
+                    tab.cookies.update(cookies[index])
+                    with tab.get(base + "/neoermac/view-outbound", timeout=15) as page:
+                        page.raise_for_status()
+                        sessions[account] = requests.utils.dict_from_cookiejar(tab.cookies)
+            cookies[index] = sessions[account]
     writer_counts = Counter()
     if service_writers:
         service = requests.Session()
-        page = service.get(base + "/neoermac/view-outbound", cookies=cookies[0], timeout=15)
+        for name, value in cookies[0].items():
+            service.cookies.set(name, value, domain=urlsplit(base).hostname, path="/")
+        page = service.get(base + "/neoermac/view-outbound", timeout=15)
         page.raise_for_status()
         token = re.search(r'name="csrf-token" content="([^"]+)"', page.text).group(1)
 
@@ -187,6 +211,8 @@ def exercise(app, base, path, relay, http_relay, viewers, duration, burst, displ
         screen = ("view-outbound" if display_edit and index == 0
                   else fixture.SCREENS[index % len(fixture.SCREENS)])
         url = base + fixture.state_path(screen, revisions[index])
+        if scoped_operation:
+            url += f"&snapshot_operation={scoped_operation}"
         args = urlencode(options[index])
         if args and len(url + args) < 12000:
             url += "&" + args
@@ -256,6 +282,8 @@ def exercise(app, base, path, relay, http_relay, viewers, duration, burst, displ
             time.sleep(max(0, scheduled - time.monotonic()))
             if burst and tick == 1:
                 burst_work = writer.submit(burst_edits)
+            elif burst and tick > 1 and burst_work.done():
+                burst_work.result()
             elif not burst and tick == duration // (2 * INTERVAL):
                 edit_at, probe = edit()
             before_wire = wire()
@@ -409,8 +437,10 @@ def main():
         parser.error("Mixed writes must run in the measured service.")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     results = []
-    with fixture.disposable_fixture(missions=60, users=10, populated=True,
-                                    install_pilot=not args.baseline_only) as (app, _, root, schema):
+    with (fixture.disposable_fixture(missions=60, users=10, populated=True,
+                                    install_pilot=not args.baseline_only) as (app, _, root, schema),
+          fixture.disposable_writer_binding(app) if args.pilot_only and os.environ.get("NEO87_BENCH_COORDINATED")=="1"
+          else nullcontext()):
         for count in args.viewers:
             trials = [] if args.baseline_only else [(True, interval) for interval in args.rebuild_intervals]
             if not args.pilot_only:

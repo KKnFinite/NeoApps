@@ -35,10 +35,11 @@ def atomic_json(path, value):
 
 
 @contextmanager
-def file_gate(path, exclusive):
+def file_gate(path, exclusive, *, wait=True):
     import fcntl
     with path.open("a+b") as file:
-        fcntl.flock(file, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+        mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+        fcntl.flock(file, mode if wait else mode | fcntl.LOCK_NB)
         yield
 
 
@@ -47,11 +48,12 @@ class DeadlinePeers:
 
     def __init__(self, app):
         if not (app.testing and app.config.get("NEOERMAC_PILOT_COORDINATED_WRITES")
-                and app.config.get("NEOERMAC_PILOT_ARM_DEADLINES")
                 and app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR") and hasattr(socket, "SO_PEERCRED")):
             raise RuntimeError("Requires an explicitly coordinated Linux test pilot")
         self.app = app
-        self.root = Path(app.config["NEOERMAC_SNAPSHOT_PILOT_DIR"]) / "deadline-peers"
+        parent = Path(app.config["NEOERMAC_SNAPSHOT_PILOT_DIR"])
+        parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.root = parent / "deadline-peers"
         self.root.mkdir(mode=0o700, exist_ok=True)
         directory = self.root.lstat()
         if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.getuid() or directory.st_mode & 0o077:
@@ -205,20 +207,69 @@ class DeadlinePeers:
         return self.root / f"window-{gateway}-{operation}.json"
 
     @staticmethod
-    def _window(path):
+    def _read_window(path):
         with path.open("rb") as file:
             raw = file.read(257)
         if len(raw) > 256:
             raise ValueError("Oversize physical window")
         values = json.loads(raw)
+        pending = isinstance(values, dict)
+        if pending:
+            if set(values) != {"intersection"}:
+                raise ValueError("Invalid pending physical window")
+            values = values["intersection"]
         if values is None:
-            return None
+            return None, not pending
         if not isinstance(values, list) or len(values) != 2:
             raise ValueError("Invalid physical window")
         start, end = map(datetime.fromisoformat, values)
         if start.tzinfo is not None or end.tzinfo is not None or start >= end:
             raise ValueError("Invalid UTC physical window")
-        return start, end
+        return (start, end), not pending
+
+    @classmethod
+    def _window(cls, path):
+        return cls._read_window(path)[0]
+
+    def window_status(self, gateway, operation):
+        try:
+            return self._read_window(self._window_path(gateway, operation))
+        except (OSError, ValueError, TypeError):
+            return None, False
+
+    def confirm_commit(self, gateway, operation, generation, deadline, safe_due):
+        # At most one receipt per Sort. A late after-commit hook can at worst
+        # suspend an optimization; matching both generation and deadline is compulsory.
+        path = self._window_path(gateway, operation).with_suffix(".committed")
+        atomic_json(path, [generation, deadline.isoformat(), safe_due.isoformat()])
+
+    def confirmed_deadline(self, gateway, operation, generation, deadline):
+        path = self._window_path(gateway, operation).with_suffix(".committed")
+        try:
+            with path.open("rb") as source:
+                data = source.read(194)
+            if len(data) >= 194:
+                return None
+            gen, due, safe = json.loads(data)
+            safe = datetime.fromisoformat(safe)
+            if gen == generation and due == deadline.isoformat() and safe.tzinfo is None and safe >= deadline:
+                return safe
+        except (OSError, ValueError, TypeError):
+            pass
+        return None
+
+    def first_window(self, gateway, operation, interval, *, direct_only=False, verified_read=False):
+        """A verified manual view can restore reads without authorizing an orphaned timer."""
+        path = self._window_path(gateway, operation)
+        with file_gate(self.root / f"gateway-{gateway}.lock", True, wait=not verified_read):
+            if path.exists():
+                if not verified_read or self.window_status(gateway, operation)[0] == interval:
+                    return
+                # A locked read of the committed clock can restore screen service.
+                # A previously ambiguous permit must never revive a prior timer.
+                direct_only = True
+            values = [t.isoformat() for t in interval]
+            atomic_json(path, {"intersection": values} if direct_only else values)
 
     @contextmanager
     def change_windows(self, changes):
@@ -238,8 +289,9 @@ class DeadlinePeers:
                                            or window[0] >= window[1]):
                     raise ValueError("Invalid UTC physical window")
 
-        def store(scope, interval):
-            atomic_json(paths[scope], [t.isoformat() for t in interval] if interval else None)
+        def store(scope, interval, *, pending=False):
+            value = [t.isoformat() for t in interval] if interval else None
+            atomic_json(paths[scope], {"intersection": value} if pending else value)
 
         with ExitStack() as locks:
             for gateway in sorted({gateway for gateway, _ in changes}):
@@ -253,7 +305,7 @@ class DeadlinePeers:
                     start, end = max(original[0], proposed[0]), min(original[1], proposed[1])
                     if start < end:
                         intersection = start, end
-                store(scope, intersection)
+                store(scope, intersection, pending=True)
             sealed = False
 
             def seal(*, committed):
@@ -270,12 +322,42 @@ class DeadlinePeers:
                 sealed = True
 
     @contextmanager
+    def stage_schedule(self, gateways, proposed):
+        """Ordinary application schedule writers already own the database gateway gates.
+
+        Rebuild all local permits they invalidate, including scopes removed by
+        the transaction. A crash or unknown COMMIT leaves the intersection.
+        """
+        with ExitStack() as locks:
+            for gateway in sorted(gateways):
+                locks.enter_context(file_gate(self.root / f"gateway-{gateway}.lock", True))
+            scopes = set(proposed)
+            for gateway in gateways:
+                for path in self.root.glob(f"window-{gateway}-*.json"):
+                    operation = int(path.stem.rsplit("-", 1)[1])
+                    scopes.add((gateway, operation))
+            for scope in sorted(scopes):
+                before, _ = self.window_status(*scope)
+                after = proposed.get(scope)
+                overlap = None
+                if before and after:
+                    start, end = max(before[0], after[0]), min(before[1], after[1])
+                    if start < end:
+                        overlap = [start.isoformat(), end.isoformat()]
+                atomic_json(self._window_path(*scope), {"intersection": overlap})
+            def committed():
+                for scope in sorted(scopes):
+                    window = proposed.get(scope)
+                    atomic_json(self._window_path(*scope), [t.isoformat() for t in window] if window else None)
+            yield committed
+
+    @contextmanager
     def admission(self, gateway, operation):
         path = self._window_path(gateway, operation)
         with file_gate(self.root / f"gateway-{gateway}.lock", False):
             try:
-                window = self._window(path)
-                allowed = bool(window and window[0] <= background_deadlines.utcnow() < window[1])
+                window, confirmed = self._read_window(path)
+                allowed = bool(confirmed and window and window[0] <= background_deadlines.utcnow() < window[1])
             except (OSError, ValueError, TypeError):
                 allowed = False
             yield allowed
