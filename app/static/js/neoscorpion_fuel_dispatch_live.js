@@ -818,9 +818,10 @@
         window.NeoFormFeedback.status(output, message, state);
     };
     const assignmentFeedback = new WeakMap();
+    const assignmentFeedbackControl = control => control.closest(".neoscorpion-dispatch-combobox")?.trigger || control;
     for (const eventName of ["input", "change"]) {
         root.addEventListener(eventName, ({target}) => {
-            if (target.form) assignmentFeedback.get(target.form)?.clear(target);
+            if (target.form) assignmentFeedback.get(target.form)?.clear(assignmentFeedbackControl(target));
         });
     }
 
@@ -1846,6 +1847,7 @@
                     ? `NOT SAVED: ${error.message || "Unable to update this assignment."} Your selections are unsaved. Reload Fuel Dispatch to check the saved assignment before trying again.`
                     : "RESULT UNKNOWN: Assignment confirmation was not received. Your selections are unsaved. Reload Fuel Dispatch and check the saved assignment before trying again; do not resend blindly.";
             if (rejectedField instanceof HTMLElement && rejectedField.type !== "hidden") {
+                rejectedField = assignmentFeedbackControl(rejectedField);
                 fields.mark(rejectedField, error.message);
                 dispatchFeedback(status, "Not saved. Check the highlighted field.", "error");
             } else {

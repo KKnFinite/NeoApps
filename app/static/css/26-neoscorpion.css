@@ -238,10 +238,6 @@
     white-space: normal;
     overflow-wrap: anywhere;
 }
-.neoscorpion-dispatch-table--compact .neoscorpion-inline-select[aria-invalid="true"] {
-    display: block;
-    margin-bottom: 3px;
-}
 /* Arrival colors are independent of READY accents and departure urgency. SPEAR,
    critical assignment alerts and completed history keep their own styling. */
 .neoscorpion-dispatch-primary-row:not(.is-complete) { --arrival-text:#d5d8de; --arrival-weight:400; }

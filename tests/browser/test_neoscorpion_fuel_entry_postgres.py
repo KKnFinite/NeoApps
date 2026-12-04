@@ -45,29 +45,33 @@ class FuelEntryBrowserTest(TestCase):
                 self.fixture.ready(page, SCORPION + "/fuel-dispatch")
                 row = page.locator("[data-dispatch-mission-id]").filter(has_text=flight)
                 fuel = row.locator('[name="required_fuel"]')
-                fuel.fill("0.0")
+                fuel.fill("1.234")
                 with page.expect_response(lambda r: r.url.endswith("/fuel-dispatch/autosave")) as denied:
                     fuel.blur()
                 self.assertEqual(denied.value.status, 400)
                 expect(fuel.locator("xpath=following-sibling::*[1]")).to_have_css("color", "rgb(255, 176, 184)")
-                expect(fuel).to_have_value("0.0")
+                expect(fuel).to_have_value("1.234")
                 fuel.fill("25.0")
                 with page.expect_response(lambda r: r.url.endswith("/fuel-dispatch/autosave")) as saved:
                     fuel.blur()
                 self.assertEqual(saved.value.status, 200)
                 expect(fuel.locator("xpath=following-sibling::*[1]")).to_have_css("color", "rgb(162, 242, 196)")
                 truck = row.locator('[name="assigned_truck_id"]')
-                truck.evaluate("select => select.add(new Option('Unavailable truck', '2147483646', true, true))")
+                truck.evaluate("""select => {
+                    select.add(new Option('Unavailable truck', '2147483646', true, true));
+                    select.dispatchEvent(new Event('change', {bubbles: true}));
+                }""")
                 submit = row.locator("[data-dispatch-assignment-submit]")
                 with page.expect_response(lambda r: r.url.endswith("/fuel-dispatch/assignment")) as failure:
                     submit.click()
                 self.assertEqual(failure.value.status, 400)
-                error = truck.locator("xpath=following-sibling::*[1]")
+                picker = truck.locator("xpath=../button")
+                error = picker.locator("xpath=following-sibling::*[1]")
                 expect(error).to_have_css("color", "rgb(255, 176, 184)")
                 expect(error).to_contain_text("That truck is no longer selected")
-                expect(truck).to_be_focused()
+                expect(picker).to_be_focused()
                 expect(truck).to_have_value("2147483646")
-                self.assertGreaterEqual(error.bounding_box()["y"], truck.bounding_box()["y"] + truck.bounding_box()["height"])
+                self.assertGreaterEqual(error.bounding_box()["y"], picker.bounding_box()["y"] + picker.bounding_box()["height"])
                 truck.select_option(str(self.truck_id))
                 with page.expect_response(lambda r: r.url.endswith("/fuel-dispatch/assignment")) as confirmed:
                     submit.click()
