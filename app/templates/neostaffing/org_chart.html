@@ -94,7 +94,7 @@
 </section>
 <aside class="v11-panel" data-org-inspector>
 <h2>{{ selected.name if selected else 'Structure Inspector' }}</h2>
-{% if selected %}<p>{{ unit_type_labels[selected.unit_type] }} · {{ unit_path(selected) }}</p>
+{% if selected %}<p>{{ unit_type_labels[selected.unit_type] }}</p>{{ scope_breadcrumbs("Selected organizational unit") }}
 {% if selected.unit_type == 'work_area' %}
 <p>Required HC · {{ selected.required_headcount if selected.required_headcount is not none else 'Not set' }}</p>
 {% if can_edit_planned_staffing %}

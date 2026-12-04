@@ -21,6 +21,7 @@ LEVELS = {
 class AttendanceAuthority:
     person_id: int | None = None
     work_area_ids: frozenset = frozenset()
+    unit_ids: frozenset = frozenset()
 
 
 def attendance_authority(user, hierarchy=None):
@@ -67,12 +68,10 @@ def attendance_authority(user, hierarchy=None):
         operations = {unit_id for _, unit_id in rows if unit_id in units and units[unit_id].unit_type == "operation"}
         scopes.update(unit.id for unit in units.values() if unit.unit_type == "department"
                       and any(ancestor.id in operations for ancestor in ancestry(unit.id)))
-    areas = frozenset(
-        unit.id for unit in units.values()
-        if unit.unit_type == "work_area"
-        and any(ancestor.id in scopes for ancestor in ancestry(unit.id))
-    )
-    return AttendanceAuthority(person.id, areas)
+    area_paths = [ancestry(unit.id) for unit in units.values() if unit.unit_type == "work_area"]
+    allowed = [path for path in area_paths if any(ancestor.id in scopes for ancestor in path)]
+    return AttendanceAuthority(person.id, frozenset(path[0].id for path in allowed),
+                               frozenset(unit.id for path in allowed for unit in path))
 
 
 def require_attendance_assignments(user, assignments, person_ids, hierarchy):

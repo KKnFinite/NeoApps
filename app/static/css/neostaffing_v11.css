@@ -116,6 +116,15 @@ body:has(.v11-app) > .shell > .content {
 .v11-breadcrumb strong { color: var(--v11-text); }
 .v11-sort-chip { border: 1px solid var(--v11-border); border-radius: 7px; padding: 7px 9px; background: var(--v11-surface-2); font-size: 11px; font-weight: 700; white-space: nowrap; }
 .v11-scope { display: flex; align-items: center; justify-content: end; gap: 8px; min-width: 0; }
+.v11-scope-crumbs { min-width: 0; color: var(--v11-muted); font-size: 12px; }
+.v11-scope-crumbs ol { display:flex; flex-wrap:wrap; align-items:center; gap:2px 6px; margin:0; padding:0; list-style:none; }
+.v11-scope-crumbs li { display:inline-flex; align-items:center; gap:6px; min-width:0; overflow-wrap:anywhere; }
+.v11-scope-crumbs strong { color:var(--v11-text); }
+.v11-app .v11-scope-crumbs button {
+    min-height:32px; padding:0 2px; border:0; background:transparent; color:var(--v11-text);
+    font:inherit; text-decoration:underline; cursor:pointer;
+}
+.v11-scope:has(.v11-scope-crumbs) [data-scope-current] { display:none; }
 .v11-scope-picker { position: relative; min-width: 0; max-width: min(42vw, 390px); }
 .v11-scope-picker > summary {
     display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px;

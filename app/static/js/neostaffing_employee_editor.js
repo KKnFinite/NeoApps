@@ -89,6 +89,27 @@
       const classification = form.elements.classification;
       const syncSeniority = () => { date.required = classification.value !== 'seasonal'; date.setAttribute('aria-required', String(date.required)); };
       classification.addEventListener('change', syncSeniority); syncSeniority();
+      const conversion = form.querySelector('[data-employee-classification-change]');
+      const transferButton = form.querySelector('[data-employee-transfer]');
+      if (conversion) {
+        const confirm = form.elements.confirm_classification_change;
+        const flow = form.querySelector('.employee-shift-fields');
+        const syncConversion = () => {
+          const changing = classification.value !== classification.dataset.currentClassification;
+          conversion.hidden = !changing;
+          confirm.disabled = !changing;
+          confirm.required = changing;
+          confirm.checked = false;
+          if (transferButton) transferButton.hidden = changing;
+          if (flow) {
+            const management = classification.selectedOptions[0]?.parentElement.label === 'Management';
+            flow.hidden = management;
+            flow.disabled = management;
+          }
+        };
+        classification.addEventListener('change', syncConversion);
+        syncConversion();
+      }
       const savedFields = JSON.stringify([...new FormData(form)].filter(([key]) => key !== 'csrf_token'));
       const mutate = async (url, extra = {}) => {
         if (busy) return;
@@ -117,7 +138,6 @@
       });
       form.employeeDelete = () => mutate(form.dataset.deleteUrl,
         {confirm_delete:'yes',confirmed_employee_id:form.dataset.deleteId});
-      const transferButton = form.querySelector('[data-employee-transfer]');
       transferButton?.addEventListener('click', event => {
         if (busy || !transferForm) return;
         if (savedFields !== JSON.stringify([...new FormData(form)].filter(([key]) => key !== 'csrf_token'))) {

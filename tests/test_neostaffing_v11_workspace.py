@@ -204,6 +204,38 @@ def test_scope_follows_sort_identity_and_current_authority(site, monkeypatch):
     assert f'name="unit_id" value="{area.id}"' not in site.client.get("/neostaffing").text
 
 
+def test_people_scope_ancestors_and_search_remain_authorized(site):
+    sort, operation, department, area, _ = site._hierarchy()
+    sibling = type(department)(name="Other Department", unit_type="department", parent=operation)
+    outside = type(area)(name="Other Area", unit_type="work_area", parent=sibling)
+    db.session.add_all([sibling, outside])
+    db.session.flush()
+    member = site._person("VISIBLE-SCOPE", area)
+    outsider = site._person("HIDDEN-SCOPE", outside)
+    actor = site._user("breadcrumb-manager", "operator")
+    leader = StaffingPerson.query.filter_by(employee_id=actor.employee_id).one()
+    leader.classification = "full_time_supervisor"
+    grant = StaffingLeadershipAssignment.query.filter_by(person_id=leader.id).one()
+    grant.unit = department
+    grant.leadership_level = "department"
+    db.session.commit()
+    site._login("breadcrumb-manager")
+    path = "/neostaffing/workspace-scope"
+    site.client.post(path, data={"endpoint": "neostaffing.people", "unit_id": operation.id})
+    for invalid in (dict(unit_id=sibling.id), dict(unit_id=sort.id, scope_gateway="STALE"),
+                    dict(unit_id=999999999)):
+        denied = site.client.post(path, data={"endpoint": "neostaffing.people", **invalid})
+        assert denied.status_code == 302
+        with site.client.session_transaction() as session:
+            assert session["staffing_scope"]["id"] == operation.id
+    page = site.client.get("/neostaffing/people")
+    assert member.employee_id in page.text and outsider.employee_id not in page.text
+    matches = site.client.get("/neostaffing/people/search", query_string={
+        "operation_id": operation.id, "search": "HIDDEN-SCOPE",
+    })
+    assert matches.json == {"results": []}
+
+
 def test_attendance_quick_filter_bulk_post_rejects_an_authorized_employee_in_another_area(site):
     sort, _, _, area, outside = site._hierarchy()
     operation = site._night_operation()

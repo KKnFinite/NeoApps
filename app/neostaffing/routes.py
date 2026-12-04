@@ -141,7 +141,8 @@ WORKSPACES = (
 WORKSPACE_FILTERS = {
     "neostaffing.people": ("search", "classification", "employee_status", "active", "assignment_status", "per_page", "leadership_only"),
     "neostaffing.org_chart": ("view",),
-    "neostaffing.reports": ("report_type", "classification", "attendance_date", "from_date", "through_date", "search"),
+    "neostaffing.reports": ("report_type", "classification", "attendance_date", "from_date", "through_date", "search",
+                           "active", "include_management"),
     "neostaffing.shift_flow": ("phase", "side"),
 }
 
@@ -158,8 +159,10 @@ def _workspace_navigation(visible_items):
 
 def _workspace_view(template, **context):
     scope = workspace.workspace_scope(current_user)
+    breadcrumb_unit = context.pop("breadcrumb_unit", scope["selected"])
     return render_template(
         template, staffing_v11=True, workspace_scope=scope,
+        scope_crumbs=workspace.scope_breadcrumbs(scope, breadcrumb_unit),
         workspace_titles={endpoint: label for label, endpoint, _, _ in WORKSPACES} | {"neostaffing.shift_flow": "Shift Flow"},
         workspace_filter_keys=WORKSPACE_FILTERS.get(request.endpoint, ()), **context,
     )
@@ -207,12 +210,15 @@ def _general_staffing_redirect():
 @neostaffing_app_required()
 def save_workspace_scope():
     target = request.form.get("endpoint")
+    legacy_structure = target == "neostaffing.hierarchy"
+    if legacy_structure:
+        target = "neostaffing.org_chart"
     if target not in {row[1] for row in WORKSPACES} | {"neostaffing.workspace_menu", "neostaffing.shift_flow"}:
         target = "neostaffing.index"
     raw = request.form.get("unit_id", "").strip()
     try:
         selected_id = int(raw) if raw else None
-        workspace.set_workspace_scope(current_user, selected_id)
+        workspace.set_workspace_scope(current_user, selected_id, expected_gateway=request.form.get("scope_gateway"))
     except ValueError as error:
         flash(str(error), "error")
     else:
@@ -222,6 +228,8 @@ def save_workspace_scope():
             if not areas or areas != workspace.shift_board_area_ids(scope, areas):
                 return _general_staffing_redirect()
     filters = {key: request.form[key][:140] for key in WORKSPACE_FILTERS.get(target, ()) if key in request.form}
+    if legacy_structure:
+        filters["view"] = "structure"
     return redirect(url_for(target, **filters))
 
 
@@ -503,6 +511,7 @@ def people():
             "person_id": request.args.get("person_id", "").strip(),
         },
         current_user if not can_manage else None,
+        allowed_unit_ids=_people_scope_ids(scope["authority"], can_manage),
       )
     shift_flow_areas = staffing_service.shift_flow_area_options(context.get("selected_work_area")) if can_edit_people else []
     profile_flow = None
@@ -548,12 +557,19 @@ def people():
         work_areas=staffing_service.work_area_units(),
         unit_path=staffing_service.unit_path,
         people=context,
+        breadcrumb_unit=context["selected_unit"],
     )
+
+
+def _people_scope_ids(authority, can_manage):
+    return authority.unit_ids if not can_manage and authority.person_id is not None else None
 
 
 @bp.get("/people/search")
 @neostaffing_app_required(permission_key=PEOPLE_VIEW_PERMISSION)
 def people_search():
+    from app.services.neostaffing_attendance_authority import attendance_authority
+
     can_manage = user_can_access_app(current_user, "neostaffing", minimum_role="master")
     filters = {
         key: request.args.get(key, "").strip()
@@ -563,10 +579,12 @@ def people_search():
         )
     }
     filters["active"] = request.args.get("active", "active").strip() or "active"
+    allowed_unit_ids = None if can_manage else _people_scope_ids(attendance_authority(current_user), False)
     return jsonify(
         results=staffing_service.people_search_suggestions(
             filters,
             current_user if not can_manage else None,
+            allowed_unit_ids=allowed_unit_ids,
         )
     )
 
@@ -692,6 +710,13 @@ def employee_editor():
         staffing_service._people_rows([person], None)[0]) if person else None
     from app.services import neostaffing_transfers as transfers
     transfer_sources = staffing_service.assignment_service.flow_assignments(person, active_only=True) if person else []
+    choices = staffing_service.classification_choices()
+    groups = (
+        ("Union", staffing_service.UNION_CLASSIFICATIONS),
+        ("Other employee classifications", staffing_service.WRITABLE_NON_MANAGEMENT_CLASSIFICATIONS
+         - staffing_service.UNION_CLASSIFICATIONS),
+        ("Management", staffing_service.MANAGEMENT_CLASSIFICATIONS if person else ()),
+    )
     return render_template("neostaffing/_employee_editor.html", person=person,
         home=home, plan=person.shift_flow_plan if person else None,
         deice_training=employee_deice_context(person),
@@ -704,9 +729,8 @@ def employee_editor():
         unit_path=staffing_service.unit_path,
         is_shift=staffing_service.assignment_service.is_shift,
         work_areas=staffing_service.work_area_units() if not person else [],
-        classification_choices=staffing_service.classification_choices() if person else [
-            choice for choice in staffing_service.classification_choices()
-            if choice[0] in staffing_service.WRITABLE_NON_MANAGEMENT_CLASSIFICATIONS],
+        classification_groups=[(label, [choice for choice in choices if choice[0] in members])
+                               for label, members in groups if members],
         employee_status_choices=staffing_service.employee_status_choices(),
         shift_work_area_type=staffing_service.shift_work_area_type)
 
@@ -1185,6 +1209,7 @@ def _handle_attendance():
         can_manage_app=user_can_access_app(current_user, "neostaffing", minimum_role="master"),
         can_edit_attendance=can_edit,
         attendance=context,
+        breadcrumb_unit=context.get("selected_scope") if not request.args.getlist("work_area_ids") else None,
         unit_path=staffing_service.unit_path,
     )
 
@@ -1209,7 +1234,7 @@ def reports():
     if report_type not in {"vacation_calendars", "union_seniority"}:
         scope = workspace.workspace_scope(current_user)
         context = workspace.reports(scope, request.args)
-        return _workspace_view("neostaffing/v11_reports.html", reports=context,
+        return _workspace_view("neostaffing/v11_reports.html", reports=context, breadcrumb_unit=context["scope_unit"],
                                classification_choices=staffing_service.classification_choices(),
                                attendance_status_labels=staffing_service.ATTENDANCE_STATUS_LABELS)
     if report_type == "vacation_calendars":
@@ -2259,6 +2284,7 @@ def _render_org_chart():
         "neostaffing/org_chart.html",
         app_role=app_role,
         management=management,
+        breadcrumb_unit=selected,
         can_direct_edit=bool(user_can(MANAGEMENT_ASSIGN_PERMISSION) and
             staffing_service.can_user_directly_edit_reporting_relationship(current_user, app_role)),
         can_edit_structure=can_edit_structure,
@@ -2583,8 +2609,8 @@ def create_people_bulk():
     else:
         flash(f"Added {len(people)} employees.", "success")
         if request.form.get("inline_create") == "1":
-            return jsonify(ok=True, redirect_url=_people_return_url(people[0].id if len(people) == 1 else None))
-    return redirect(_people_return_url(people[0].id if len(people) == 1 else None))
+            return jsonify(ok=True, redirect_url=_people_return_url(creation_flow="bulk"))
+    return redirect(_people_return_url(creation_flow="bulk"))
 
 
 def _bulk_employee_rows(raw_rows):
@@ -2628,15 +2654,18 @@ def _bulk_employee_rows(raw_rows):
 def update_person(person_id):
     person = _get_person(person_id)
     if request.form.get("shared_editor") == "1":
+        old_classification = person.classification
         try:
             staffing_service.save_employee_editor(person, request.form)
             db.session.commit()
-        except (ValueError, IntegrityError) as error:
+        except (ValueError, SQLAlchemyError) as error:
             db.session.rollback()
             return _person_validation_response(error, safe_mutation_error(error, "save employee"))
+        if old_classification != person.classification:
+            flash("Classification saved. Review this employee’s assignments and add any new assignment separately.", "success")
         return jsonify(ok=True, person_id=person.id)
     return _mutate_to_people(
-        lambda: staffing_service.update_person(person, request.form),
+        lambda: staffing_service.update_person(person, request.form, allow_classification_change=False),
         "Person updated.",
         person_id,
     )
@@ -3109,9 +3138,8 @@ def _people_return_url(person_id=None, *, creation_flow=None):
                     query[key] = value.strip()
             elif key in {"classification", "employee_status", "active"}:
                 query.pop(key, None)
-        if creation_flow == "employee":
-            query["work_area_id"] = request.form.get("initial_work_area_unit_id", "").strip()
-        query["add"] = creation_flow
+        if creation_flow != "bulk":
+            query["add"] = creation_flow
     if person_id:
         query["person_id"] = person_id
     return url_for("neostaffing.people", **query)
