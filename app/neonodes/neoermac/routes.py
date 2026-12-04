@@ -209,7 +209,7 @@ def settings():
 @bp.route("/finalized")
 @gateway_node_required("ermac")
 def finalized_sorts():
-    if pilot_store() is None:
+    if not coordinated() and pilot_store() is None:
         abort(404)
     screens = [screen for screen, permission in FINALIZED_SCREEN_PERMISSIONS.items() if user_can(permission)]
     if not screens:
@@ -221,7 +221,7 @@ def finalized_sorts():
 @bp.route("/finalized/<int:operation_id>/<int:generation>/<screen>")
 @gateway_node_required("ermac")
 def finalized_snapshot(operation_id, generation, screen):
-    if pilot_store() is None or screen not in FINALIZED_SCREEN_PERMISSIONS:
+    if screen not in FINALIZED_SCREEN_PERMISSIONS or (not coordinated() and pilot_store() is None):
         abort(404)
     if not user_can(FINALIZED_SCREEN_PERMISSIONS[screen]):
         abort(403)

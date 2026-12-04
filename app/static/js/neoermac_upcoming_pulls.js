@@ -53,10 +53,13 @@
         applySide();
     });
 
-    const poll = async () => {
-        if (protectedInput() || (currentStatus.snapshot_pilot &&
-            (currentStatus.auto_refresh_enabled === false || !window.NeoLiveUpdates.insidePhysicalSort()
-              || Date.now() >= currentStatus.physical_sort_end_ms))) return;
+    const fetchBoard = async () => {
+        if (protectedInput()) return;
+        if (initialStatus.snapshot_operation_id || currentStatus.snapshot_pilot) {
+            const close = currentStatus.physical_sort_end_ms ?? initialStatus.physical_sort_end_ms;
+            if (currentStatus.auto_refresh_enabled === false || !Number.isFinite(close)
+                || Date.now() >= close || !window.NeoLiveUpdates.insidePhysicalSort()) return;
+        }
         const requestEpoch = ++epoch;
         const pollUrl = new URL(root.dataset.stateUrl, window.location.origin);
         if (initialStatus.snapshot_operation_id) pollUrl.searchParams.set("snapshot_operation", initialStatus.snapshot_operation_id);
@@ -74,6 +77,10 @@
             throw new Error(payload.error || "Upcoming Pulls live refresh failed.");
         }
 
+        if (payload.refresh?.reason === "outside_sort_window" && payload.refresh.auto_refresh_enabled === false) {
+            applyRefreshStatus(payload.refresh);
+            return;
+        }
         // A poll started before focus or a save must not erase the edit or
         // acknowledge a revision whose HTML was never installed.
         if (requestEpoch !== epoch || protectedInput()) return;
@@ -93,10 +100,23 @@
         applySide();
     };
 
+    let inFlight = null;
+    let inFlightEpoch = null;
+    const poll = () => {
+        if (!initialStatus.snapshot_operation_id) return fetchBoard();
+        if (!inFlight) {
+            inFlight = fetchBoard().finally(() => { inFlight = null; });
+            inFlightEpoch = epoch;
+        }
+        return inFlight;
+    };
+
     const feedback = (input, message) => {
         input.closest("form").querySelector("[data-upcoming-save-status]").textContent = message;
     };
-    const refreshAfterEdit = () => poll().catch(() => {
+    // A committed edit still needs a fresh response if an older poll was running.
+    const refreshAfterEdit = () => (inFlight && inFlightEpoch !== epoch
+        ? inFlight.then(poll, poll) : poll()).catch(() => {
         const status = root.querySelector("[data-live-update-status]");
         if (status) status.textContent = "Refresh failed. Retrying…";
     });

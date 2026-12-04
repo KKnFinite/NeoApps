@@ -47,6 +47,9 @@ def resolve_database_uri():
 
 
 class Config:
+    # Explicit commissioning only. A fresh host serves canonical reads until
+    # its private snapshot directory is also activated by the operator.
+    NEOERMAC_COORDINATED_PILOT = env_flag("NEOERMAC_COORDINATED_PILOT", False)
     NEOSTAFFING_RAIDEN_SYNC_ENABLED = env_flag("NEOSTAFFING_RAIDEN_SYNC_ENABLED", False)
     NEOSTAFFING_HISTORY_ENABLED = env_flag("NEOSTAFFING_HISTORY_ENABLED", False)
     NEOSTAFFING_HISTORY_PURGE_ENABLED = env_flag("NEOSTAFFING_HISTORY_PURGE_ENABLED", False)

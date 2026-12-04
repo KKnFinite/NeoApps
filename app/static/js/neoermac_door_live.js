@@ -493,6 +493,10 @@
         if (!response.ok) throw new Error("Door View refresh failed.");
         const payload = await response.json();
         if (!payload.ok) throw new Error("Door View refresh failed.");
+        if (payload.refresh?.reason === "outside_sort_window" && payload.refresh.auto_refresh_enabled === false) {
+            setRefreshStatus(payload.refresh);
+            return;
+        }
         if (!responseOrder.accepts(ticket)) return;
         setRefreshStatus(payload.refresh || payload.state?.refresh);
         if (payload.changed === false) return;

@@ -88,7 +88,10 @@ def create_app(config_class=Config, auto_bootstrap=False):
     register_liveness(app)
     from app.services.frost_resources import initialize as initialize_frost_priority
     initialize_frost_priority(app)
-    if app.testing:
+    if app.config.get("NEOERMAC_COORDINATED_PILOT"):
+        from app.services.neoermac_snapshot_pilot import configure_coordinated_pilot
+        configure_coordinated_pilot(app)
+    if app.testing or app.config.get("NEOERMAC_COORDINATED_PILOT"):
         from app.services.neoermac_snapshot_pilot import stop_closed_browser_request
         app.before_request(stop_closed_browser_request)
     app.before_request(enforce_live_refresh_request_cadence)
@@ -399,9 +402,9 @@ def register_template_helpers(app):
         )
         google_live_poll_heartbeat_client_version = None
         google_live_poll_sort_end_ms = None
-        if app.testing and app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR") and request.blueprint == "neoermac":
-            from app.services.neoermac_snapshot_pilot import pilot_store
-            if pilot_store() is not None:
+        if app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR") and request.blueprint == "neoermac":
+            from app.services.neoermac_snapshot_pilot import coordinated, pilot_store
+            if coordinated() or pilot_store() is not None:
                 shell_metadata["uses_google_live_poll_heartbeat"] = False
         if shell_metadata["uses_google_live_poll_heartbeat"]:
             from app.services.access_control import get_current_gateway

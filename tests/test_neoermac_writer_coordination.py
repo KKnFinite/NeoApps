@@ -4,6 +4,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import time, timedelta, timezone
 import multiprocessing
 import os
+from pathlib import Path
 import sys
 from time import monotonic
 import unittest
@@ -131,6 +132,50 @@ class CoordinatedWriters(unittest.TestCase):
     def setUp(self):
         assert_disposable(URI)
         self.spawn = multiprocessing.get_context("spawn")
+
+    def test_non_testing_release_cutoff_and_immediate_direct_rollback(self):
+        from app.services.neoermac_snapshot_pilot import pilot_store
+        from sqlalchemy.pool import Pool
+        with disposable_fixture() as (fixture, op, directory, schema), disposable_writer_binding(fixture):
+            checkouts = []
+            def checkout(*_):
+                checkouts.append(1)
+            event.listen(Pool, "checkout", checkout)
+            self.addCleanup(event.remove, Pool, "checkout", checkout)
+            app = make_app(URI, schema, pilot=directory, commissioned=True)
+            self.assertFalse(app.testing)
+            with app.app_context():
+                self.assertIsNone(pilot_store())
+            self.assertEqual(checkouts, [])
+            marker = Path(directory) / ".snapshot-enabled"
+            marker.touch()
+            client = app.test_client()
+            set_session(app, client)
+            self.assertEqual(client.get("/neoermac/view-outbound").status_code, 200)
+            urls = [state_path(screen) + f"&snapshot_operation={op}" for screen in
+                    ("view-outbound", "door-view", "upcoming-pulls", "building-lineup")]
+            with patch("app.services.live_refresh_guard.monotonic", return_value=10000) as request_clock:
+                for url in urls:
+                    self.assertEqual(client.get(url).get_json()["lifecycle"]["state"], "live")
+                marker.unlink()
+                self.assertEqual(client.get("/neoermac/finalized").status_code, 200)
+                request_clock.return_value += 10
+                for url in urls:
+                    packet = client.get(url).get_json()
+                    self.assertNotIn("lifecycle", packet)
+                    self.assertTrue(packet["changed"])
+                with app.app_context():
+                    db.session.execute(update(SortTimelineSortSetting).where(SortTimelineSortSetting.sort_name=="night")
+                                       .values(sort_window_end_local=OPEN.time().replace(tzinfo=None)))
+                    db.session.commit()
+                checkouts.clear()
+                for url in urls:
+                    packet = client.get(url).get_json()
+                    self.assertEqual(set(packet), {"ok", "changed", "refresh"})
+                    self.assertFalse(packet["refresh"]["auto_refresh_enabled"])
+                self.assertEqual(checkouts, [])
+            with app.app_context():
+                db.engine.dispose()
 
     def contract_roles(self, schema, *, bind=False):
         """Actual separate logins on a generated schema. No live migration or application grants."""

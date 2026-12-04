@@ -41,10 +41,11 @@ def assert_disposable(uri):
         raise ValueError("Requires a loopback database named neoermac_test_*.")
 
 
-def make_app(uri, schema, *, pilot=None):
+def make_app(uri, schema, *, pilot=None, commissioned=False):
     assert_disposable(uri)
     config = type("ErmacPilotConfig", (), dict(
-        SECRET_KEY="local-ermac-87-fixture-only", TESTING=True, CSRF_PROTECT_TESTING=True,
+        SECRET_KEY="local-ermac-87-disposable-fixture-only", TESTING=not commissioned, CSRF_PROTECT_TESTING=True,
+        NEOERMAC_COORDINATED_PILOT=commissioned,
         SQLALCHEMY_DATABASE_URI=uri, SQLALCHEMY_TRACK_MODIFICATIONS=False, SESSION_COOKIE_SECURE=False,
         SQLALCHEMY_ENGINE_OPTIONS={"pool_size": 8, "max_overflow": 0,
             "connect_args": {"options": f"-csearch_path={schema} -clock_timeout=3000"}},

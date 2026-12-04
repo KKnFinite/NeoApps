@@ -1,4 +1,4 @@
-"""Private, single-host deadline handoff for the opt-in Linux Ermac test pilot."""
+"""Private, single-host deadline handoff for the opt-in Linux Ermac pilot."""
 
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
@@ -47,9 +47,10 @@ class DeadlinePeers:
     """Journal first; accept COMMIT only after another process has armed its timer."""
 
     def __init__(self, app):
-        if not (app.testing and app.config.get("NEOERMAC_PILOT_COORDINATED_WRITES")
+        if not ((app.testing or app.config.get("NEOERMAC_COORDINATED_PILOT"))
+                and app.config.get("NEOERMAC_PILOT_COORDINATED_WRITES")
                 and app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR") and hasattr(socket, "SO_PEERCRED")):
-            raise RuntimeError("Requires an explicitly coordinated Linux test pilot")
+            raise RuntimeError("Requires an explicitly coordinated Linux Ermac pilot")
         self.app = app
         parent = Path(app.config["NEOERMAC_SNAPSHOT_PILOT_DIR"])
         parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -364,7 +365,8 @@ class DeadlinePeers:
 
 
 def start_for_archive_worker(app):
-    if not (app.testing and app.config.get("NEOERMAC_PILOT_COORDINATED_WRITES")
+    if not ((app.testing or app.config.get("NEOERMAC_COORDINATED_PILOT"))
+            and app.config.get("NEOERMAC_PILOT_COORDINATED_WRITES")
             and app.config.get("NEOERMAC_PILOT_ARM_DEADLINES") and app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR")):
         return
     if "ermac_deadline_peer" in app.extensions:

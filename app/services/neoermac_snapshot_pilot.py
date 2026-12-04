@@ -1,13 +1,17 @@
-"""Isolated NeoErmac STATE delivery. Enable only on a disposable test application."""
+"""Opt-in NeoErmac STATE delivery with canonical fallback."""
 
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
+import os
 from pathlib import Path
+import socket
+import stat
 import time
 from zoneinfo import ZoneInfo
 
 from flask import after_this_request, current_app, has_app_context, jsonify, request, session as browser_session
 from sqlalchemy import event, select, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, load_only
 from sqlalchemy.sql.elements import TextClause
 
@@ -33,8 +37,26 @@ MAX_AGE_SECONDS = 10
 MAX_UNCHANGED_PROJECTION_AGE_SECONDS = 30
 
 
+def configure_coordinated_pilot(app):
+    """Prepare private same-host storage without starting a worker or touching SQL."""
+    if (not hasattr(socket, "SO_PEERCRED")
+            or make_url(app.config["SQLALCHEMY_DATABASE_URI"]).get_backend_name() != "postgresql"):
+        raise RuntimeError("Coordinated Ermac delivery requires Linux and PostgreSQL")
+    directory = Path(app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR") or Path(app.instance_path) / "ermac-pilot")
+    if not directory.is_absolute() or directory.resolve().is_relative_to(Path(app.static_folder).resolve()):
+        raise ValueError("Ermac delivery requires a private absolute directory outside static assets")
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    entry = directory.lstat()
+    if not stat.S_ISDIR(entry.st_mode) or entry.st_uid != os.getuid() or entry.st_mode & 0o077:
+        raise PermissionError("Ermac delivery requires a service-owned mode-0700 directory")
+    app.config.update(NEOERMAC_SNAPSHOT_PILOT_DIR=str(directory), NEOERMAC_PILOT_COORDINATED_WRITES=True,
+                      NEOERMAC_PILOT_ARM_DEADLINES=True)
+    app.config.setdefault("NEOERMAC_PILOT_REBUILD_INTERVAL", 5)
+
+
 def coordinated():
-    return (has_app_context() and current_app.testing and current_app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR")
+    return (has_app_context() and (current_app.testing or current_app.config.get("NEOERMAC_COORDINATED_PILOT"))
+            and current_app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR")
             and current_app.config.get("NEOERMAC_PILOT_COORDINATED_WRITES"))
 
 
@@ -74,10 +96,12 @@ def refresh_clock_inputs(session):
 
 def pilot_store():
     directory = current_app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR")
-    if not current_app.testing or not directory:
+    if not directory or not (current_app.testing or coordinated()):
         return None
     try:
         if (Path(directory) / ".canonical-direct").exists():
+            return None
+        if not current_app.testing and not (Path(directory) / ".snapshot-enabled").is_file():
             return None
         if "ermac_snapshot_store" not in current_app.extensions:
             current_app.extensions["ermac_snapshot_store"] = FileSnapshotStore(directory)
@@ -448,8 +472,7 @@ def deadline_callback(gateway_id, operation_id, row, *, expected_generation=None
 
 def arm_prepared_deadline(gateway_id, operation_id, row, *, not_before=None):
     """Reserve a peer one-shot before COMMIT; rolled-back generations cannot finalize."""
-    if not (current_app.testing and current_app.config.get("NEOERMAC_PILOT_COORDINATED_WRITES")
-            and current_app.config.get("NEOERMAC_PILOT_ARM_DEADLINES") and pilot_store()
+    if not (coordinated() and current_app.config.get("NEOERMAC_PILOT_ARM_DEADLINES") and pilot_store()
             and current_app.extensions.get("ermac_physical_admission")):
         return False
     from app.services.background_deadlines import arm_bounded_deadline
@@ -548,7 +571,7 @@ def stop_closed_browser_request():
     The signed session scope can only stop a read. Serving any operational
     content still requires the regular session, gateway and node authorization.
     """
-    if (not current_app.config.get("NEOERMAC_PILOT_COORDINATED_WRITES") or not current_app.testing
+    if (not coordinated()
             or request.method != "GET" or request.endpoint not in STATE_ENDPOINTS
             or "snapshot_operation" not in request.args):
         return None

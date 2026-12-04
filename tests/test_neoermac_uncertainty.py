@@ -2,13 +2,12 @@
 
 from contextlib import contextmanager, nullcontext
 from datetime import timedelta, timezone
-import os
 from pathlib import Path
 from threading import Thread
 import unittest
 from unittest.mock import Mock, patch
 
-from flask import has_request_context, request
+from flask import has_request_context
 from sqlalchemy import event, func, select, update
 from werkzeug.serving import make_server
 
@@ -223,7 +222,7 @@ class UncertainFinalization(unittest.TestCase):
             peer.stage_schedule.side_effect = stage
             checkouts = []
             def checkout(*_):
-                if has_request_context() and request.endpoint == "neoermac.view_outbound_state":
+                if has_request_context():
                     checkouts.append(1)
             event.listen(engine, "checkout", checkout)
             server = make_server("127.0.0.1", 0, app, threaded=True)
@@ -232,58 +231,77 @@ class UncertainFinalization(unittest.TestCase):
                 with sync_playwright() as playwright:
                     for browser_name, width in (("chromium", 1440), ("webkit", 390)):
                         with self.subTest(engine=browser_name), getattr(playwright, browser_name).launch() as browser:
-                            peer.window_status.return_value = normal
-                            app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = OPEN
-                            with app.app_context():
-                                setting = SortTimelineSortSetting.query.filter_by(sort_name="night").one()
-                                original_close = normal[0][1].replace(tzinfo=timezone.utc).astimezone(OPEN.tzinfo).time()
-                                setting.sort_window_end_local = original_close
-                                db.session.commit()
-                            page = browser.new_page(viewport={"width": width, "height": 850})
+                            context = browser.new_context(viewport={"width": width, "height": 850},
+                                                          is_mobile=width < 500, has_touch=width < 500)
                             origin = f"http://127.0.0.1:{server.server_port}"
-                            page.goto(origin + "/login")
-                            page.locator("[name=email]").fill("pilot0@example.test")
-                            page.locator("[name=password]").fill(PASSPHRASE)
-                            page.locator('form button[type=submit]').first.click()
-                            page.wait_for_url(lambda url: "/login" not in url)
-                            page.clock.install(time=OPEN)
-                            with page.expect_response(lambda r: "/view-outbound/state?" in r.url) as initial:
-                                page.goto(origin + "/neoermac/view-outbound")
-                            self.assertTrue(initial.value.json()["refresh"]["auto_refresh_enabled"])
-                            wire = []
-                            page.on("request", lambda r: wire.append(r.url) if "/view-outbound/state?" in r.url else None)
-                            page.clock.set_system_time(OPEN.replace(hour=5, minute=0))
-                            page.clock.fast_forward(60000)
-                            self.assertEqual(wire, [])
-                            # Reload manually in an open Sort. Change its actual canonical
-                            # end *after* the browser has its previously advertised cutoff.
-                            page.clock.set_system_time(OPEN)
-                            with page.expect_response(lambda r: "/view-outbound/state?" in r.url):
-                                page.reload()
-                            wire.clear()
-                            with app.app_context():
-                                setting = SortTimelineSortSetting.query.filter_by(sort_name="night").one()
-                                setting.sort_window_end_local = OPEN.time().replace(tzinfo=None)
-                                db.session.commit()
-                            self.assertEqual(peer.window_status.return_value, (None, True))
-                            checkouts.clear()
-                            stopped = []
-                            page.on("response", lambda r: stopped.append(r) if "/view-outbound/state?" in r.url else None)
-                            page.clock.fast_forward(10000)
-                            page.wait_for_timeout(200)
-                            if wire:
-                                page.locator('[data-neoermac-outbound-refresh][data-refresh-active="false"]').wait_for(state="attached")
-                            page.clock.fast_forward(60000)
-                            page.wait_for_timeout(100)
-                            self.assertEqual(checkouts, [])
-                            self.assertLessEqual(len(wire), 1)
-                            self.assertEqual(len(stopped), len(wire))
-                            for response in stopped:
-                                packet = response.json()
-                                self.assertFalse(packet["refresh"]["auto_refresh_enabled"])
-                                self.assertEqual(set(packet), {"changed", "ok", "refresh"})
-                            if os.environ.get("NEO87_REQUIRE_ZERO_REVOKED_HTTP") == "1":
-                                self.assertEqual(wire, [], "Open tab issued HTTP after an unannounced immediate close")
+                            login = context.new_page()
+                            login.goto(origin + "/login")
+                            login.locator("[name=email]").fill("pilot0@example.test")
+                            login.locator("[name=password]").fill(PASSPHRASE)
+                            login.locator('form button[type=submit]').first.click()
+                            login.wait_for_url(lambda url: "/login" not in url)
+                            login.close()
+                            for screen in SCREENS:
+                                with self.subTest(screen=screen):
+                                    peer.window_status.return_value = normal
+                                    def change_close(at):
+                                        with app.app_context():
+                                            setting = SortTimelineSortSetting.query.filter_by(sort_name="night").one()
+                                            setting.sort_window_end_local = at.time().replace(tzinfo=None)
+                                            db.session.commit()
+                                    scheduled_close = normal[0][1].replace(tzinfo=timezone.utc).astimezone(OPEN.tzinfo)
+                                    change_close(scheduled_close)
+                                    page = context.new_page()
+                                    page.clock.install(time=OPEN)
+                                    address = f"{origin}/neoermac/{screen}" + ("?door=D1" if screen == "door-view" else "")
+                                    def is_state(reply):
+                                        return f"/{screen}/state?" in reply.url
+                                    with page.expect_response(is_state) as initial:
+                                        page.goto(address)
+                                    self.assertTrue(initial.value.json()["refresh"]["auto_refresh_enabled"])
+                                    wire = []
+                                    def collect(req):
+                                        if req.resource_type in {"fetch", "xhr", "document"}:
+                                            wire.append(req.url)
+                                    page.on("request", collect)
+                                    page.clock.set_system_time(scheduled_close)
+                                    page.clock.fast_forward(60000)
+                                    page.wait_for_timeout(100)
+                                    self.assertEqual(wire, [])
+                                    page.clock.set_system_time(OPEN)
+                                    with page.expect_response(is_state):
+                                        page.reload()
+                                    wire.clear()
+                                    change_close(OPEN)
+                                    self.assertEqual(peer.window_status.return_value, (None, True))
+                                    checkouts.clear()
+                                    stopped = []
+                                    page.on("response", lambda r: stopped.append(r) if is_state(r) else None)
+                                    # A pull edit may overlap the cutoff response. It must protect
+                                    # the draft, but cannot suppress the instruction to stop.
+                                    if screen == "door-view":
+                                        page.evaluate("window.editTicket = window.neoErmacBeginPullSave()")
+                                    page.clock.fast_forward(10000)
+                                    page.wait_for_timeout(250)
+                                    if screen == "door-view":
+                                        page.evaluate("window.neoErmacEndPullSave(window.editTicket)")
+                                    page.evaluate("""() => {
+                                        document.dispatchEvent(new Event("visibilitychange"));
+                                        window.dispatchEvent(new Event("pageshow"));
+                                    }""")
+                                    page.clock.fast_forward(60000)
+                                    page.wait_for_timeout(150)
+                                    self.assertLessEqual(len(wire), 1, wire)
+                                    self.assertEqual(len(stopped), len(wire))
+                                    self.assertEqual(checkouts, [])
+                                    for response in stopped:
+                                        packet = response.json()
+                                        self.assertFalse(packet["changed"])
+                                        self.assertFalse(packet["refresh"]["auto_refresh_enabled"])
+                                        self.assertEqual(set(packet), {"changed", "ok", "refresh"})
+                                    page.close()
+                            context.close()
             finally:
                 server.shutdown()
+                server.server_close()
                 event.remove(engine, "checkout", checkout)

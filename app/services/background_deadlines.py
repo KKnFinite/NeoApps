@@ -243,7 +243,7 @@ class ArchiveDeadlines:
         self.expedite = set()
         self.arm_failed = False
         self.startup_recovery_done = False
-        if app.testing and app.config.get("NEOERMAC_PILOT_COORDINATED_WRITES"):
+        if app.config.get("NEOERMAC_PILOT_COORDINATED_WRITES"):
             from app.services.neoermac_deadline_handoff import start_for_archive_worker
             try:
                 start_for_archive_worker(app)
