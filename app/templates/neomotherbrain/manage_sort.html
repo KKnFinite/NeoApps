@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import receipts %}
 
 {% block title %}Manage Sort | NeoApps{% endblock %}
 
@@ -7,8 +8,9 @@
 <section class="mb-planning panel centered-command-page manage-sort-page manage-sort-sidebar-page">
     <header class="mb-heading"><div><p>{{ gateway.code }} · {{ sort_date.strftime("%a, %b %d, %Y") }}</p><h1>Manage Sort</h1></div></header>
     {% if operations %}
-    <section class="mb-section" aria-labelledby="manage-sort-select-title">
+    <section id="sort-creation" class="mb-section" aria-labelledby="manage-sort-select-title">
         <h2 id="manage-sort-select-title">Active Sorts</h2>
+        {{ receipts('create-sort') }}
         <nav class="sort-selector action-row manage-sort-active-selector" aria-label="Select active sort">
             {% for operation in operations %}
             <a class="action-button manage-sort-active-button{% if selected_operation and selected_operation.id == operation.id %}{% else %} action-button-secondary{% endif %}" {% if selected_operation and selected_operation.id == operation.id %}aria-current="true"{% endif %} href="{{ url_for('neomotherbrain.manage_sort', operation_id=operation.id) }}">
@@ -61,14 +63,16 @@
     </div>
     {% endif %}
     {% else %}
-    <section class="mb-section" aria-labelledby="manage-sort-empty-title">
+    <section id="sort-creation" class="mb-section" aria-labelledby="manage-sort-empty-title">
         <h2 id="manage-sort-empty-title">No active Sort</h2>
         <p class="muted centered-empty-message">No active sorts today.</p>
         {% if can_create_tonight_sort %}
         <form class="action-row manage-sort-create-tonight" method="post" action="{{ url_for('neomotherbrain.create_tonight_sort') }}">
+            {{ csrf_field() }}
             <button class="action-button" type="submit">CREATE TONIGHT'S SORT</button>
         </form>
         {% endif %}
+        {{ receipts('create-sort') }}
     </section>
     {% endif %}
     {% set motherbrain_mobile_operation = selected_operation %}

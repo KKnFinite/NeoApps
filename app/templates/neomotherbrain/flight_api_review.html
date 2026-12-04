@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import receipts %}
 
 {% block title %}Unmatched Queue | NeoApps{% endblock %}
 
@@ -46,6 +47,7 @@
             <h2 id="flight-api-review-table-title">Pending review · {{ pending_review_items|length }}</h2>
             <span>{{ mission_type_filter|title if mission_type_filter else 'Arrivals and departures' }}{% if not can_edit %} · VIEW ONLY{% endif %}</span>
         </div>
+        {{ receipts('api-review') }}
         {% if not selected_operation %}<p>No current sort operation is available.</p>{% endif %}
         <table class="data-table">
             <thead><tr>
@@ -92,12 +94,14 @@
                     <td class="table-actions">
                         {% if can_edit %}
                         <form class="inline-button-form" method="post" action="{{ url_for('neomotherbrain.add_flight_api_review_item', review_item_id=item.id) }}">
+                            {{ csrf_field() }}
                             <input type="hidden" name="operation_id" value="{{ selected_operation.id }}">
                             <input type="hidden" name="mission_type" value="{{ mission_type_filter or item.mission_type }}">
                             <input type="hidden" name="expected_version" value="{{ entity_version(item) }}">
                             <button class="table-row-button" type="submit">ADD TO CURRENT SORT</button>
                         </form>
                         <form class="inline-button-form" method="post" action="{{ url_for('neomotherbrain.ignore_flight_api_review_item', review_item_id=item.id) }}">
+                            {{ csrf_field() }}
                             <input type="hidden" name="operation_id" value="{{ selected_operation.id }}">
                             <input type="hidden" name="mission_type" value="{{ mission_type_filter or item.mission_type }}">
                             <input type="hidden" name="expected_version" value="{{ entity_version(item) }}">

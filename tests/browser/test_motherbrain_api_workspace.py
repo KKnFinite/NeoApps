@@ -80,6 +80,20 @@ class ApiWorkspaceTest(unittest.TestCase):
                                 expect(row.get_by_text("N221UP")).to_be_visible()
                                 bounds = row.get_by_role("button", name="ADD TO CURRENT SORT").bounding_box()
                                 self.assertLessEqual(bounds["x"] + bounds["width"], width)
+                                add = row.locator('form[action$="/add"]')
+                                add.locator("[name=expected_version]").evaluate("input => input.value = 'stale-review'")
+                                with page.expect_navigation(wait_until="load"):
+                                    add.get_by_role("button").click()
+                                expect(page.locator(".api-queue [data-feedback-state=error]")).to_have_css(
+                                    "color", "rgb(255, 176, 184)")
+                                if width in (1440, 390):
+                                    page.goto(f"{env.origin}/motherbrain/{path}?operation_id={operation_id}")
+                                    other = page.locator(".api-queue tbody tr").filter(has_text="5X110" if width == 1440 else "5X220")
+                                    action = other.locator('form[action$="/ignore"]' if width == 1440 else 'form[action$="/add"]')
+                                    with page.expect_navigation(wait_until="load"):
+                                        action.get_by_role("button").click()
+                                    expect(page.locator(".api-queue [data-feedback-state=success]")).to_have_css(
+                                        "color", "rgb(162, 242, 196)")
                             else:
                                 panel = page.locator("[data-auto-poll-result]")
                                 expect(panel).to_be_hidden()
@@ -89,11 +103,22 @@ class ApiWorkspaceTest(unittest.TestCase):
                                 page.get_by_role("button", name="Check auto-poll once").click()
                                 expect(panel).to_be_visible()
                                 page.locator(".api-replay summary").click()
+                                invalid = '{"arrivals": ['
+                                replay = page.locator("[name=replay_payload]")
+                                replay.fill(invalid)
+                                with page.expect_navigation(wait_until="load"):
+                                    page.get_by_role("button", name="RUN REPLAY").click()
+                                expect(replay).to_have_value(invalid)
+                                expect(replay).to_be_focused()
+                                expect(page.locator("[name=replay_payload] + .form-feedback-field")).to_have_css(
+                                    "color", "rgb(255, 176, 184)")
                                 payload = '{"arrivals":[],"departures":[]}'
                                 page.locator("[name=replay_payload]").fill(payload)
                                 page.get_by_role("button", name="RUN REPLAY").click()
                                 expect(page.locator("[name=replay_payload]")).to_have_value(payload)
                                 expect(page.locator("#flight-api-last-poll-title")).to_contain_text("REPLAY PREVIEW")
+                                expect(page.locator(".api-replay [data-feedback-state=success]")).to_have_css(
+                                    "color", "rgb(162, 242, 196)")
 
                         env.app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = now.replace(hour=11)
                         with env.app.app_context():

@@ -835,14 +835,14 @@ def flight_api_test():
             db.session.commit()
             if import_result.get("attempted"):
                 if import_result.get("provider_error"):
-                    flash(import_result.get("message", "Flight API provider error."), "error")
+                    flash_form_feedback("api-pull", import_result.get("message", "Flight API provider error."), "error")
                 else:
-                    flash("Flight API test import completed.", "info")
+                    flash_form_feedback("api-pull", "Flight API test import completed.")
             else:
-                flash(import_result.get("message", "Flight API import skipped."), "info")
+                flash_form_feedback("api-pull", import_result.get("message", "Flight API import skipped."), "info")
         except FlightApiConfigurationError as error:
             db.session.rollback()
-            flash(f"Flight API import failed: {error}", "error")
+            flash_form_feedback("api-pull", f"Flight API import failed: {error}", "error")
     elif request.method == "POST" and request.form.get("flight_api_action") == "replay":
         denied = _permission_guard(MANAGE_API_RUN_PERMISSION)
         if denied:
@@ -858,9 +858,10 @@ def flight_api_test():
             payload_text=replay_payload,
         )
         if import_result.get("provider_error"):
-            flash(import_result.get("message", "Flight API replay failed."), "error")
+            if not import_result.get("validation_field"):
+                flash_form_feedback("api-replay", import_result.get("message", "Flight API replay failed."), "error")
         else:
-            flash("Flight API replay preview completed.", "info")
+            flash_form_feedback("api-replay", import_result["message"])
 
     if selected_operation:
         selected_lookup_window = sort_flight_lookup_window_snapshot(
@@ -1075,8 +1076,8 @@ def add_flight_api_review_item(review_item_id):
     review_item = review_item_or_404(gateway, review_item_id, for_update=True)
     if not _review_item_matches_selected_operation(gateway, review_item):
         db.session.rollback()
-        flash("Review item is not part of the selected current sort operation.", "error")
-        return redirect(url_for("neomotherbrain.flight_api_review"))
+        flash_form_feedback("api-review", "Review item is not part of the selected current sort operation.", "error")
+        return redirect(url_for("neomotherbrain.flight_api_review", _anchor="flight-api-review-table-title"))
 
     operation = db.session.get(SortDateOperation, review_item.sort_date_operation_id)
     conflict = _review_item_conflict(operation, item=review_item)
@@ -1084,12 +1085,13 @@ def add_flight_api_review_item(review_item_id):
         return _flight_api_review_conflict_response(operation, review_item, conflict)
     accept_review_item(review_item)
     db.session.commit()
-    flash("API flight added to current sort operation.", "info")
+    flash_form_feedback("api-review", "API flight added to current sort operation.")
     return redirect(
         url_for(
             "neomotherbrain.flight_api_review",
             operation_id=review_item.sort_date_operation_id,
             mission_type=request.form.get("mission_type") or None,
+            _anchor="flight-api-review-table-title",
         )
     )
 
@@ -1106,8 +1108,8 @@ def ignore_flight_api_review_item(review_item_id):
     review_item = review_item_or_404(gateway, review_item_id, for_update=True)
     if not _review_item_matches_selected_operation(gateway, review_item):
         db.session.rollback()
-        flash("Review item is not part of the selected current sort operation.", "error")
-        return redirect(url_for("neomotherbrain.flight_api_review"))
+        flash_form_feedback("api-review", "Review item is not part of the selected current sort operation.", "error")
+        return redirect(url_for("neomotherbrain.flight_api_review", _anchor="flight-api-review-table-title"))
 
     operation = db.session.get(SortDateOperation, review_item.sort_date_operation_id)
     conflict = _review_item_conflict(operation, item=review_item)
@@ -1115,12 +1117,13 @@ def ignore_flight_api_review_item(review_item_id):
         return _flight_api_review_conflict_response(operation, review_item, conflict)
     ignore_review_item(review_item)
     db.session.commit()
-    flash("API flight ignored for this sort operation.", "info")
+    flash_form_feedback("api-review", "API flight ignored for this sort operation.")
     return redirect(
         url_for(
             "neomotherbrain.flight_api_review",
             operation_id=review_item.sort_date_operation_id,
             mission_type=request.form.get("mission_type") or None,
+            _anchor="flight-api-review-table-title",
         )
     )
 
@@ -1166,12 +1169,13 @@ def _flight_api_review_conflict_response(operation, review_item, conflict):
     db.session.rollback()
     if _planning_json_requested():
         return jsonify({"ok": False, "conflict": conflict}), 409
-    flash(conflict["message"], "error")
+    flash_form_feedback("api-review", conflict["message"], "error")
     return redirect(
         url_for(
             "neomotherbrain.flight_api_review",
             operation_id=operation.id,
             mission_type=request.form.get("mission_type") or review_item.mission_type,
+            _anchor="flight-api-review-table-title",
         )
     )
 
@@ -1205,8 +1209,12 @@ def parking_plan_operation(operation_id):
     if denied:
         return denied
     operation = _parking_plan_operation_or_404(gateway, operation_id)
+    return _render_parking_plan_operation(gateway, operation)
+
+
+def _render_parking_plan_operation(gateway, operation, *, feedback=None, status=200):
     bundle = ParkingPlanOperationalStateBundle.load(gateway, operation)
-    context = parking_plan_context(gateway, operation=operation, bundle=bundle)
+    context = parking_plan_context(gateway, operation=operation, bundle=bundle, sync_physical_alerts=feedback is None)
     live_context = _parking_plan_live_context(gateway, context, bundle=bundle)
     if context.get("parking_physical_alert_sync", {}).get("changed"):
         db.session.commit()
@@ -1221,13 +1229,14 @@ def parking_plan_operation(operation_id):
         selection_mode=False,
         optimizer_defaults=optimizer_defaults,
         optimizer_preview=None,
+        parking_feedback=feedback or {},
         can_run_parking_optimizer=user_can(PARKING_OPTIMIZER_RUN_PERMISSION),
         can_apply_parking_optimizer=user_can(PARKING_OPTIMIZER_APPLY_PERMISSION),
         can_edit_parking_plan=user_can(PARKING_PLAN_EDIT_PERMISSION),
         **live_context,
         **context,
         **_flight_api_auto_poll_timer_context(gateway, operation=context["operation"]),
-    )
+    ), status
 
 
 @bp.route("/motherbrain/parking-plan/<int:operation_id>/optimize", methods=["POST"])
@@ -1662,6 +1671,8 @@ def clear_parking_plan_assignments(operation_id=None):
         True,
         f"Cleared {cleared_count} parked tail assignment(s) for this sort.",
         operation_id=operation.id,
+        feedback_key="parking-clear",
+        anchor="parking-clear",
     )
 
 
@@ -1702,12 +1713,21 @@ def update_parking_plan_hot(operation_id=None):
         db.session.commit()
     except ParkingPlanError as error:
         db.session.rollback()
-        return _parking_plan_response(False, str(error), status=400)
+        if _wants_json_response():
+            return _parking_plan_response(False, str(error), status=400)
+        if not user_can(PARKING_PLAN_VIEW_PERMISSION):
+            return _permission_denied_redirect()
+        return _render_parking_plan_operation(gateway, operation, status=400, feedback={
+            "action": "hot", "error": str(error), "draft": request.form,
+            "field": "tail_number" if str(error).endswith("is not in the current sort.") else None,
+        })
 
     return _parking_plan_response(
         True,
         success_message,
         operation_id=selected_operation_id,
+        feedback_key="parking-hot",
+        anchor="parking-mobile-actions",
     )
 
 
@@ -1754,12 +1774,22 @@ def update_parking_plan_tail_status(operation_id=None):
         db.session.commit()
     except ParkingPlanError as error:
         db.session.rollback()
-        return _parking_plan_response(False, str(error), status=400)
+        if _wants_json_response():
+            return _parking_plan_response(False, str(error), status=400)
+        if not user_can(PARKING_PLAN_VIEW_PERMISSION):
+            return _permission_denied_redirect()
+        return _render_parking_plan_operation(gateway, operation, status=400, feedback={
+            "action": "tail-status", "error": str(error),
+            "tail": str(request.form.get("tail_number") or "").strip().upper(),
+        })
 
+    tail = str(request.form.get("tail_number") or "").strip().upper()
     return _parking_plan_response(
         True,
         success_message,
         operation_id=selected_operation_id,
+        feedback_key=f"parking-tail:{tail}",
+        anchor=f"PARKING-TAIL-{tail}",
     )
 
 
@@ -1833,16 +1863,20 @@ def _parking_rules_redirect(operation=None, anchor=None):
     return destination
 
 
-def _parking_plan_response(success, message, status=200, payload=None, operation_id=None):
+def _parking_plan_response(success, message, status=200, payload=None, operation_id=None,
+                           *, feedback_key=None, anchor=None):
     payload = dict(payload or {})
     payload.update({"ok": bool(success), "message": message})
     if _wants_json_response():
         return jsonify(payload), status
 
-    flash(message, "info" if success else "error")
+    if feedback_key:
+        flash_form_feedback(feedback_key, message, "success" if success else "error")
+    else:
+        flash(message, "info" if success else "error")
     if operation_id:
         return redirect(
-            url_for("neomotherbrain.parking_plan_operation", operation_id=operation_id)
+            url_for("neomotherbrain.parking_plan_operation", operation_id=operation_id, _anchor=anchor)
         )
     return redirect(url_for("neomotherbrain.parking_plan"))
 
@@ -2102,18 +2136,19 @@ def create_tonight_sort():
         )
     except ManualSortCreationError as error:
         db.session.rollback()
-        flash(str(error), "error")
-        return redirect(url_for("neomotherbrain.manage_sort"))
+        flash_form_feedback("create-sort", str(error), "error")
+        return redirect(url_for("neomotherbrain.manage_sort", _anchor="sort-creation"))
 
     operation = result["operation"]
-    flash(
+    flash_form_feedback(
+        "create-sort",
         "Tonight's sort operation created."
         if result["created"]
         else "Tonight's sort operation already exists.",
-        "info",
+        "success" if result["created"] else "info",
     )
     return redirect(
-        url_for("neomotherbrain.manage_sort", operation_id=operation.id)
+        url_for("neomotherbrain.manage_sort", operation_id=operation.id, _anchor="sort-creation")
     )
 
 
@@ -2626,8 +2661,8 @@ def update_google_live_polling(operation_id):
 
     action = str(request.form.get("action") or "").strip().lower()
     if action not in {"enable", "disable"}:
-        flash("Choose Enable or Disable for Live Google Polling.", "error")
-        return redirect(url_for("neomotherbrain.system_settings"))
+        flash_form_feedback("integration:google_live_polling", "Choose Enable or Disable for Live Google Polling.", "error")
+        return redirect(url_for("neomotherbrain.integration_settings", _anchor="integration-google_live_polling"))
 
     enabled = action == "enable"
     set_google_motherbrain_live_polling_enabled(
@@ -2636,11 +2671,8 @@ def update_google_live_polling(operation_id):
         enabled,
     )
     db.session.commit()
-    flash(
-        f"Live Google Polling is now {'ON' if enabled else 'OFF'}.",
-        "info",
-    )
-    return redirect(url_for("neomotherbrain.system_settings"))
+    flash_form_feedback("integration:google_live_polling", f"Live Google Polling is now {'ON' if enabled else 'OFF'}.")
+    return redirect(url_for("neomotherbrain.integration_settings", _anchor="integration-google_live_polling"))
 
 
 @bp.post(
@@ -2708,7 +2740,8 @@ def google_current_sort_preview(operation_id):
             getattr(error, "code", "preview_failed"),
             operation.id,
         )
-        flash(
+        flash_form_feedback(
+            "google-sort-preview",
             getattr(
                 error,
                 "message",
@@ -2721,6 +2754,7 @@ def google_current_sort_preview(operation_id):
                 url_for(
                     "neomotherbrain.operation_detail",
                     operation_id=operation.id,
+                    _anchor="google-current-sort-reader",
                 )
             )
         )
@@ -2732,12 +2766,13 @@ def google_current_sort_preview(operation_id):
             type(error).__name__,
             operation.id,
         )
-        flash("Google current-sort preview could not be built.", "error")
+        flash_form_feedback("google-sort-preview", "Google current-sort preview could not be built.", "error")
         response = make_response(
             redirect(
                 url_for(
                     "neomotherbrain.operation_detail",
                     operation_id=operation.id,
+                    _anchor="google-current-sort-reader",
                 )
             )
         )
@@ -3604,6 +3639,11 @@ def delete_mission(operation_id, mission_id):
             mission=mission, expected_version=entity_version(mission), planning_url=_planning_url(operation.id, direction))
 
     flight = mission.flight_number
+    confirmation = {
+        "id": mission.id, "flight_number": flight, "mission_type": direction,
+        "origin": mission.origin, "destination": mission.destination,
+        "assigned_tail_number": mission.assigned_tail_number,
+    }
     try:
         remove_unused_mission(operation, mission_id, current_user, gateway,
             confirmed_id=request.form.get("confirm_mission_id"), expected_version=request.form.get("expected_version"))
@@ -3617,7 +3657,7 @@ def delete_mission(operation_id, mission_id):
         if _planning_json_requested():
             return jsonify(ok=False, error=message), 409
         return render_template("neomotherbrain/confirm_mission_removal.html", operation=operation,
-            error=message, planning_url=_planning_url(operation.id, direction)), 409
+            mission=confirmation, error=message, planning_url=_planning_url(operation_id, direction)), 409
     return _planning_action_response(operation, direction, f"{flight} removed from this Sort.")
 
 
