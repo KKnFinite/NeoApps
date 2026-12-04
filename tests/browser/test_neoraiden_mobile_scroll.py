@@ -81,7 +81,7 @@ class RaidenMobileScrollTest(TestCase):
                             return matches;
                         }"""))
                     else:
-                        expect(row).to_have_text(original)
+                        expect(row).to_have_text(original, use_inner_text=True)
                     self.assertTrue(page.evaluate("window.raidenCancellationTest"))
                     if mobile:
                         self.assertTrue(handle.evaluate("node => node.isConnected"))
