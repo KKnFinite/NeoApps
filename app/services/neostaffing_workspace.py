@@ -8,7 +8,8 @@ from sqlalchemy import and_, func, or_, select
 
 from app.extensions import db
 from app.models import (
-    SortDateOperation, StaffingAttendanceOutcome as Outcome, StaffingDailyAttendance, StaffingPerson,
+    SortDateOperation, StaffingAttendanceOutcome as Outcome, StaffingDailyAttendance,
+    StaffingLeadershipAssignment, StaffingPerson,
     StaffingRosterClose as Close, StaffingRosterPlacement as Placement, StaffingTimecardSlice,
     StaffingUnit, StaffingWorkAssignment,
 )
@@ -183,6 +184,30 @@ def overview_coverage(scope, coverage):
          "here": sum(status == "here" for status in statuses.values()) if scope["operation"] else None}
         for unit_id, statuses in grouped.items()
     ]
+
+
+def board_supervisors(area_ids):
+    """Read active PT supervisor assignments only for the displayed work areas."""
+    if not area_ids:
+        return {}
+    assignment = StaffingLeadershipAssignment
+    supervisors = defaultdict(list)
+    for area_id, first, last in db.session.execute(
+        select(assignment.unit_id, StaffingPerson.first_name, StaffingPerson.last_name)
+        .join(StaffingPerson, StaffingPerson.id == assignment.person_id)
+        .where(
+            assignment.unit_id.in_(area_ids),
+            assignment.leadership_level == "work_area",
+            assignment.active.is_(True),
+            StaffingPerson.active.is_(True),
+            StaffingPerson.classification == "part_time_supervisor",
+        )
+    ):
+        supervisors[area_id].append(f"{first[:1]}. {last}")
+    return {
+        area_id: names[0] if len(names) == 1 else "Multiple assigned"
+        for area_id, names in supervisors.items()
+    }
 
 
 def needs_assignment(scope):

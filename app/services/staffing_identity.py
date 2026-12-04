@@ -24,6 +24,8 @@ from app.models.staffing_account_identity import StaffingAccountIdentity as Iden
 
 ERRORS = ("missing", "invalid", "unmatched", "ambiguous", "conflicting")
 ID = re.compile(r"(?:[0-9]{7}|[0-9]{10})")
+# Match str.strip() for bound lookups and duplicate counts in PostgreSQL and SQLite.
+ID_WHITESPACE = "\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 FIELDS = {
     User: ("employee_id", "first_name", "last_name", "full_name", "is_active"),
     StaffingPerson: ("employee_id", "first_name", "last_name"),
@@ -39,6 +41,10 @@ def valid_id(value):
     if not ID.fullmatch(value):
         raise ValueError("Employee ID must contain exactly 7 or 10 digits.")
     return value
+
+
+def normalized_id_column(column):
+    return db.func.trim(column, ID_WHITESPACE)
 
 
 def lock(session):
@@ -82,7 +88,7 @@ def synchronize(session, user_ids=None, keys=(), actor_id=None, person_ids=()):
         active_identity_account().label("active"),
     )
     if user_ids is not None:
-        conditions = [User.id.in_(user_ids), db.func.trim(User.employee_id).in_(keys)]
+        conditions = [User.id.in_(user_ids), normalized_id_column(User.employee_id).in_(keys)]
         if person_ids:
             conditions.append(
                 User.id.in_(session.query(Identity.user_id).filter(Identity.person_id.in_(person_ids)))
@@ -101,12 +107,12 @@ def synchronize(session, user_ids=None, keys=(), actor_id=None, person_ids=()):
         StaffingPerson.employee_id,
         StaffingPerson.first_name,
         StaffingPerson.last_name,
-    ).filter(db.func.trim(StaffingPerson.employee_id).in_(keys)):
+    ).filter(normalized_id_column(StaffingPerson.employee_id).in_(keys)):
         people[p.employee_id.strip()].append(p)
     owners = Counter(
         k
-        for k, in session.query(db.func.trim(User.employee_id)).filter(
-            active_identity_account(), db.func.trim(User.employee_id).in_(keys)
+        for k, in session.query(normalized_id_column(User.employee_id)).filter(
+            active_identity_account(), normalized_id_column(User.employee_id).in_(keys)
         )
     )
     restricted = {
