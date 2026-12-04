@@ -2,7 +2,7 @@ from app.services.neoscorpion_fueling_status import aircraft_arrival_ready
 from app.services.neoscorpion_tail_notes import tail_notes_revision
 from app.services.neoscorpion_dispatch_fragments import panel_content, spear_fragments, DispatchParts, template_context as dispatch_template_context
 from app.services.neoscorpion_admin_forms import (SettingsConflict, guard_settings, admin_form_context, truck_integrity_message)
-from app.services.form_feedback import flash_form_feedback
+from app.services.form_feedback import FormFieldError, flash_form_feedback
 from flask import send_file, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user
 from sqlalchemy.exc import IntegrityError
@@ -495,7 +495,10 @@ def fuel_dispatch_assignment():
     except ValueError as exc:
         db.session.rollback()
         if json_response:
-            return _json_no_store({"ok": False, "error": str(exc)}, 400)
+            payload = {"ok": False, "error": str(exc)}
+            if isinstance(exc, FormFieldError):
+                payload["field"] = exc.field
+            return _json_no_store(payload, 400)
         flash(str(exc), "error")
         return _dispatch_response(gateway, access, status_code=400)
     if result.changed:

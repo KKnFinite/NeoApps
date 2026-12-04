@@ -27,6 +27,53 @@ SCORPION = "/neoscorpion"
 
 @skipUnless(URI, "Requires disposable local PostgreSQL")
 class FuelEntryBrowserTest(TestCase):
+    def test_dispatch_assignment_feedback_preserves_rejected_truck(self):
+        for index, engine in enumerate(("chromium", "webkit")):
+            with self.subTest(engine=engine), getattr(self.fixture.pw, engine).launch() as browser:
+                page = browser.new_page(viewport={"width": 1440, "height": 850}, service_workers="block")
+                page.clock.install(time=self.inside)
+                self.fixture.login(page)
+                page.evaluate("localStorage.setItem('neoapps.neoscorpion.spear-splash.v1','seen')")
+                self.fixture.ready(page, SCORPION + "/fuel-dispatch")
+                flight = f"UPS860{index}"
+                created = self.post(page, f"/motherbrain/operations/{self.operation_id}/missions/new", {
+                    "flight_number": flight, "assigned_tail_number": f"N48{index}UP",
+                    "origin": "RFD", "destination": "SDF", "planned_time_local": "03:30",
+                    "mission_type": "departure",
+                })
+                self.assertEqual(created.status, 302)
+                self.fixture.ready(page, SCORPION + "/fuel-dispatch")
+                row = page.locator("[data-dispatch-mission-id]").filter(has_text=flight)
+                fuel = row.locator('[name="required_fuel"]')
+                fuel.fill("0.0")
+                with page.expect_response(lambda r: r.url.endswith("/fuel-dispatch/autosave")) as denied:
+                    fuel.blur()
+                self.assertEqual(denied.value.status, 400)
+                expect(fuel.locator("xpath=following-sibling::*[1]")).to_have_css("color", "rgb(255, 176, 184)")
+                expect(fuel).to_have_value("0.0")
+                fuel.fill("25.0")
+                with page.expect_response(lambda r: r.url.endswith("/fuel-dispatch/autosave")) as saved:
+                    fuel.blur()
+                self.assertEqual(saved.value.status, 200)
+                expect(fuel.locator("xpath=following-sibling::*[1]")).to_have_css("color", "rgb(162, 242, 196)")
+                truck = row.locator('[name="assigned_truck_id"]')
+                truck.evaluate("select => select.add(new Option('Unavailable truck', '2147483646', true, true))")
+                submit = row.locator("[data-dispatch-assignment-submit]")
+                with page.expect_response(lambda r: r.url.endswith("/fuel-dispatch/assignment")) as failure:
+                    submit.click()
+                self.assertEqual(failure.value.status, 400)
+                error = truck.locator("xpath=following-sibling::*[1]")
+                expect(error).to_have_css("color", "rgb(255, 176, 184)")
+                expect(error).to_contain_text("That truck is no longer selected")
+                expect(truck).to_be_focused()
+                expect(truck).to_have_value("2147483646")
+                self.assertGreaterEqual(error.bounding_box()["y"], truck.bounding_box()["y"] + truck.bounding_box()["height"])
+                truck.select_option(str(self.truck_id))
+                with page.expect_response(lambda r: r.url.endswith("/fuel-dispatch/assignment")) as confirmed:
+                    submit.click()
+                self.assertEqual(confirmed.value.status, 200)
+                expect(row.locator("[data-assignment-save-status]")).to_have_css("color", "rgb(162, 242, 196)")
+
     def setUp(self):
         url = make_url(URI)
         if url.host not in {"localhost", "127.0.0.1"} or not url.database.startswith("neostaffing_test_"):
