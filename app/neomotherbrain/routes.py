@@ -762,17 +762,25 @@ def sort_timeline():
             return denied
         try:
             _settings, month_key = save_sort_timeline_from_form(gateway, request.form)
+            db.session.commit()
         except ValueError as error:
             db.session.rollback()
             if request.headers.get("X-Requested-With") == "XMLHttpRequest":
                 return jsonify({"error": str(error)}), 400
             flash(str(error), "error")
             return redirect(url_for("neomotherbrain.sort_timeline", month=month_key))
-        db.session.commit()
+        except SQLAlchemyError as error:
+            db.session.rollback()
+            safe_mutation_error(error, "save Sort Timeline")
+            message = "The save could not be confirmed. Check the current settings before retrying."
+            if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+                return jsonify(error=message), 503
+            flash_form_feedback("sort-timeline", message, "error")
+            return redirect(url_for("neomotherbrain.sort_timeline", month=month_key))
         if request.headers.get("X-Requested-With") == "XMLHttpRequest":
             context = sort_timeline_context(gateway, month_key)
             return jsonify(_sort_timeline_autosave_payload(context))
-        flash("Sort Timeline settings saved.", "info")
+        flash_form_feedback("sort-timeline", "Sort Timeline settings saved.")
         redirect_args = {"month": month_key}
         if selected_operation:
             redirect_args["operation_id"] = selected_operation.id

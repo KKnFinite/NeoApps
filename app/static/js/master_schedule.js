@@ -5,6 +5,8 @@
     const status = document.querySelector("[data-master-status]");
     const error = document.querySelector("[data-master-error]");
     const forms = document.querySelectorAll("[data-master-board-form]");
+    const feedback = window.NeoFormFeedback;
+    const fieldFeedback = new Map(Array.from(forms, form => [form, feedback.attach(form)]));
     const dirty = new Map();
     const baseline = new WeakMap();
     const quietMs = 5000;
@@ -13,13 +15,12 @@
     const editedDuringSave = new Set();
     let saving = new Set();
     let timer, busy = false, activeCommand = null, action = null, failed = false, conflict = false;
-    let actionControlsLocked = false;
+    let actionControlsLocked = false, confirmed = false;
 
     const indexOf = row => row.querySelector("[name=row_indexes]").value;
     const prefixOf = row => "row_" + indexOf(row) + "_";
     const field = (row, key) => row.querySelector('[name="' + prefixOf(row) + key + '"]');
     const isNew = row => !field(row, "id").value;
-    const flight = row => field(row, "flight_number").value || "New flight";
 
     function snapshot(row) {
         const values = {};
@@ -45,15 +46,33 @@
         if (saving.has(row)) editedDuringSave.add(row);
         dirty.set(row, {first: newBatch ? now : dirty.get(row)?.first ?? now, last: now});
     }
-    function ready(row) {
-        const airport = field(row, field(row, "mission_type").value === "arrival" ? "origin" : "destination");
-        return field(row, "flight_number").value.trim() && airport.value.trim().length === 3
-            && field(row, "planned_time_local_hour").value && field(row, "planned_time_local_minute").value
-            && [...row.querySelectorAll("input,select")].every(input => input.validity.valid);
+    function firstInvalid(row) {
+        const departure = field(row, "mission_type").value === "departure";
+        const airport = field(row, departure ? "destination" : "origin");
+        const number = field(row, "flight_number");
+        if (!number.value.trim()) return [number, "Enter a flight number."];
+        if (!/^[A-Za-z]{3}$/.test(airport.value.trim())) return [airport, "Enter a three-letter airport code."];
+        const aircraftType = field(row, "aircraft_type");
+        if (isNew(row) && departure && !aircraftType.value) return [aircraftType, "Select an aircraft type."];
+        for (const key of ["planned_time_local_hour", "planned_time_local_minute"]) {
+            const time = field(row, key);
+            if (!time.value) return [time, "Enter the scheduled time."];
+        }
+        const invalid = [...row.querySelectorAll("input,select")].find(control => !control.validity.valid);
+        return invalid ? [invalid, invalid.validationMessage] : null;
     }
+    const ready = row => !firstInvalid(row);
+    function showError(row, message) {
+        const form = row?.closest("form");
+        if (form) form.querySelector(".master-board-add-controls").before(error);
+        feedback.status(error, message, "error");
+    }
+    const clearError = () => feedback.status(error, "", "error");
     function arm() {
         clearTimeout(timer);
-        status.textContent = busy ? "Saving" : failed ? "Save failed" : dirty.size || action ? "Unsaved changes" : "Saved";
+        const saved = confirmed && !busy && !failed && !dirty.size && !action;
+        feedback.status(status, busy ? "Saving" : failed ? "Save failed" : dirty.size || action ? "Unsaved changes"
+            : saved ? "Saved" : "No unsaved changes", saved ? "success" : "");
         save.disabled = conflict || (!dirty.size && !action);
         const locked = Boolean(action || activeCommand || conflict);
         if (locked !== actionControlsLocked) {
@@ -123,7 +142,7 @@
             button.onclick = () => {
                 replaceRow(row, replacement, original, keep);
                 failed = conflict = false;
-                error.replaceChildren();
+                clearError();
                 arm();
             };
             error.append(button);
@@ -202,7 +221,9 @@
             failed = true;
             action = null;
             manual.clear();
-            error.textContent = "Complete the required fields for " + flight(invalid) + ". Your edits remain here.";
+            const [control, message] = firstInvalid(invalid);
+            fieldFeedback.get(control.form).mark(control, message);
+            feedback.focus(control);
             arm();
             return;
         }
@@ -216,14 +237,15 @@
         arm();
         try {
             await post(rows, command);
+            confirmed = true;
             if (command === action) action = null;
         } catch (failure) {
             failed = true;
             action = null;
             manual.clear();
-            error.textContent = failure.message;
             const result = failure.result;
             const row = rows.find(r => field(r,"id").value === String(result?.conflict_id));
+            showError(row || command?.row || rows[0], failure.message);
             if (row && result.current_row) showConflict(row, result);
             if (row && result.unavailable) {
                 conflict = true;
@@ -231,7 +253,7 @@
                 discard.type = "button";
                 discard.textContent = "Discard unavailable flight draft";
                 discard.onclick = () => {
-                    dirty.delete(row); row.remove(); error.replaceChildren();
+                    dirty.delete(row); row.remove(); clearError();
                     conflict = failed = false; arm();
                 };
                 error.append(discard);
@@ -248,7 +270,8 @@
     function requestSave(command = null) {
         if (conflict || (command && (action || command.row === activeCommand?.row))) return;
         failed = false;
-        error.replaceChildren();
+        clearError();
+        for (const fields of fieldFeedback.values()) fields.clearAll();
         if (command) action = command;
         else for (const row of dirty.keys()) manual.add(row);
         arm();
@@ -269,6 +292,7 @@
         function edit(event) {
             if (!event.target.matches("input:not([type=hidden]),select")) return;
             const row = event.target.closest("tr");
+            fieldFeedback.get(form).clear(event.target);
             if (event.target.matches(".airport-code-input,.flight-number-input"))
                 event.target.value = event.target.value.toUpperCase();
             if (!saving.has(row) && same(snapshot(row), baseline.get(row))) dirty.delete(row);

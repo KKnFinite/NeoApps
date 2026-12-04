@@ -67,7 +67,7 @@
 {% endmacro %}
 
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/motherbrain_planning.css', v=config.STATIC_ASSET_VERSION) }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/motherbrain_planning.css', v=config.STATIC_ASSET_VERSION, rev='feedback-191') }}">
 <section class="mb-planning panel master-schedule-panel centered-command-page">
     {% if selected_operation %}
     {% set manage_sort_sidebar_operation = selected_operation %}
@@ -86,8 +86,8 @@
             {% if user_can('neomotherbrain.master_schedule.edit') %}
             <div class="master-save-controls">
                 <button class="action-button" type="button" data-master-save disabled>SAVE CHANGES</button>
-                <output data-master-status role="status">Saved</output>
-                <div data-master-error role="alert"></div>
+                <output class="form-feedback" data-master-status role="status">No unsaved changes</output>
+                <div class="form-feedback" data-master-error role="alert" hidden></div>
             </div>
             {% endif %}
 
@@ -102,5 +102,5 @@
 </section>
 
 {{ military_time_script()|safe }}
-<script defer src="{{ url_for('static', filename='js/master_schedule.js', v=config.STATIC_ASSET_VERSION) }}"></script>
+<script defer src="{{ url_for('static', filename='js/master_schedule.js', v=config.STATIC_ASSET_VERSION, rev='feedback-191') }}"></script>
 {% endblock %}

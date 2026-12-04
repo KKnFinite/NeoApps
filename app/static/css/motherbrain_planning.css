@@ -122,7 +122,9 @@
 .mb-planning .master-active-control { color: #e5fffa; background: #254941; border-color: #567d70; }
 .mb-planning .master-active-control[aria-pressed=false] { color: #e3e9ed; background: #344149; border-color: #697780; }
 .mb-planning .table-row-button { min-height: 30px; font: 600 .8rem/1.1 system-ui, sans-serif; }
-.mb-planning [data-master-error]:not(:empty) { margin: 8px 0; color: #ffbeb8; }
+.mb-planning [data-master-error]:not(:empty) { margin: 8px 0; }
+.master-board-form [data-master-error] button { margin-inline-end: .6rem; }
+.master-board-table .military-time-select .form-feedback-field { grid-area: 2 / 1 / auto / -1; }
 .mb-planning .manage-sort-detail-list, .mb-planning .metric-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));

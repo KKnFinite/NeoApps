@@ -4,9 +4,20 @@
   const clockDigits = value => /^[0-9]{2}:[0-9]{2}$/.test(value) ? value.replace(':', '') : value;
   const validClock = value => /^[0-9]{4}$/.test(value) && +value.slice(0, 2) < 24 && +value.slice(2) < 60;
   const roots = id => [...document.querySelectorAll('[data-rain-override-mission]')].filter(el => el.dataset.rainOverrideMission === id);
-  const note = (root, text, error = false) => {
-    root.querySelector('[data-rain-override-message]').textContent = text;
-    root.classList.toggle('is-error', error);
+  let nextReceipt = 0;
+  const note = (root, text, state = '', fieldError = false) => {
+    const output = root.querySelector('[data-rain-override-message]');
+    window.NeoFormFeedback.status(output, text, state);
+    root.classList.toggle('is-error', state === 'error');
+    const input = root.querySelector('[data-rain-override-time]');
+    if (fieldError && input) {
+      output.id ||= 'rain-override-receipt-' + (++nextReceipt);
+      input.setAttribute('aria-invalid','true');
+      input.setAttribute('aria-describedby',output.id);
+    } else if (input?.getAttribute('aria-describedby') === output.id) {
+      input.removeAttribute('aria-invalid');
+      input.removeAttribute('aria-describedby');
+    }
   };
   const submit = (root, value, action = 'edit', confirmed = false) => {
     const id = root.dataset.rainOverrideMission, field = root.dataset.rainOverrideField;
@@ -74,12 +85,14 @@
           if (input) input.value = String(displayValue || '');
           delete root.dataset.rainOverrideDirty;
           root._rainPendingClear = null;
-          note(root, payload.sync_detail || (action === 'reset' ? 'Reset saved.' : (action === 'clear' ? 'Cleared.' : 'Saved.')));
+          note(root, action === 'reset' ? 'Reset saved.' : (action === 'clear' ? 'Cleared.' : 'Saved.'), 'success');
+          root.querySelector('[data-rain-override-message]').title = payload.sync_detail || '';
         }
       } catch (error) {
         if (sequence !== root._rainSequence) return;
         root._rainPendingClear = null;
-        note(root, error.message, true);
+        note(root, error instanceof SyntaxError || error instanceof TypeError
+          ? 'The save could not be confirmed. Check the current value before retrying.' : error.message, 'error');
         const checkbox = root.querySelector('[data-rain-override-checkbox]');
         if (checkbox) { checkbox.checked = checkbox.dataset.saved === 'true'; delete root.dataset.rainOverrideDirty; }
         // Invalid/stale time remains an explicit unsaved draft, never falsely saved.
@@ -165,7 +178,7 @@
     const raw = event.target.value;
     const digits = clockDigits(raw);
     if (validClock(digits)) submit(root, digits);
-    else note(root, raw.length >= 4 ? 'Invalid time.' : 'Enter four digits.', raw.length >= 4);
+    else note(root, raw.length >= 4 ? 'Invalid time.' : 'Enter four digits.', raw.length >= 4 ? 'error' : '', raw.length >= 4);
   });
   document.addEventListener('change', event => {
     if (!event.target.matches('[data-rain-override-checkbox]')) return;

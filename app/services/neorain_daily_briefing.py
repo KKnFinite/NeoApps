@@ -6,6 +6,7 @@ fields live alongside them in the existing versioned report-entry table.
 from decimal import Decimal
 
 from app.extensions import db
+from app.services.form_feedback import FormFieldError
 from app.models import Gateway, NeoRainReportEntry, NeoRainStaffingPlan, SortDateOperation
 from app.services.mission_identity import flight_identity
 from app.services.neorain_delay_info import format_delay_details, mission_delay_entries
@@ -49,7 +50,9 @@ INPUTS = LEGACY_INPUTS | {key: (label, kind) for _, fields in INPUT_GROUPS for k
 
 
 class BriefingConflict(ValueError):
-    pass
+    def __init__(self, message, *, field=None):
+        super().__init__(message)
+        self.field = field
 
 
 def _normalize(key, raw, specs=None):
@@ -77,10 +80,16 @@ def save_inputs(operation, values, versions, user_id, *, current=False, specs=No
         raise ValueError("Ramp totals are calculated from Shift and Load/Unload.")
     if not isinstance(versions, dict) or set(versions) != set(values):
         raise ValueError('Provide the saved version of each changed input.')
-    normalized = {key: _normalize(key, raw, specs) for key, raw in values.items()}
+    normalized = {}
+    for key, raw in values.items():
+        try:
+            normalized[key] = _normalize(key, raw, specs)
+        except ValueError as error:
+            raise FormFieldError(key, str(error)) from error
     plan_keys = values.keys() & staffing.PLAN_KEYS
-    if any(normalized[key] is None and values[key].strip() for key in plan_keys):
-        raise ValueError("Enter a nonnegative whole-number plan or clear the field.")
+    for key in values:
+        if key in plan_keys and normalized[key] is None and values[key].strip():
+            raise FormFieldError(key, "Enter a nonnegative whole-number plan or clear the field.")
     if any(type(value) is not int or value < 0 for value in versions.values()):
         raise ValueError('Input versions must be nonnegative integers.')
     gateway_id = _report_gateway_id(operation)
@@ -96,7 +105,8 @@ def save_inputs(operation, values, versions, user_id, *, current=False, specs=No
     if values.keys() & (staffing.COMPONENTS.keys() - staffing.PLAN_KEYS):
         owned = staffing.native_counts(operation, current=current).keys() & values.keys()
         if owned:
-            raise BriefingConflict(f"NeoStaffing owns {specs[sorted(owned)[0]][0]}. Reload the saved inputs.")
+            key = next(key for key in values if key in owned)
+            raise BriefingConflict(f"NeoStaffing owns {specs[key][0]}. Reload the saved inputs.", field=key)
     # Only Hub can have a manual plan in the pre-component report table.
     entry_keys = values.keys() - (staffing.PLAN_KEYS - {"briefing_hub_staffing_planned"})
     rows = {row.field_name: row for row in NeoRainReportEntry.query.filter_by(
@@ -110,7 +120,7 @@ def save_inputs(operation, values, versions, user_id, *, current=False, specs=No
         if key in plan_keys:
             _, _, version = staffing.plan_fact(operation, revisions.get(key), row)
         if version != versions[key]:
-            raise BriefingConflict(f'{specs[key][0]} changed. Reload the saved inputs before retrying.')
+            raise BriefingConflict(f'{specs[key][0]} changed. Reload the saved inputs before retrying.', field=key)
     for key, value in normalized.items():
         row = rows.get(key)
         if key in plan_keys:

@@ -338,6 +338,28 @@ class CompactRainBrowserTest(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_contextual_clock_feedback(self):
+        for engine, mobile in (("chromium", False), ("webkit", True)):
+            with self.subTest(engine=engine), getattr(self.fixture.pw, engine).launch() as browser:
+                page = browser.new_page(viewport={"width": 390 if mobile else 1440, "height": 900},
+                                        is_mobile=mobile, has_touch=mobile)
+                self.login_for_sort(page)
+                for board, kind, field in self.cases:
+                    self.clear(kind, field)
+                    self.fixture().ready(page, "/neorain/" + board)
+                    control = self.input(page, field)
+                    receipt = self.cell(page, field).locator("[data-rain-override-message]")
+                    control.fill("2460")
+                    expect(receipt).to_have_text("Invalid time.")
+                    expect(receipt).to_have_css("color", "rgb(255, 176, 184)")
+                    expect(control).to_have_value("2460")
+                    expect(control).to_have_attribute("aria-invalid", "true")
+                    self.assertGreaterEqual(receipt.bounding_box()["y"], control.bounding_box()["y"])
+                    self.assertEqual(self.save(page, field, "1234")["value"], "12:34")
+                    expect(receipt).to_have_text("Saved.")
+                    expect(receipt).to_have_css("color", "rgb(162, 242, 196)")
+                    self.assertGreaterEqual(receipt.bounding_box()["y"], control.bounding_box()["y"] + control.bounding_box()["height"])
+
     def test_google_refresh_populates_empty_protects_drafts_and_active_override(self):
         browser = self.fixture.pw.chromium.launch(headless=True)
         try:

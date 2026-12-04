@@ -10,12 +10,16 @@ from app.models import Gateway
 from app.services.gateway_matrix import save_gateway_matrix
 from app.services.sort_timeline import save_sort_timeline_from_form
 from tests.browser import test_mobile_drawer as fixture
+from tests import test_motherbrain_block_out_authority_postgres as pg
 
 
 class ScheduleWorkspaceBrowserTest(unittest.TestCase):
     def test_responsive_schedule_workspaces(self):
         env = fixture.MobileDrawerBrowserTest
-        env.setUpClass()
+        if pg.URI:
+            pg.postgres_setup(self, fixture, env.setUpClass)
+        else:
+            env.setUpClass()
         self.addCleanup(env.tearDownClass)
         env.app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = datetime(2026, 11, 17, 11)
         env.app.config["LIVE_SCREEN_REFRESH_INTERVAL_MS"] = 15000
@@ -103,11 +107,19 @@ class ScheduleWorkspaceBrowserTest(unittest.TestCase):
         page.on("request", lambda req: posts.append(req) if req.method == "POST" and "sort-timeline" in req.url else None)
         clock.fill("2760")
         clock.blur()
-        expect(status).to_contain_text("INVALID TIME")
+        error = page.locator("[name=night_ops_end] + .form-feedback-field")
+        expect(error).to_contain_text("INVALID TIME")
+        expect(error).to_have_css("color", "rgb(255, 176, 184)")
+        expect(clock).to_be_focused()
+        expect(clock).to_have_value("2760")
+        self.assertGreaterEqual(error.bounding_box()["y"], clock.bounding_box()["y"] + clock.bounding_box()["height"])
         self.assertEqual(posts, [])
         clock.fill("0430")
         clock.blur()
         expect(status).to_have_text("SAVED")
+        receipt = page.locator("label").filter(has=clock).locator('[data-feedback-state="success"]')
+        expect(receipt).to_have_text("SAVED")
+        expect(receipt).to_have_css("color", "rgb(162, 242, 196)")
         expect(clock).to_have_value("04:30")
         clock.fill("0500")
         clock.blur()

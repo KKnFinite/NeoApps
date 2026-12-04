@@ -62,8 +62,10 @@ from app.services.auth_rate_limits import (
     reserve_registration_attempt,
 )
 from app.services.csrf import clear_csrf_session_state, csrf_renewal_response
+from app.services.form_feedback import flash_form_feedback
 from app.services.password_policy import (
     PASSWORD_POLICY_GUIDANCE,
+    PasswordPolicyError,
     set_user_password,
     user_requires_password_change,
 )
@@ -527,9 +529,10 @@ def _password_recovery_allowed(user):
 
 @bp.route("/reset-password/<token>", methods=["GET", "POST"])
 def reset_password(token):
-    def render_reset(valid):
+    def render_reset(valid, *, error="", field=None):
         return render_template("auth/reset_password.html", token=token,
-                                  valid=valid, password_policy_guidance=PASSWORD_POLICY_GUIDANCE)
+                               valid=valid, password_policy_guidance=PASSWORD_POLICY_GUIDANCE,
+                               password_error=error, invalid_password_field=field)
 
     submitting = request.method == "POST"
     try:
@@ -553,16 +556,16 @@ def reset_password(token):
     except ValueError as error:
         # A policy rejection undoes the claim so the password can be corrected.
         db.session.rollback()
-        flash(str(error), "error")
-        return render_reset(True), 400
+        if isinstance(error, PasswordPolicyError):
+            return render_reset(True, error=str(error), field=error.field), 400
+        return render_reset(True, error="The password could not be reset. Check the reset link and try again."), 400
     except SQLAlchemyError:
         db.session.rollback()
         current_app.logger.warning("Password reset transaction could not be confirmed.")
-        flash("Password reset could not be confirmed. Try signing in or request a new reset link.", "error")
-        return render_reset(True), 500
+        return render_reset(True, error="Password reset could not be confirmed. Try signing in or request a new reset link."), 500
 
     if submitting:
-        flash("Password reset complete. You can log in now.", "info")
+        flash_form_feedback("login", "Password reset complete. You can log in now.")
         return redirect(url_for("auth.login"))
     return render_reset(True)
 
@@ -573,42 +576,39 @@ def change_password():
     forced_change = user_requires_password_change(
         current_user
     ) and forced_password_change_session_is_fresh(session, current_user)
+    def render_change(*, error="", field=None):
+        return render_template("auth/change_password.html",
+                               password_policy_guidance=PASSWORD_POLICY_GUIDANCE,
+                               require_current_password=not forced_change,
+                               password_error=error, invalid_password_field=field)
+
     if request.method == "POST":
         if not forced_change and not current_user.check_password(
             request.form.get("current_password", "")
         ):
-            flash("Current password is incorrect.", "error")
-            return render_template(
-                "auth/change_password.html",
-                password_policy_guidance=PASSWORD_POLICY_GUIDANCE,
-                require_current_password=True,
-            ), 400
+            return render_change(error="Current password is incorrect.", field="current_password"), 400
 
         password = request.form.get("password", "")
         confirm_password = request.form.get("confirm_password", "")
         try:
             set_user_password(current_user, password, confirm_password)
-        except ValueError as error:
-            flash(str(error), "error")
-            return render_template(
-                "auth/change_password.html",
-                password_policy_guidance=PASSWORD_POLICY_GUIDANCE,
-                require_current_password=not forced_change,
-            ), 400
+            current_user.password_reset_required = False
+            current_user.password_policy_update_required = False
+            current_user.temporary_password_expires_at = None
+            db.session.commit()
+        except PasswordPolicyError as error:
+            db.session.rollback()
+            return render_change(error=str(error), field=error.field), 400
+        except SQLAlchemyError:
+            db.session.rollback()
+            current_app.logger.warning("Password change transaction could not be confirmed.")
+            return render_change(error="Password change could not be confirmed. Check your sign-in before retrying."), 503
 
-        current_user.password_reset_required = False
-        current_user.password_policy_update_required = False
-        current_user.temporary_password_expires_at = None
-        db.session.commit()
         establish_authenticated_session(session, current_user)
-        flash("Password changed.", "info")
+        flash("Password changed.", "success")
         return redirect(_authenticated_landing_url(current_user))
 
-    return render_template(
-        "auth/change_password.html",
-        password_policy_guidance=PASSWORD_POLICY_GUIDANCE,
-        require_current_password=not forced_change,
-    )
+    return render_change()
 
 
 @bp.route("/portal/manage")

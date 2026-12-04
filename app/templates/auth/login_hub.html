@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import receipts %}
 
 {% set public_landing = true %}
 {% block title %}NeoApps{% endblock %}
@@ -20,6 +21,7 @@
         </picture>
 
         <form class="command-login-form" method="post" action="{{ url_for('auth.login') }}" data-interaction-form>
+            {{ receipts("login") }}
             <div class="command-login-fields">
                 <label for="dashboard-email">Email</label>
                 <input id="dashboard-email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
