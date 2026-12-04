@@ -180,7 +180,7 @@ def _application_review(access, attempt, membership):
     return dict(approved=approved, pending=pending, status=status, attempt=attempt)
 
 
-def _profile(user_id, status=200, error=None):
+def _profile(user_id, status=200, error=None, *, account_type_feedback=None):
     target = db.get_or_404(User, user_id)
     from app.services.account_deletion import receipt, can_delete
     deletion=receipt(target.id)
@@ -212,7 +212,7 @@ def _profile(user_id, status=200, error=None):
         driver_identity=db.session.get(FuelDriverIdentity, target.id), ups_verified=identity_verified(target),
         can_commission_grandmaster=not deletion and may_commission(current_user, target),
         can_delete_account=can_delete(current_user), deletion=deletion, error=error,
-        account_type_labels=TYPES,current_account_type=kind,
+        account_type_labels=TYPES,current_account_type=kind, account_type_feedback=account_type_feedback or {},
         selected_account_type=requested_type(target) if driver_identity_pending(target) else kind,
         can_decide_account_type=not deletion and administrator(current_user) and current_user.id!=target.id and target.role!='grandmaster',
         **_tabs("people")), status
@@ -241,9 +241,14 @@ def account_type_decision(user_id):
     except (ValueError,SQLAlchemyError) as error:
         db.session.rollback()
         return _profile(user_id,409 if isinstance(error,AccountConflict) else 400 if isinstance(error,ValueError) else 503,
-            error=str(error) if isinstance(error,ValueError) else 'No changes saved. Please retry.')
-    flash('Full account type saved. Review each requested application in Application access.' if request.form.get('account_type') == 'full' else 'Account decision saved.', 'success')
-    return redirect(url_for('auth.account_profile',user_id=user_id,tab='access'))
+            account_type_feedback=dict(
+                message=str(error) if isinstance(error,ValueError) else 'The save could not be confirmed. Check the account before retrying.',
+                field=getattr(error, 'field', None), draft=request.form,
+            ))
+    message = ('Full account type saved. Review each requested application in Application access.'
+               if request.form.get('account_type') == 'full' else 'Account decision saved.')
+    flash_form_feedback('account-type', message)
+    return redirect(url_for('auth.account_profile',user_id=user_id,tab='access',_anchor='account-type'))
 
 
 @bp.post("/accounts/people/<int:user_id>/delete")

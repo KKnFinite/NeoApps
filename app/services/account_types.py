@@ -7,6 +7,7 @@ from app.services.account_foundation import atomic_account_change
 from app.services.account_security import lock_administration,platform_grandmaster,record_security_change
 from app.services.accounts_workspace import close_open_attempt,verify_review
 from app.services.auth_session_security import rotate_user_session_version
+from app.services.form_feedback import FormFieldError
 
 TYPES={'full':'Full NeoApps','fuel_driver':'Fuel Truck Driver','vendor_supervisor':'Vendor Supervisor'}
 
@@ -34,9 +35,10 @@ def decide(user_id,token,selected,outcome,employee_id,confirmed_identity,person_
     from app.services.fuel_driver_accounts import verify_ups_id,identity_verified
     from app.services.neoscorpion_account_types import convert_account
     if not administrator(current_user):raise PermissionError('Verified NeoApps platform administration is required.')
-    if selected not in TYPES or outcome not in {'approved','denied'}:raise ValueError('Choose an account type and approval or denial.')
+    if selected not in TYPES:raise FormFieldError('account_type','Choose an account type.')
+    if outcome not in {'approved','denied'}:raise ValueError('Choose approval or denial.')
     reason=str(reason or '').strip()
-    if len(reason)>2000:raise ValueError('Decision reason must be at most 2000 characters.')
+    if len(reason)>2000:raise FormFieldError('reason','Decision reason must be at most 2000 characters.')
 
     target=db.session.get(User,user_id)
     if not target:raise ValueError('Account not found.')
@@ -55,13 +57,16 @@ def decide(user_id,token,selected,outcome,employee_id,confirmed_identity,person_
             if selected=='full' and value!=str(user.employee_id or '').strip():
                 from app.services.staffing_identity import valid_id
                 from app.services.fuel_driver_accounts import guard_identity_unique
-                guard_identity_unique(valid_id(value),user.id)
+                try:
+                    guard_identity_unique(valid_id(value),user.id)
+                except ValueError as error:
+                    raise FormFieldError('employee_id',str(error)) from error
                 user.employee_id=value
             if selected!='full':
                 import re
-                if not re.fullmatch(r'(?:[0-9]{7}|[0-9]{10})',value):raise ValueError('Employee / UPS ID must contain exactly 7 or 10 digits, numbers only.')
+                if not re.fullmatch(r'(?:[0-9]{7}|[0-9]{10})',value):raise FormFieldError('employee_id','Employee / UPS ID must contain exactly 7 or 10 digits, numbers only.')
                 if value!=user.employee_id or not identity_verified(user) or person_id:
-                    if confirmed_identity!='yes':raise ValueError('Verify and confirm this Employee / UPS ID before approval.')
+                    if confirmed_identity!='yes':raise FormFieldError('identity_confirmed','Verify and confirm this Employee / UPS ID before approval.')
                     verify_ups_id(user.id,token,value,reason or 'Identity verified during account approval.',person_id,converting=True)
         return actor
 

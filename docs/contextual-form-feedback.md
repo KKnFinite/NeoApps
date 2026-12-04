@@ -15,7 +15,7 @@ Keep rejected values and the original concurrency evidence. In workflows with a 
 | NeoErmac | Building Lineup slot autosave and employee attendance | Building Lineup explicit bulk save, Door View, Upcoming Pulls, Outbound edits and settings |
 | NeoSektor | Employee attendance edits | Tunnel Conductor, Driver Routing, Ballmat, Live Counts, Discharge and operational settings edits |
 | NeoSubZero | Shared status styling for Deice Dispatch aircraft actions and bulk planning receipts | Field-specific placement for deicing forms, standalone Deicer and DUCC forms, truck and fluid settings, callouts and FROST research controls |
-| NeoGateway and Accounts & Access | Preferences success receipt, password change and password reset validation, reset receipt at sign-in | Account and app access administration, access requests, scoped permissions, sign-in errors, other recovery and authentication forms |
+| NeoGateway and Accounts & Access | Preferences success receipt, password change and password reset validation, reset receipt at sign-in, account-type and identity conversion feedback | Remaining account and app access administration, access requests, scoped permissions, sign-in errors, other recovery and authentication forms |
 | NeoRaiden | Read-only operational boards, with navigation and display controls | No operational write form found on the boards |
 | NeoReptile | Placeholder route | No write form found |
 

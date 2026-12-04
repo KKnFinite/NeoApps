@@ -67,6 +67,7 @@
       control.addEventListener('change', () => fields.clear(control));
     }
     form.addEventListener('submit', event => {
+      if (event.submitter?.formNoValidate) return;
       fields.clearAll();
       const invalid = Array.from(form.elements).find(control => control.willValidate && !control.validity.valid);
       if (!invalid) return;
