@@ -2258,12 +2258,11 @@ def new_master_schedule():
             created_schedules = _create_master_schedules_from_bulk_rows(rows, gateway)
         except ValueError as error:
             db.session.rollback()
-            flash(str(error), "error")
-            return _render_master_schedule_form(rows=rows, mode="new"), 400
+            return _render_master_schedule_form(rows=rows, mode="new", error=error), 400
 
         db.session.add_all(created_schedules)
         db.session.commit()
-        flash(f"{len(created_schedules)} master flight schedule row(s) created.", "info")
+        flash_form_feedback("master-schedule", f"{len(created_schedules)} master flight schedule row(s) created.")
         return redirect(url_for("neomotherbrain.master_schedule"))
 
     form = (
@@ -2279,12 +2278,11 @@ def new_master_schedule():
             _raise_for_duplicate_active_master_schedule(master_schedule)
         except ValueError as error:
             db.session.rollback()
-            flash(str(error), "error")
-            return _render_master_schedule_form(form, "new"), 400
+            return _render_master_schedule_form(form, "new", error=error), 400
 
         db.session.add(master_schedule)
         db.session.commit()
-        flash("Master flight schedule created.", "info")
+        flash_form_feedback("master-schedule", "Master flight schedule created.")
         return redirect(
             url_for(
                 "neomotherbrain.master_schedule_detail",
@@ -2315,15 +2313,16 @@ def bulk_edit_master_schedule():
                 schedules,
                 gateway,
             )
-        except ValueError as error:
+        except (ValueError, MasterScheduleConflict) as error:
             db.session.rollback()
-            flash(str(error), "error")
-            return _render_master_schedule_form(rows=rows, mode="bulk_edit"), 400
+            return _render_master_schedule_form(rows=rows, mode="bulk_edit", error=error), (
+                409 if isinstance(error, MasterScheduleConflict) else 400
+            )
 
         db.session.commit()
-        flash(
+        flash_form_feedback(
+            "master-schedule",
             f"Master schedule saved: {updated_count} updated, {created_count} created.",
-            "info",
         )
         return redirect(url_for("neomotherbrain.master_schedule"))
 
@@ -2364,22 +2363,22 @@ def edit_master_schedule(master_id):
     master_schedule = _master_schedule_or_404(master_id)
     if request.method == "POST" and request.form.getlist("row_indexes"):
         rows = _master_schedule_bulk_rows_from_request(gateway)
-        row = _first_master_schedule_row(rows)
-        row["id"] = str(master_schedule.id)
         try:
-            _apply_master_schedule_form(master_schedule, row, gateway)
+            row = _first_master_schedule_row(rows)
+            row["id"] = str(master_schedule.id)
+            _apply_standalone_master_row(master_schedule, row, gateway)
             _raise_for_duplicate_active_master_schedule(master_schedule)
-        except ValueError as error:
+        except (ValueError, MasterScheduleConflict) as error:
             db.session.rollback()
-            flash(str(error), "error")
             return _render_master_schedule_form(
                 rows=rows,
                 mode="edit",
                 master_schedule=master_schedule,
-            ), 400
+                error=error,
+            ), (409 if isinstance(error, MasterScheduleConflict) else 400)
 
         db.session.commit()
-        flash("Master flight schedule updated.", "info")
+        flash_form_feedback("master-schedule", "Master flight schedule updated.")
         return redirect(
             url_for(
                 "neomotherbrain.master_schedule_detail",
@@ -2397,13 +2396,14 @@ def edit_master_schedule(master_id):
         try:
             _apply_master_schedule_form(master_schedule, form, gateway)
             _raise_for_duplicate_active_master_schedule(master_schedule)
-        except ValueError as error:
+        except (ValueError, MasterScheduleConflict) as error:
             db.session.rollback()
-            flash(str(error), "error")
-            return _render_master_schedule_form(form, "edit", master_schedule), 400
+            return _render_master_schedule_form(form, "edit", master_schedule, error=error), (
+                409 if isinstance(error, MasterScheduleConflict) else 400
+            )
 
         db.session.commit()
-        flash("Master flight schedule updated.", "info")
+        flash_form_feedback("master-schedule", "Master flight schedule updated.")
         return redirect(
             url_for(
                 "neomotherbrain.master_schedule_detail",
@@ -2427,16 +2427,21 @@ def toggle_master_schedule_active(master_id):
     master_schedule = _master_schedule_or_404(master_id)
     previous = master_template(master_schedule)
     desired = request.form.get("desired_active")
-    _check_master_version(master_schedule, request.form.get("version_" + str(master_id)))
-    master_schedule.active = desired == "1" if desired in ("0", "1") else not master_schedule.active
-
     try:
+        _check_master_version(master_schedule, request.form.get("version_" + str(master_id)))
+        master_schedule.active = desired == "1" if desired in ("0", "1") else not master_schedule.active
         _raise_for_duplicate_active_master_schedule(master_schedule)
+    except MasterScheduleConflict as error:
+        if _wants_json_response():
+            raise
+        db.session.rollback()
+        flash_form_feedback("master-active", str(error), "error")
+        return redirect(url_for("neomotherbrain.master_schedule_detail", master_id=master_id))
     except ValueError as error:
         db.session.rollback()
         if _wants_json_response():
             return {"ok": False, "message": str(error)}, 409
-        flash(str(error), "error")
+        flash_form_feedback("master-active", str(error), "error")
         return redirect(
             url_for(
                 "neomotherbrain.master_schedule_detail",
@@ -2451,7 +2456,7 @@ def toggle_master_schedule_active(master_id):
     if request.form.get("board_mission_type"):
         return redirect(url_for("neomotherbrain.master_schedule"))
     state = "activated" if master_schedule.active else "deactivated"
-    flash(f"Master flight schedule {state}.", "info")
+    flash_form_feedback("master-active", f"Master flight schedule {state}.")
     return redirect(
         url_for(
             "neomotherbrain.master_schedule_detail",
@@ -2475,7 +2480,7 @@ def delete_master_schedule(master_id):
     db.session.commit()
     if _wants_json_response():
         return {"ok": True, "deleted": master_id}
-    flash("Master flight schedule row deleted.", "info")
+    flash_form_feedback("master-schedule", "Master flight schedule row deleted.")
     return redirect(url_for("neomotherbrain.master_schedule"))
 
 
@@ -4092,14 +4097,17 @@ def _planning_json_requested():
 def _planning_action_response(operation, mission_type, message):
     if _planning_json_requested():
         return jsonify({"ok": True, "message": message})
-    flash(message, "info")
+    flash_form_feedback("planning", message)
     return redirect(_planning_url(operation.id, mission_type))
 
 
 def _planning_action_error(operation, mission_type, message, status_code=400):
     if _planning_json_requested():
-        return jsonify({"ok": False, "error": str(message)}), status_code
-    flash(str(message), "error")
+        payload = {"ok": False, "error": str(message)}
+        if isinstance(message, FormFieldError):
+            payload["field"] = message.field
+        return jsonify(payload), status_code
+    flash_form_feedback("planning", str(message), "error")
     return redirect(_planning_url(operation.id, mission_type))
 
 
@@ -4869,10 +4877,10 @@ def _planning_wave_from_form(required=False):
     submitted_wave = str(request.form.get("wave") or "").strip()
     if not submitted_wave:
         if required:
-            raise ValueError("Wave is required. Select 1 or 2.")
+            raise FormFieldError("wave", "Wave is required. Select 1 or 2.")
         return None
     if submitted_wave not in WAVES:
-        raise ValueError("Wave must be 1 or 2.")
+        raise FormFieldError("wave", "Wave must be 1 or 2.")
     return submitted_wave
 
 
@@ -5146,10 +5154,12 @@ def _master_schedules_for_gateway(gateway):
     return sorted(schedules, key=master_schedule_sort_key)
 
 
-def _render_master_schedule_form(form=None, mode="new", master_schedule=None, rows=None):
+def _render_master_schedule_form(form=None, mode="new", master_schedule=None, rows=None, *, error=None):
     gateway = get_current_gateway()
     if rows is None:
         rows = [_master_schedule_row_from_form(form, 0, master_schedule.id if master_schedule else None)]
+        if isinstance(error, FormFieldError):
+            rows[0]["field_error"] = error
 
     return render_template(
         "neomotherbrain/master_schedule_form.html",
@@ -5164,6 +5174,9 @@ def _render_master_schedule_form(form=None, mode="new", master_schedule=None, ro
         mode=mode,
         mission_type_options=MISSION_TYPE_OPTIONS,
         rows=rows,
+        next_index=max((int(row["index"]) for row in rows if row["index"].isascii() and row["index"].isdigit()), default=-1) + 1,
+        submitted=request.form,
+        form_error=str(error) if error and not any(row.get("field_error") for row in rows) else "",
         sort_name_options=SORT_NAME_OPTIONS,
         wave_options=MASTER_WAVE_OPTIONS,
     )
@@ -5334,7 +5347,7 @@ def _create_master_schedules_from_bulk_rows(rows, gateway):
             continue
 
         schedule = MasterFlightSchedule()
-        _apply_master_schedule_form(schedule, row, gateway)
+        _apply_standalone_master_row(schedule, row, gateway)
         schedules.append(schedule)
 
     if not schedules:
@@ -5364,7 +5377,7 @@ def _apply_master_schedule_bulk_edit(rows, schedules, gateway):
             schedule = MasterFlightSchedule()
             created_schedules.append(schedule)
 
-        _apply_master_schedule_form(schedule, row, gateway)
+        _apply_standalone_master_row(schedule, row, gateway)
         processed_schedules.append(schedule)
 
     if not processed_schedules:
@@ -5507,6 +5520,14 @@ def _master_schedule_board_row_is_complete(row):
     )
 
 
+def _apply_standalone_master_row(schedule, row, gateway):
+    try:
+        _apply_master_schedule_form(schedule, row, gateway)
+    except FormFieldError as error:
+        row["field_error"] = error
+        raise
+
+
 def _apply_master_schedule_form(master_schedule, form, gateway=None, *, defer_reconciliation=False):
     if master_schedule.id and not defer_reconciliation:
         _check_master_version(master_schedule, form.get("version"))
@@ -5518,20 +5539,20 @@ def _apply_master_schedule_form(master_schedule, form, gateway=None, *, defer_re
     wave = _normalize_master_schedule_wave(form.get("wave"))
     flight_number = _normalize_flight_number(form["flight_number"])
     aircraft_type = _normalize_master_aircraft_type(form.get("aircraft_type", ""))
-    origin = _normalize_airport_code(form["origin"], "Origin")
-    destination = _normalize_airport_code(form["destination"], "Destination")
+    origin = _normalize_airport_code(form["origin"], "Origin", field="origin")
+    destination = _normalize_airport_code(form["destination"], "Destination", field="destination")
     timezone = _gateway_timezone(gateway)
 
     if sort_name not in SORT_NAMES:
-        raise ValueError("Sort name must be Night, Twilight, Day, or Sunrise.")
+        raise FormFieldError("sort_name", "Sort name must be Night, Twilight, Day, or Sunrise.")
     if mission_type not in MISSION_TYPES:
-        raise ValueError("Mission type must be arrival or departure.")
+        raise FormFieldError("mission_type", "Mission type must be arrival or departure.")
     if not all((gateway_code, sort_name, flight_number, origin, destination)):
         raise ValueError("Gateway, sort, flight, origin, and destination are required.")
     if mission_type == "departure" and master_schedule.id is None and not aircraft_type:
-        raise ValueError("AC Type is required for new departures.")
+        raise FormFieldError("aircraft_type", "AC Type is required for new departures.")
 
-    planned_time_local = _parse_time(form["planned_time_local"], "Planned time")
+    planned_time_local = _parse_time(form["planned_time_local"], "Planned time", field="planned_time_local")
 
     master_schedule.gateway_code = gateway_code
     master_schedule.gateway_id = gateway.id if gateway else None
@@ -5551,8 +5572,8 @@ def _apply_master_schedule_form(master_schedule, form, gateway=None, *, defer_re
         master_schedule.pure_pull_time_local = None
         master_schedule.mix_pull_time_local = None
     else:
-        master_schedule.pure_pull_time_local = _parse_optional_time(form["pure_pull_time_local"], "Pure pull time")
-        master_schedule.mix_pull_time_local = _parse_optional_time(form["mix_pull_time_local"], "Mix pull time")
+        master_schedule.pure_pull_time_local = _parse_optional_time(form["pure_pull_time_local"], "Pure pull time", field="pure_pull_time_local")
+        master_schedule.mix_pull_time_local = _parse_optional_time(form["mix_pull_time_local"], "Mix pull time", field="mix_pull_time_local")
     if gateway and not defer_reconciliation and (was_active or master_schedule.active):
         _raise_for_duplicate_active_master_schedule(master_schedule)
         reconcile_current_sort(master_schedule, gateway, previous)
@@ -5601,7 +5622,7 @@ def _raise_for_duplicate_active_master_schedule(master_schedule):
     if any(flight_identity(row.flight_number) == key and
            _master_days_overlap(master_schedule, row)
            for row in candidates):
-        raise ValueError(
+        raise FormFieldError("flight_number",
             "An active master schedule row already exists for this "
             "gateway, Sort and flight number."
         )
@@ -5678,7 +5699,7 @@ def _normalize_master_schedule_wave(value):
 
     wave = normalize_wave(raw_wave)
     if wave not in WAVES:
-        raise ValueError("Wave must be blank, 1, or 2.")
+        raise FormFieldError("wave", "Wave must be blank, 1, or 2.")
     return wave
 
 
@@ -5693,7 +5714,7 @@ def _normalize_master_aircraft_type(value):
         if option
     }
     if normalized not in options_by_upper:
-        raise ValueError("AC Type must be A300, 747, 757, 767, or Other.")
+        raise FormFieldError("aircraft_type", "AC Type must be A300, 747, 757, 767, or Other.")
     return options_by_upper[normalized]
 
 
@@ -5729,16 +5750,16 @@ def _gateway_timezone(gateway=None):
 def _normalize_flight_number(value):
     flight_number = (value or "").strip().upper()
     if not flight_number:
-        raise ValueError("Flight number is required.")
+        raise FormFieldError("flight_number", "Flight number is required.")
     if len(flight_number) > 8:
-        raise ValueError("Flight number must be 8 characters or fewer.")
+        raise FormFieldError("flight_number", "Flight number must be 8 characters or fewer.")
     return flight_number
 
 
-def _normalize_airport_code(value, label):
+def _normalize_airport_code(value, label, *, field=None):
     code = (value or "").strip().upper()
     if len(code) != 3 or not code.isalpha():
-        raise ValueError(f"{label} must be exactly 3 letters.")
+        raise _validation_error(f"{label} must be exactly 3 letters.", field)
     return code
 
 
@@ -6513,9 +6534,9 @@ def _restore_mission(mission):
 def _normalize_tail_swap_tail(value):
     tail_number = re.sub(r"\s+", "", value or "").strip().upper()
     if not tail_number:
-        raise ValueError("Replacement tail is required.")
+        raise FormFieldError("replacement_tail", "Replacement tail is required.")
     if len(tail_number) > 32:
-        raise ValueError("Replacement tail is too long.")
+        raise FormFieldError("replacement_tail", "Replacement tail is too long.")
     return tail_number
 
 

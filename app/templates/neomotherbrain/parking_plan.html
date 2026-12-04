@@ -314,6 +314,7 @@
                     <input type="hidden" name="replace_occupied" value="0">
                     <input type="hidden" name="parking_snapshot" value="0">
                     <button type="submit">ASSIGN TAIL</button>
+                    <output class="form-feedback" data-parking-form-feedback hidden></output>
                 </form>
 
                 <form class="parking-mobile-action-section parking-mobile-hot-note-controls" method="post" action="{{ url_for('neomotherbrain.update_parking_plan_hot', operation_id=operation.id) }}">
@@ -402,8 +403,9 @@
                     </select>
                 </label>
                 <button type="submit">ASSIGN</button>
-                <p class="parking-typed-assign-error" data-typed-assign-error hidden></p>
+                <output class="form-feedback parking-typed-assign-error" data-typed-assign-error hidden></output>
             </form>
+            <output class="form-feedback" data-parking-typed-receipt hidden></output>
             {% endif %}
 
             <div class="parking-unassigned" aria-label="Unassigned tails">
@@ -666,5 +668,5 @@
     {% endif %}
 </section>
 
-<script src="{{ url_for('static', filename='js/parking_plan_live.js', v=config.STATIC_ASSET_VERSION ~ '-parking-sync-v2') }}"></script>
+<script src="{{ url_for('static', filename='js/parking_plan_live.js', v=config.STATIC_ASSET_VERSION ~ '-parking-feedback-191') }}"></script>
 {% endblock %}

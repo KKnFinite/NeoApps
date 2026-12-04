@@ -77,7 +77,7 @@
         <form class="inline-button-form planning-tail-swap-form" method="post" data-live-action action="{{ url_for('neomotherbrain.tail_swap_mission', operation_id=operation.id, mission_id=mission.id) }}">
             <input type="hidden" name="mission_type" value="{{ mission_type }}">
             <input type="hidden" name="expected_version" value="{{ mission.updated_at.isoformat(timespec='microseconds') if mission.updated_at else '' }}">
-            <input class="compact-action-input planning-tail-swap-input" type="text" name="replacement_tail" list="tail-swap-options" placeholder="TAIL" aria-label="Replacement tail for {{ mission.flight_number|upper }}" required>
+            <div class="planning-swap-field"><input class="compact-action-input planning-tail-swap-input" type="text" name="replacement_tail" list="tail-swap-options" placeholder="TAIL" aria-label="Replacement tail for {{ mission.flight_number|upper }}" required></div>
             <label class="planning-tail-swap-confirm">
                 <input type="checkbox" name="confirm_tail_swap" value="1">
                 CONFIRM
