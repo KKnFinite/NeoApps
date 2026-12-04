@@ -142,6 +142,17 @@ class ReportActionsBrowserTest(unittest.TestCase):
                         if kind=='defuel':
                             expect(form.locator('[name=assigned_fueler_user_id]')).to_be_visible()
                             expect(form.locator('[name=assigned_truck_id]')).to_be_visible()
+                    uplift_form = ops.locator('[data-console-section="start-uplift"] form')
+                    target = uplift_form.locator('[name=required_fuel]')
+                    target.fill("42.777")
+                    with page.expect_response(lambda r:r.request.method=="POST" and r.url.endswith("/start-follow-up")) as rejected:
+                        uplift_form.get_by_role('button', name="START UPLIFT").click()
+                    self.assertEqual(rejected.value.status, 400)
+                    expect(target).to_have_value("42.777")
+                    expect(target).to_be_focused()
+                    expect(uplift_form.locator('[name=required_fuel] + .form-feedback-field')).to_have_css('color','rgb(255, 176, 184)')
+                    expect(ops.locator('[data-console-section="start-defuel"] [name=required_fuel]')).to_have_value("42.7")
+                    target.fill("42.7")
                     for width,height in ((1920,900),(1920,1080),(1366,768),(3840,2160),(1024,768)):
                         page.set_viewport_size({'width':width,'height':height})
                         self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width+1)
@@ -181,6 +192,17 @@ class ReportActionsBrowserTest(unittest.TestCase):
                         if width==390:
                             page.locator('.neoscorpion-report-table-wrap').evaluate('e=>e.scrollLeft=e.scrollWidth')
                             page.screenshot(path=str(EVIDENCE/f'{engine}-report-mobile-fob.png'),full_page=True)
+                    page.set_viewport_size({'width':1440,'height':900})
+                    ops = operations()
+                    uplift = ops.locator('[data-console-section="start-uplift"]')
+                    if uplift.locator('[data-operation-toggle]').get_attribute('aria-expanded') != 'true':
+                        uplift.locator('[data-operation-toggle]').click()
+                    uplift.locator('[name=required_fuel]').fill("42.7")
+                    with page.expect_response(lambda r:r.request.method=="POST" and r.url.endswith("/start-follow-up")) as confirmed:
+                        uplift.locator('form').get_by_role('button', name="START UPLIFT").click()
+                    self.assertEqual(confirmed.value.status, 200)
+                    receipt = page.get_by_role('status').filter(has_text="UPLIFT STARTED.").first
+                    expect(receipt).to_have_css('color','rgb(162, 242, 196)')
                     self.assertEqual(errors,[])
                 finally:browser.close()
         finally:

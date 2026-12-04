@@ -384,7 +384,8 @@ def manage_inventory():
         db.session.rollback()
         message=str(exc) if isinstance(exc,ValueError) else 'Inventory changed. Refresh.'
         if request.form.get('dispatch_assets_workspace')=='1':
-            return jsonify(ok=False,error=message),400
+            return jsonify(ok=False, error=message,
+                           field='gallons' if isinstance(exc, inventory.InventoryGallonsError) else None), 400
         flash(message,'error')
     if request.form.get('dispatch_assets_workspace')=='1':
         return workspace_result(gateway)
@@ -404,6 +405,10 @@ def manage():
                 from app.services.fuel_driver_invitations import send_signup_invitation
                 from app.services.auth_rate_limits import client_ip_for_request
                 sent = send_signup_invitation(request.form.get('email'), client_ip_for_request(request), gateway)
+                if request.form.get('dispatch_assets_workspace') == '1':
+                    if sent:
+                        return jsonify(ok=True, changed=True, message='NeoApps signup invitation sent.', refresh=False)
+                    return jsonify(ok=False, error='Invitation delivery could not be confirmed. No account was created.'), 400
                 if not sent:
                     return render_template('neonodes/neoscorpion/vendor_manage.html', gateway=gateway, operation=operation,
                         vendor_admin_error='Invitation delivery could not be confirmed. No account was created.',
@@ -478,11 +483,14 @@ def manage():
         except (ValueError,TypeError,IntegrityError) as exc:
             db.session.rollback()
             message=str(exc) if isinstance(exc,ValueError) else 'Driver state changed. Refresh.'
+            field = getattr(exc, 'field', None)
+            if action == 'assign' and field == 'driver_user_id':
+                field = 'user_id'
             if request.form.get('dispatch_assets_workspace')=='1':
-                return jsonify(ok=False,error=message),400
+                return jsonify(ok=False,error=message,field=field),400
             operation = current_sort_operation(gateway)
             return render_template('neonodes/neoscorpion/vendor_manage.html', gateway=gateway, operation=operation,
-                vendor_admin_error=message, vendor_admin_draft=request.form,
+                vendor_admin_error=message, vendor_admin_field=field, vendor_admin_draft=request.form,
                 **driver_management_context(gateway, operation)), 400
         if request.form.get('dispatch_assets_workspace')=='1':
             account_id = (int(request.form['user_id'])

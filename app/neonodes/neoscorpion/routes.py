@@ -592,7 +592,8 @@ def fuel_dispatch_pending_uplift():
         db.session.commit()
     except (ValueError,IntegrityError) as exc:
         db.session.rollback()
-        return _json_no_store({'ok':False,'error':str(exc) if isinstance(exc,ValueError) else 'Pending uplift changed; refresh and review.'},
+        return _json_no_store({'ok':False,'error':str(exc) if isinstance(exc,ValueError) else 'Pending uplift changed; refresh and review.',
+                               'field': getattr(exc, 'field', None)},
             409 if isinstance(exc,(PendingUpliftConflict,IntegrityError)) else 400)
     return _json_no_store({'ok':True,'changed':result.changed,'revision':result.revision,
         'operation_id':result.pending.sort_date_operation_id,'tail_revision':fuel_dispatch_mission_revision(result.pending.sort_date_operation_id),
@@ -682,6 +683,8 @@ def fuel_dispatch_start_follow_up():
     )
     if not access["can_edit"]:
         db.session.rollback()
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            return _json_no_store({"ok": False, "error": "Access denied."}, 403)
         flash("Access denied.", "error")
         return _dispatch_response(gateway, access, status_code=403)
     cycle_type = (request.form.get("cycle_type") or "").strip().lower()
@@ -704,9 +707,13 @@ def fuel_dispatch_start_follow_up():
             if isinstance(exc, ValueError)
             else "Fuel cycle changed. Reload Fuel Dispatch and try again."
         )
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            return _json_no_store({"ok": False, "error": message, "field": getattr(exc, "field", None)}, 400)
         flash(message, "error")
         return _dispatch_response(gateway, access, status_code=400)
     db.session.commit()
+    if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+        return _json_no_store({"ok": True, "changed": True, "message": f"{cycle_type.upper()} STARTED."})
     flash(f"{result.assignment.current_cycle_type.upper()} STARTED.", "success")
     return redirect(url_for("neoscorpion.fuel_dispatch"))
 
@@ -753,72 +760,28 @@ def fuel_dispatch_remove_assignment():
 @bp.post("/fuel-dispatch/reopen-off")
 @gateway_node_required("scorpion")
 def fuel_dispatch_reopen_off():
-    gateway = get_current_gateway()
-    access = permission_access(
-        FUEL_DISPATCH_VIEW_PERMISSION,
-        FUEL_DISPATCH_EDIT_PERMISSION,
-    )
-    if not access["can_edit"]:
-        db.session.rollback()
-        flash("Access denied.", "error")
-        return _dispatch_response(gateway, access, status_code=403)
-    try:
-        result = reopen_fueler_off(
+    return _run_fuel_interruption_action(
+        lambda gateway: reopen_fueler_off(
             gateway,
             current_user,
             request.form.get("assignment_id"),
             request.form.get("reopen_reason"),
-        )
-    except (IntegrityError, ValueError) as exc:
-        db.session.rollback()
-        message = (
-            str(exc)
-            if isinstance(exc, ValueError)
-            else "OFF state changed. Reload Fuel Dispatch and try again."
-        )
-        flash(message, "error")
-        return _dispatch_response(gateway, access, status_code=409 if isinstance(exc,FuelerDataConflict) else 400)
-    if result.changed:
-        db.session.commit()
-        flash("FUELER OFF REOPENED.", "success")
-    else:
-        flash("FUELER WORK WAS ALREADY OPEN.", "info")
-    return redirect(url_for("neoscorpion.fuel_dispatch"))
+        ),
+        "FUELER OFF REOPENED.",
+        "FUELER WORK WAS ALREADY OPEN.",
+        conflict_status=409,
+    )
 
 
 @bp.post("/fuel-dispatch/correct-actual")
 @gateway_node_required("scorpion")
 def fuel_dispatch_correct_actual():
-    gateway = get_current_gateway()
-    access = permission_access(
-        FUEL_DISPATCH_VIEW_PERMISSION,
-        FUEL_DISPATCH_EDIT_PERMISSION,
+    return _run_fuel_interruption_action(
+        lambda gateway: correct_fuel_actuals(gateway, current_user, request.form),
+        "ACTUAL FUEL CORRECTED.",
+        "NO ACTUAL FUEL CHANGES.",
+        conflict_status=409,
     )
-    if not access["can_edit"]:
-        db.session.rollback()
-        flash("Access denied.", "error")
-        return _dispatch_response(gateway, access, status_code=403)
-    try:
-        result = correct_fuel_actuals(
-            gateway,
-            current_user,
-            request.form,
-        )
-    except (IntegrityError, ValueError) as exc:
-        db.session.rollback()
-        message = (
-            str(exc)
-            if isinstance(exc, ValueError)
-            else "Actual fuel changed. Reload Fuel Dispatch and try again."
-        )
-        flash(message, "error")
-        return _dispatch_response(gateway, access, status_code=409 if isinstance(exc,FuelerDataConflict) else 400)
-    if result.changed:
-        db.session.commit()
-        flash("ACTUAL FUEL CORRECTED.", "success")
-    else:
-        flash("NO ACTUAL FUEL CHANGES.", "info")
-    return redirect(url_for("neoscorpion.fuel_dispatch"))
 
 
 @bp.post("/fuel-dispatch/resume")
@@ -970,7 +933,7 @@ def manage_nightly_assets():
         if not workspace_request:
             flash(message, "error")
         if json_response:
-            return _json_no_store({"ok": False, "error": message}, 400)
+            return _json_no_store({"ok": False, "error": message, "field": getattr(exc, "field", None)}, 400)
     except Exception:
         db.session.rollback()
         if not json_response:
@@ -1781,18 +1744,20 @@ def spear_calibration():
         context = fuel_dispatch_context(gateway)
         operation = context["operation"]
         if operation is None:
-            flash("No current sort operation is available.", "error")
+            flash_form_feedback("scorpion-calibration", "No current sort operation is available.", "error")
             return _spear_calibration_response(gateway, access, status_code=400)
+        metric, scope = request.form.get("metric"), request.form.get("scope_key")
+        key = "scorpion-calibration"
+        if any(item.metric == metric and item.scope_key == scope for item in context["spear_calibration"]["items"]):
+            key = f"{key}-{metric}-{scope}"
         try:
-            reset_live_calibration(
-                operation, request.form.get("metric"), request.form.get("scope_key"), current_user
-            )
+            reset_live_calibration(operation, metric, scope, current_user)
             db.session.commit()
         except (IntegrityError, ValueError) as exc:
             db.session.rollback()
-            flash(str(exc) if isinstance(exc, ValueError) else "Calibration changed. Reload and try again.", "error")
+            flash_form_feedback(key, str(exc) if isinstance(exc, ValueError) else "Calibration changed. Reload and try again.", "error")
             return _spear_calibration_response(gateway, access, status_code=400)
-        flash("SPEAR LIVE CALIBRATION RESET TO CONFIGURED BASELINE.", "success")
+        flash_form_feedback(key, "SPEAR LIVE CALIBRATION RESET TO CONFIGURED BASELINE.")
         return redirect(url_for("neoscorpion.spear_calibration"))
     if not access["can_view"]:
         flash("Access denied.", "error")
@@ -1810,9 +1775,9 @@ def spear_vault_test():
         return _spear_settings_response(gateway, access, status_code=403)
     try:
         test_learning_vault_connection()
-        flash("SPEAR VAULT CONNECTION VERIFIED.", "success")
+        flash_form_feedback("scorpion-vault-test", "SPEAR VAULT CONNECTION VERIFIED.")
     except (LearningVaultUnavailable, ValueError):
-        flash("SPEAR Vault connection failed. Check the R2 bucket, credentials, and Render configuration.", "error")
+        flash_form_feedback("scorpion-vault-test", "SPEAR Vault connection failed. Check the R2 bucket, credentials, and Render configuration.", "error")
     return redirect(url_for("neoscorpion.spear_settings"))
 
 
@@ -1827,7 +1792,7 @@ def spear_calibration_archive():
     dispatch = fuel_dispatch_context(gateway)
     operation = dispatch["operation"]
     if operation is None:
-        flash("No current sort operation is available.", "error")
+        flash_form_feedback("scorpion-calibration-archive", "No current sort operation is available.", "error")
         return _spear_calibration_response(gateway, access, status_code=400)
     try:
         result = archive_calibration_review(
@@ -1835,9 +1800,9 @@ def spear_calibration_archive():
             gateway=gateway, operation=operation, user=current_user,
             learning_capture_enabled=dispatch["spear_settings"].learning_capture_enabled,
         )
-        flash("ALREADY SAVED TO SPEAR VAULT." if result["already_saved"] else "SAVED TO SPEAR VAULT.", "info" if result["already_saved"] else "success")
+        flash_form_feedback("scorpion-calibration-archive", "ALREADY SAVED TO SPEAR VAULT." if result["already_saved"] else "SAVED TO SPEAR VAULT.", "info" if result["already_saved"] else "success")
     except (LearningVaultUnavailable, ValueError):
-        flash("SPEAR Vault connection failed. Check the R2 bucket, credentials, and Render configuration.", "error")
+        flash_form_feedback("scorpion-calibration-archive", "SPEAR Vault connection failed. Check the R2 bucket, credentials, and Render configuration.", "error")
     return redirect(url_for("neoscorpion.spear_calibration"))
 
 
@@ -2380,7 +2345,7 @@ def _run_dispatch_lifecycle_action(action, success_message, *, conflict_status=4
     gateway = get_current_gateway()
     access = permission_access(FUEL_DISPATCH_VIEW_PERMISSION, FUEL_DISPATCH_EDIT_PERMISSION)
     json_response = request.headers.get("X-Requested-With") == "XMLHttpRequest" or request.accept_mimetypes.best == "application/json"
-    status_code, message, result = 200, success_message, None
+    status_code, message, result, field = 200, success_message, None, None
     if not access["can_edit"]:
         status_code, message = 403, "Access denied."
     else:
@@ -2389,10 +2354,11 @@ def _run_dispatch_lifecycle_action(action, success_message, *, conflict_status=4
         except (IntegrityError, ValueError) as exc:
             status_code = conflict_status if isinstance(exc, FuelerDataConflict) else 400
             message = str(exc) if isinstance(exc, ValueError) else "Fuel assignment changed. Refresh and review the current state."
+            field = getattr(exc, "field", None)
     if status_code != 200:
         db.session.rollback()
         if json_response:
-            return _json_no_store({"ok": False, "error": message}, status_code)
+            return _json_no_store({"ok": False, "error": message, "field": field}, status_code)
         flash(message, "error")
         return _dispatch_response(gateway, access, status_code=status_code)
     if result.changed:
@@ -2406,14 +2372,17 @@ def _run_dispatch_lifecycle_action(action, success_message, *, conflict_status=4
     return redirect(url_for("neoscorpion.fuel_dispatch"))
 
 
-def _run_fuel_interruption_action(action, success_message, no_change_message):
+def _run_fuel_interruption_action(action, success_message, no_change_message, *, conflict_status=400):
     gateway = get_current_gateway()
     access = permission_access(
         FUEL_DISPATCH_VIEW_PERMISSION,
         FUEL_DISPATCH_EDIT_PERMISSION,
     )
+    json_response = request.headers.get("X-Requested-With") == "XMLHttpRequest"
     if not access["can_edit"]:
         db.session.rollback()
+        if json_response:
+            return _json_no_store({"ok": False, "error": "Access denied."}, 403)
         flash("Access denied.", "error")
         return _dispatch_response(gateway, access, status_code=403)
     try:
@@ -2425,13 +2394,17 @@ def _run_fuel_interruption_action(action, success_message, no_change_message):
             if isinstance(exc, ValueError)
             else "Fuel assignment changed. Reload Fuel Dispatch and review it."
         )
+        status_code = conflict_status if isinstance(exc, FuelerDataConflict) else 400
+        if json_response:
+            return _json_no_store({"ok": False, "error": message, "field": getattr(exc, "field", None)}, status_code)
         flash(message, "error")
-        return _dispatch_response(gateway, access, status_code=400)
+        return _dispatch_response(gateway, access, status_code=status_code)
     if result.changed:
         db.session.commit()
-        flash(success_message, "success")
-    else:
-        flash(no_change_message, "info")
+    message = success_message if result.changed else no_change_message
+    if json_response:
+        return _json_no_store({"ok": True, "changed": result.changed, "message": message})
+    flash(message, "success" if result.changed else "info")
     return redirect(url_for("neoscorpion.fuel_dispatch"))
 
 
@@ -2560,7 +2533,10 @@ def _spear_learning_delivery(response):
 @bp.post('/fuel-dispatch/spear-decision-reason')
 @gateway_node_required('scorpion')
 def spear_decision_reason():
+    json_response = request.headers.get("X-Requested-With") == "XMLHttpRequest"
     if not user_can(FUEL_DISPATCH_VIEW_PERMISSION) or not user_can(FUEL_DISPATCH_EDIT_PERMISSION):
+        if json_response:
+            return _json_no_store({"ok": False, "error": "Access denied."}, 403)
         return 'Access denied.', 403
     gateway = get_current_gateway()
     from app.services.neoscorpion_spear_decisions import add_reason
@@ -2572,8 +2548,12 @@ def spear_decision_reason():
             raise ValueError('Decision is outside the current sort.')
         add_reason(gateway, current_user, observation.id, request.form.get('reason'), request.form.get('note'))
         db.session.commit()
+        if json_response:
+            return _json_no_store({"ok": True, "changed": True, "message": "Optional SPEAR decision note saved."})
         flash('Optional SPEAR decision note saved.', 'success')
     except ValueError as exc:
         db.session.rollback()
+        if json_response:
+            return _json_no_store({"ok": False, "error": str(exc), "field": getattr(exc, "field", None)}, 400)
         flash(str(exc), 'error')
     return redirect(url_for('neoscorpion.fuel_dispatch'))

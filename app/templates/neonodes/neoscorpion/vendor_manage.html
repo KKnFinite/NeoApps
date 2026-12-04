@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from '_form_feedback.html' import feedback, receipts with context %}
+{% from '_form_feedback.html' import feedback, invalid_field, receipts with context %}
 {% block content %}
 {% set draft = vendor_admin_draft|default({}) %}
 {% set action = draft.get('action') %}
@@ -63,6 +63,9 @@
     {% for truck in driver_trucks %}
         {% set connection = connections.get(truck.id) %}
         {% set assignment_rejected = action == 'assign' and draft.get('truck_id') == truck.id|string %}
+        {% set reason_error = assignment_rejected and vendor_admin_field == 'reason' %}
+        {% set driver_error = assignment_rejected and vendor_admin_field == 'user_id' %}
+        {% set override_error = assignment_rejected and vendor_admin_field == 'override' %}
         {% set manual_rejected = action == 'manual' and draft.get('truck_id') == truck.id|string %}
         <article>
             <h3>TRUCK {{ truck.truck_number }}</h3>
@@ -74,17 +77,23 @@
                 <input type="hidden" name="expected_driver_id" value="{{ draft.get('expected_driver_id', '') if assignment_rejected else connection.driver_user_id or '' if connection else '' }}">
                 <input type="hidden" name="expected_driver_truck_id" value="{{ draft.get('expected_driver_truck_id', '') if assignment_rejected else '' }}">
                 <label>Verified account
-                    <select name="user_id">
+                    <select name="user_id"{% if driver_error %} {{ invalid_field('vendor-driver-' ~ truck.id) }}{% endif %}>
                         <option value="">DISCONNECT / UNKNOWN</option>
                         {% for person in driver_choices %}
                         <option value="{{ person.id }}" data-current-truck="{{ trucks_by_driver.get(person.id, '') }}"{% if assignment_rejected and draft.get('user_id') == person.id|string %} selected{% endif %}>{{ person.display_name }}</option>
                         {% endfor %}
                     </select>
+                    {% if driver_error %}{{ feedback(vendor_admin_error, 'error', 'vendor-driver-' ~ truck.id, field=true) }}{% endif %}
                 </label>
-                <label><input type="checkbox" name="override" value="1"{% if assignment_rejected and draft.get('override') == '1' %} checked{% endif %}> Confirm reassignment if already connected</label>
-                <label>Reason<input name="reason" maxlength="240" value="{{ draft.get('reason', '') if assignment_rejected else '' }}"></label>
+                <label><input type="checkbox" name="override" value="1"{% if assignment_rejected and draft.get('override') == '1' %} checked{% endif %}{% if override_error %} {{ invalid_field('vendor-driver-override-' ~ truck.id) }}{% endif %}> Confirm reassignment if already connected
+                    {% if override_error %}{{ feedback(vendor_admin_error, 'error', 'vendor-driver-override-' ~ truck.id, field=true) }}{% endif %}
+                </label>
+                <label>Reason
+                    <input name="reason" maxlength="240" value="{{ draft.get('reason', '') if assignment_rejected else '' }}"{% if reason_error %} {{ invalid_field('vendor-driver-reason-' ~ truck.id) }}{% endif %}>
+                    {% if reason_error %}{{ feedback(vendor_admin_error, 'error', 'vendor-driver-reason-' ~ truck.id, field=true) }}{% endif %}
+                </label>
                 <button class="action-button">SAVE DRIVER</button>
-                {% if assignment_rejected %}{{ feedback(vendor_admin_error, 'error') }}{% endif %}
+                {% if assignment_rejected and not (reason_error or driver_error or override_error) %}{{ feedback(vendor_admin_error, 'error') }}{% endif %}
                 {{ receipts('vendor-assign-' ~ truck.id) }}
             </form>
             <form method="post" data-field-validation>

@@ -2,6 +2,7 @@
 from datetime import datetime
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 from playwright.sync_api import expect
 from app.extensions import db
 from app.models import User, PortalAppAccess, NeoScorpionSettings, NeoScorpionFuelTruck, NeoScorpionSortTruck
@@ -102,6 +103,11 @@ class AdminReliabilityBrowserTest(unittest.TestCase):
                         expect(b.locator(f'[name="{field}"] + .form-feedback-field')).to_have_css('color', 'rgb(255, 176, 184)')
                         expect(rejected).to_be_focused()
                         expect(rejected).to_have_value('-1')
+                    b.goto(F.origin+'/neoscorpion/settings/spear')
+                    with patch("app.neonodes.neoscorpion.routes.test_learning_vault_connection", return_value=True):
+                        b.get_by_role('button', name='TEST SPEAR VAULT CONNECTION').click()
+                        receipt=b.get_by_text('SPEAR VAULT CONNECTION VERIFIED.', exact=True)
+                        expect(receipt).to_have_css('color', 'rgb(162, 242, 196)')
                     # Existing uppercase/trim identity; no nightly assets created.
                     a.goto(F.origin+'/neoscorpion/truck-manager');new=a.locator('[data-admin-form=truck-new]')
                     new.locator('[name=truck_number]').fill('SAFE-'+engine)

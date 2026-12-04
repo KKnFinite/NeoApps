@@ -8,7 +8,7 @@
 <button type="button" class="action-button" data-fuel-data-open="{{ url_for('neoscorpion.dispatch_fueler_data', assignment_id=row.assignment.id, physical_work_id=segment.id, physical_sequence=segment.physical_sequence_number) }}">{{ label }} FUELER DATA</button>
 {% if detail.physical_work %}
 <details><summary>END {{ 'ORIGINAL SEGMENT' if detail.original_aircraft else 'PREVIOUS VISIT' }} EARLY</summary>
-<form method="post" action="{{ url_for('neoscorpion.fuel_dispatch_end_early') }}">
+<form method="post" action="{{ url_for('neoscorpion.fuel_dispatch_end_early') }}" data-dispatch-lifecycle-form>
 {{ csrf_field() }}<input type="hidden" name="assignment_id" value="{{ row.assignment.id }}"><input type="hidden" name="physical_work_id" value="{{ segment.id }}"><input type="hidden" name="physical_sequence" value="{{ segment.physical_sequence_number }}">
 <label>Reason<input name="end_early_reason" required></label><button class="action-button" type="submit">END {{ 'ORIGINAL SEGMENT' if detail.original_aircraft else 'PREVIOUS VISIT' }} EARLY</button>
 </form></details>

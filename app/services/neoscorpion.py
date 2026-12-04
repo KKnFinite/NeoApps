@@ -3929,17 +3929,20 @@ def start_follow_up_fuel_cycle(
     cycle_type = str(cycle_type or "").strip().lower()
     if cycle_type not in {"uplift", "defuel"}:
         raise ValueError("Select UPLIFT or DEFUEL.")
-    required_fuel_lbs = parse_authoritative_fuel_load(required_fuel)
+    try:
+        required_fuel_lbs = parse_authoritative_fuel_load(required_fuel)
+    except ValueError as error:
+        raise FormFieldError("required_fuel", str(error)) from error
     if required_fuel_lbs is None:
-        raise ValueError("Enter a new Required Fuel target.")
+        raise FormFieldError("required_fuel", "Enter a new Required Fuel target.")
     if cycle_type == "uplift" and required_fuel_lbs <= 0:
-        raise ValueError("Enter a positive TOTAL Required Fuel target.")
+        raise FormFieldError("required_fuel", "Enter a positive TOTAL Required Fuel target.")
     fueler_user_id = _int_or_none(fueler_user_id)
     fuel_truck_id = _int_or_none(fuel_truck_id)
     if cycle_type == "defuel" and fueler_user_id is None:
-        raise ValueError("Select an eligible nightly fueler.")
+        raise FormFieldError("assigned_fueler_user_id", "Select an eligible nightly fueler.")
     if cycle_type == "defuel" and fuel_truck_id is None:
-        raise ValueError("Select an available nightly truck.")
+        raise FormFieldError("assigned_truck_id", "Select an available nightly truck.")
     now_utc = now_utc or datetime.utcnow()
 
     operation, asset_state = lock_nightly_asset_scope_for_mutation(operation)
@@ -4437,7 +4440,7 @@ def reopen_fueler_off(gateway, user, assignment_id, reason, *, now_utc=None):
             audit_entries=(),
         )
 
-    reason = _required_correction_reason(reason)
+    reason = _required_correction_reason(reason, field="reopen_reason")
     old_off_value = (
         f"off_at_utc={fuel_work_state.off_at_utc.isoformat()};"
         f"off_by_user_id={fuel_work_state.off_by_user_id or ''}"
@@ -4486,7 +4489,7 @@ def correct_fuel_actuals(gateway, user, form, *, now_utc=None):
         current_work_only=True,
     )
     _validate_precompletion_assignment(assignment, mission, "Actual correction")
-    reason = _required_correction_reason(form.get("correction_reason"))
+    reason = _required_correction_reason(form.get("correction_reason"), field="correction_reason")
     fuel_work_state = _locked_current_fuel_work_state(assignment, mission)
     if fuel_work_state is None:
         raise ValueError("No current-tail fuel work exists to correct.")
@@ -4525,14 +4528,15 @@ def correct_fuel_actuals(gateway, user, form, *, now_utc=None):
     )
     tank_states_by_code = {state.tank_code: state for state in tank_states}
     changes = []
-    for tank_code, submitted_value in submitted_values.items():
+    for tank_code in submitted_values:
         tank_state = tank_states_by_code.get(tank_code)
-        new_actual_lbs = display_thousands_to_lbs(submitted_value)
+        field = f"correct_actual_{tank_code}"
+        new_actual_lbs = parse_form_field(form, field, display_thousands_to_lbs)
         old_actual_lbs = tank_state.actual_lbs if tank_state else None
         remaining_lbs = tank_state.remaining_lbs if tank_state else None
         if new_actual_lbs is not None and remaining_lbs is None:
-            raise ValueError(
-                f"Enter Remaining before Actual for {dict(tank_layout)[tank_code]}."
+            raise FormFieldError(
+                field, f"Enter Remaining before Actual for {dict(tank_layout)[tank_code]}."
             )
         if old_actual_lbs != new_actual_lbs:
             changes.append((tank_code, tank_state, old_actual_lbs, new_actual_lbs))
@@ -4942,7 +4946,7 @@ def remove_fuel_assignment(gateway, user, assignment_id, *, expected, now_utc=No
     """Detach only unstarted resources; keep mission, visit and measurements intact."""
     if expected.get("confirm_remove") != "yes":
         raise ValueError("Confirm REMOVE ASSIGNMENT before continuing.")
-    reason = _required_correction_reason(expected.get("reason"))
+    reason = _required_correction_reason(expected.get("reason"), field="reason")
     if len(reason) > 1000:
         raise ValueError("Removal reason must be 1,000 characters or fewer.")
     operation = current_sort_operation(gateway)
@@ -5221,7 +5225,7 @@ def end_fuel_work_early(
     if not operation:
         raise ValueError("No current sort operation is available for END EARLY.")
     now_utc = now_utc or datetime.utcnow()
-    reason = _required_interruption_reason(reason, "END EARLY")
+    reason = _required_interruption_reason(reason, "END EARLY", field="end_early_reason")
     operation, asset_state = lock_nightly_asset_scope_for_mutation(operation)
     assignment, mission = _locked_current_fuel_assignment(
         operation,
@@ -5377,10 +5381,10 @@ def _validate_precompletion_assignment(assignment, mission, action_label):
         raise ValueError(f"Completed fuel assignments cannot use {action_label}.")
 
 
-def _required_correction_reason(value):
+def _required_correction_reason(value, *, field="correction_reason"):
     reason = (value or "").strip()
     if not reason:
-        raise ValueError("A correction reason is required.")
+        raise FormFieldError(field, "A correction reason is required.")
     return reason
 
 
@@ -6041,9 +6045,11 @@ def _populate_fueling_event_snapshot(
         )
 
 
-def _required_interruption_reason(value, action_label):
+def _required_interruption_reason(value, action_label, *, field=None):
     reason = (value or "").strip()
     if not reason:
+        if field:
+            raise FormFieldError(field, f"A reason is required for {action_label}.")
         raise ValueError(f"A reason is required for {action_label}.")
     return reason
 

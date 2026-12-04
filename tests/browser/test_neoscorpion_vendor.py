@@ -226,6 +226,13 @@ class VendorBrowserTest(unittest.TestCase):
                 admin.evaluate("localStorage.setItem('neoapps.neoscorpion.spear-splash.v1','seen')")
                 F().ready(admin,'/neoscorpion/fuel-dispatch?assets=open')
                 correction=admin.locator('#nightly-trucks .scorpion-inventory-inline').first
+                correction.locator('[name=gallons]').fill('10001')
+                with admin.expect_response(lambda response: response.request.method == 'POST'
+                        and response.url.endswith('/driver/inventory')) as rejected_correction:
+                    correction.get_by_role('button', name='CORRECT').click()
+                self.assertEqual(rejected_correction.value.status, 400)
+                expect(correction.locator('[name=gallons]')).to_have_value('10001')
+                expect(correction.locator('[name=gallons] + .form-feedback-field')).to_have_css('color','rgb(255, 176, 184)')
                 correction.locator('[name=gallons]').fill('5500')
                 with admin.expect_response(lambda response: response.request.method == 'POST'
                         and response.url.endswith('/driver/inventory')) as corrected:
@@ -273,9 +280,33 @@ class VendorBrowserTest(unittest.TestCase):
                         self.assertFalse(driver.evaluate('document.documentElement.scrollWidth>innerWidth+1'))
                         driver.screenshot(path=str(F.evidence/f'vendor-{path}-{width}.png'),full_page=True)
                     self.assertEqual(driver.locator('input[name^=actual_],input[name^=remaining_],button:has-text("COMPLETE")').count(),0)
-                # Revocation removes access on the next operational request.
+                # A real manager override keeps the selected driver and
+                # confirmation while requiring its existing audit reason.
+                with F.app.app_context():
+                    replacement = NeoScorpionFuelTruck(gateway_id=gateway_id, truck_number='422809', capacity_gallons=10000)
+                    db.session.add(replacement);db.session.flush()
+                    db.session.add(NeoScorpionSortTruck(sort_date_operation_id=operation_id, fuel_truck_id=replacement.id,
+                        status='available', starting_gallons=7000, current_gallons=7000))
+                    replacement_id = replacement.id
+                    db.session.commit()
                 admin.goto(F.origin+'/neoscorpion/driver/manage')
                 admin.set_viewport_size({'width':375,'height':568})
+                override = admin.locator('article').filter(has_text='TRUCK 422809').locator('[data-vendor-driver-assignment]')
+                override.locator('[name=user_id]').select_option(str(vendor_id))
+                override.locator('[name=override]').check()
+                submit(admin,override.get_by_role('button',name='SAVE DRIVER'))
+                expect(override.locator('[name=user_id]')).to_have_value(str(vendor_id))
+                expect(override.locator('[name=override]')).to_be_checked()
+                expect(override.locator('[name=reason]')).to_be_focused()
+                expect(override.locator('[name=reason] + .form-feedback-field')).to_have_css('color','rgb(255, 176, 184)')
+                override.locator('[name=reason]').fill('Verified truck change during the test Sort')
+                submit(admin,override.get_by_role('button',name='SAVE DRIVER'))
+                expect(override.get_by_text('Driver connection saved.')).to_have_css('color','rgb(162, 242, 196)')
+                with F.app.app_context():
+                    from app.models import NeoScorpionTruckDriver
+                    self.assertEqual(NeoScorpionTruckDriver.query.filter_by(
+                        sort_date_operation_id=operation_id, driver_user_id=vendor_id).one().fuel_truck_id, replacement_id)
+                # Revocation removes access on the next operational request.
                 self.assertFalse(admin.evaluate('document.documentElement.scrollWidth>innerWidth+1'),
                     admin.evaluate('Array.from(document.querySelectorAll("body *")).filter(el=>el.getBoundingClientRect().right>innerWidth+1).slice(-12).map(el=>({tag:el.tagName,cls:el.className,width:el.getBoundingClientRect().width,text:el.textContent.slice(0,90)}))'))
                 submit(admin,admin.get_by_role('button',name='REVOKE',exact=True))
