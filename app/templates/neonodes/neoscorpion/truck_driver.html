@@ -12,6 +12,6 @@
     {% include "neonodes/neoscorpion/_truck_driver_panel.html" %}
     <p class="neoscorpion-board-refresh-status" data-fueling-board-refresh-status role="status" aria-live="polite"></p>
 </section>
-<script src="{{ url_for('static',filename='js/neoscorpion_truck_driver.js',v=config.STATIC_ASSET_VERSION) }}"></script>
-<script src="{{ url_for('static',filename='js/neoscorpion_fueling_board_live.js', hours='20261121',v='20261124-outbound',scorpion='20261014-driver-tanks-v1') }}"></script>
+<script defer src="{{ url_for('static',filename='js/neoscorpion_truck_driver.js',v=config.STATIC_ASSET_VERSION, rev='driver-feedback-191') }}"></script>
+<script src="{{ url_for('static',filename='js/neoscorpion_fueling_board_live.js', hours='20261121',v='20261124-outbound',scorpion='driver-feedback-191') }}"></script>
 {% endblock %}
