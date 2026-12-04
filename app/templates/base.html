@@ -928,7 +928,7 @@
         };
         const runHeartbeat = async () => {
             const sortEndMs = heartbeatElement.dataset.sortEndMs;
-            if (!(Date.now() < Number(sortEndMs))) {
+            if (window.NeoErmacScheduled?.closed() || !(Date.now() < Number(sortEndMs))) {
                 window.__neoGoogleLivePollHeartbeatActive = false;
                 return;
             }
