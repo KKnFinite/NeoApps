@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import receipts %}
 {% from "neomotherbrain/_parking_plan_macros.html" import tail_card with context %}
 
 {% block title %}Parking Plan | NeoApps{% endblock %}
@@ -523,6 +524,7 @@
         {% else %}
         <p class="muted">Your current permissions allow viewing Parking Plan, but not running optimizer previews.</p>
         {% endif %}
+        {{ receipts('parking-optimizer') }}
 
         {% if optimizer_preview %}
         <div class="parking-optimizer-results" aria-label="Parking optimizer preview results">
@@ -605,7 +607,7 @@
             {% endif %}
             {% if optimizer_preview.suggested_assignments %}
             {% if can_apply_parking_optimizer and optimizer_preview.can_apply_preview %}
-            <form class="parking-optimizer-apply-form" method="post" action="{{ url_for('neomotherbrain.apply_parking_plan_optimizer', operation_id=operation.id) }}">
+            <form class="parking-optimizer-apply-form" method="post" action="{{ url_for('neomotherbrain.apply_parking_plan_optimizer', operation_id=operation.id) }}" data-field-validation>
                 <input type="hidden" name="include_remote" value="{{ 1 if optimizer_preview.runtime_toggles.include_remote else 0 }}">
                 <input type="hidden" name="include_throat" value="{{ 1 if optimizer_preview.runtime_toggles.include_throat else 0 }}">
                 <input type="hidden" name="expected_plan_revision" value="{{ parking_live_state.revision }}">
