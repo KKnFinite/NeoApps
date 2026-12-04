@@ -100,12 +100,13 @@
     const key = form.dataset?.contextualPost;
     if (event.defaultPrevented || !key) return;
     const button = event.submitter;
-    if ((button?.getAttribute('formmethod') || form.method).toLowerCase() !== 'post') return;
-    const url = new URL(button?.getAttribute('formaction') || form.action, location.href);
+    if ((button?.getAttribute('formmethod') || (form.getAttribute('method') || 'get')).toLowerCase() !== 'post') return;
+    const url = new URL(button?.getAttribute('formaction') || form.getAttribute('action') || location.href, location.href);
     if (url.origin !== location.origin) return;
     const lock = window.NeoInteraction?.begin(form, button);
     if (!lock) return;
     event.preventDefault();
+    document.querySelectorAll(`[data-feedback-receipt="${CSS.escape(key)}"]`).forEach(receipt => receipt.remove());
     let context = contextualPosts.get(form);
     if (!context) {
       const output = document.createElement('p');
@@ -132,14 +133,21 @@
         const destination = new URL(result.redirect, location.href);
         if (destination.origin !== location.origin) throw new Error();
         const page = location.pathname + location.search;
-        if (destination.pathname + destination.search === page) {
+        const samePage = destination.pathname + destination.search === page;
+        if (samePage) {
           try {
             sessionStorage.setItem('neoapps.same-page-scroll.v1',
               JSON.stringify({page, y: scrollY, savedAt: Date.now()}));
           } catch (_) { /* Scroll preservation is optional. */ }
         }
         lock.reset();
-        location.assign(destination);
+        if (samePage && (destination.hash || location.hash)) {
+          // A hash-only navigation would leave the old page and its draft in place.
+          history.replaceState(history.state, '', destination);
+          location.reload();
+        } else {
+          location.assign(destination);
+        }
         return;
       }
       const control = form.elements.namedItem(result.field || '');

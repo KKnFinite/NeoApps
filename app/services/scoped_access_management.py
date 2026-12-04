@@ -6,6 +6,7 @@ from flask_login import current_user
 from itsdangerous import URLSafeTimedSerializer,BadSignature
 
 from app.extensions import db
+from app.services.form_feedback import FormFieldError
 from app.models import (User,Gateway,GatewayMembership,GatewayNodeRole,PortalAppAccess,NeoNode,AccountScopedRole,PermissionRule,AccountScopedPolicy)
 from app.models.user import ROLE_LEVELS
 from app.services.account_authority import DEFAULT_NODE_ROLE, Scope
@@ -35,7 +36,7 @@ def validate_scope(scope):
 
 
 def role_guard(actor,target,scope,existing,selected,*,granting=True,commissioning=False):
-    if selected not in ROLE_LEVELS and selected!='disabled':raise ValueError('Choose a valid scoped role.')
+    if selected not in ROLE_LEVELS and selected!='disabled':raise FormFieldError('role', 'Choose a valid scoped role.')
     evidence=authority(actor)
     if not evidence.can_administer(scope):raise ValueError('No administration authority in this scope.')
     prior = existing.role if existing else DEFAULT_NODE_ROLE if scope.kind == "node" else None
@@ -86,7 +87,7 @@ def set_role(user_id,scope,selected,token,reason):
     target=_target(user_id)
     verify_review(target,token)
     if target.scorpion_vendor or not target.is_active:raise ValueError('An active full NeoApps account is required.')
-    if not 3<=len(str(reason or '').strip())<=2000:raise ValueError('Enter a reason of 3–2000 characters.')
+    if not 3<=len(str(reason or '').strip())<=2000:raise FormFieldError('reason', 'Enter a reason of 3–2000 characters.')
     existing=existing_role(target,scope)
     role_guard(actor,target,scope,existing,selected)
     if scope.kind=='application':raise ValueError('Application roles use the application approval/revocation action.')
@@ -190,7 +191,10 @@ def set_policy(scope,token,updates):
         if not rule or not can_configure(actor,scope,rule.permission_key):
             raise ValueError('This rule is outside your permitted policy scope.')
         before=effective_minimum(scope,rule)
-        selected=validate_threshold(rule.permission_key,before,selected,scoped=True)
+        try:
+            selected = validate_threshold(rule.permission_key, before, selected, scoped=True)
+        except ValueError as error:
+            raise FormFieldError(f"minimum_role_{rule.id}", str(error)) from error
         if before!=selected:
             from app.models import AccountSecurityEvent
             receipt=AccountSecurityEvent(actor_user_id=actor.id,subject_user_id=actor.id,action='scoped_permission_changed',
@@ -218,8 +222,8 @@ def commission_scope(user_id,scope,token,password,confirmation,reason):
     if scope.kind not in {'application','gateway'}:raise ValueError('Only application or gateway Grandmaster commissioning is available here.')
     target=_target(user_id);verify_review(target,token)
     if not target.is_active or not target.email_verified_at or target.scorpion_vendor or target.id==actor.id:raise ValueError('A different active verified full account is required.')
-    if confirmation!=f'COMMISSION {target.id} {scope.key}':raise ValueError('Explicit target and scope confirmation required.')
-    if not 3<=len(str(reason or '').strip())<=2000:raise ValueError('Enter a commissioning reason.')
+    if confirmation!=f'COMMISSION {target.id} {scope.key}':raise FormFieldError('confirmation', 'Explicit target and scope confirmation required.')
+    if not 3<=len(str(reason or '').strip())<=2000:raise FormFieldError('reason', 'Enter a commissioning reason.')
     existing=existing_role(target,scope)
     role_guard(actor,target,scope,existing,'grandmaster',commissioning=True)
     if existing and existing.is_active and existing.role=='grandmaster':raise AccountConflict('This scope already has Grandmaster authority.')

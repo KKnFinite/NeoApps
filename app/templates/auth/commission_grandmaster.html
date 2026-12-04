@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import feedback, invalid_field %}
 {% block title %}NeoApps Grandmaster Commissioning{% endblock %}
 {% block content %}
 <section class="panel compact-panel centered-command-page">
@@ -6,22 +7,28 @@
     <p><strong>User #{{ target_user.id }} · {{ target_user.display_name }}</strong></p>
     <p>{{ target_user.email }} · Current platform role: {{ target_user.role|role_label }}</p>
     <p>This grants platform-wide account and security administration. Existing application and NeoNode grants are preserved. The target must sign in again.</p>
-    {% if unavailable %}<p role="alert">{{ unavailable }}</p>{% endif %}
+    {% if unavailable %}{{ feedback(unavailable, 'error') }}{% endif %}
     {% if review_token %}
-    <form method="post" class="operation-form">
+    <form method="post" class="operation-form" data-field-validation>
+        {{ csrf_field() }}
         <input type="hidden" name="review_token" value="{{ review_token }}">
         <label>Type {{ target_user.id }} to confirm {{ target_user.display_name }}
-            <input name="confirmed_target_id" inputmode="numeric" pattern="[0-9]+" required autocomplete="off">
+            <input name="confirmed_target_id" value="{{ draft_target or '' }}" inputmode="numeric" pattern="[0-9]+" required autocomplete="off" {% if form_field == 'confirmed_target_id' %}{{ invalid_field('commission-target-error') }}{% endif %}>
+            {% if form_field == 'confirmed_target_id' %}{{ feedback(form_error, 'error', 'commission-target-error', true) }}{% endif %}
         </label>
         <label>Commissioning reason
-            <textarea name="reason" required minlength="10" maxlength="1000" rows="2"></textarea>
+            <textarea name="reason" required minlength="10" maxlength="1000" rows="2" {% if form_field == 'reason' %}{{ invalid_field('commission-reason-error') }}{% endif %}>{{ draft_reason or '' }}</textarea>
+            {% if form_field == 'reason' %}{{ feedback(form_error, 'error', 'commission-reason-error', true) }}{% endif %}
         </label>
         <label>Your current password
-            <input type="password" name="current_password" required maxlength="1024" autocomplete="current-password">
+            <input type="password" name="current_password" required maxlength="1024" autocomplete="current-password" {% if form_field == 'current_password' %}{{ invalid_field('commission-password-error') }}{% endif %}>
+            {% if form_field == 'current_password' %}{{ feedback(form_error, 'error', 'commission-password-error', true) }}{% endif %}
         </label>
-        <label class="checkbox-label"><input type="checkbox" name="confirm_platform_authority" value="yes" required>
+        <label class="checkbox-label"><input type="checkbox" name="confirm_platform_authority" value="yes" required {% if draft_confirmed %}checked{% endif %} {% if form_field == 'confirm_platform_authority' %}{{ invalid_field('commission-authority-error') }}{% endif %}>
+            {% if form_field == 'confirm_platform_authority' %}{{ feedback(form_error, 'error', 'commission-authority-error', true) }}{% endif %}
             I confirm User #{{ target_user.id }} will receive NeoApps platform-wide Grandmaster authority.
         </label>
+        {% if form_error and not form_field %}{{ feedback(form_error, 'error') }}{% endif %}
         <div class="action-row"><button type="submit" class="action-button">PROMOTE TO NEOAPPS GRANDMASTER</button></div>
     </form>
     {% endif %}

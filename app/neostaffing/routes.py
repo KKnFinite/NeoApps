@@ -3341,6 +3341,7 @@ def _render_vacation_union_editor(calendar, vacation_year, *, form_error=None):
     )
 
 register_contextual_posts(bp, {
+    "permissions",
     "accountability_employee",
     "accountability_setting",
     "apply_management_relationship_review",

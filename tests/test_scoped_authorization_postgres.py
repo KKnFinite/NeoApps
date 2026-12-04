@@ -204,7 +204,12 @@ class ScopedAuthorizationPostgresTest(unittest.TestCase):
         self.assertEqual(self.run_as(self.master_id, lambda: save([(editable, 'master')])), 'saved')
         self.assertEqual(self.run_as(self.master_id, lambda: save([(editable, 'operator')])), 'saved')
         self.assertEqual(self.run_as(self.master_id, lambda: save([(editable, 'master'), (protected, 'watcher')])), 'ValueError')
-        self.assertEqual(self.run_as(self.master_id, lambda: save([(editable, 'watcher')])), 'ValueError')
+        def reject_lower_floor():
+            from app.services.form_feedback import FormFieldError
+            with self.assertRaisesRegex(FormFieldError, 'safety floor') as rejected:
+                save([(editable, 'watcher')])
+            return rejected.exception.field
+        self.assertEqual(self.run_as(self.master_id, reject_lower_floor), f'minimum_role_{editable}')
         with self.app.app_context():
             override = AccountScopedPolicy.query.one()
             self.assertEqual((override.scope_key, override.minimum_role), (self.scope.key, 'operator'))

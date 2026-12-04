@@ -12,6 +12,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from sqlalchemy import text
 
 from app.extensions import db
+from app.services.form_feedback import FormFieldError
 from app.models import (User,Gateway,NeoNode,GatewayMembership,GatewayNodeRole,PortalAppAccess,
     PermissionRule,NeoScorpionVendorAccount,AccountScopedRole,AccountSecurityEvent,AccountAuthorizationState,AccountScopedPolicy)
 from app.models.user import ROLE_LEVELS
@@ -141,7 +142,7 @@ def _step_up(password):
 @atomic_account_change
 def activate(token,password,confirmation):
     actor=_step_up(password)
-    if confirmation!='ACTIVATE SCOPED PERMISSIONS':raise ValueError('Type ACTIVATE SCOPED PERMISSIONS to confirm the complete cutover.')
+    if confirmation!='ACTIVATE SCOPED PERMISSIONS':raise FormFieldError('confirmation', 'Type ACTIVATE SCOPED PERMISSIONS to confirm the complete cutover.')
     state=db.session.get(AccountAuthorizationState,1,with_for_update=True)
     if state:raise AccountConflict('An authorization cutover already exists; do not repeat it.')
     try:value=URLSafeTimedSerializer(current_app.secret_key,salt='scoped-cutover-v1').loads(token,max_age=1200)
@@ -185,7 +186,7 @@ def rollback(token,password,confirmation):
     effective access and prevent deletion of migration evidence.
     """
     actor=_step_up(password)
-    if confirmation!='ROLL BACK SCOPED PERMISSIONS':raise ValueError('Type ROLL BACK SCOPED PERMISSIONS to confirm.')
+    if confirmation!='ROLL BACK SCOPED PERMISSIONS':raise FormFieldError('confirmation', 'Type ROLL BACK SCOPED PERMISSIONS to confirm.')
     state=db.session.get(AccountAuthorizationState,1,with_for_update=True)
     if not state or not state.active:raise AccountConflict('Scoped authorization is not active.')
     try:value=URLSafeTimedSerializer(current_app.secret_key,salt='scoped-rollback-v1').loads(token,max_age=1200)

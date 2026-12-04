@@ -3,6 +3,7 @@ from pathlib import Path
 from threading import Thread
 from uuid import uuid4
 import logging
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -23,7 +24,7 @@ class GrandmasterCommissioningBrowserTest(unittest.TestCase):
     def test_desktop_mobile_review_reauthentication_and_explicit_submission(self):
         evidence=Path("instance/browser-evidence/commissioning").resolve()
         evidence.mkdir(parents=True,exist_ok=True)
-        database=evidence/("fixture-"+uuid4().hex+".db")
+        database=Path(tempfile.mkdtemp(prefix="neoapps-commissioning-")) / (uuid4().hex + ".db")
         app=create_app(type("Config",(),dict(SECRET_KEY="commissioning-browser-fixture",TESTING=True,
             AUTO_BOOTSTRAP_DATABASE=False,CSRF_PROTECT_TESTING=True,SESSION_COOKIE_SECURE=False,
             AUTH_RATE_LIMIT_ENABLED=False,SQLALCHEMY_DATABASE_URI="sqlite:///"+database.as_posix(),
@@ -45,10 +46,10 @@ class GrandmasterCommissioningBrowserTest(unittest.TestCase):
         origin=f"http://127.0.0.1:{server.server_port}"
         try:
             with patch("requests.sessions.Session.request",side_effect=AssertionError("No external providers")),sync_playwright() as pw:
-                browser=pw.chromium.launch()
-                try:
-                    for index,viewport in enumerate(({"width":1280,"height":900},{"width":390,"height":844})):
-                        context=browser.new_context(viewport=viewport)
+                for index, (engine, viewport) in enumerate((("chromium", {"width": 1280, "height": 900}),
+                                                            ("webkit", {"width": 390, "height": 844}))):
+                    with getattr(pw, engine).launch() as browser:
+                        context=browser.new_context(viewport=viewport, service_workers="block")
                         page=context.new_page()
                         target=ids[index]
                         with app.app_context():
@@ -67,10 +68,12 @@ class GrandmasterCommissioningBrowserTest(unittest.TestCase):
                             page.get_by_role("button",name="PROMOTE TO NEOAPPS GRANDMASTER",exact=True).click()
                         self.assertEqual(rejected.value.status,400)
                         expect(page.get_by_text("Current password could not be verified.",exact=False)).to_be_visible()
-                        self.assertEqual(page.locator('[name="current_password"]').input_value(),"")
-                        page.locator('[name="confirmed_target_id"]').fill(str(target))
-                        page.locator('[name="reason"]').fill("Commission synthetic verified backup")
-                        page.locator('[name="confirm_platform_authority"]').check()
+                        expect(page.locator('[name=current_password] + .form-feedback')).to_have_css('color', 'rgb(255, 176, 184)')
+                        expect(page.locator('[name=current_password]')).to_be_focused()
+                        expect(page.locator('[name=current_password]')).to_have_value('')
+                        expect(page.locator('[name=confirmed_target_id]')).to_have_value(str(target))
+                        expect(page.locator('[name=reason]')).to_have_value('Commission synthetic verified backup')
+                        expect(page.locator('[name=confirm_platform_authority]')).to_be_checked()
                         self.assertFalse(page.evaluate("document.documentElement.scrollWidth > innerWidth+1"))
                         page.screenshot(path=str(evidence/f'review-{viewport["width"]}.png'),full_page=True)
                         page.locator('[name="current_password"]').fill(PASSWORD)
@@ -84,8 +87,6 @@ class GrandmasterCommissioningBrowserTest(unittest.TestCase):
                             self.assertEqual(AccountSecurityEvent.query.filter_by(subject_user_id=target,action="platform_grandmaster_commissioned").count(),1)
                         page.screenshot(path=str(evidence/f'commissioned-{viewport["width"]}.png'),full_page=True)
                         context.close()
-                finally:
-                    browser.close()
         finally:
             server.shutdown()
             worker.join(timeout=5)
