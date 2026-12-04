@@ -1,7 +1,8 @@
 """Current-sort Rain controls delegating to canonical MotherBrain services."""
-from flask import abort, flash, redirect, request, url_for
+from flask import abort, jsonify, redirect, request, url_for
 from flask_login import current_user
 from sqlalchemy.exc import IntegrityError
+from werkzeug.exceptions import HTTPException
 from app.auth.decorators import gateway_node_required
 from app.extensions import db
 from app.models import SortDateMission, SortDateOperation, SortDateTailState
@@ -110,17 +111,31 @@ def tail_tools_context(operation):
 @bp.route('/outbound/tails', methods=['POST'])
 @gateway_node_required('rain')
 def tail_action():
-    operation = scope('outbound', write=True)
+    wants_feedback = request.accept_mimetypes.best == 'application/json'
     action, tail_number = request.form.get('action'), request.form.get('tail_number', '').strip().upper()
     try:
+        operation = scope('outbound', write=True)
         if action == 'add_spare':
+            if not tail_number:
+                raise FormFieldError('tail_number', 'Tail is required to create a standalone Spare.')
             existing = SortDateTailState.query.filter_by(sort_date=operation.sort_date,
                 gateway_code=operation.gateway_code, sort_name=operation.sort_name, tail_number=tail_number).first()
             if existing:
-                raise ValueError('This tail already exists. Use its current tail controls.')
+                raise FormFieldError('tail_number', 'This tail already exists. Use its current tail controls.')
             parking = request.form.get('parking_position', '').strip().upper()
-            create_standalone_spare(operation, tail_number, request.form.get('aircraft_type'),
-                ramp_code=parking[0] if parking else None, position_code=parking or None, user=current_user)
+            try:
+                create_standalone_spare(operation, tail_number, request.form.get('aircraft_type'),
+                    ramp_code=parking[0] if parking else None, position_code=parking or None, user=current_user)
+            except ParkingPlanError as exc:
+                field = {
+                    'AC Type must be 757, 767, A300, or Other.': 'aircraft_type',
+                    'This tail already has an arrival. Use MARK SPARE instead.': 'tail_number',
+                    'A tail with a departure mission cannot be marked SPARE.': 'tail_number',
+                    'Select a valid parking position.': 'parking_position',
+                }.get(str(exc))
+                if field:
+                    raise FormFieldError(field, str(exc)) from exc
+                raise
         else:
             row = SortDateTailState.query.filter_by(sort_date=operation.sort_date,
                 gateway_code=operation.gateway_code, sort_name=operation.sort_name,
@@ -136,8 +151,17 @@ def tail_action():
             else:
                 raise ValueError('Choose a valid tail action.')
         db.session.commit()
-        flash('Tail state saved.', 'success')
+        flash_form_feedback('rain-tail:' + tail_number, 'Tail state saved.')
+    except HTTPException as exc:
+        if not wants_feedback:
+            raise
+        db.session.rollback()
+        return jsonify(ok=False, error=exc.description), exc.code
     except (ValueError, ParkingPlanError, IntegrityError) as exc:
         db.session.rollback()
-        return 'Tail update rejected. ' + str(exc if not isinstance(exc, IntegrityError) else 'Identity conflict.'), 409
-    return redirect(url_for('neorain.outbound'))
+        message = 'Identity conflict.' if isinstance(exc, IntegrityError) else str(exc)
+        if wants_feedback:
+            return jsonify(ok=False, error=message, field=getattr(exc, 'field', None)), 409
+        return 'Tail update rejected. ' + message, 409
+    target = url_for('neorain.outbound', _anchor='rain-tail-tools')
+    return jsonify(ok=True, location=target) if wants_feedback else redirect(target)

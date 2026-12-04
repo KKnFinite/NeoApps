@@ -41,7 +41,7 @@
                         <input name="van_number" value="{{ item.assignment.van_number or '' }}">
                     </label>
                     <div class="neorain-crew-admin-actions"><button type="submit">SAVE</button></div>
-                    <p class="form-feedback" data-crew-feedback hidden></p>
+                    <p class="form-feedback" data-rain-form-feedback hidden></p>
                     {{ receipts('crew-admin:' ~ item.assignment.id) }}
                 </form>
                 <form class="neorain-crew-admin-remove-form" method="post" action="{{ url_for('neorain.inbound_crew_admin') }}">
@@ -49,7 +49,7 @@
                     <input type="hidden" name="assignment_id" value="{{ item.assignment.id }}">
                     <input type="hidden" name="expected_version" value="{{ item.assignment.updated_at.isoformat() if item.assignment.updated_at else '' }}">
                     <button type="submit">REMOVE</button>
-                    <p class="form-feedback" data-crew-feedback hidden></p>
+                    <p class="form-feedback" data-rain-form-feedback hidden></p>
                 </form>
                 {% else %}
                 <div class="neorain-crew-admin-readonly">
@@ -92,7 +92,7 @@
                         <input name="van_number" placeholder="Van #">
                     </label>
                     <div class="neorain-crew-admin-actions"><button type="submit">ADD CREW ADMIN</button></div>
-                    <p class="form-feedback" data-crew-feedback hidden></p>
+                    <p class="form-feedback" data-rain-form-feedback hidden></p>
                 </form>
             </article>
             {% endif %}

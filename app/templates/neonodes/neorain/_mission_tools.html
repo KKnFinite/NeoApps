@@ -1,16 +1,18 @@
 {% if operation and can_edit %}
-<details class="neorain-mission-tools">
+{% from "_form_feedback.html" import receipts %}
+<details class="neorain-mission-tools" id="rain-tail-tools">
   <summary>FLIGHT / TAIL TOOLS</summary>
   <a class="neorain-add-flight" href="{{ url_for('neorain.mission_new', board='inbound' if board == 'inbound' else 'outbound') }}">{{ 'ADD ARRIVAL' if board == 'inbound' else 'ADD DEPARTURE' }}</a>
   {% for mission in operation.missions if mission.mission_source == 'manual' and not mission.master_flight_schedule_id and mission.mission_type == ('arrival' if board == 'inbound' else 'departure') %}
   <a class="neorain-add-flight" href="{{ url_for('neorain.mission_edit', board='inbound' if mission.mission_type == 'arrival' else 'outbound', mission_id=mission.id) }}">EDIT {{ mission.flight_number }}</a>
   {% endfor %}
   {% if board == 'outbound' %}
-  <form method="post" action="{{ url_for('neorain.tail_action') }}">
+  <form method="post" action="{{ url_for('neorain.tail_action') }}" data-field-validation>
     <input type="hidden" name="operation_id" value="{{ operation.id }}"><input type="hidden" name="action" value="add_spare">
     <label>Spare tail <input name="tail_number" required maxlength="32"></label>
     <label>Aircraft <select name="aircraft_type"><option>757</option><option>767</option><option>A300</option><option>Other</option></select></label>
     <label>Parking <input name="parking_position" maxlength="8"></label><button>ADD SPARE</button>
+    <p class="form-feedback" data-rain-form-feedback hidden></p>
   </form>
   {% for item in rain_tail_tools(operation) %}
   <form method="post" action="{{ url_for('neorain.tail_action') }}">
@@ -18,8 +20,10 @@
     <strong>{{ item.tail.tail_number }} · {{ item.tail.operational_status|upper }}</strong>
     <button name="action" value="{{ 'clear_hot' if item.tail.operational_status == 'hot' else 'hot' }}">{{ 'CLEAR HOT' if item.tail.operational_status == 'hot' else 'MARK HOT' }}</button>
     <button name="action" value="{{ 'clear_spare' if item.tail.operational_status == 'spare' else 'spare' }}">{{ 'CLEAR SPARE' if item.tail.operational_status == 'spare' else 'MARK SPARE' }}</button>
+    <p class="form-feedback" data-rain-form-feedback hidden></p>
+    {{ receipts('rain-tail:' ~ item.tail.tail_number) }}
   </form>
   {% endfor %}{% endif %}
 </details>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/neorain_csp_mission_tools.css', v='20261031-csp-v1') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/neorain_csp_mission_tools.css', v=config.STATIC_ASSET_VERSION, rev='tail-tools-feedback-191') }}">
 {% endif %}
