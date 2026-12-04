@@ -9,7 +9,7 @@ from app.models import NeoSubZeroCalloutAssignment, StaffingLeadershipAssignment
 from app.models.staffing_account_identity import StaffingAccountIdentity
 from app.services.permission_rules import permission_access
 from tests.browser import test_neoscorpion_fuel_entry_postgres as pg
-from tests.test_neosubzero_ucc import NeoSubZeroUccTest
+from tests import test_neosubzero_ucc as ucc
 
 
 @skipUnless(pg.URI, "Requires disposable loopback PostgreSQL")
@@ -25,7 +25,7 @@ class DeicerManagementBrowserTest(TestCase):
         case.setUp()
         self.addCleanup(case.doCleanups)
         with case.app.app_context():
-            fixture = NeoSubZeroUccTest()
+            fixture = ucc.NeoSubZeroUccTest()
             night = fixture._unit("sort", "Night")
             ramp = fixture._unit("operation", "Ramp", night)
             shift = fixture._unit("department", "Shift", ramp)
