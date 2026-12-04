@@ -17,7 +17,10 @@ function fixture({status=200,result={ok:true,document_id:12},failure=null,hold=f
  const departureState={dataset:{departureField:'state'},textContent:''};
  const root={dataset:{statusUrl:'/status'},querySelector:s=>s==='[data-frost-upload]'?form:s==='[data-history-state]'?state:null,
   querySelectorAll:s=>s==='[data-departure-field]'?[departureState]:s==='[data-auto-field]'?[autoState,autoCount]:s==='[data-history-total]'?[total]:s==='[data-history-catalog]'?[catalog]:[]};
- const window={addEventListener(){},location:{href:'https://example.test/neosubzero/frost-vault',assign:u=>redirect=u},NeoLiveUpdates:{create:o=>{
+ const window={addEventListener(){},location:{href:'https://example.test/neosubzero/frost-vault',assign:u=>redirect=u},
+  NeoFormFeedback:{attach:()=>({clear(){},clearAll(){},mark:(node,message)=>node.error=message}),
+      focus:node=>node.focused=true,status:(node,text,state)=>Object.assign(node,{textContent:text,state})},
+  NeoLiveUpdates:{create:o=>{
   poll=o.poll;return {setServerStatus:s=>enabled=s.auto_refresh_enabled,destroy(){}};
  }}};
  class XMLHttpRequest {

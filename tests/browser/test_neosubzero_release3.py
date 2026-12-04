@@ -6,10 +6,12 @@ from pathlib import Path
 from playwright.sync_api import expect
 from tests.browser import test_neosubzero_ucc as fixtures
 from app.extensions import db
+from app.services.live_screen_refresh import save_live_screen_refresh_override
 from app.models import (User, SortDateOperation, Gateway, StaffingPerson, NeoSubZeroUccTruckAssignment,
                         NeoSubZeroUccAssignment, NeoSubZeroSprayRecord, SortDateParkingAssignment)
 from app.services.access_control import backfill_default_gateway_node_roles
 from app.services.password_policy import set_user_password
+from app.services.staffing_identity import synchronize
 from app.services.neosubzero_ucc import set_neosubzero_ucc_assignment
 from app.services.neosubzero_departure_deice import mutate_departure_deice
 from app.services.neosubzero_spray import set_neosubzero_spray_gallons
@@ -24,9 +26,14 @@ class Release3BrowserTest(unittest.TestCase):
     def setUpClass(cls):
         fixtures.UccBrowserTest.setUpClass.__func__(cls)
         with cls.app.app_context():
-            user=User(username='r3-driver',email='r3-driver@example.test',employee_id='UCC-B1',role='operator',email_verified_at=datetime.now())
+            person = db.session.get(StaffingPerson, cls.people[1])
+            person.employee_id = '1910001'
+            user=User(username='r3-driver',email='r3-driver@example.test',employee_id=person.employee_id,role='operator',
+                      first_name=person.first_name,last_name=person.last_name,email_verified_at=datetime.now())
             set_user_password(user,'BrowserFixture123!');db.session.add(user);db.session.flush()
-            backfill_default_gateway_node_roles(user,role='operator');db.session.commit()
+            backfill_default_gateway_node_roles(user,role='operator')
+            synchronize(db.session, user_ids=[user.id])
+            db.session.commit()
 
     def test_driver_reporting_live_drafts_copy_and_responsive(self):
         evidence=Path('instance/browser-evidence/subzero-release3').resolve();evidence.mkdir(parents=True,exist_ok=True)
@@ -34,6 +41,7 @@ class Release3BrowserTest(unittest.TestCase):
         for engine in ('chromium','webkit'):
             with self.app.app_context():
                 op=db.session.get(SortDateOperation,self.operation_id)
+                save_live_screen_refresh_override(op.gateway, 'neosubzero.deicer_mobile', '5')
                 f=fixtures.NeoSubZeroUccTest();f.operation=op
                 mission=f._departure('UPS-R3-'+engine,'N-R3-'+engine,'DEN',4);mid=mission.id
                 db.session.add(SortDateParkingAssignment(sort_date_operation_id=op.id,tail_number=mission.assigned_tail_number,ramp_code='D',position_code='D03'))
@@ -50,31 +58,38 @@ class Release3BrowserTest(unittest.TestCase):
             browser=getattr(self.pw,engine).launch()
             context=browser.new_context(viewport={'width':375,'height':812},service_workers='block')
             page=context.new_page();errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
-            self.login(page,'r3-driver');self.ready(page,'/neosubzero/deicer-mobile')
+            self.login(page,'r3-driver');page.clock.install(time=self.sort_now);self.ready(page,'/neosubzero/deicer-mobile')
             expect(page.locator('.neosubzero-head')).to_contain_text('TRUCK R3-T12')
             card=page.locator(f'[data-driver-aircraft="{mid}"]')
             expect(card).to_have_class('sz-aircraft state-fin');expect(card).to_contain_text('TYPE IV')
             expect(card).to_contain_text('ENTIRE AIRCRAFT');expect(card).to_contain_text('WINGS + TAIL')
             own=page.locator(f'[data-own-participant="{rid}"]')
+            gallons = own.locator('[name="gallons"]')
+            gallons.fill('0')
+            own.get_by_role('button',name='SAVE GALLONS').click()
+            expect(own.locator('[name="gallons"] + .form-feedback-field')).to_have_css('color','rgb(255, 176, 184)')
+            expect(gallons).to_have_value('0')
+            expect(gallons).to_be_focused()
             own.locator('[name="gallons"]').fill('17.5')
             page.route('**/neosubzero/spray-gallons',lambda route:route.abort('failed'))
             own.get_by_role('button',name='SAVE GALLONS').click()
-            expect(page.locator('[data-evidence-feedback]')).not_to_contain_text('SAVING')
+            expect(own.locator('[data-evidence-form-feedback]')).to_have_css('color','rgb(255, 176, 184)')
             expect(own.locator('[name="gallons"]')).to_have_value('17.5');expect(own.locator('button')).to_be_enabled()
             page.unroute('**/neosubzero/spray-gallons')
             with page.expect_response(lambda r:r.url.endswith('/spray-gallons') and r.request.method=='POST') as saved:own.locator('button').click()
             self.assertEqual(saved.value.status,200)
-            expect(page.locator('[data-evidence-feedback]')).to_contain_text('SAVED')
+            expect(page.get_by_text('SPRAY GALLONS SAVED.',exact=True)).to_have_css('color','rgb(162, 242, 196)')
             # Editing a saved contribution is explicit and touch-friendly.
-            own.locator('summary').click();own.locator('[name="gallons"]').fill('18')
+            if own.locator('details').get_attribute('open') is None: own.locator('summary').click()
+            own.locator('[name="gallons"]').fill('18')
             with self.app.app_context():
                 r=db.session.get(NeoSubZeroSprayRecord,rid)
                 set_neosubzero_spray_gallons(r.operation,r.mission,r.departure_deice_event,1,r.position_number,'18.5',record=r,correction_reason='Concurrent fixture')
                 db.session.commit()
             with page.expect_response(lambda r:r.url.endswith('/spray-gallons') and r.request.method=='POST') as rejected:own.locator('button').click()
             self.assertEqual(rejected.value.status,409);expect(own.locator('[name="gallons"]')).to_have_value('18')
-            expect(page.locator('[data-evidence-feedback]')).to_contain_text('changed')
-            page.reload();own.locator('summary').click();expect(own.locator('[name="gallons"]')).to_have_value('18')
+            expect(own.locator('[data-evidence-form-feedback]')).to_contain_text('changed')
+            page.reload();expect(own.locator('[name="gallons"]')).to_have_value('18')
             page.locator('.sz-recovery > summary').click();page.once('dialog',lambda d:d.dismiss());page.locator('[data-evidence-reload]').click()
             expect(own.locator('[name="gallons"]')).to_have_value('18')
             page.once('dialog',lambda d:d.accept());page.locator('[data-evidence-reload]').click()
@@ -86,7 +101,7 @@ class Release3BrowserTest(unittest.TestCase):
                 page.screenshot(path=str(evidence/f'{engine}-driver-{width}.png'),full_page=True)
             # Separate authenticated Coordinator context; Drivers cannot mutate plans.
             admin=browser.new_context(viewport={'width':1440,'height':1000},service_workers='block')
-            log=admin.new_page();self.login(log);self.ready(log,'/neosubzero/deice-log')
+            log=admin.new_page();self.login(log);log.clock.install(time=self.sort_now);self.ready(log,'/neosubzero/deice-log')
             log.locator('[name="tail"]').fill('N-R3-'+engine);log.get_by_role('button',name='VIEW',exact=True).click()
             expect(log.locator('[data-report-pass]')).to_have_count(2)
             awaitable=log.locator('#sz-report-copy').text_content()
@@ -117,4 +132,12 @@ class Release3BrowserTest(unittest.TestCase):
             expect(log.locator('[data-report-pass]').first).to_contain_text('19.25',timeout=10000)
             self.assertFalse(errors,errors)
             admin.close();context.close();browser.close()
+            # Release the synthetic Delta pad before the next engine plans its aircraft.
+            with self.app.app_context():
+                r = db.session.get(NeoSubZeroSprayRecord, rid)
+                actor = User.query.filter_by(username='drawer-admin').one()
+                for action in ('clear', 'radio_complete'):
+                    mutate_departure_deice(r.operation, r.mission, action, {},
+                                          event=r.departure_deice_event, actor_id=actor.id)
+                db.session.commit()
         (evidence/'measurements.json').write_text(json.dumps(measurements,indent=2),encoding='utf-8')

@@ -54,7 +54,7 @@ def save(operation, mission, event, values, *, actor_id):
         return entry  # Unchecked legacy/default and identical saves are no-ops.
     reason = str(values.get('correction_reason') or '').strip()
     if previous and not reason:
-        raise NeoSubZeroEvidenceError('A correction reason is required to change the saved observation.')
+        raise NeoSubZeroEvidenceError('A correction reason is required to change the saved observation.', field='correction_reason')
     now = datetime.utcnow()
     payload = dict(event_id=event.id, tail=event.tail_number,
         state='absent' if checked else 'unknown', observer_user_id=actor_id,

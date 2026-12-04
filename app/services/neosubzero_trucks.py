@@ -5,6 +5,7 @@ from datetime import datetime
 from app.extensions import db
 from app.models import Gateway, NeoSubZeroTruck, NeoSubZeroUccTruckAssignment, SortDateOperation
 from app.services.live_collaboration import entity_version
+from app.services.form_feedback import FormFieldError, parse_form_field
 
 
 def normalize_truck(value):
@@ -27,7 +28,7 @@ def manage_truck(gateway, action, values, *, actor_id):
     now = datetime.utcnow()
     prior_number = prior_active = None
     if action == 'add_truck':
-        number = normalize_truck(values.get('truck_number'))
+        number = parse_form_field(values, 'truck_number', normalize_truck)
         _require_unique_number(gateway, number)
         row = NeoSubZeroTruck(gateway_id=gateway.id, number=number, active=True)
         db.session.add(row)
@@ -45,7 +46,7 @@ def manage_truck(gateway, action, values, *, actor_id):
             raise ValueError('Truck registry changed. Reload before retrying.')
         prior_number, prior_active = row.number, row.active
         if action == 'edit_truck':
-            number = normalize_truck(values.get('truck_number'))
+            number = parse_form_field(values, 'truck_number', normalize_truck)
             if number == prior_number:
                 return row
             _require_unique_number(gateway, number)
@@ -74,7 +75,7 @@ def manage_truck(gateway, action, values, *, actor_id):
 
 def _require_unique_number(gateway, number):
     if NeoSubZeroTruck.query.filter_by(gateway_id=gateway.id, number=number).first():
-        raise ValueError('This truck identifier is already registered or reserved by an archived truck.')
+        raise FormFieldError('truck_number', 'This truck identifier is already registered or reserved by an archived truck.')
 
 
 def _current_truck_assignment(gateway, number):

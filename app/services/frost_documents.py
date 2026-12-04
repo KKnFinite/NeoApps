@@ -5,6 +5,7 @@ from datetime import date,datetime,timedelta
 from cryptography.fernet import Fernet,MultiFernet,InvalidToken
 from flask import current_app
 from app.extensions import db
+from app.services.form_feedback import FormFieldError
 from app.models import FrostDocument as Document,FrostDocumentAudit as Audit
 from app.services import frost_vault as vault
 from app.services.frost_xchange import extract,MAX_DOCUMENT_BYTES,PARSER_VERSION
@@ -21,10 +22,10 @@ def stage(gateway,actor,filename,raw):
     filename=str(filename or '')
     if (not filename or len(filename)>240 or any(c in filename for c in ('/','\\',':','\x00','\r','\n'))
             or any(ord(c)<32 for c in filename) or not filename.lower().endswith('.csv')):
-        raise ValueError('Upload an original .csv export with a filename, not a path.')
+        raise FormFieldError('document', 'Upload an original .csv export with a filename, not a path.')
     parsed=extract(raw,gateway_code=gateway.code)
     if any('Source gateway does not match' in issue['message'] for issue in parsed['issues']):
-        raise ValueError('The export contains another gateway. Import it in its authorized gateway instead.')
+        raise FormFieldError('document', 'The export contains another gateway. Import it in its authorized gateway instead.')
     checksum=vault.digest(raw)
     existing=Document.query.filter_by(gateway_id=gateway.id,sha256=checksum).one_or_none()
     if existing:

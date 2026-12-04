@@ -32,7 +32,9 @@ _OPERATION_UNSET = object()
 
 
 class NeoSubZeroPretreatError(ValueError):
-    pass
+    def __init__(self, message, *, field=None):
+        super().__init__(message)
+        self.field = field
 
 
 def current_neosubzero_operation(gateway):
@@ -123,7 +125,7 @@ def mutate_pretreat(operation, mission, action, values, state=None, *, actor_id=
     elif action == "save_notes":
         notes = str(values.get("notes") or "").strip()
         if len(notes) > 2000:
-            raise NeoSubZeroPretreatError("Notes must be 2,000 characters or fewer.")
+            raise NeoSubZeroPretreatError("Notes must be 2,000 characters or fewer.", field="notes")
         state.notes = notes or None
     elif action == "save_treatment":
         if not (before or {}).get('pass1_started_at_utc') or not state.reason_for_application:
@@ -142,9 +144,12 @@ def mutate_pretreat(operation, mission, action, values, state=None, *, actor_id=
                     state.pass2_plan = PRETREAT_PLANS[1]
         for field, attribute in PRETREAT_MILESTONES:
             original = getattr(state, attribute)
-            entered = _parse_hhmm(values.get(field), operation, mission)
+            try:
+                entered = _parse_hhmm(values.get(field), operation, mission)
+            except NeoSubZeroPretreatError as error:
+                raise NeoSubZeroPretreatError(str(error), field=field) from error
             if original and entered is None:
-                raise NeoSubZeroPretreatError("Recorded physical treatment cannot be erased.")
+                raise NeoSubZeroPretreatError("Recorded physical treatment cannot be erased.", field=field)
             if original and entered == original.replace(second=0, microsecond=0):
                 entered = original
             setattr(state, attribute, entered)
