@@ -13,6 +13,7 @@
     </header>
     {% include "neonodes/neorain/_flight_directions.html" %}
     {{ receipts('mission') }}
+    {% include "neonodes/neorain/_delay_unavailable.html" %}
     <output data-neorain-refresh-status role="status" hidden></output>
     <div data-neorain-live-content>
     {% include "neonodes/neorain/_inbound_live.html" %}
@@ -22,7 +23,7 @@
       const panel = document.querySelector('[data-neorain-crew-collapse]');
       if (!panel) return;
       const key = 'neorain:crew-admin:' + panel.dataset.crewPreference;
-      try { panel.open = localStorage.getItem(key) === 'open'; } catch (_) {}
+      try { if (!panel.hasAttribute('data-crew-keep-open')) panel.open = localStorage.getItem(key) === 'open'; } catch (_) {}
       panel.addEventListener('toggle', () => {
         try { localStorage.setItem(key, panel.open ? 'open' : 'closed'); } catch (_) {}
       });
@@ -34,7 +35,7 @@
     })();
     </script>
 </section>
-<script src="{{ url_for('static', filename='js/neorain_board_live.js', v=config.STATIC_ASSET_VERSION, rev='tail-tools-feedback-191') }}"></script>
+<script src="{{ url_for('static', filename='js/neorain_board_live.js', v=config.STATIC_ASSET_VERSION, rev='rain-native-feedback-191') }}"></script>
 {% include "neonodes/neorain/_delay_panel_shared.html" %}
 {% include "neonodes/neorain/_board_layout_shared.html" %}
 {% include "neonodes/neorain/_override_assets.html" %}

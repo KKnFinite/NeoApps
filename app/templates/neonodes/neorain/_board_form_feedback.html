@@ -1,0 +1,19 @@
+{% from "_form_feedback.html" import feedback, invalid_field %}
+
+{% macro field_attrs(result, field, prefix) -%}
+    {% if result.field == field %}{{ invalid_field(prefix ~ '-' ~ field) }} autofocus{% endif %}
+{%- endmacro %}
+
+{% macro field_message(result, field, prefix) -%}
+    {% if result.field == field %}{{ feedback(result.error, 'error', prefix ~ '-' ~ field, field=true) }}{% endif %}
+{%- endmacro %}
+
+{% macro action_message(result) -%}
+    {% if result and not result.field %}{{ feedback(result.error, 'error') }}{% endif %}
+{%- endmacro %}
+
+{% macro retained_values(draft, fields) -%}
+    {% for field, label in fields %}
+    <label>{{ label }} <textarea readonly rows="1">{{ draft.getlist(field)|join(', ') }}</textarea></label>
+    {% endfor %}
+{%- endmacro %}

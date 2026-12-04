@@ -153,15 +153,31 @@ def tail_action():
         db.session.commit()
         flash_form_feedback('rain-tail:' + tail_number, 'Tail state saved.')
     except HTTPException as exc:
-        if not wants_feedback:
+        if not wants_feedback and exc.code != 409:
             raise
         db.session.rollback()
-        return jsonify(ok=False, error=exc.description), exc.code
+        if wants_feedback:
+            return jsonify(ok=False, error=exc.description), exc.code
+        return _tail_form_rejection(action, tail_number, exc.description)
     except (ValueError, ParkingPlanError, IntegrityError) as exc:
         db.session.rollback()
         message = 'Identity conflict.' if isinstance(exc, IntegrityError) else str(exc)
         if wants_feedback:
             return jsonify(ok=False, error=message, field=getattr(exc, 'field', None)), 409
-        return 'Tail update rejected. ' + message, 409
-    target = url_for('neorain.outbound', _anchor='rain-tail-tools')
+        return _tail_form_rejection(action, tail_number, message, getattr(exc, 'field', None), operation)
+    target = url_for('neorain.outbound', tail_tools=1, _anchor='rain-tail-tools')
     return jsonify(ok=True, location=target) if wants_feedback else redirect(target)
+
+
+def _tail_form_rejection(action, tail_number, message, field=None, operation=None):
+    from app.neonodes.neorain.routes import _flight_access, _render_flight_board
+    access = _flight_access("neorain.outbound")
+    if not access["can_view"]:
+        abort(403)
+    gateway = get_current_gateway()
+    if operation is None:
+        operation = current_neorain_outbound_operation(gateway)
+    return _render_flight_board("outbound", gateway, operation, access, status=409, feedback={
+        "kind": "tail", "action": action, "id": tail_number, "error": message, "field": field,
+        "draft": request.form,
+    })

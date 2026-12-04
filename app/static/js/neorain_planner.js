@@ -6,8 +6,12 @@
         if (!form) return;
         event.preventDefault();
         const button = form.querySelector("button");
+        const feedback = form.querySelector("[data-planner-ack-feedback]");
+        const show = window.NeoFormFeedback.status;
         if (button.disabled) return;
         button.disabled = true;
+        form.dataset.neorainPlannerAckSaving = "true";
+        show(feedback, "Saving…");
         const submittedRevision = form.elements.fuel_revision.value;
         try {
             const response = await fetch(form.action, {method:"POST", body:new FormData(form),
@@ -16,8 +20,8 @@
                 root.querySelector("[data-neorain-live-content]").replaceChildren();
                 throw new Error("Assignment access changed. Reopen Load Planner.");
             }
-            if (!response.ok) throw new Error("Acknowledgment was not confirmed. Refresh to check your assignment and fuel.");
-            const result = await response.json();
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok || !result.ok) throw new Error(result.error || "Acknowledgment was not confirmed. Check your assignment and fuel before retrying.");
             if (!form.isConnected || !result.ok || form.elements.fuel_revision.value !== submittedRevision) return;
             form.elements.fuel_revision.value = result.fuel_revision;
             form.elements.acknowledged.value = String(!result.acknowledged);
@@ -28,11 +32,12 @@
                     cell.classList.toggle("rain-fuel-pending", !result.acknowledged);
             }
             root.dispatchEvent(new Event("neorain:revision"));
+            show(feedback, result.acknowledged ? "Fuel review acknowledged." : "Fuel acknowledgment cleared.", "success");
             status.hidden = true;
         } catch (error) {
-            status.textContent = error.message;
-            status.hidden = false;
+            show(form.isConnected ? feedback : status, error.message, "error");
         } finally {
+            delete form.dataset.neorainPlannerAckSaving;
             button.disabled = false;
         }
     });

@@ -1,0 +1,10 @@
+{% if native_feedback is defined and native_feedback.kind == 'delay' and native_feedback.missing %}
+{% from "_form_feedback.html" import feedback %}
+{% from "neonodes/neorain/_board_form_feedback.html" import retained_values %}
+<section class="neorain-settings-panel" aria-label="Unsaved Delay Info">
+    {{ feedback(native_feedback.error, 'error') }}
+    {% if native_feedback.action != 'delete' %}
+    {{ retained_values(native_feedback.draft, (('minutes', 'Minutes'), ('code', 'Code'), ('notes', 'Notes'))) }}
+    {% endif %}
+</section>
+{% endif %}

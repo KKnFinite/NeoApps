@@ -117,7 +117,7 @@
 .neorain-delay-field > :is(input, textarea) { display: block; width: 100%; }
 .neorain-delay-field > .form-feedback-field,
 .neorain-delay-feedback { font-size: .72rem; overflow-wrap: anywhere; }
-.neorain-delay-line-form > .neorain-delay-feedback { grid-column: 1 / -1; }
+.neorain-delay-line-form > :is(.neorain-delay-feedback, .form-feedback) { grid-column: 1 / -1; }
 .neorain-delay-line-form button:disabled,
 .neorain-delay-delete-form button:disabled { opacity: .65; cursor: wait; }
 
@@ -179,4 +179,8 @@
     .neorain-mobile-inline-detail .neorain-mobile-detail-facts dd {
         font-size: .748rem;
     }
+}
+.neorain-outbound-shell[data-neorain-board-page]:not([data-neorain-delay-panels-ready]) :is([data-neorain-delay-toggle], [data-neorain-mobile-row-open]),
+.neorain-outbound-shell[data-neorain-board-page][data-neorain-delay-panels-ready] [data-native-delay-link] {
+    display: none;
 }

@@ -1,3 +1,7 @@
+{% from "_form_feedback.html" import feedback, receipts %}
+{% if ack_feedback is defined and ack_feedback and (not can_ack or ack_feedback.id not in rows|map(attribute='mission_id')|list) %}
+{{ feedback(ack_feedback.error, 'error') }}
+{% endif %}
 {% if not operation %}<p class="neorain-outbound-empty">No current Sort.</p>
 {% elif not rows %}<p class="neorain-outbound-empty">No departures assigned to you for this Sort.</p>
 {% else %}
@@ -12,14 +16,22 @@
         {% for field, label in columns %}
             <td data-label="{{ label }}" class="{% if field in ('scorpion_fuel_display','center_fuel_display','fuel_ack_label') and row.fuel_review_pending %}rain-fuel-pending{% endif %}">
             {% if field == 'fuel_ack_label' and can_ack and row.fuel_revision %}
+                {% set rejected = ack_feedback if ack_feedback is defined and ack_feedback.id == row.mission_id else {} %}
+                {% set draft = rejected.get('draft', {}) %}
                 <form method="post" action="{{ url_for('neorain.outbound_fuel_reviewed') }}" data-planner-ack>
                     {{ csrf_field() }}
-                    <input name="operation_id" type="hidden" value="{{ operation.id }}">
+                    <input name="return_view" type="hidden" value="planner">
+                    <input name="operation_id" type="hidden" value="{{ draft.get('operation_id', operation.id) }}">
                     <input name="mission_id" type="hidden" value="{{ row.mission_id }}">
-                    <input name="fuel_revision" type="hidden" value="{{ row.fuel_revision }}">
-                    <input name="acknowledged" type="hidden" value="{{ 'false' if row.fuel_acknowledged else 'true' }}">
+                    <input name="fuel_revision" type="hidden" value="{{ draft.get('fuel_revision', row.fuel_revision) }}">
+                    <input name="acknowledged" type="hidden" value="{{ draft.get('acknowledged', 'false' if row.fuel_acknowledged else 'true') }}">
                     <button type="submit" aria-label="Fuel ACK for {{ row.flight_number }}" aria-pressed="{{ 'true' if row.fuel_acknowledged else 'false' }}">{{ 'ACK ✓' if row.fuel_acknowledged else 'ACK' }}</button>
+                    <output class="form-feedback" data-planner-ack-feedback hidden></output>
+                    {% if rejected %}{{ feedback(rejected.error, 'error') }}{% endif %}
+                    {{ receipts('rain-planner-ack:' ~ row.mission_id) }}
                 </form>
+            {% elif field == 'fuel_ack_label' and can_ack and ack_feedback is defined and ack_feedback.id == row.mission_id %}
+                {{ feedback(ack_feedback.error, 'error') }}
             {% elif field == 'scorpion_fuel_display' %}{% include "neonodes/neorain/_scorpion_fuel.html" %}
             {% elif field == 'departure_variance' %}<span data-rain-variance="{{ row.variance_color }}">{{ row[field] }}</span>
             {% else %}{{ row[field] or '—' }}{% endif %}
