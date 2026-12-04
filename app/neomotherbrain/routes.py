@@ -697,35 +697,38 @@ def node_refresh_timings():
         NODE_REFRESH_TIMINGS_EDIT_PERMISSION
     )
     if request.method == "POST":
+        screen_key = request.form.get("screen_key", "").strip().lower()
+        interval = request.form.get("refresh_interval_seconds")
         if not can_edit:
             db.session.rollback()
-            flash("Node Refresh Timing changes require Grandmaster access.", "error")
-            return _render_node_refresh_timings(gateway, can_edit), 403
+            return _render_node_refresh_timings(
+                gateway, can_edit, screen_key=screen_key,
+                error="Node Refresh Timing changes require Grandmaster access.",
+            ), 403
         try:
             result = save_live_screen_refresh_override(
                 gateway,
-                request.form.get("screen_key"),
-                request.form.get("refresh_interval_seconds"),
+                screen_key,
+                interval,
                 allowed_screen_keys=registered_live_screen_keys(),
             )
             if result.changed:
                 db.session.commit()
-                flash("Node refresh timing saved.", "success")
+                flash_form_feedback(f"refresh-timing:{screen_key}", "Node refresh timing saved.")
             else:
                 db.session.rollback()
-                flash("No node refresh timing changes.", "info")
+                flash_form_feedback(f"refresh-timing:{screen_key}", "No node refresh timing changes.", "info")
         except (IntegrityError, ValueError) as error:
             db.session.rollback()
-            flash(
-                str(error) if isinstance(error, ValueError) else "Unable to save node refresh timing.",
-                "error",
-            )
-            return _render_node_refresh_timings(gateway, can_edit), 400
-        return redirect(url_for("neomotherbrain.node_refresh_timings"))
+            return _render_node_refresh_timings(
+                gateway, can_edit, screen_key=screen_key, interval=interval,
+                error=error if isinstance(error, ValueError) else "Unable to save node refresh timing.",
+            ), 400
+        return redirect(url_for("neomotherbrain.node_refresh_timings", _anchor=f"refresh-screen-{screen_key}"))
     return _render_node_refresh_timings(gateway, can_edit)
 
 
-def _render_node_refresh_timings(gateway, can_edit):
+def _render_node_refresh_timings(gateway, can_edit, *, screen_key=None, interval=None, error=None):
     groups = grouped_live_screens()
     values = live_screen_refresh_values(gateway, registered_live_screen_keys())
     return render_template(
@@ -735,6 +738,10 @@ def _render_node_refresh_timings(gateway, can_edit):
         refresh_groups=groups,
         refresh_values=values,
         live_refresh_allowed_seconds=LIVE_SCREEN_REFRESH_ALLOWED_SECONDS,
+        rejected_screen=screen_key if screen_key in values else None,
+        rejected_interval=interval,
+        field_error=isinstance(error, FormFieldError),
+        error_message=str(error) if error else "",
     )
 
 
