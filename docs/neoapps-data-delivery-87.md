@@ -1,6 +1,6 @@
 # NeoApps data delivery and node finalization (#87)
 
-Status: isolated design and NeoErmac prototype. Production decision: HOLD pending owner approval and the gates below.
+The reviewed Ermac candidate is ready for a separately authorized single-instance pilot. See the [current commissioning decision and rollback](neoermac-writer-contract-87.md). The design history below covers the original isolated prototype.
 
 ## Authority and read inventory
 

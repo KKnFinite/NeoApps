@@ -1,6 +1,6 @@
 # Ermac pilot readiness, December 3
 
-The current production recommendation is **HOLD**. The owner has resolved the previous missed-deadline policy question. The outstanding wire-level failure occurs when a second operator immediately shortens the physical Sort while another browser is open. The current decision and disposable measurements are in the [writer coordination follow-up](neoermac-writer-contract-87.md).
+The final recommendation is **GO for separately authorized staged Ermac commissioning**. The [writer and cutoff release decision](neoermac-writer-contract-87.md) records the all-screen results, single-host requirements and immediate rollback. Production remains on canonical direct reads. The remaining sections retain the earlier trial evidence.
 
 The historical results below use production main `2dde1a52d6dd68d31836f0dea7a829561686b707` as the canonical control and describe the draft before the revised policy.
 

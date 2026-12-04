@@ -1,4 +1,81 @@
 {
+  "integrated_approved_cutoff_rehearsal": {
+    "date": "2026-12-03 America/Chicago",
+    "canonical_control": "39ee33169c891033bb8c55a83ae5ae096a63163a",
+    "pilot_soak": "85893df7c1c4dbcca638c6aba563de480eec0437",
+    "final_code_and_tests": "108bf9c62f66a9616af37d4a534712a0450e76a5",
+    "workload": "Sequential disposable runs, two Gunicorn workers, 0.5 CPU and 512 MiB, 60 departures, ten accounts, 100 viewers across four screens at five seconds, one archive checkpoint and 300 mixed writes per ten minutes.",
+    "canonical": {
+      "seconds": 600.0002498889999,
+      "viewers": 100,
+      "state_requests": 12000,
+      "ok": 12000,
+      "writes": 300,
+      "archive_checkpoints": 1,
+      "db_tx_bytes": 265200184,
+      "db_rx_bytes": 416295108,
+      "http_request_bytes": 13332883,
+      "http_response_bytes": 138604343,
+      "sql": 144425,
+      "operational_sql": 46822,
+      "checkouts": 12301,
+      "publications": 0,
+      "application_cpu_seconds": 115.74548200000001,
+      "average_percent_of_half_cpu": 38.581811264716286,
+      "peak_mib": 262.6328125,
+      "p95_ms": 1436.901057000341,
+      "last_edit_visible_seconds": 2.9112755309997738,
+      "viewers_seeing_final_edit": 51
+    },
+    "pilot": {
+      "seconds": 600.0008223570003,
+      "viewers": 100,
+      "state_requests": 12000,
+      "ok": 12000,
+      "writes": 300,
+      "archive_checkpoints": 1,
+      "db_tx_bytes": 165661387,
+      "db_rx_bytes": 151077433,
+      "http_request_bytes": 14574115,
+      "http_response_bytes": 90489714,
+      "sql": 106499,
+      "operational_sql": 6509,
+      "checkouts": 12301,
+      "publications": 781,
+      "application_cpu_seconds": 85.31567799999999,
+      "average_percent_of_half_cpu": 28.438520355639508,
+      "peak_mib": 267.98828125,
+      "p95_ms": 640.8610210000916,
+      "last_edit_visible_seconds": 4.179426168000191,
+      "viewers_seeing_final_edit": 51,
+      "rollback": {
+        "same_workers": 2,
+        "screens_per_worker": 4,
+        "redeploys": 0
+      }
+    },
+    "cutoff": {
+      "screens": 4,
+      "engines": [
+        "desktop Chromium",
+        "mobile WebKit"
+      ],
+      "scheduled_close_automatic_requests": 0,
+      "unexpected_close_max_requests_per_screen": 1,
+      "unexpected_close_postgres_checkouts": 0,
+      "unexpected_close_operational_payloads": 0,
+      "automatic_retries": 0
+    },
+    "tests": {
+      "distinct_python_including_browser": 157,
+      "focused_javascript": 96,
+      "additional_legacy_subzero_draft_fixture": {
+        "pass_on_main_and_candidate": 2,
+        "fail_on_main_and_candidate": 2
+      }
+    },
+    "recommendation": "GO for separately authorized single-instance Ermac commissioning; leave production on canonical direct reads pending authorization and verification of the actual writer boundary."
+  },
   "evidence": "Disposable mixed-write Ermac soak, 2026-12-03 America/Chicago",
   "approved_failure_policy_soak": {
     "implementation": "342e157b84b91eede5312f5e6452b34e655d297c",

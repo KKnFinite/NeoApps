@@ -1,6 +1,49 @@
 # Ermac writer coordination and deadline ownership
 
-**Production recommendation — HOLD for tonight’s Sort.** The owner approved missing an early finalization when its deadline cannot be owned safely. Desktop Chromium and mobile WebKit still sent one automatic STATE request each after another operator immediately closed a previously open Sort. Both requests stopped at the application boundary with zero PostgreSQL checkouts and no operational payload. At the previously advertised close, both clients sent zero Ermac refresh requests.
+**Recommendation on main `39ee3316` — GO for a staged NeoErmac pilot on the existing single instance, subject to separate owner authorization.** Production continues on canonical direct reads. This decision covers Upcoming Pulls, Building Lineup, View Outbound and Door View.
+
+### Physical close and operational continuity
+
+Signed-in desktop Chromium and mobile WebKit exercised all four screens. At the advertised close, no automatic request left either browser. After a committed, unexpected earlier close, each screen issued at most one stale request. The application rejected it before authentication could check out PostgreSQL. The response contained only the stop instruction. Visibility changes, page-show and advancing the tab clock a further minute produced no retry. Each screen kept its configured interval.
+
+The expanded checks reproduced a Door View retry during an in-flight save and overlapping Upcoming Pulls reads on blur. The cutoff now takes precedence over a pending save response, and Upcoming Pulls shares an in-flight read without losing a later edit. The existing authorized MotherBrain import heartbeat also continues when Ermac is the only open screen. The screen serializes its scoped automatic state, import and CSRF-renewal requests and honors the earliest returned cutoff. Manual edits and manual token renewal keep their existing paths. Integration tests used a provider double.
+
+### Commissioning and immediate rollback
+
+1. Between Sorts, verify that all lifecycle-critical writers and both Gunicorn workers use the same private host directory. Drain overlapping old instances and reopen legacy screens. Verify the actual database grant inventory, the trusted writer identity and the separately authorized archive appender. Independent maintenance requires quiescing coordinated writers first. Multiple writable hosts with independent filesystems are outside this design.
+2. After explicit authorization, install the transactional pilot schema and bind the reviewed coordinator role. Keep direct reads during this step. The migration must succeed before enabling the application profile. Set `NEOERMAC_COORDINATED_PILOT` only for this commissioned service. Test mode stays off. No positive marker means canonical reads.
+3. Verify host sharing, permission checks and configuration, then enable the Ermac pilot with `.snapshot-enabled` in the service-owned mode-0700 directory. Host loss or uncertain deadline ownership suspends optional capture. The next permitted work can record the missed deadline. A new host starts in direct mode.
+4. To roll back immediately, create `.canonical-direct` in that directory or withdraw `.snapshot-enabled`. The same workers serve canonical reads on their next request. Keep the coordinated physical-cutoff guard and durable evidence in place. Historical capsules remain readable under their existing permissions. If commissioning cannot establish the writer boundary, leave production on direct reads.
+
+### Validation on the integrated branch
+
+- **157 distinct Python tests passed.** These cover Linux/PostgreSQL writer coordination, finalization and background deadlines, publication across 16 registered source relations, migration locking and restore, four signed-in browser screens, MotherBrain integration, CSRF and the merged Staffing/account behavior. The release profile ran with application testing mode disabled in the independent writer/worker processes. A default-off, non-testing release served all four screens and their state endpoints on an unmigrated database, with zero queries referencing the pilot schema.
+- **96 focused JavaScript checks passed.** These include the three possible first requests after an unexpected cutoff, a shared token renewal racing a manual save, and preservation of drafts and request order. Compilation and Git whitespace checks passed.
+- A separate four-test draft fixture had two passes and two failures on both pristine main and this candidate. The failing cases extract snippets from the SubZero treatment controller. That controller and the fixtures are identical across the two revisions. This pilot leaves those SubZero cases unresolved.
+
+### Matched comparison against current main
+
+Both ten-minute runs used 100 viewers, 60 departures, ten accounts, two Gunicorn workers and a 0.5 CPU / 512 MiB service limit. Each run returned 12,000 successful state responses, committed 300 edits and completed one archive checkpoint. The baseline was the production main Git tree `39ee3316` plus four detached measurement/fixture files. The pilot workload used `85893df7`. Subsequent changes addressed browser token renewal, a local heartbeat stop check and test coverage. The request generator does not execute browser JavaScript. Signed-in browser checks exercised those changes separately.
+
+| Measured locally | Direct on current main | Coordinated pilot | Change |
+| --- | ---: | ---: | ---: |
+| SQL sent to PostgreSQL | 252.91 MiB | 157.99 MiB | -37.5% |
+| PostgreSQL replies | 397.01 MiB | 144.08 MiB | -63.7% |
+| Browser response traffic | 132.18 MiB | 86.30 MiB | -34.7% |
+| Browser request traffic | 12.72 MiB | 13.90 MiB | 9.3% |
+| All SQL statements | 144,425 | 106,499 | -26.3% |
+| Operational SQL statements | 46,822 | 6,509 | -86.1% |
+| Database checkouts | 12,301 | 12,301 | 0.0% |
+| Application CPU | 115.75 s | 85.32 s | -26.3% |
+| Peak service memory | 262.63 MiB | 267.99 MiB | 2.0% |
+| HTTP p95 | 1437 ms | 641 ms | -55.4% |
+| Last affected viewer received the final edit | 2.91 s | 4.18 s | 43.6% |
+
+Combined application/database traffic fell **53.5%**. All 51 affected viewers received the final change in each run. The pilot kept the same connection checkout count, used 5.36 MiB more peak memory and delivered the last changed row 1.27 seconds later. The measurements cover application CPU and local TCP traffic. Production CU-hours, billed transfer and dollar savings remain unmeasured.
+
+### Earlier evidence
+
+The following December 3 results predate the final browser exception. The newer signed-in checks above and the latest counters in the [measurement receipt](neoermac-readiness-87-results.json) supersede the earlier release decision.
 
 ## December 3 decision under the approved priority order
 
@@ -14,9 +57,7 @@
 | A worker loses its snapshot store or an operator invokes immediate rollback | Operational reads use the canonical handlers. Ordinary saves still commit. Signed per-screen scope preserves the physical cutoff on an already-open tab. | The disposable workload exercises all four screens on both running workers and verifies the same worker identities across rollback. |
 | A correction leaves the lineup qualified after finalization | A current screen uses the committed source revision when a viewer returns. The historical viewer keeps serving the sealed generation. The finalized screen stays quiet. | Correcting the synthetic flight number previously returned `changed=false` and left the old number on screen. The current response now contains the corrected number, the same finalization generation and disabled refresh. The archived response matched its original content. |
 
-**Remaining release gate.** Each pull-based browser knows the close from its last authorized response. Two identical tabs can have different real schedules after another operator changes one schedule. Until the tab receives new information it must make the same decision in both cases. The ingress guard prevents a database checkout when the cutoff has already arrived. A strict wire-level check still detects the request. Run the signed-in browser test with `NEO87_REQUIRE_ZERO_REVOKED_HTTP=1` to reproduce it. A smaller interval would still leave this race.
-
-One enforceable alternative for owner review is to save the schedule edit immediately and make a new, earlier close effective only after already-issued refresh permissions expire. This changes the effective-time semantics of a clock edit. Each permission would have to stop the browser locally at its own expiry. Immediate physical closure retains the current HOLD unless clients receive an acknowledged revocation before the change takes effect. Neither alternative is activated in this draft.
+The original wire-level check detected one request after an unannounced early close. The owner subsequently accepted one data-free rejection per previously open screen, with zero PostgreSQL checkouts and no retries. Immediate physical closure remains authoritative.
 
 The Windows browser fixture uses signed-in sessions and a real PostgreSQL schedule commit. An in-memory host permit receives the window from the application's commit hook. The separate Linux tests exercise the physical permit files, socket handoff, independent database identities, process death and simultaneous workers. Database checkout counters and browser HTTP requests are measured independently.
 
@@ -30,7 +71,7 @@ The Windows browser fixture uses signed-in sessions and a real PostgreSQL schedu
 | Additional strict wire gate after an unannounced close | Failed in both engines. One request, zero database checkouts and zero operational payloads per engine. Advancing the tab clock another minute produced zero retries. |
 | Source compilation and Git whitespace checks | Passed |
 
-To repeat the regression checks, use a loopback database named `neoermac_test_*` in `NEOERMAC_TEST_POSTGRES_URL`. Run `tests.test_neoermac_writer_coordination`, `tests.test_neoermac_publication_fence` and `tests.test_background_deadlines` on Linux. Run `tests.test_neoermac_snapshot_pilot` and `tests.test_neoermac_uncertainty` with both Playwright engines installed. The optional strict gate adds the zero-HTTP assertion to the same browser scenario.
+To repeat the checks, use a local disposable database named `neoermac_test_*` in `NEOERMAC_TEST_POSTGRES_URL`. Run `tests.test_neoermac_writer_coordination`, `tests.test_neoermac_publication_fence` and `tests.test_background_deadlines` on Linux. Run `tests.test_neoermac_snapshot_pilot` and `tests.test_neoermac_uncertainty` with Chromium and WebKit. The browser gate enforces the approved cutoff directly.
 
 The regression cases and instrumentation are available in the [independent-worker tests](../tests/test_neoermac_writer_coordination.py), [browser and uncertainty tests](../tests/test_neoermac_uncertainty.py) and [Linux benchmark](../scripts/benchmark_neoermac_linux.py).
 
