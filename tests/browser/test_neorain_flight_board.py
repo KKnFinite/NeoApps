@@ -7,6 +7,7 @@ from playwright.sync_api import expect
 from app.extensions import db
 from app.models import SortDateMission, SortDateOperation, StaffingPerson, StaffingUnit, StaffingWorkAssignment, User
 from app.services.google_rain_integration_mode import NEO_ONLY, set_rain_integration_mode
+from app.services.parking_plan import set_tail_operational_status
 from tests.browser import test_neorain_compact_overrides as rain_fixture
 
 
@@ -33,7 +34,7 @@ class FlightBoardBrowserTest(unittest.TestCase):
             db.session.add(StaffingWorkAssignment(person=person, work_area=parent))
             db.session.commit()
 
-        def authenticated_page(browser, username):
+        def authenticated_page(browser, username, *, javascript=True):
             client = fixture.app.test_client()
             with fixture.app.app_context():
                 user = User.query.filter_by(username=username).one()
@@ -44,7 +45,7 @@ class FlightBoardBrowserTest(unittest.TestCase):
             mobile = engine == "webkit"
             context = browser.new_context(viewport={"width": width, "height": 840}, is_mobile=mobile,
                                           has_touch=mobile, device_scale_factor=2 if mobile else 1,
-                                          service_workers="block")
+                                          service_workers="block", java_script_enabled=javascript)
             context.add_cookies([{"name": cookie.key, "value": cookie.value, "url": fixture.origin}])
             page = context.new_page()
             page.clock.install(time=Host.sort_time.replace(tzinfo=ZoneInfo("America/Chicago")))
@@ -106,11 +107,108 @@ class FlightBoardBrowserTest(unittest.TestCase):
             expect(crew.locator("summary")).to_contain_text("0 assigned")
             expect(crew.get_by_text("Crew Admin removed.")).to_have_css("color", "rgb(162, 242, 196)")
 
+            native = authenticated_page(browser, "drawer-admin", javascript=False)
+            native.goto(fixture.origin + "/neorain/inbound")
+            native_crew = native.locator("[data-neorain-crew-collapse]")
+            native_crew.locator("summary").click()
+            create = native_crew.locator(".neorain-crew-admin-card--add")
+            create.get_by_label("Echo").check()
+            create.get_by_label("Van #").fill("VAN-NATIVE")
+            create.get_by_label("Printer #").fill("P" * 65)
+            with native.expect_navigation(wait_until="load") as rejected:
+                create.get_by_role("button", name="ADD CREW ADMIN").click()
+            self.assertEqual(rejected.value.status, 400)
+            expect(create.locator("[name=printer_number] + .form-feedback-field")).to_have_css(
+                "color", "rgb(255, 176, 184)")
+            expect(create.get_by_label("Printer #")).to_have_value("P" * 65)
+            expect(create.get_by_label("Van #")).to_have_value("VAN-NATIVE")
+            expect(create.get_by_label("Echo")).to_be_checked()
+            create.get_by_label("Printer #").fill("PR-NATIVE")
+            with native.expect_navigation(wait_until="load"):
+                create.get_by_role("button", name="ADD CREW ADMIN").click()
+            expect(native_crew.get_by_text("Crew Admin saved.")).to_have_css("color", "rgb(162, 242, 196)")
+
     def test_desktop_direction_drafts_and_refresh(self):
         self.exercise_direction("chromium", 1440)
 
     def test_phone_direction_drafts_and_refresh(self):
         self.exercise_direction("webkit", 320)
+
+    def test_native_tail_and_delay_actions(self):
+        host = rain_fixture.CompactRainBrowserTest
+        host.setUpClass()
+        self.addCleanup(host.tearDownClass)
+        fixture = host.fixture
+        with fixture.app.app_context():
+            mission = db.session.get(SortDateMission, host.ids["arrival"])
+            departure = db.session.get(SortDateMission, host.ids["departure"])
+            departure.assigned_tail_number = "N987UP"
+            set_tail_operational_status(mission.sort_date_operation, "N123UP", "normal")
+            set_tail_operational_status(mission.sort_date_operation, "N987UP", "normal")
+            db.session.commit()
+        for engine, width in (("chromium", 1440), ("webkit", 390)):
+            with self.subTest(engine=engine), getattr(fixture.pw, engine).launch() as browser:
+                # Sign in normally and pass the resulting browser session to a context
+                # with JavaScript disabled. The forms still use actual CSRF tokens.
+                signed_in = browser.new_page()
+                host().login_for_sort(signed_in)
+                context = browser.new_context(storage_state=signed_in.context.storage_state(),
+                    viewport={"width": width, "height": 844}, java_script_enabled=False,
+                    is_mobile=engine == "webkit", has_touch=engine == "webkit")
+                page = context.new_page()
+                page.goto(fixture.origin + "/neorain/outbound")
+                tools = page.locator("#rain-tail-tools")
+                tools.locator("summary").click()
+                for number, action, next_action in (
+                    ("N987UP", "MARK HOT", "CLEAR HOT"), ("N987UP", "CLEAR HOT", "MARK HOT"),
+                    ("N123UP", "MARK SPARE", "CLEAR SPARE"), ("N123UP", "CLEAR SPARE", "MARK SPARE"),
+                ):
+                    tail = tools.locator("form").filter(has_text=number)
+                    with page.expect_navigation(wait_until="load"):
+                        tail.get_by_role("button", name=action, exact=True).click()
+                    expect(tail.get_by_text("Tail state saved.")).to_have_css("color", "rgb(162, 242, 196)")
+                    expect(tail.get_by_role("button", name=next_action, exact=True)).to_be_visible()
+                spare = tools.locator("form:has([value=add_spare])")
+                spare.locator("[name=tail_number]").fill("N123UP")
+                spare.locator("[name=aircraft_type]").select_option("767")
+                spare.locator("[name=parking_position]").fill("A02")
+                with page.expect_navigation(wait_until="load") as rejected:
+                    spare.get_by_role("button", name="Add Spare").click()
+                self.assertEqual(rejected.value.status, 409)
+                expect(spare.locator("[name=tail_number] + .form-feedback-field")).to_have_css(
+                    "color", "rgb(255, 176, 184)")
+                expect(spare.locator("[name=tail_number]")).to_have_value("N123UP")
+                expect(spare.locator("[name=aircraft_type]")).to_have_value("767")
+                expect(spare.locator("[name=parking_position]")).to_have_value("A02")
+
+                page.goto(fixture.origin + "/neorain/inbound")
+                with page.expect_navigation(wait_until="load"):
+                    page.locator("[data-native-delay-link]:visible").click()
+                self.assertIn("?delay=", page.url)
+                editor = page.locator("[data-neorain-delay-editor]:visible")
+                add = editor.locator("form:has([value=add])")
+                expect(add).to_be_visible()
+                add.get_by_role("textbox", name="Minutes").fill("abc")
+                add.get_by_role("textbox", name="Code").fill("WX")
+                notes = add.get_by_role("textbox", name="Notes")
+                notes.fill("Native draft")
+                with page.expect_navigation(wait_until="load") as invalid:
+                    add.get_by_role("button", name="ADD", exact=True).click()
+                self.assertEqual(invalid.value.status, 400)
+                expect(add.locator("[name=minutes] + .form-feedback-field")).to_have_css(
+                    "color", "rgb(255, 176, 184)")
+                expect(add.get_by_role("textbox", name="Minutes")).to_have_value("abc")
+                expect(notes).to_have_value("Native draft")
+                add.get_by_role("textbox", name="Minutes").fill("4")
+                with page.expect_navigation(wait_until="load"):
+                    add.get_by_role("button", name="ADD", exact=True).click()
+                expect(editor.get_by_text("Delay Info saved.", exact=True)).to_have_css("color", "rgb(162, 242, 196)")
+                entry = editor.locator(".neorain-delay-existing-row").filter(has_text="Native draft")
+                expect(entry).to_be_visible()
+                with page.expect_navigation(wait_until="load"):
+                    entry.get_by_role("button", name="DELETE", exact=True).click()
+                expect(editor.get_by_text("Delay Info deleted.", exact=True)).to_have_css("color", "rgb(162, 242, 196)")
+                context.close()
 
     def exercise_direction(self, engine, viewport_width):
         Host = rain_fixture.CompactRainBrowserTest

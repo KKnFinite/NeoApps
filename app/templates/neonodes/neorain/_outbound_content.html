@@ -6,10 +6,11 @@
 {% else %}
 {% macro milestone_cell(row, field, label) -%}<td data-label="{{ label }}" data-neorain-field-cell="{{ field }}">{{ rain_time(row, field, label, row[field]) }}</td>{%- endmacro %}
 {% macro delay_info_toggle(row) -%}
-<button type="button" class="neorain-delay-toggle" data-neorain-delay-toggle aria-label="Delay Info for {{ row.flight_number }}" aria-expanded="false" aria-controls="delay-info-{{ row.mission_id }}">Delay {{ row.delay_info|length }}</button>
+<button type="button" class="neorain-delay-toggle" data-neorain-delay-toggle aria-label="Delay Info for {{ row.flight_number }}" aria-expanded="{{ 'true' if row.mission_id == open_delay_id else 'false' }}" aria-controls="delay-info-{{ row.mission_id }}">Delay {{ row.delay_info|length }}</button>
+<a data-native-delay-link class="neorain-delay-toggle" href="{{ url_for('neorain.outbound', delay=row.mission_id, _anchor='delay-info-' ~ row.mission_id) }}">Delay Info</a>
 {%- endmacro %}
 {% macro delay_info_panel(row) -%}
-<tr id="delay-info-{{ row.mission_id }}" class="neorain-delay-panel-row" data-neorain-delay-panel data-neorain-delay-mission-id="{{ row.mission_id }}" hidden>
+<tr id="delay-info-{{ row.mission_id }}" class="neorain-delay-panel-row" data-neorain-delay-panel data-neorain-delay-mission-id="{{ row.mission_id }}"{% if row.mission_id != open_delay_id %} hidden{% endif %}>
     <td colspan="21" class="neorain-delay-panel-cell">
         <div class="neorain-delay-panel">
             {% with mission_id=row.mission_id, board="outbound", mobile=false %}{% include "neonodes/neorain/_delay_forms.html" %}{% endwith %}

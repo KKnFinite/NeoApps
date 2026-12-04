@@ -6,6 +6,7 @@
         "rain-override-dirty", "neorain-dirty", "neorain-saving", "neorain-no-return-saving",
         "neorain-late-inclusion-saving", "neorain-service-dirty", "neorain-service-saving",
         "neorain-delay-dirty", "neorain-delay-saving",
+        "neorain-planner-ack-saving",
     ].map(name => `[data-${name}="true"]`).join(",");
     const missionId = el => el?.dataset.neorainMissionId || el?.dataset.neorainDelayMissionId;
     function editing(root) {
@@ -39,7 +40,7 @@
             if (node.nodeValue !== next.nodeValue) node.nodeValue = next.nodeValue;
             return;
         }
-        if (hold(node) || node.matches("[data-rain-reset-tools], [data-neorain-late-inclusion-message]")) return;
+        if (hold(node) || node.matches("[data-rain-reset-tools], [data-neorain-late-inclusion-message], [data-planner-ack-feedback]")) return;
         const expanded = node.classList.contains("is-expanded");
         for (const name of new Set([...node.getAttributeNames(), ...next.getAttributeNames()])) {
             if (localAttribute(node, name)) continue;

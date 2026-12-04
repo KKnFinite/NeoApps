@@ -529,10 +529,22 @@ def inbound():
     session[NEORAIN_LAST_PAGE_SESSION_KEY] = page[1]
     gateway = get_current_gateway()
     operation = current_neorain_outbound_operation(gateway)
-    revision = neorain_inbound_revision(gateway, operation=operation)
-    return render_template("neonodes/neorain/inbound.html", inbound_revision=revision,
-                           refresh_status=neorain_inbound_refresh_status(gateway, operation=operation),
-                           **_inbound_board_context(gateway, operation, access))
+    return _render_flight_board("inbound", gateway, operation, access)
+
+
+def _render_flight_board(board, gateway, operation, access, *, feedback=None, status=200):
+    if board == "inbound":
+        revision = neorain_inbound_revision(gateway, operation=operation)
+        context = _inbound_board_context(gateway, operation, access)
+        context["inbound_revision"] = revision
+        context["refresh_status"] = neorain_inbound_refresh_status(gateway, operation=operation)
+    else:
+        revision = neorain_outbound_revision(gateway, operation=operation)
+        context = _outbound_board_context(gateway, operation, access)
+        context["outbound_revision"] = revision
+    open_delay_id = feedback["id"] if feedback and feedback["kind"] == "delay" else request.args.get("delay", type=int)
+    return render_template(f"neonodes/neorain/{board}.html", native_feedback=feedback or {},
+                           open_delay_id=open_delay_id, **context), status
 
 
 def _inbound_board_context(gateway, operation, access):
@@ -588,11 +600,17 @@ def inbound_crew_admin():
         message = "Unable to save Crew Admin." if isinstance(exc, IntegrityError) else str(exc)
         if accepts_feedback:
             return jsonify(ok=False, error=message, field=getattr(exc, "field", None)), 400
-        flash_form_feedback("crew-admin", message, "error")
+        access = _flight_access("neorain.inbound")
+        if not access["can_view"]:
+            return "Access denied.", 403
+        return _render_flight_board("inbound", gateway, operation, access, status=400, feedback={
+            "kind": "crew", "action": action, "id": assignment_id, "error": message,
+            "field": getattr(exc, "field", None), "draft": request.form,
+        })
     else:
         key = "crew-admin" if action == "remove" else f"crew-admin:{assignment_id}"
         flash_form_feedback(key, "Crew Admin removed." if action == "remove" else "Crew Admin saved.")
-    target = url_for("neorain.inbound", _anchor="crew-admin-title")
+    target = url_for("neorain.inbound", crew_admin=1, _anchor="crew-admin-title")
     return jsonify(ok=True, location=target) if accepts_feedback else redirect(target)
 
 
@@ -602,14 +620,17 @@ def delay_info():
     """One bounded form mutation shared by the two current-sort Rain boards."""
     wants_json = request.headers.get("X-Requested-With") == "XMLHttpRequest"
 
-    def failure(message, status=400, *, field=None):
+    def failure(message, status=400, *, field=None, missing=False):
         if wants_json:
             payload = {"ok": False, "error": message}
             if field is not None:
                 payload["field"] = field
             return jsonify(payload), status
-        flash(message, "error")
-        return redirect(url_for(endpoint))
+        return _render_flight_board(board, gateway, operation, _flight_access(endpoint), status=status, feedback={
+            "kind": "delay", "id": mission_id, "mobile": mobile,
+            "action": request.form.get("action"), "entry": request.form.get("delay_id"),
+            "error": message, "field": field, "draft": request.form, "missing": missing,
+        })
 
     board = str(request.form.get("board") or "").strip().lower()
     mission_type, endpoint, permission = {
@@ -620,8 +641,9 @@ def delay_info():
         return jsonify(ok=False, error="Your current gateway role does not permit editing this board."), 403
     gateway = get_current_gateway(); operation = current_neorain_outbound_operation(gateway)
     mission_id = request.form.get("mission_id", type=int)
+    mobile = request.form.get("return_view") == "mobile"
     if operation is None:
-        return failure("No current sort. Open the current board before saving.", 409)
+        return failure("No current sort. Open the current board before saving.", 409, missing=True)
     mission = db.session.execute(db.select(SortDateMission).select_from(SortDateOperation)
         .join(SortDateMission, SortDateMission.sort_date_operation_id == SortDateOperation.id).where(
         SortDateMission.id == mission_id,
@@ -633,7 +655,7 @@ def delay_info():
     ).with_for_update()).scalar_one_or_none()
     if mission is None:
         db.session.rollback()
-        return failure("Mission is not in the current sort. Your entry has not been saved.", 409)
+        return failure("Mission is not in the current sort. Your entry has not been saved.", 409, missing=True)
     action = request.form.get("action")
     try:
         if action == "add":
@@ -664,14 +686,14 @@ def delay_info():
                     mission_id=mission_id, board=board, mobile=False) if entry else "",
                 mobile_html=render_template("neonodes/neorain/_delay_entry.html", delay=entry,
                     mission_id=mission_id, board=board, mobile=True) if entry else "")
-        flash("DELAY INFO SAVED.", "success")
+        flash_form_feedback(f"rain-delay:{mission_id}", "Delay Info deleted." if action == "delete" else "Delay Info saved.")
     except (NeoRainDelayInfoError, IntegrityError) as exc:
         db.session.rollback()
         if isinstance(exc, NeoRainDelayInfoError):
             return failure(str(exc), field=exc.field)
         return failure("Unable to save Delay Info. Check the current records before retrying.")
-    anchor = f"mobile-flight-{mission_id}" if request.form.get("return_view") == "mobile" else f"delay-info-{mission_id}"
-    return redirect(f"{url_for(endpoint)}#{anchor}")
+    anchor = f"mobile-flight-{mission_id}" if mobile else f"delay-info-{mission_id}"
+    return redirect(url_for(endpoint, delay=mission_id, _anchor=anchor))
 
 
 @bp.route("/inbound/revision")
@@ -774,9 +796,7 @@ def outbound():
     session[NEORAIN_LAST_PAGE_SESSION_KEY] = page[1]
     gateway = get_current_gateway()
     operation = current_neorain_outbound_operation(gateway)
-    revision = neorain_outbound_revision(gateway, operation=operation)
-    return render_template("neonodes/neorain/outbound.html", outbound_revision=revision,
-                           **_outbound_board_context(gateway, operation, access))
+    return _render_flight_board("outbound", gateway, operation, access)
 
 
 def _outbound_board_context(gateway, operation, access):
@@ -956,12 +976,17 @@ def load_planner():
     gateway = get_current_gateway()
     if request.endpoint == "neorain.load_planner_revision":
         return load_planner_workspace(gateway, person, partial=True)
+    session[NEORAIN_LAST_PAGE_SESSION_KEY] = "neorain.load_planner"
+    return _render_personal_planner(gateway, person)
+
+
+def _render_personal_planner(gateway, person, *, feedback=None, status=200):
     context = load_planner_workspace(gateway, person)
     operation = context["operation"]
-    session[NEORAIN_LAST_PAGE_SESSION_KEY] = "neorain.load_planner"
-    response = current_app.make_response(render_template("neonodes/neorain/load_planner.html",
-        **context, planner_revision_url=url_for("neorain.load_planner_revision", automatic=1,
-                                                operation_id=operation.id if operation else None)))
+    response = current_app.make_response((render_template("neonodes/neorain/load_planner.html",
+        **context, ack_feedback=feedback or {},
+        planner_revision_url=url_for("neorain.load_planner_revision", automatic=1,
+                                    operation_id=operation.id if operation else None)), status))
     response.headers["Cache-Control"] = "private, no-store"
     return response
 
@@ -992,14 +1017,27 @@ def load_planner_workspace(gateway, person, *, partial=False, read_only=False):
 @bp.route("/outbound/fuel-reviewed", methods=["POST"])
 @gateway_node_required("rain")
 def outbound_fuel_reviewed():
-    operation = current_neorain_outbound_operation(get_current_gateway())
+    gateway = get_current_gateway()
+    operation = current_neorain_outbound_operation(gateway)
+    mission_id = _positive_integer(request.form.get("mission_id"))
+    wants_json = request.form.get("return_view") != "planner" or request.accept_mimetypes.best == "application/json"
+
+    def rejected(message, status):
+        if wants_json:
+            return jsonify(error=message), status
+        if not user_can("neorain.load_planner.view"):
+            abort(403)
+        return _render_personal_planner(gateway, linked_load_planner(current_user), status=status, feedback={
+            "id": mission_id, "error": message, "draft": request.form,
+        })
+
     if not operation or operation.id != _positive_integer(request.form.get("operation_id")):
-        return jsonify(error="The current Sort changed."), 409
+        return rejected("The current Sort changed.", 409)
     action = request.form.get("acknowledged")
     if action not in {"true", "false"}:
-        return jsonify(error="A current acknowledgment choice is required."), 400
+        return rejected("A current acknowledgment choice is required.", 400)
     try:
-        receipt = acknowledge_fuel_review(operation, _positive_integer(request.form.get("mission_id")),
+        receipt = acknowledge_fuel_review(operation, mission_id,
             request.form.get("fuel_revision"), current_user, acknowledged=action == "true")
         next_revision = planner_ack_token(receipt.evidence["fuel"], receipt.id)
         db.session.commit()
@@ -1008,7 +1046,11 @@ def outbound_fuel_reviewed():
         abort(403)
     except (IntegrityError, ValueError):
         db.session.rollback()
-        return jsonify(error="Fuel, assignment or acknowledgment changed. Check the current values."), 409
+        return rejected("Fuel, assignment or acknowledgment changed. Check the current values.", 409)
+    if not wants_json:
+        flash_form_feedback(f"rain-planner-ack:{mission_id}",
+                            "Fuel review acknowledged." if action == "true" else "Fuel acknowledgment cleared.")
+        return redirect(url_for("neorain.load_planner", _anchor=f"planner-flight-{mission_id}"))
     return jsonify(ok=True, fuel_revision=next_revision, acknowledged=action == "true")
 
 
