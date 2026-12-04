@@ -7,6 +7,17 @@
 [data-interaction-state="confirmed"] { outline: 1px solid #48ad86; outline-offset: 2px; }
 [data-interaction-state="failed"] { outline: 1px solid #d87777; outline-offset: 2px; }
 
+/* Message surfaces carry their own contrast on both dark and light boards. */
+.form-feedback[data-feedback-state="error"] { color:#ffb0b8; background:#381e27; }
+.form-feedback[data-feedback-state="success"] { color:#a2f2c4; background:#15312a; }
+.form-feedback:is([data-feedback-state="error"],[data-feedback-state="success"]) {
+    display:block; border-radius:4px; padding:4px 7px; overflow-wrap:anywhere;
+}
+.form-feedback-field { margin-block-start:3px; font-size:.85em; font-weight:600; }
+p.form-feedback { margin-block:4px; grid-column:1/-1; }
+.form-feedback[hidden] { display:none; }
+.flash.flash-success { border-left-color:#61c796; }
+
 /* Reuse existing, non-geometric press feedback for current launcher links. */
 :where(a.portal-launch-card, a.gateway-node-card).is-press-feedback { animation: neo-press-feedback 220ms ease-out both; }
 @media (prefers-reduced-motion: reduce) {

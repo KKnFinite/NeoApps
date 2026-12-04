@@ -6182,18 +6182,20 @@ def deactivate_truck(gateway, form, user=None):
 
 
 def save_settings(gateway, form):
+    from app.services.form_feedback import FormFieldError
+
     row_height = None
     if "mission_row_height_percent" in form:
         value = str(form.get("mission_row_height_percent", "")).strip()
         if not re.fullmatch(r"[0-9]{2,3}", value) or not 75 <= int(value) <= 150:
-            raise ValueError("Mission Row Height must be a whole percentage from 75 to 150.")
+            raise FormFieldError("mission_row_height_percent", "Mission Row Height must be a whole percentage from 75 to 150.")
         row_height = int(value)
     if "ready_assignment_pulse_enabled" in form and form.get("ready_assignment_pulse_enabled") not in {"0", "1"}:
-        raise ValueError("READY Assignment Pulse must be ON or OFF.")
+        raise FormFieldError("ready_assignment_pulse_enabled", "READY Assignment Pulse must be ON or OFF.")
     if 'truck_fuel_discrepancy_threshold_gallons' in form:
         threshold_text = str(form.get('truck_fuel_discrepancy_threshold_gallons',''))
         if not re.fullmatch(r'\d{1,9}', threshold_text):
-            raise ValueError('Truck fuel discrepancy threshold must be nonnegative whole gallons.')
+            raise FormFieldError("truck_fuel_discrepancy_threshold_gallons", "Truck fuel discrepancy threshold must be nonnegative whole gallons.")
     settings = ensure_neoscorpion_settings(gateway)
     old_density = settings.fuel_density_lbs_per_gallon
     old_excess_threshold = settings.neo_fuel_excess_alert_gallons
@@ -6206,20 +6208,20 @@ def save_settings(gateway, form):
     if "neo_fuel_excess_alert_gallons" in form:
         submitted_excess = str(form.get("neo_fuel_excess_alert_gallons", "")).strip()
         if not re.fullmatch(r"[0-9]+", submitted_excess):
-            raise ValueError("FOB CALL DISPATCH Excess Threshold must be a nonnegative whole number of gallons.")
+            raise FormFieldError("neo_fuel_excess_alert_gallons", "FOB CALL DISPATCH Excess Threshold must be a nonnegative whole number of gallons.")
         if len(submitted_excess) > 10 or int(submitted_excess) > 2147483647:
-            raise ValueError("FOB CALL DISPATCH Excess Threshold is too large.")
+            raise FormFieldError("neo_fuel_excess_alert_gallons", "FOB CALL DISPATCH Excess Threshold is too large.")
         settings.neo_fuel_excess_alert_gallons = int(submitted_excess)
     if 'truck_fuel_discrepancy_threshold_gallons' in form:
         settings.truck_fuel_discrepancy_threshold_gallons = int(threshold_text)
     submitted_threshold = str(form.get("red_assignment_alert_threshold_minutes", "")).strip()
     if not re.fullmatch(r"[0-9]+", submitted_threshold):
-        raise ValueError("Red assignment alert threshold must be a nonnegative whole number of minutes.")
+        raise FormFieldError("red_assignment_alert_threshold_minutes", "Red assignment alert threshold must be a nonnegative whole number of minutes.")
     if len(submitted_threshold) > 10:
-        raise ValueError("Red assignment alert threshold is too large.")
+        raise FormFieldError("red_assignment_alert_threshold_minutes", "Red assignment alert threshold is too large.")
     threshold = int(submitted_threshold)
     if threshold > 2147483647:
-        raise ValueError("Red assignment alert threshold is too large.")
+        raise FormFieldError("red_assignment_alert_threshold_minutes", "Red assignment alert threshold is too large.")
     threshold_changed = settings.red_assignment_alert_threshold_minutes != threshold
     settings.red_assignment_alert_threshold_minutes = threshold
     try:
@@ -6234,7 +6236,8 @@ def save_settings(gateway, form):
             if not isfinite(float(density)) or float(density) <= 0:
                 raise ValueError('Fuel density is outside the supported numeric range.')
     except (ValueError, OverflowError) as exc:
-        raise ValueError('Fuel density must be a finite numeric value greater than zero (lb/gal), or blank to unset.') from exc
+        raise FormFieldError("fuel_density_lbs_per_gallon",
+                             "Fuel density must be a finite numeric value greater than zero (lb/gal), or blank to unset.") from exc
     if density is None:
         settings.fuel_density_lbs_per_gallon = None
     else:

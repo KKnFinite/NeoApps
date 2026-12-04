@@ -11,7 +11,9 @@ from flask import (
     session,
     url_for,
 )
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from app.services.form_feedback import flash_form_feedback
+from app.services.operator_errors import safe_mutation_error
 from flask_login import current_user
 
 from app.auth.decorators import gateway_node_required
@@ -1264,6 +1266,8 @@ def settings():
 
     if request.method == "POST":
         action = request.form.get("action")
+        fields = {"save_ground_time_threshold": "ground_time_threshold_minutes",
+                  "save_planned_fph": "default_planned_fph"}
         if not access["can_view"] or not access["can_edit"]:
             db.session.rollback()
             response = _render_neorain_settings(
@@ -1273,44 +1277,37 @@ def settings():
                 message=("Access denied.", "error"),
             )
             return response
-        if action not in ("save_ground_time_threshold", "save_planned_fph"):
+        if action not in fields:
             return _render_neorain_settings(
                 gateway,
                 access,
                 status_code=400,
                 message=("Choose a valid NeoRain settings action.", "error"),
             )
+        field = fields[action]
+        value = request.form.get(field, "")
         try:
             if action == 'save_planned_fph':
                 from app.services.neorain_rainrock import set_default_planned_fph
-                set_default_planned_fph(gateway, request.form.get('default_planned_fph'))
+                set_default_planned_fph(gateway, value)
             else:
-                set_neorain_ground_time_threshold_minutes(
-                    gateway, request.form.get("ground_time_threshold_minutes")
-                )
-            result = type("Result", (), {"changed": True})()
-        except (IntegrityError, ValueError) as exc:
+                set_neorain_ground_time_threshold_minutes(gateway, value)
+            db.session.commit()
+        except (ValueError, SQLAlchemyError) as exc:
             db.session.rollback()
-            message = (
-                str(exc)
-                if isinstance(exc, ValueError)
-                else "Unable to save live refresh setting."
-            )
+            message = safe_mutation_error(exc, "save NeoRain settings")
+            field_error = isinstance(exc, ValueError)
             return _render_neorain_settings(
                 gateway,
                 access,
-                status_code=400,
-                message=(message, "error"),
+                status_code=400 if field_error else 503,
+                settings_feedback=dict(
+                    field=field, value=value, field_error=field_error,
+                    error=message if field_error else "The save could not be confirmed. Check current settings before retrying.",
+                ),
             )
-        if result.changed:
-            db.session.commit()
-            flash(
-                "DEFAULT PLANNED FPH SAVED." if action == 'save_planned_fph' else "GROUND TIME THRESHOLD SAVED.",
-                "success",
-            )
-        else:
-            db.session.rollback()
-            flash("NO LIVE REFRESH SETTING CHANGES.", "info")
+        flash_form_feedback("rain-" + field,
+            "DEFAULT PLANNED FPH SAVED." if action == 'save_planned_fph' else "GROUND TIME THRESHOLD SAVED.")
         return redirect(url_for("neorain.settings"))
 
     if not access["can_view"]:
@@ -1328,6 +1325,7 @@ def _render_neorain_settings(
     *,
     status_code=200,
     message=None,
+    settings_feedback=None,
 ):
     from app.services.neorain_rainrock import default_planned_fph
     session[NEORAIN_LAST_PAGE_SESSION_KEY] = "neorain.settings"
@@ -1341,6 +1339,7 @@ def _render_neorain_settings(
         can_edit_ground_time=access["can_edit"],
         ground_time_threshold_minutes=neorain_ground_time_threshold_minutes(gateway),
         default_planned_fph=default_planned_fph(gateway),
+        settings_feedback=settings_feedback or {},
     )
     return response, status_code
 

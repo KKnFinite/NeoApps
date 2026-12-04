@@ -3984,8 +3984,9 @@ class NeoErmacRoutesTest(unittest.TestCase):
             b'name="lineup_green_runout_west_destination_2_slot_2"',
             response.data,
         )
-        self.assertIn(b"data-lineup-autosave-status", response.data)
-        self.assertIn(b"data-lineup-autosave-error", response.data)
+        self.assertIn(b'id="lineup-feedback-lineup_green_runout_east_destination_2"', response.data)
+        self.assertIn(b'aria-describedby="lineup-feedback-lineup_green_runout_west_destination_2"', response.data)
+        self.assertIn(b'data-lineup-slot-feedback role="status" hidden', response.data)
         self.assertNotIn(
             b'name="lineup_green_runout_east_destination_2" disabled',
             response.data,

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import feedback, receipts %}
 
 {% block title %}Gateway Matrix | NeoApps{% endblock %}
 
@@ -45,6 +46,8 @@
             </tbody>
         </table>
         {% if can_edit %}
+        {{ receipts("gateway-matrix") }}
+        {% if save_error %}{{ feedback(save_error, 'error') }}{% endif %}
         <div class="mb-actions"><button class="action-button mb-save" type="submit">SAVE GATEWAY MATRIX</button></div>
         {% endif %}
     </form>

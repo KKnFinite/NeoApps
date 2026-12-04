@@ -1,8 +1,4 @@
 /* People owns a compact search-first console; shared Staffing FILTERS/SCOPE is intentionally not used here. */
-.neostaffing-people-drawer .neostaffing-person-field-error {
-  display:block;
-  font-weight:600;
-}
 body.blueprint-neostaffing .neostaffing-people-console {
   display:grid;
   grid-template-columns:230px minmax(0,1fr);

@@ -79,7 +79,7 @@ def guard_settings(gateway, scope, form):
         raise SettingsConflict('This Settings section changed since you opened it. Nothing was saved. Your unsaved entries are retained; open current values to compare and resolve the conflict.')
 
 
-def admin_form_context(gateway, scopes, status_code, *, can_edit):
+def admin_form_context(gateway, scopes, status_code, *, can_edit, error_field=None):
     # Generate tokens BEFORE rendering values: a concurrent edit after this
     # snapshot can cause a safe rejection, never a new token on stale values.
     baselines = {scope:settings_baseline(gateway, scope) for scope in scopes}
@@ -89,9 +89,11 @@ def admin_form_context(gateway, scopes, status_code, *, can_edit):
             ('truck-'+str(request.form.get('truck_id') or 'new') if request.endpoint == 'neoscorpion.truck_manager'
              else request.form.get('action') or 'save_settings'))
         draft = {'scope':scope, 'values':{k:v for k,v in request.form.items() if k != 'csrf_token'}}
+        if error_field:
+            draft['error_field'] = error_field
         if scope in baselines:
             baselines[scope] = request.form.get('settings_baseline', '')
-    errors = get_flashed_messages(category_filter=['error']) if draft else []
+    errors = get_flashed_messages(category_filter=['form:scorpion-admin:error']) if draft else []
     return {'settings_baselines':baselines, 'admin_form_draft':draft,
             'admin_form_error':errors[-1] if errors else 'Nothing was saved. Your unsaved entries are retained below.'}
 

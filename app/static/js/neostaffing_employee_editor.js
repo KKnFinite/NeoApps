@@ -12,7 +12,7 @@
   let busy = false, opener = null;
   const error = message => {
     const node = content.querySelector('[data-employee-error]');
-    if (node) { node.textContent = message; node.hidden = false; }
+    window.NeoFormFeedback.status(node, message, 'error');
   };
   const close = () => { if (!busy) { dialog.close(); opener?.focus({preventScroll:true}); } };
   const remember = () => {
