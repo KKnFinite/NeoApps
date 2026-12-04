@@ -37,7 +37,7 @@
 {% set unit = node.unit %}
 {% set selection = url_for('neostaffing.org_chart', view='structure', unit_id=unit.id) %}
     {% if node.children %}
-    <details open>
+    <details open data-org-branch="{{ unit.id }}">
         <summary>{{ unit.name }}{% if not unit.active %} · Inactive{% endif %}</summary>
         <a href="{{ selection }}" {% if selected and selected.id == unit.id %}aria-current="page"{% endif %}>{{ unit.name }} details</a>
         {% for child in node.children %}{{ structure_item(child, selected) }}{% endfor %}
@@ -77,8 +77,8 @@
 {% else %}<h2>Inspector</h2><p>Select a manager to review their reporting relationship and work areas.</p>{% endif %}
 </div></div>
 {% else %}
-<div class="v11-structure-layout">
-<section class="v11-panel v11-structure-panel" aria-label="Operational structure">
+<div class="v11-structure-layout" data-org-structure="{{ current_user.id }}:{{ workspace_scope.gateway_code }}" data-org-selected="{{ selected.id if selected else '' }}">
+<section class="v11-panel v11-structure-panel" aria-label="Operational structure" data-org-tree>
 <h2>Operational Structure</h2>
 {% for sort in management.scope_hierarchy if (sort.unit.active or can_edit_structure) and (not structure_sort or sort.unit.id == structure_sort.id) %}
 <a class="v11-sort-node" href="{{ url_for('neostaffing.org_chart', view='structure', unit_id=sort.unit.id) }}" {% if selected and selected.id == sort.unit.id %}aria-current="page"{% endif %}>{{ sort.unit.name }}{% if not sort.unit.active %} · Inactive{% endif %}</a>
@@ -92,13 +92,13 @@
 </div>
 {% else %}<p>No configured Sorts in this scope.</p>{% endfor %}
 </section>
-<aside class="v11-panel">
+<aside class="v11-panel" data-org-inspector>
 <h2>{{ selected.name if selected else 'Structure Inspector' }}</h2>
 {% if selected %}<p>{{ unit_type_labels[selected.unit_type] }} · {{ unit_path(selected) }}</p>
 {% if selected.unit_type == 'work_area' %}
 <p>Required HC · {{ selected.required_headcount if selected.required_headcount is not none else 'Not set' }}</p>
 {% if can_edit_planned_staffing %}
-<details><summary>Edit required headcount</summary>
+<details data-org-section="headcount"><summary>Edit required headcount</summary>
     <form class="neostaffing-org-form" method="post" action="{{ url_for('neostaffing.update_planned_staffing', unit_id=selected.id) }}">
         {{ csrf_field() }}<input type="hidden" name="view" value="structure">
         <input type="hidden" name="return_unit_id" value="{{ selected.id }}">
@@ -109,7 +109,7 @@
 </details>
 {% endif %}{% endif %}
 {% else %}<p>Select an operation, department or work area.</p>{% endif %}
-{% if can_edit_structure %}<details class="staffing-structure-secondary"><summary>STRUCTURE ACTIONS</summary>
+{% if can_edit_structure %}<details class="staffing-structure-secondary" data-org-section="actions"><summary>STRUCTURE ACTIONS</summary>
 {% if selected %}<section class="neostaffing-org-structure">
             <form class="neostaffing-org-form" method="post" action="{{ url_for('neostaffing.update_unit', unit_id=selected.id) }}" data-org-chart-state-form>
                 {{ csrf_field() }}<input type="hidden" name="view" value="structure">
@@ -131,15 +131,15 @@
                 </form>
                 <form method="post" action="{{ url_for('neostaffing.delete_unit', unit_id=selected.id) }}" data-org-chart-state-form>
                     {{ csrf_field() }}<input type="hidden" name="view" value="structure">
-                    <input type="hidden" name="return_unit_id" value="{{ selected.parent_id or '' }}">
                     <button type="submit">Delete unit</button>
                 </form>
             </div>
-            {% if selected.unit_type != "work_area" %}<details id="structure-add" class="neostaffing-org-drawer-section"><summary>ADD UNDER {{ selected.name }}</summary>{% if selected.unit_type == "sort" %}{{ add_unit_form("operation", selected.id, "+ Operation", selected.id) }}{% elif selected.unit_type == "operation" %}{{ add_unit_form("department", selected.id, "+ Department", selected.id) }}{{ add_unit_form("work_area", selected.id, "+ Work Area", selected.id) }}{% elif selected.unit_type == "department" %}{{ add_unit_form("work_area", selected.id, "+ Work Area", selected.id) }}{% endif %}</details>{% endif %}
+            {% if selected.unit_type != "work_area" %}<details id="structure-add" class="neostaffing-org-drawer-section" data-org-section="add"><summary>ADD UNDER {{ selected.name }}</summary>{% if selected.unit_type == "sort" %}{{ add_unit_form("operation", selected.id, "+ Operation", selected.id) }}{% elif selected.unit_type == "operation" %}{{ add_unit_form("department", selected.id, "+ Department", selected.id) }}{{ add_unit_form("work_area", selected.id, "+ Work Area", selected.id) }}{% elif selected.unit_type == "department" %}{{ add_unit_form("work_area", selected.id, "+ Work Area", selected.id) }}{% endif %}</details>{% endif %}
         </section>{% else %}{{ add_unit_form('sort', none, '+ Sort') }}{% endif %}
 </details>{% endif %}
 </aside>
 </div>
+<script defer src="{{ url_for('static', filename='js/neostaffing_org_context.js', v='184-context-1') }}"></script>
 {% endif %}
 <script defer src="{{ url_for('static', filename='js/neostaffing_org_layout.js', v=config.STATIC_ASSET_VERSION) }}"></script>
 {% endblock %}
