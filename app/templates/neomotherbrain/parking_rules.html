@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import receipts %}
 
 {% block title %}Parking Rules | NeoApps{% endblock %}
 
@@ -67,6 +68,7 @@
         <strong class="mb-rule-strength">{{ "HARD" if category in (categories.arrival_required, categories.departure_required, categories.aircraft_restrictions) else "SOFT" }}</strong>
         <p class="muted">{{ helper_text }}</p>
     </div>
+    {{ receipts('parking-rules:parking-rule-section-' ~ category) }}
     <div class="parking-rules-row-list" data-parking-rule-section="{{ category }}">
         <div class="parking-rules-row parking-rules-row-header" aria-hidden="true">
             <span>MASTER PLAN ROW</span>
@@ -103,6 +105,7 @@
                     <span>DELETE</span>
                 </label>
                 <button class="action-button action-button-secondary parking-rule-row-save" name="save_row" value="{{ category }}:{{ rule.id }}" type="submit">SAVE</button>
+                {{ receipts('parking-rules:parking-rule-' ~ rule.id) }}
             </div>
             {% endif %}
         </form>
@@ -129,6 +132,7 @@
             </label>
             <div class="parking-rules-row-actions">
                 <button class="action-button parking-rule-row-save" name="save_row" value="{{ category }}:new" type="submit" {% if not options %}disabled{% endif %}>SAVE</button>
+                {{ receipts('parking-rules:parking-rule-new-' ~ category) }}
             </div>
         </form>
         {% endif %}
@@ -307,6 +311,7 @@
     <div class="action-row parking-belt-preferences-actions">
         <button class="action-button parking-belt-preference-save" name="save_building_lineup_belt_preferences" value="1" type="submit">SAVE BUILDING LINEUP PREFERENCES</button>
     </div>
+    {{ receipts('parking-rules-belts') }}
     {% endif %}
 </section>
 {% endmacro %}
@@ -342,7 +347,7 @@
         {{ plan_rule_table("Departure Preferred Parking", rules_by_category[categories.departure_preferred], categories.departure_preferred, departure_rule_options, "Preferred parking is a SOFT rule. Use this location when available.") }}
         {{ plan_rule_table("Departure Required Parking", rules_by_category[categories.departure_required], categories.departure_required, departure_rule_options, "Required parking is a HARD rule. An unavailable location leaves the flight unresolved.") }}
 
-        <form id="parking-rules-other-rules" class="operation-form parking-rules-form" method="post" data-parking-rules-form>
+        <form id="parking-rules-other-rules" class="operation-form parking-rules-form" method="post" data-parking-rules-form data-field-validation>
             {% if operation %}<input type="hidden" name="operation_id" value="{{ operation.id }}">{% endif %}
             <input type="hidden" name="return_to" value="">
             <input type="hidden" name="parking_rule_settings_present" value="1">
@@ -412,6 +417,7 @@
             <div class="action-row">
                 <button class="action-button" type="submit">SAVE DEFAULTS / OTHER RULES</button>
             </div>
+            {{ receipts('parking-rules:parking-rules-other-rules') }}
             {% endif %}
 
             <details class="parking-rules-card mb-parking-diagnostics" aria-label="Optimizer Rule Report">

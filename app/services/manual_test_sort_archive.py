@@ -11,6 +11,7 @@ from app.models import (
 )
 from app.models.sort_date_operation import ManualTestSortArchive
 from app.services.account_security import platform_grandmaster
+from app.services.form_feedback import FormFieldError
 from app.services.gateway_matrix import current_gateway_local_datetime
 from app.services.master_schedule_sync import lock_schedule_gateway
 
@@ -21,7 +22,7 @@ def archive_manual_test_operation(gateway, operation_id, actor, reason):
         raise PermissionError("Platform Grandmaster access is required.")
     reason = (reason or "").strip()
     if not 1 <= len(reason) <= 240:
-        raise ValueError("Enter a test designation reason (up to 240 characters).")
+        raise FormFieldError("reason", "Enter a test designation reason (up to 240 characters).")
     lock_schedule_gateway(gateway.code)
     operation = SortDateOperation.query.filter_by(
         id=operation_id, gateway_id=gateway.id, gateway_code=gateway.code,

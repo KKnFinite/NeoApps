@@ -7084,8 +7084,9 @@ class MotherBrainRoutesTest(unittest.TestCase):
             follow_redirects=True,
         )
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 400)
         self.assertIn(b"Window minutes must be 0 or higher.", response.data)
+        self.assertIn(b'name="window_minutes" value="-1"', response.data)
         self.assertIsNone(db.session.get(SortDateOperation, operation.id).window_minutes)
 
     def test_operation_detail_renders_manage_sort_header_and_compact_windows(self):
