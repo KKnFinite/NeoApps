@@ -1026,7 +1026,7 @@ def load_planner_lineup():
                 operation,
                 access,
                 status_code=403,
-                message=("Edit access denied.", "error"),
+                message="Edit access denied.",
             )
         is_planner_contact = request.form.get("action") == "save_planner_contact"
         try:
@@ -1042,7 +1042,7 @@ def load_planner_lineup():
                 operation,
                 access,
                 status_code=409,
-                message=(str(exc), "error"),
+                message=str(exc),
             )
         except (LoadPlannerAssignmentError, ValueError) as exc:
             db.session.rollback()
@@ -1051,7 +1051,7 @@ def load_planner_lineup():
                 operation,
                 access,
                 status_code=400,
-                message=(str(exc), "error"),
+                message=exc,
             )
         except IntegrityError:
             db.session.rollback()
@@ -1060,7 +1060,7 @@ def load_planner_lineup():
                 operation,
                 access,
                 status_code=409,
-                message=("The Load Planner contact changed. Refresh and try again.", "error"),
+                message="The Load Planner assignment or contact changed. Refresh and try again.",
             )
         except Exception as exc:
             db.session.rollback()
@@ -1073,13 +1073,16 @@ def load_planner_lineup():
                 operation,
                 access,
                 status_code=500,
-                message=("NeoRain could not save the Load Planner assignment.", "error"),
+                message="The save could not be confirmed. Check the current assignment or contact before retrying.",
             )
-        if is_planner_contact:
-            flash("LOAD PLANNER CONTACT SAVED.", "success")
-        else:
-            flash(f"LOAD PLANNER ASSIGNMENT SAVED FOR {saved.flight_number}.", "success")
-        return redirect(url_for("neorain.load_planner_lineup"))
+        scope, record_id = _load_planner_feedback_target()
+        message = ("LOAD PLANNER CONTACT SAVED." if is_planner_contact else
+                   f"LOAD PLANNER ASSIGNMENT SAVED FOR {saved.flight_number}.")
+        flash_form_feedback(f"load-planner:{scope}:{record_id}", message)
+        view = "mobile" if request.form.get("return_view") == "mobile" else "desktop"
+        return redirect(url_for("neorain.load_planner_lineup",
+            open_contacts=1 if is_planner_contact and view == "mobile" else None,
+            _anchor=f"planner-{view}-{scope}-{record_id}"))
 
     return _render_load_planner_lineup(gateway, operation, access)
 
@@ -1097,10 +1100,10 @@ def _save_load_planner_assignment(gateway, operation):
     if planner_value:
         planner_id = _positive_integer(planner_value)
         if planner_id is None:
-            raise ValueError("Choose a valid Load Planner.")
+            raise FormFieldError("planner_person_id", "Choose a valid Load Planner.")
     planner = db.session.get(StaffingPerson, planner_id) if planner_id else None
     if planner_id and planner is None:
-        raise ValueError("Choose an eligible Load Planner.")
+        raise FormFieldError("planner_person_id", "Choose an eligible Load Planner.")
 
     if scope == "master":
         # Lock affected live operations before the departure, matching Dispatch's
@@ -1227,8 +1230,6 @@ def _render_load_planner_lineup(
     message=None,
 ):
     session[NEORAIN_LAST_PAGE_SESSION_KEY] = "neorain.load_planner_lineup"
-    if message:
-        flash(*message)
     eligible_load_planners = eligible_neorain_load_planners()
     contact_by_planner_id = neorain_load_planner_contacts(
         gateway,
@@ -1249,6 +1250,18 @@ def _render_load_planner_lineup(
         }
         for planner in eligible_load_planners
     )
+    lineup = neorain_load_planner_lineup(
+        gateway, operation, eligible_planners=eligible_load_planners,
+        planner_contacts=contact_by_planner_id,
+    )
+    scope, record_id = _load_planner_feedback_target()
+    matched = False
+    if message and access["can_edit"]:
+        if scope == "contact":
+            matched = any(person.id == record_id for person in eligible_load_planners)
+        else:
+            collection = {"master": "master_departures", "current_sort": "current_sort_only_departures"}.get(scope)
+            matched = any(row["departure"].id == record_id for row in lineup.get(collection, ()))
     return render_template(
         "neonodes/neorain/load_planner_lineup.html",
         can_edit=access["can_edit"],
@@ -1257,11 +1270,20 @@ def _render_load_planner_lineup(
         operation=operation,
         eligible_load_planners=eligible_load_planners,
         planner_contacts=planner_contacts,
-        lineup=neorain_load_planner_lineup(
-            gateway, operation, eligible_planners=eligible_load_planners,
-            planner_contacts=contact_by_planner_id,
-        ),
+        lineup=lineup,
+        feedback_scope=scope if matched else None,
+        feedback_id=record_id if matched else None,
+        feedback_error=str(message) if matched else "",
+        feedback_field=getattr(message, "field", None),
+        general_error=str(message) if message and not matched else "",
+        draft=request.form,
     ), status_code
+
+
+def _load_planner_feedback_target():
+    if request.form.get("action") == "save_planner_contact":
+        return "contact", _positive_integer(request.form.get("planner_person_id"))
+    return request.form.get("assignment_scope"), _positive_integer(request.form.get("departure_id"))
 
 
 @bp.route("/settings", methods=["GET", "POST"])
