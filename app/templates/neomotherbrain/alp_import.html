@@ -2,6 +2,10 @@
 {% from "_form_feedback.html" import feedback, invalid_field, receipts %}
 {% from "neomotherbrain/_planning_macros.html" import planning_parking_cell %}
 
+{% macro spare_error(field) -%}
+    {% if spare_feedback.field == field %}{{ feedback(spare_feedback.message, 'error', 'spare-' ~ field ~ '-error', field=true) }}{% endif %}
+{%- endmacro %}
+
 {% block title %}{{ planning_title }} | NeoApps{% endblock %}
 
 {% block content %}
@@ -317,44 +321,56 @@
             </section>
 
             {% if mission_type == "departure" %}
-            <details class="mb-disclosure planning-spares-section" id="planning-spares">
+            {% set spare_receipt = get_flashed_messages(category_filter=['form:planning-spare-create:success', 'form:planning-spares:success', 'form:planning-spares:error']) %}
+            {% set spare_values = spare_feedback.get('values', {}) %}
+            <details class="mb-disclosure planning-spares-section" id="planning-spares"{% if spare_feedback or spare_receipt %} open{% endif %}>
                 <summary>Spare management · {{ spare_rows|length }} registered</summary>
+                {{ receipts('planning-spares') }}
                 {% if can_edit %}
-                <form class="operation-form planning-spare-create-form" method="post" action="{{ url_for('neomotherbrain.create_operation_spare', operation_id=operation.id) }}">
+                <form class="operation-form planning-spare-create-form" method="post" action="{{ url_for('neomotherbrain.create_operation_spare', operation_id=operation.id) }}" data-field-validation>
                     <h3>CREATE SPARE</h3>
                     <div class="inline-form-grid">
                         <label>
                             <span>TAIL</span>
-                            <input type="text" name="tail_number" maxlength="32" autocomplete="off" autocapitalize="characters" required>
+                            <input type="text" name="tail_number" maxlength="32" autocomplete="off" autocapitalize="characters" required value="{{ spare_values.get('tail_number', '') }}"{% if spare_feedback.field == 'tail_number' %} {{ invalid_field('spare-tail_number-error') }}{% endif %}>
+                            {{ spare_error('tail_number') }}
                         </label>
                         <label>
                             <span>AC TYPE</span>
-                            <select name="aircraft_type" required>
+                            <select name="aircraft_type" required{% if spare_feedback.field == 'aircraft_type' %} {{ invalid_field('spare-aircraft_type-error') }}{% endif %}>
+                                {% if spare_feedback.field == 'aircraft_type' %}<option value="" selected>{{ spare_values.get('aircraft_type') }}</option>{% endif %}
                                 {% for aircraft_type in standalone_spare_aircraft_type_options %}
-                                <option value="{{ aircraft_type }}">{{ aircraft_type }}</option>
+                                <option value="{{ aircraft_type }}"{% if spare_values.get('aircraft_type') == aircraft_type %} selected{% endif %}>{{ aircraft_type }}</option>
                                 {% endfor %}
                             </select>
+                            {{ spare_error('aircraft_type') }}
                         </label>
                         <label>
                             <span>PARKING</span>
-                            <select name="position_code">
+                            <select name="position_code"{% if spare_feedback.field == 'position_code' %} {{ invalid_field('spare-position_code-error') }}{% endif %}>
                                 <option value="">UNPARKED</option>
+                                {% if spare_feedback.field == 'position_code' %}<option value="{{ spare_values.get('position_code') }}" selected>{{ spare_values.get('position_code') }}</option>{% endif %}
                                 {% for ramp_name, ramp_code, ramp_positions in parking_positions %}
                                     {% for position in ramp_positions %}
-                                    <option value="{{ position }}">{{ position }}</option>
+                                    <option value="{{ position }}"{% if spare_values.get('position_code') == position %} selected{% endif %}>{{ position }}</option>
                                     {% endfor %}
                                 {% endfor %}
                             </select>
+                            {{ spare_error('position_code') }}
                         </label>
                         <label>
                             <span>SLOT</span>
-                            <select name="lane_number">
+                            <select name="lane_number"{% if spare_feedback.field == 'lane_number' %} {{ invalid_field('spare-lane_number-error') }}{% endif %}>
+                                {% if spare_feedback.field == 'lane_number' %}<option value="{{ spare_values.get('lane_number') }}" selected>{{ spare_values.get('lane_number') }}</option>{% endif %}
                                 <option value="1">SLOT 1</option>
-                                <option value="2">SLOT 2</option>
+                                <option value="2"{% if spare_values.get('lane_number') == '2' %} selected{% endif %}>SLOT 2</option>
                             </select>
+                            {{ spare_error('lane_number') }}
                         </label>
                         <button class="action-button" type="submit">CREATE SPARE</button>
                     </div>
+                    {% if spare_feedback and not spare_feedback.field %}{{ feedback(spare_feedback.message, 'error') }}{% endif %}
+                    {{ receipts('planning-spare-create') }}
                 </form>
                 {% endif %}
 

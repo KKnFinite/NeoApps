@@ -77,7 +77,32 @@ class MissionPlanningBrowserTest(unittest.TestCase):
                                 self.assertTrue(last.evaluate("""r => r.querySelector('select')
                                     .getBoundingClientRect().bottom <= r.getBoundingClientRect().bottom + 1"""))
                             page.get_by_role("link", name="Spares", exact=True).click()
-                            expect(page.locator(".planning-spare-create-form")).to_be_visible()
+                            spare = page.locator(".planning-spare-create-form")
+                            tail = spare.locator("[name=tail_number]")
+                            tail.fill("N612UP")
+                            spare.locator("[name=aircraft_type]").select_option("767")
+                            spare.locator("[name=position_code]").select_option("A01")
+                            spare.locator("[name=lane_number]").select_option("2")
+                            with page.expect_navigation(wait_until="load"):
+                                spare.get_by_role("button", name="Create Spare").click()
+                            expect(spare.locator("[name=tail_number] + .form-feedback-field")).to_have_css(
+                                "color", "rgb(255, 176, 184)")
+                            expect(tail).to_be_focused()
+                            expect(tail).to_have_value("N612UP")
+                            expect(spare.locator("[name=aircraft_type]")).to_have_value("767")
+                            expect(spare.locator("[name=position_code]")).to_have_value("A01")
+                            expect(spare.locator("[name=lane_number]")).to_have_value("2")
+                            tail.fill("N988UP")
+                            spare.locator("[name=position_code]").select_option("")
+                            with page.expect_navigation(wait_until="load"):
+                                spare.get_by_role("button", name="Create Spare").click()
+                            expect(spare.get_by_text("N988UP standalone SPARE created.")).to_have_css(
+                                "color", "rgb(162, 242, 196)")
+                            with page.expect_navigation(wait_until="load"):
+                                page.get_by_role("row").filter(has_text="N988UP").get_by_role(
+                                    "button", name="Remove Spare").click()
+                            expect(page.locator("#planning-spares").get_by_text("N988UP standalone SPARE removed.")).to_have_css(
+                                "color", "rgb(162, 242, 196)")
                         if not mobile:
                             page.get_by_role("link", name="ALP import").click()
                             expect(page.locator("[name=paste_text]")).to_be_visible()
