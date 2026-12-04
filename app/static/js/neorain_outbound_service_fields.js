@@ -15,11 +15,20 @@
         ".neorain-service-cell, .neorain-mobile-service-field"
     )?.querySelector("[data-neorain-service-message]");
 
-    const showMessage = (control, message = "") => {
+    let messageId = 0;
+    const showMessage = (control, message = "", state = "") => {
         const output = messageFor(control);
         if (!output) return;
-        output.textContent = message;
-        output.hidden = !message;
+        output.classList.add("form-feedback");
+        if (!output.id) output.id = `rain-service-message-${++messageId}`;
+        window.NeoFormFeedback.status(output, message, state);
+        if (state === "error") {
+            control.setAttribute("aria-invalid", "true");
+            control.setAttribute("aria-describedby", output.id);
+        } else {
+            control.removeAttribute("aria-invalid");
+            control.removeAttribute("aria-describedby");
+        }
     };
 
     const currentValue = (control) => control.dataset.neorainServiceField === "meal"
@@ -54,7 +63,7 @@
         throw new Error("Unsupported Outbound field.");
     };
 
-    const applyState = (missionId, service, originatingControl = null) => {
+    const applyState = (missionId, service, originatingControl, keepDraft = false) => {
         if (!service) return;
         const values = {
             meal: Boolean(service.meal),
@@ -66,6 +75,10 @@
             view.querySelectorAll("[data-neorain-service-field]").forEach((control) => {
                 const field = control.dataset.neorainServiceField;
                 if (!(field in values)) return;
+                if (control === originatingControl && keepDraft) {
+                    control.dataset.neorainServiceSavedValue = String(values[field]);
+                    return;
+                }
                 if (control !== originatingControl && (
                     control.dataset.neorainServiceDirty === "true"
                     || control.dataset.neorainServiceSaving === "true"
@@ -103,8 +116,9 @@
         try {
             desired = parsedValue(control);
         } catch (error) {
-            showMessage(control, error.message);
+            showMessage(control, error.message, "error");
             markDirty(control);
+            window.NeoFormFeedback.focus(control);
             return;
         }
         if (desired.display === (control.dataset.neorainServiceSavedValue || "")) {
@@ -133,28 +147,27 @@
             const payload = await response.json().catch(() => ({}));
             if (!response.ok || !payload.ok) {
                 if (response.status === 409 && payload.service) {
-                    applyState(missionId, payload.service, control);
-                    showMessage(control, payload.error || "Details changed. Review latest values.");
+                    applyState(missionId, payload.service, control, true);
+                    showMessage(control, payload.error || "Details changed. Review latest values.", "error");
                 } else {
-                    if (field === "meal") revertValue(control);
-                    showMessage(control, payload.error || "Unable to save this field.");
+                    showMessage(control, payload.error || "Save could not be confirmed. Check the current value before retrying.", "error");
                 }
                 return;
             }
             applyState(missionId, payload.service, control);
-            showMessage(control);
+            showMessage(control, "Saved.", "success");
             if (payload.revision) {
                 root.dispatchEvent(new CustomEvent("neorain:revision", {
                     detail: { revision: payload.revision },
                 }));
             }
         } catch (_) {
-            if (field === "meal") revertValue(control);
-            showMessage(control, "Unable to save. Try again.");
+            showMessage(control, "Save could not be confirmed. Check the current value before retrying.", "error");
         } finally {
             control.dataset.neorainServiceSaving = "false";
             control.disabled = false;
             markDirty(control);
+            if (control.getAttribute("aria-invalid") === "true") window.NeoFormFeedback.focus(control);
         }
     };
 

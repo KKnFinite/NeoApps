@@ -5,6 +5,7 @@ from sqlalchemy.orm.attributes import NO_VALUE
 
 from app.extensions import db
 from app.models import MasterFlightSchedule, NeoRainLoadPlannerContact, StaffingPerson
+from app.services.form_feedback import FormFieldError
 
 
 NEORAIN_LOAD_PLANNER_CONTACT_MAX_LENGTH = 64
@@ -123,8 +124,8 @@ def set_neorain_load_planner_contact(
             staffing_person_id=planner.id,
         )
         db.session.add(contact)
-    contact.extension = _contact_text(extension, "Extension")
-    contact.radio_channel = _contact_text(radio_channel, "Radio Channel")
+    contact.extension = _contact_text(extension, "Extension", "extension")
+    contact.radio_channel = _contact_text(radio_channel, "Radio Channel", "radio_channel")
     return contact
 
 
@@ -138,10 +139,10 @@ def neorain_load_planner_contact_values(contact):
     }
 
 
-def _contact_text(value, label):
+def _contact_text(value, label, field):
     text = "" if value is None else str(value).strip()
     if len(text) > NEORAIN_LOAD_PLANNER_CONTACT_MAX_LENGTH:
-        raise ValueError(
+        raise FormFieldError(field,
             f"{label} must be {NEORAIN_LOAD_PLANNER_CONTACT_MAX_LENGTH} characters or fewer."
         )
     return text

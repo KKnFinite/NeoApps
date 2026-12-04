@@ -346,7 +346,6 @@ body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] textarea
 .neorain-outbound-shell[data-neorain-board-page="outbound"] .neorain-service-message {
     display: block;
     margin-top: 4px;
-    color: #f2a3aa;
     font-size: .58rem;
     font-weight: 700;
     line-height: 1.2;

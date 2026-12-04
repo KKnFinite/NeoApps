@@ -19,7 +19,8 @@
 
   function attach(form) {
     const errors = new Map();
-    for (const control of form.querySelectorAll('[aria-invalid="true"]')) {
+    for (const control of form.elements) {
+      if (control.getAttribute('aria-invalid') !== 'true') continue;
       const error = control.nextElementSibling;
       if (error?.matches('.form-feedback-field')) errors.set(control, error);
     }
@@ -60,6 +61,11 @@
     form.noValidate = true;
     form.addEventListener('input', event => fields.clear(event.target));
     form.addEventListener('change', event => fields.clear(event.target));
+    for (const control of form.elements) {
+      if (form.contains(control)) continue;
+      control.addEventListener('input', () => fields.clear(control));
+      control.addEventListener('change', () => fields.clear(control));
+    }
     form.addEventListener('submit', event => {
       fields.clearAll();
       const invalid = Array.from(form.elements).find(control => control.willValidate && !control.validity.valid);
@@ -68,7 +74,12 @@
       fields.mark(invalid, invalid.validationMessage);
       focus(invalid);
     });
-    const rejected = form.querySelector('[aria-invalid="true"]');
-    if (rejected) focus(rejected);
+    const rejected = Array.from(form.elements).find(control => control.getAttribute('aria-invalid') === 'true');
+    if (rejected) {
+      for (let parent = rejected; parent; parent = parent.parentElement) {
+        if (getComputedStyle(parent).display === 'none') return;
+      }
+      focus(rejected);
+    }
   });
 })();
