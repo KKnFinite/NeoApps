@@ -250,6 +250,7 @@ def board():
     rows = {row["person"].id: row for area in general for row in area["rows"]}
     return _workspace_view(
         "neostaffing/v11_board.html", coverage=general,
+        supervisors=workspace.board_supervisors({area["unit"].id for area in general}),
         summary=staffing_service._daily_attendance_summary(rows.values()),
         has_shift=bool(selected_coverage) and user_can(PEOPLE_VIEW_PERMISSION),
         unassigned=workspace.needs_assignment(scope) if user_can(PEOPLE_VIEW_PERMISSION) else [],

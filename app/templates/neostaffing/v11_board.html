@@ -35,6 +35,7 @@
             {% for area in coverage %}
             <section class="v11-board-area" data-board-area="{{ area.unit.id }}" aria-labelledby="v11-board-area-{{ area.unit.id }}">
                 <header title="{{ unit_path(area.unit) }}">
+                    <span class="v11-board-supervisor">{% if area.unit.id in supervisors %}PT Sup: {{ supervisors[area.unit.id] }}{% endif %}</span>
                     <h2 id="v11-board-area-{{ area.unit.id }}">{{ area.unit.name }}</h2>
                     <strong aria-label="{{ area.assigned }} assigned">{{ area.assigned }}</strong>
                 </header>

@@ -256,6 +256,19 @@ body:has(.v11-app) > .shell > .content {
 }
 .v11-board-layout header h2 { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 .v11-board-layout header > strong { color: var(--v11-teal); font-variant-numeric: tabular-nums; }
+.v11-board-layout .v11-board-area > header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 2px;
+}
+.v11-board-supervisor {
+    grid-column: 1 / -1;
+    min-height: 1.2em;
+    color: var(--v11-muted);
+    font-size: 11px;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+}
 .v11-board-members { display: grid; gap: 4px; align-content: start; padding: 5px; }
 .v11-board-members > p { margin: 3px; font-size: 11px; }
 .v11-app button.v11-board-person, .v11-app .v11-board-person {
@@ -353,11 +366,19 @@ body:has(.v11-app) > .shell > .content {
 .v11-page .v11-people-layout .neostaffing-people-roster-actions:not(:has(button:not([hidden] *))) { display: none; }
 .v11-people-inspector .v11-action { text-align: center; width: 100%; }
 .v11-page .v11-people-layout .neostaffing-people-console-toolbar button { flex: 0 0 auto; }
-.v11-page .v11-people-layout .neostaffing-people-console-head { background: transparent; border-color: var(--v11-border); }
-.v11-page .v11-people-layout .neostaffing-people-add-control { gap: 4px; }
-.v11-app .v11-people-actions { position: relative; }
-.v11-app .v11-people-actions summary { padding: 7px; }
-.v11-app .v11-people-actions > div { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; }
+.v11-page .v11-people-layout .neostaffing-people-console-head {
+    flex-wrap: wrap;
+    background: transparent;
+    border-color: var(--v11-border);
+}
+.v11-page .v11-people-layout .neostaffing-people-add-control {
+    display: flex;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 6px;
+}
+.v11-page .v11-people-layout .neostaffing-people-add-control button { min-height: 40px; }
 .v11-pagination { display: flex; gap: 12px; padding: 9px 0; }
 .v11-pagination a { color: var(--v11-teal); }
 .v11-view-tabs { display: flex; flex-wrap: wrap; gap: 6px; }

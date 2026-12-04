@@ -13,7 +13,8 @@ from app.services.account_security import lock_administration, record_security_c
 from app.services.account_types import administrator
 from app.services.fuel_driver_accounts import guard_identity_unique
 from app.services.staffing_identity import (
-    Identity, actionable_identity_errors, active_identity_account, lock, name, synchronize, valid_id,
+    Identity, actionable_identity_errors, active_identity_account, lock, name,
+    normalized_id_column, synchronize, valid_id,
 )
 
 
@@ -110,13 +111,13 @@ def staffing_id_resolution(user_id):
                     raise ValueError("The corrected staffing ID must match this account.")
                 if User.query.filter(
                     active_identity_account(), User.id != user_id,
-                    db.func.trim(User.employee_id) == person.employee_id.strip()
+                    normalized_id_column(User.employee_id) == person.employee_id.strip()
                 ).first():
                     raise ValueError(
                         "Another account claims this staffing employee ID. Review that account first."
                     )
                 duplicate = StaffingPerson.query.filter(
-                    StaffingPerson.id != person.id, db.func.trim(StaffingPerson.employee_id) == value
+                    StaffingPerson.id != person.id, normalized_id_column(StaffingPerson.employee_id) == value
                 ).first()
                 if duplicate:
                     raise ValueError("Another staffing person already has this employee ID.")
