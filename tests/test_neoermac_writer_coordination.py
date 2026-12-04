@@ -133,6 +133,35 @@ class CoordinatedWriters(unittest.TestCase):
         assert_disposable(URI)
         self.spawn = multiprocessing.get_context("spawn")
 
+    def test_uncommissioned_release_can_serve_all_screens_before_migration(self):
+        with disposable_fixture(install_pilot=False) as (_, _, _, schema):
+            app = make_app(URI, schema, testing=False)
+            client = app.test_client()
+            set_session(app, client)
+            with app.app_context():
+                engine = db.engine
+                self.assertIsNone(db.session.scalar(text("SELECT to_regclass('node_finalization_pilot_state')")))
+            pilot_sql = []
+            def observe(conn, cursor, statement, *args):
+                if any(name in statement.lower() for name in ("node_finalization_pilot", "ermac_writer_policy",
+                                                               "ermac_publication_stamp")):
+                    pilot_sql.append(statement)
+            event.listen(engine, "before_cursor_execute", observe)
+            try:
+                for screen in ("view-outbound", "upcoming-pulls", "door-view", "building-lineup"):
+                    with self.subTest(screen=screen):
+                        page = client.get(f"/neoermac/{screen}" + ("?door=D1" if screen == "door-view" else ""))
+                        self.assertEqual(page.status_code, 200)
+                        self.assertNotIn(b"neoermac_scheduled_requests.js", page.data)
+                        packet = client.get(state_path(screen)).get_json()
+                        self.assertTrue(packet["ok"])
+                        self.assertTrue(packet["changed"])
+                        self.assertNotIn("lifecycle", packet)
+                self.assertEqual(pilot_sql, [])
+            finally:
+                event.remove(engine, "before_cursor_execute", observe)
+                engine.dispose()
+
     def test_non_testing_release_cutoff_and_immediate_direct_rollback(self):
         from app.services.neoermac_snapshot_pilot import pilot_store
         from sqlalchemy.pool import Pool
