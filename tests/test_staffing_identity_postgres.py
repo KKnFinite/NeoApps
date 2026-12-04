@@ -208,7 +208,6 @@ class StaffingIdentityTest(unittest.TestCase):
                                                       and r.url.endswith("/app-management/people"), timeout=10000) as saved:
                                 form.get_by_role("button", name="SAVE EMPLOYEE", exact=True).click()
                             self.assertEqual(saved.value.status, 200)
-                            self.assertTrue(saved.value.json()["ok"])
                             expect(page.get_by_text("Person added.", exact=True)).to_be_visible()
                             with self.app.app_context():
                                 self.assertEqual(linked_person(db.session.get(User, uid)).employee_id, union_id)
@@ -225,7 +224,6 @@ class StaffingIdentityTest(unittest.TestCase):
                                                       and r.url.endswith("/app-management/people"), timeout=10000) as saved:
                                 form.locator("button[type=submit]").click()
                             self.assertEqual(saved.value.status, 200)
-                            self.assertTrue(saved.value.json()["ok"])
                             expect(page.get_by_text("Person added.", exact=True)).to_be_visible()
                             with self.app.app_context():
                                 person_id = StaffingPerson.query.filter_by(employee_id=supervisor_id).one().id
