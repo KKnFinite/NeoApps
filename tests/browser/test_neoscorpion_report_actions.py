@@ -6,6 +6,7 @@ import subprocess
 import threading
 import unittest
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from jinja2 import ChoiceLoader, DictLoader
 from playwright.sync_api import sync_playwright, expect
@@ -17,6 +18,7 @@ from app.services import neoscorpion as fuel
 from app.services.neoscorpion_assets import record_nightly_operational_change
 from tests import test_neoscorpion_dispatch_details as cases
 from tests import test_neoscorpion_dispatch_planning as fixtures
+from tests.test_neorain_sort_refresh import configure_sort_window
 
 EVIDENCE = Path('instance/browser-evidence/report-actions')
 BASELINE = '02f7c1be08eeccec53883476ad97099d93a485d3'
@@ -39,6 +41,9 @@ class ReportActionsBrowserTest(unittest.TestCase):
         app.config.update(LIVE_SCREEN_REFRESH_INTERVAL_MS=0,
                           GOOGLE_MOTHERBRAIN_IMPORT_ENABLED=False,
                           GOOGLE_MOTHERBRAIN_READER_ENABLED=False, FLIGHT_API_ENABLED=False)
+        _, opening = configure_sort_window(case.gateway, case.operation.sort_date)
+        inside = opening.replace(tzinfo=ZoneInfo('America/Chicago')) + timedelta(minutes=15)
+        app.config['CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE'] = inside
         loader = app.jinja_env.loader
         old = subprocess.check_output(['git','show',BASELINE+':app/templates/neonodes/neoscorpion/_dispatch_operations.html']).decode()
         old_css = subprocess.check_output(['git','show',BASELINE+':app/static/css/26-neoscorpion.css']).decode()
@@ -58,6 +63,7 @@ class ReportActionsBrowserTest(unittest.TestCase):
                     page.goto(origin+'/login');page.locator('[name=email]').fill(case.dispatcher.email)
                     page.locator('[name=password]').fill('TestPassword123!')
                     page.locator('button[type=submit]').click();page.wait_for_url(lambda u:'/login' not in u)
+                    page.clock.install(time=inside)
                     page.evaluate("localStorage.setItem('neoapps.neoscorpion.spear-splash.v1','seen')")
                     def operations():
                         page.goto(origin+'/neoscorpion/fuel-dispatch')
@@ -80,11 +86,11 @@ class ReportActionsBrowserTest(unittest.TestCase):
                     page.route('**/css/26-neoscorpion.css*',lambda route:route.fulfill(body=old_css,content_type='text/css'))
                     ops=operations();ops.screenshot(path=str(EVIDENCE/f'{engine}-operations-before.png'))
                     app.jinja_env.loader=loader;app.jinja_env.cache.clear();page.unroute('**/css/26-neoscorpion.css*')
-                    app.config['LIVE_SCREEN_REFRESH_INTERVAL_MS']=1000
+                    app.config['LIVE_SCREEN_REFRESH_INTERVAL_MS']=5000
                     ops=operations()
                     expect(ops.locator('[data-fuel-data-open]')).to_have_count(0)
                     buttons=ops.locator('[data-operation-toggle]')
-                    self.assertEqual(buttons.count(),3)
+                    expect(buttons).to_have_text(['REMOVE ASSIGNMENT', 'PLAN ANOTHER TRUCK', 'START UPLIFT', 'START DEFUEL'])
                     self.assertEqual(ops.locator('summary').count(),0)
                     positions=buttons.evaluate_all('es=>es.map(e=>e.getBoundingClientRect().top)')
                     self.assertLessEqual(max(positions)-min(positions),1)
@@ -101,6 +107,7 @@ class ReportActionsBrowserTest(unittest.TestCase):
                         content_type='application/json',body='{"error":"Fixture stale plan; review refreshed state."}'))
                     planner.locator('form button').click()
                     expect(planner.locator('[data-lifecycle-status]')).to_contain_text('Fixture stale plan')
+                    expect(planner.locator('[data-lifecycle-status]')).to_have_css('color', 'rgb(255, 176, 184)')
                     expect(select).to_have_value(choice)
                     page.unroute('**/fuel-dispatch/pending-uplift')
                     with page.expect_response(lambda r:'live-panel' in r.url):

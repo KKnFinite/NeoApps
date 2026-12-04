@@ -10,7 +10,7 @@
             <label>Fueler<select name="fueler_id"><option value="">ALL Fuelers</option>{% for id,name in fuelers.items() %}<option value="{{ id }}" {% if id == fueler_id %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
             <label>Truck<select name="truck_id"><option value="">ALL Trucks</option>{% for id,name in trucks.items() %}<option value="{{ id }}" {% if id == truck_id %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
             <button class="action-button">View</button><button class="action-button" name="format" value="csv">CSV</button>
-            <button class="action-button" type="button" data-prof-copy>COPY REPORT</button><small data-prof-copy-status role="status"></small>
+            <button class="action-button" type="button" data-prof-copy>COPY REPORT</button><small class="form-feedback" data-prof-copy-status role="status" hidden></small>
         </form>
         {% if truncated %}<p class="neoscorpion-calculation-warning">This unusually large sort exceeds the 5,000-job report limit. Combined results below cover the displayed data only.</p>{% endif %}
         <div class="neoscorpion-prof-summary">
@@ -35,5 +35,5 @@
         <textarea data-prof-copy-text hidden>{{ copy_text }}</textarea>
     </section>
 </section>
-<script src="{{ url_for('static', filename='js/neoscorpion_prof_report.js', v=config.STATIC_ASSET_VERSION) }}"></script>
+<script src="{{ url_for('static', filename='js/neoscorpion_prof_report.js', v=config.STATIC_ASSET_VERSION, scorpion='fuel-feedback-191') }}"></script>
 {% endblock %}

@@ -197,7 +197,8 @@ def quick_fuel_calculate():
     try:
         return _json_no_store(calculate_quick_fuel(get_current_gateway(), request.form))
     except TransferFuelValidationError as exc:
-        return _json_no_store({"ok": False, "error": str(exc), "issues": [str(exc)]}, 400)
+        return _json_no_store({"ok": False, "error": str(exc), "issues": [str(exc)],
+                               "field_errors": {"transfer_fuel_gallons": str(exc)}}, 400)
 
 
 @bp.route("/fuel-dispatch", methods=["GET", "POST"])
@@ -1030,7 +1031,7 @@ def fueler():
         except TransferFuelValidationError as exc:
             db.session.rollback()
             # Do not rebuild a SPEAR/operational panel for a rejected T/F input.
-            return _json_no_store({"ok": False, "error": str(exc)}, 400)
+            return _json_no_store({"ok": False, "error": str(exc), "field": "transfer_fuel_gallons"}, 400)
         except FuelerDataConflict as exc:
             db.session.rollback()
             return _fuel_data_payload(gateway, int(request.form.get("assignment_id", 0)), False,
@@ -1235,7 +1236,10 @@ def _fuel_data_request(assignment_id, *, dispatcher=False, off=False, truck_on=F
         db.session.rollback()
         current_app.logger.warning("scorpion_action_rejected actor=%s assignment=%s work=%s sequence=%s reason=%s",
             current_user.id,assignment_id,form.get("physical_work_id"),form.get("physical_sequence"),str(exc))
-        return _json_no_store({"ok": False, "error": str(exc)}, 400)
+        payload = {"ok": False, "error": str(exc)}
+        if isinstance(exc, TransferFuelValidationError):
+            payload["field"] = "transfer_fuel_gallons"
+        return _json_no_store(payload, 400)
     receipt = None
     if submit:
         work = result.fuel_work_state
@@ -1623,8 +1627,8 @@ def truck_manager():
         except (IntegrityError, ValueError) as exc:
             db.session.rollback()
             flash_form_feedback("scorpion-admin", str(exc) if isinstance(exc, ValueError) else truck_integrity_message(exc), "error")
-            return _truck_manager_response(gateway, access, status_code=400)
-        flash_form_feedback("scorpion-trucks", success_message)
+            return _truck_manager_response(gateway, access, status_code=400, error_field=getattr(exc, "field", None))
+        flash_form_feedback(f"scorpion-trucks-{request.form.get('truck_id') or 'new'}", success_message)
         return redirect(url_for("neoscorpion.truck_manager"))
 
     if not access["can_view"]:
@@ -1661,7 +1665,8 @@ def settings():
                     else "APU rates changed. Reload Settings and try again."
                 )
                 flash_form_feedback("scorpion-admin", message, "error")
-                return _settings_response(gateway, access, status_code=409 if isinstance(exc, SettingsConflict) else 400)
+                return _settings_response(gateway, access, status_code=409 if isinstance(exc, SettingsConflict) else 400,
+                                          error_field=getattr(exc, "field", None))
             if result.changed:
                 db.session.commit()
                 flash_form_feedback("scorpion-save_apu_rates", "AIRCRAFT APU RATES SAVED.")
@@ -1689,7 +1694,8 @@ def settings():
                     else "Assignment planning settings changed. Reload Settings and try again."
                 )
                 flash_form_feedback("scorpion-admin", message, "error")
-                return _settings_response(gateway, access, status_code=409 if isinstance(exc, SettingsConflict) else 400)
+                return _settings_response(gateway, access, status_code=409 if isinstance(exc, SettingsConflict) else 400,
+                                          error_field=getattr(exc, "field", None))
             if result.changed:
                 db.session.commit()
                 flash_form_feedback("scorpion-save_assignment_planning_settings", "ASSIGNMENT PLANNING SETTINGS SAVED.")
@@ -1746,7 +1752,8 @@ def spear_settings():
                 str(exc) if isinstance(exc, ValueError) else "SPEAR settings changed. Reload and try again.",
                 "error",
             )
-            return _spear_settings_response(gateway, access, status_code=409 if isinstance(exc, SettingsConflict) else 400)
+            return _spear_settings_response(gateway, access, status_code=409 if isinstance(exc, SettingsConflict) else 400,
+                                            error_field=getattr(exc, "field", None))
         db.session.commit()
         message = "SPEAR SETTINGS SAVED." if result.changed else "NO SPEAR SETTING CHANGES."
         if result.automation_just_enabled:
@@ -2309,8 +2316,8 @@ def _fueler_response(gateway, access, status_code=200):
     return response, status_code
 
 
-def _truck_manager_response(gateway, access, status_code=200):
-    admin = admin_form_context(gateway, (), status_code, can_edit=access['can_edit'])
+def _truck_manager_response(gateway, access, status_code=200, *, error_field=None):
+    admin = admin_form_context(gateway, (), status_code, can_edit=access['can_edit'], error_field=error_field)
     response = render_template(
         "neonodes/neoscorpion/truck_manager.html",
         gateway=gateway,
@@ -2338,8 +2345,8 @@ def _settings_response(gateway, access, status_code=200, *, error_field=None):
     return response, status_code
 
 
-def _spear_settings_response(gateway, access, status_code=200):
-    admin = admin_form_context(gateway, ('spear',), status_code, can_edit=access['can_edit'])
+def _spear_settings_response(gateway, access, status_code=200, *, error_field=None):
+    admin = admin_form_context(gateway, ('spear',), status_code, can_edit=access['can_edit'], error_field=error_field)
     response = render_template(
         "neonodes/neoscorpion/spear_settings.html",
         gateway=gateway,

@@ -21,10 +21,17 @@
     let displayedTail = "";
     let sequence = 0;
     let timer;
+    let fieldFeedback;
+    const issues = form.querySelector("[data-quick-issues]");
+    const status = (message, state) => window.NeoFormFeedback.status(issues, message, state);
+    const resetResults = () => {
+        for (const node of form.querySelectorAll("[data-quick-total], [data-quick-planned], [data-quick-transfer-output]"))
+            node.textContent = "—";
+    };
 
     const clearOutputs = () => {
         tankGrid.querySelectorAll("[data-quick-tank-code]").forEach((row) => row.remove());
-        card.querySelectorAll("[data-quick-total]").forEach((node) => { node.textContent = "—"; });
+        resetResults();
         sourceSelect.replaceChildren(new Option("Select tank", ""));
         tankGrid.hidden = true;
         controls.hidden = true;
@@ -39,6 +46,7 @@
     const resetForTail = (tail) => {
         sequence += 1;
         clearTimeout(timer);
+        fieldFeedback?.clearAll();
         for (const input of form.querySelectorAll("input")) {
             if (input !== tailInput && input.name !== "csrf_token") input.value = "";
         }
@@ -81,12 +89,25 @@
     };
 
     const show = (data) => {
-        const issues = form.querySelector("[data-quick-issues]");
+        fieldFeedback ||= window.NeoFormFeedback.attach(form);
+        fieldFeedback.clearAll();
         if (!data.ok) {
-            clearOutputs();
-            issues.textContent = data.issues.join(" ");
-            return;
+            resetResults();
+        } else {
+            showCalculation(data);
         }
+        const errors = Object.entries(data.field_errors || {});
+        for (const [name, message] of errors) {
+            const control = form.elements.namedItem(name);
+            if (control) fieldFeedback.mark(control, message);
+        }
+        const local = new Set(errors.map(([, message]) => message));
+        const general = (data.issues || []).filter(message => !local.has(message)).join(" ");
+        status(general || (data.ok && !errors.length ? "Calculations current. No operational data saved." : ""),
+            general ? "error" : "");
+    };
+
+    const showCalculation = (data) => {
         if (displayedTail !== data.tail) {
             tankGrid.querySelectorAll("[data-quick-tank-code]").forEach((row) => row.remove());
             sourceSelect.replaceChildren(new Option("Select tank", ""));
@@ -123,14 +144,13 @@
         transferOutput.textContent = data.totals.transfer_gallons === null
             ? "TRANSFER FUEL —"
             : `TRANSFER FUEL ${data.totals.transfer_gallons.toLocaleString()} GAL`;
-        issues.textContent = data.issues.length ? data.issues.join(" ") : "Calculations current. No operational data saved.";
     };
 
     const calculate = async () => {
         const current = ++sequence;
         if (!tailInput.value.trim()) {
             clearOutputs();
-            form.querySelector("[data-quick-issues]").textContent = "Enter a tail number to begin.";
+            status("Enter a tail number to begin.", "");
             return;
         }
         try {
@@ -141,18 +161,20 @@
                 credentials: "same-origin",
                 cache: "no-store",
             });
-            if (!response.ok) throw new Error("Calculation unavailable. Check your access and retry.");
-            const data = await response.json();
+            const data = await response.json().catch(() => null);
+            if (!data || (!response.ok && !data.field_errors))
+                throw new Error("Calculation unavailable. Check your access and retry.");
             if (current === sequence) show(data);
         } catch (error) {
             if (current === sequence) {
-                clearOutputs();
-                form.querySelector("[data-quick-issues]").textContent = error.message;
+                resetResults();
+                status(error.message, "error");
             }
         }
     };
 
     form.addEventListener("input", (event) => {
+        fieldFeedback?.clear(event.target);
         if (event.target === tailInput) {
             const tail = tailInput.value.trim().toUpperCase();
             if (tail !== requestedTail) resetForTail(tail);
@@ -168,7 +190,7 @@
     form.addEventListener("submit", (event) => event.preventDefault());
     form.querySelector("[data-quick-clear]").addEventListener("click", () => {
         resetForTail("");
-        form.querySelector("[data-quick-issues]").textContent = "Enter a tail number to begin.";
+        status("Enter a tail number to begin.", "");
         tailInput.focus();
     });
 })();

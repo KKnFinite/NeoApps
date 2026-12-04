@@ -43,10 +43,10 @@
             </dl>
             <label data-quick-transfer hidden>Transfer Fuel · GAL<input name="transfer_fuel_gallons" inputmode="numeric" min="0" max="17000" pattern="0*([0-9]{1,4}|1[0-6][0-9]{3}|17000)" placeholder="GAL" aria-label="Transfer Fuel gallons"></label>
             <p class="neoscorpion-helper" data-quick-transfer-output hidden>TRANSFER FUEL —</p>
-            <div class="neoscorpion-calculation-warning" data-quick-issues role="status" aria-live="polite">Enter a tail number to begin.</div>
+            <div class="neoscorpion-calculation-warning form-feedback" data-quick-issues role="status" aria-live="polite">Enter a tail number to begin.</div>
         </form>
     </article>
 </section>
 <script src="{{ url_for('static', filename='js/neoscorpion_fuel_planning.js', v=config.STATIC_ASSET_VERSION, scorpion='20261001-fuel-display-no-k-v1') }}"></script>
-<script src="{{ url_for('static', filename='js/neoscorpion_quick_fuel.js', v=config.STATIC_ASSET_VERSION, scorpion='20261010-quick-fuel-v1') }}"></script>
+<script src="{{ url_for('static', filename='js/neoscorpion_quick_fuel.js', v=config.STATIC_ASSET_VERSION, scorpion='fuel-feedback-191') }}"></script>
 {% endblock %}

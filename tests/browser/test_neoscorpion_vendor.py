@@ -206,8 +206,10 @@ class VendorBrowserTest(unittest.TestCase):
                 driver.locator('select[name=truck_id]').select_option(str(truck_id))
                 submit(driver,driver.get_by_role('button',name='REQUEST TRUCK',exact=True))
                 expect(driver.get_by_role('status').filter(has_text='CLAIM')).to_contain_text('PENDING')
+                expect(driver.get_by_text('Truck request recorded for Dispatch approval.')).to_have_css('color', 'rgb(162, 242, 196)')
                 self.assertEqual(driver.request.get(F.origin+'/neoscorpion/driver/live').status,403)
                 admin.reload();submit(admin,admin.locator('button[value=claim_approve]'))
+                expect(admin.get_by_text('Truck request approved.')).to_have_css('color', 'rgb(162, 242, 196)')
                 driver.reload();expect(driver.locator('[data-vendor-live]')).to_contain_text('TRUCK 422808')
                 with F.app.app_context():
                     service.confirm_fueler_truck_on(db.session.get(Gateway,gateway_id),db.session.get(User,actor_id),assignment_id,
@@ -234,8 +236,16 @@ class VendorBrowserTest(unittest.TestCase):
                     service.mark_fueler_off(db.session.get(Gateway,gateway_id),db.session.get(User,actor_id),assignment_id);db.session.commit()
                     self.assertIsNone(db.session.get(NeoScorpionFuelAssignment,assignment_id).completed_at_utc)
                 driver.reload();driver.get_by_text('OPTIONAL FUEL VERIFICATION · SKIP',exact=True).click()
-                reading=driver.locator('form[action$="fuel-reading"]');reading.locator('[name=gallons]').fill('4000')
+                reading=driver.locator('form[action$="fuel-reading"]')
+                gallons=reading.locator('[name=gallons]')
+                gallons.fill('10001')
                 submit(driver,reading.get_by_role('button',name='SUBMIT READING'))
+                expect(gallons).to_have_value('10001')
+                expect(gallons).to_be_focused()
+                expect(reading.locator('[name=gallons] + .form-feedback-field')).to_have_css('color', 'rgb(255, 176, 184)')
+                gallons.fill('4000')
+                submit(driver,reading.get_by_role('button',name='SUBMIT READING'))
+                expect(driver.get_by_text('Fuel reading recorded. High discrepancies await Dispatch approval.')).to_have_css('color', 'rgb(162, 242, 196)')
                 admin.reload();expect(admin.locator('#nightly-trucks .scorpion-inventory-pending')).to_contain_text('4000')
                 # Actual Board View mode, not a separate imitation of truck cards.
                 admin.locator('[data-operational-board-toggle]:visible').first.click()

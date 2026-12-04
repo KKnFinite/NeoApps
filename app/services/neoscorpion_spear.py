@@ -12,6 +12,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 
 from app.extensions import db
 from app.models import NeoScorpionSettings, NeoScorpionSpearAuditEntry
+from app.services.form_feedback import FormFieldError, parse_form_field
 from app.services.neoscorpion_dispatch_planning import assignment_mission_timing, _assignment_finished
 from app.services.neoscorpion_fueling_status import aircraft_arrival_ready
 from app.services.neoscorpion_spear_forecasts import physical_off_forecast
@@ -262,37 +263,37 @@ def save_spear_settings(gateway, user, form):
         "live_calibration_mode", effective_spear_settings(settings).live_calibration_mode
     )
     if calibration_mode not in ("observe", "apply"):
-        raise ValueError("Live Calibration Mode must be OBSERVE or APPLY.")
+        raise FormFieldError("live_calibration_mode", "Live Calibration Mode must be OBSERVE or APPLY.")
     enabled = _form_bool(form, "recommendations_enabled")
     automation = _form_bool(form, "automation_enabled")
     learning_capture = requested_learning_capture
     if automation and not enabled:
-        raise ValueError("Enable SPEAR Recommendations before enabling Automation.")
+        raise FormFieldError("automation_enabled", "Enable SPEAR Recommendations before enabling Automation.")
     values = {
         "spear_recommendations_enabled": enabled,
         "spear_automation_enabled": automation,
         "spear_learning_capture_enabled": learning_capture,
         "spear_live_calibration_mode": calibration_mode,
-        "spear_minimum_truck_reserve_gallons": _whole_number(
-            form.get("minimum_truck_reserve_gallons"), "Minimum Truck Reserve Gallons", 0
+        "spear_minimum_truck_reserve_gallons": parse_form_field(
+            form, "minimum_truck_reserve_gallons", _whole_number, "Minimum Truck Reserve Gallons", 0
         ),
-        "spear_do_not_top_off_above_percent": _whole_number(
-            form.get("do_not_top_off_above_percent"), "Do Not Top Off Above", 1, 100
+        "spear_do_not_top_off_above_percent": parse_form_field(
+            form, "do_not_top_off_above_percent", _whole_number, "Do Not Top Off Above", 1, 100
         ),
-        "spear_truck_minutes_per_ramp_move": _positive_decimal(
-            form.get("truck_minutes_per_ramp_move"), "Truck Minutes Per Ramp Move"
+        "spear_truck_minutes_per_ramp_move": parse_form_field(
+            form, "truck_minutes_per_ramp_move", _positive_decimal, "Truck Minutes Per Ramp Move"
         ),
-        "spear_fueler_begins_at": _ramp(form.get("fueler_begins_at")),
-        "spear_truck_begins_at": _ramp(form.get("truck_begins_at")),
-        "spear_truck_after_top_off": _ramp(form.get("truck_after_top_off")),
-        "spear_incoming_early_staging_minutes": _whole_number(
-            form.get("incoming_early_staging_minutes"), "Incoming Aircraft Early Staging", 0
+        "spear_fueler_begins_at": parse_form_field(form, "fueler_begins_at", _ramp),
+        "spear_truck_begins_at": parse_form_field(form, "truck_begins_at", _ramp),
+        "spear_truck_after_top_off": parse_form_field(form, "truck_after_top_off", _ramp),
+        "spear_incoming_early_staging_minutes": parse_form_field(
+            form, "incoming_early_staging_minutes", _whole_number, "Incoming Aircraft Early Staging", 0
         ),
-        "spear_recalculation_interval_minutes": _whole_number(
-            form.get("recalculation_interval_minutes"), "Recalculation Interval", 1
+        "spear_recalculation_interval_minutes": parse_form_field(
+            form, "recalculation_interval_minutes", _whole_number, "Recalculation Interval", 1
         ),
-        "spear_automation_stability_delay_seconds": _whole_number(
-            form.get("automation_stability_delay_seconds"), "Automation Stability Delay", 1
+        "spear_automation_stability_delay_seconds": parse_form_field(
+            form, "automation_stability_delay_seconds", _whole_number, "Automation Stability Delay", 1
         ),
         "spear_priority_order_json": json.dumps(
             list(_priority_order(form.get("priority_order")))
@@ -301,13 +302,13 @@ def save_spear_settings(gateway, user, form):
     if form.get('whole_sort_settings_present'):
         mode = form.get('whole_sort_mode', 'shadow')
         if mode not in ('shadow', 'active'):
-            raise ValueError('Whole-sort mode must be SHADOW or ACTIVE.')
+            raise FormFieldError("whole_sort_mode", 'Whole-sort mode must be SHADOW or ACTIVE.')
         if mode == 'active' and effective_spear_settings(settings).whole_sort_mode != 'active':
             from app.services.neoscorpion_spear_optimizer import validate_activation
             validate_activation(gateway, user)
         values.update(spear_whole_sort_mode=mode,
-            spear_top_off_roundtrip_minutes=_whole_number(form.get('top_off_roundtrip_minutes'),
-                'Manual TOP OFF Roundtrip Minutes', 1, 1440),
+            spear_top_off_roundtrip_minutes=parse_form_field(
+                form, 'top_off_roundtrip_minutes', _whole_number, 'Manual TOP OFF Roundtrip Minutes', 1, 1440),
             spear_use_learned_top_off=_form_bool(form, 'use_learned_top_off'))
     values['spear_truck_after_top_off'] = 'Remote'
     changed = False

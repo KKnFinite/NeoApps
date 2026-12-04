@@ -21,15 +21,15 @@ from app.services.neoscorpion_fuel_planning import plan_fuel_by_tank
 from app.services.neoscorpion_transfer_fuel import parse_transfer_fuel_gallons
 
 
-def _reading(form, name, issues):
+def _reading(form, name, errors):
     try:
         return display_thousands_to_lbs(form.get(name))
     except ValueError:
-        issues.append(f"{name.replace('_', ' ').title()} must be a nonnegative K-LB value.")
+        errors[name] = f"{name.replace('_', ' ').title()} must be a nonnegative K-LB value."
         return None
 
 
-def _departure_utc(value, gateway, issues):
+def _departure_utc(value, gateway, errors):
     if not value:
         return None
     try:
@@ -42,7 +42,7 @@ def _departure_utc(value, gateway, issues):
             raise ValueError
         return candidate.astimezone(timezone.utc).replace(tzinfo=None)
     except (ValueError, TypeError):
-        issues.append("Enter a valid gateway-local departure date and time.")
+        errors["departure_local"] = "Enter a valid gateway-local departure date and time."
         return None
 
 
@@ -56,6 +56,7 @@ def calculate_quick_fuel(gateway, form, *, now_utc=None):
         return {
             "ok": False, "tail": tail, "aircraft_type": None, "tank_rows": [],
             "issues": ["Enter a supported aircraft tail number."], "totals": {},
+            "field_errors": {"tail_number": "Enter a supported aircraft tail number."},
         }
 
     layout = NEOSCORPION_TANK_LAYOUTS[aircraft_type]
@@ -70,14 +71,15 @@ def calculate_quick_fuel(gateway, form, *, now_utc=None):
     lateral_limit = (aircraft_setting.max_lateral_imbalance_lbs
                      if aircraft_setting else None)
     issues = []
-    required = _reading(form, "required_fuel", issues)
-    remaining = {code: _reading(form, f"remaining_{code}", issues) for code, _ in layout}
-    actual = {code: _reading(form, f"actual_{code}", issues) for code, _ in layout}
+    field_errors = {}
+    required = _reading(form, "required_fuel", field_errors)
+    remaining = {code: _reading(form, f"remaining_{code}", field_errors) for code, _ in layout}
+    actual = {code: _reading(form, f"actual_{code}", field_errors) for code, _ in layout}
     apu_choice = form.get("apu_running")
     apu_running = True if apu_choice == "yes" else False if apu_choice == "no" else None
     source = form.get("apu_source_tank_code") or ""
     manual = form.get("apu_override_enabled") == "1"
-    departure = _departure_utc(form.get("departure_local"), gateway, issues)
+    departure = _departure_utc(form.get("departure_local"), gateway, field_errors)
     automatic_apu = None
     allowance = None
     if apu_running is False:
@@ -85,29 +87,29 @@ def calculate_quick_fuel(gateway, form, *, now_utc=None):
         automatic_apu = 0
     elif apu_running is True:
         if source not in remaining:
-            issues.append("Select the APU source tank.")
+            field_errors["apu_source_tank_code"] = "Select the APU source tank."
         if departure is not None:
             if departure <= now_utc:
-                issues.append("Departure has passed; enter a future time or apply a manual APU allowance.")
+                field_errors["departure_local"] = "Departure has passed; enter a future time or apply a manual APU allowance."
             else:
                 automatic_apu = calculate_apu_allowance_lbs(departure, 0, now_utc, rate)
         if manual:
-            allowance = _reading(form, "apu_override_allowance", issues)
+            allowance = _reading(form, "apu_override_allowance", field_errors)
             if allowance is None:
-                issues.append("Enter an explicit manual APU allowance.")
+                field_errors.setdefault("apu_override_allowance", "Enter an explicit manual APU allowance.")
         else:
             allowance = automatic_apu
             if departure is None:
-                issues.append("Enter departure time or apply a manual APU allowance.")
+                field_errors.setdefault("departure_local", "Enter departure time or apply a manual APU allowance.")
     else:
-        issues.append("Confirm whether the APU is running.")
+        field_errors["apu_running"] = "Confirm whether the APU is running."
 
     remaining_complete = all(value is not None for value in remaining.values())
     actual_complete = all(value is not None for value in actual.values())
     remaining_total = sum(remaining.values()) if remaining_complete else None
     actual_total = sum(actual.values()) if actual_complete else None
     if required is None:
-        issues.append("Enter Required Fuel Load.")
+        field_errors.setdefault("required_fuel", "Enter Required Fuel Load.")
     if not remaining_complete:
         issues.append("Enter all Remaining tank readings to calculate Planned fuel.")
     planned = (
@@ -165,5 +167,6 @@ def calculate_quick_fuel(gateway, form, *, now_utc=None):
             "estimated_gallons": estimate,
             "transfer_gallons": transfer,
         },
-        "issues": list(dict.fromkeys(issues)),
+        "issues": list(dict.fromkeys([*issues, *field_errors.values()])),
+        "field_errors": field_errors,
     }
