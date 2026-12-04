@@ -334,6 +334,26 @@ class RaidenTest(unittest.TestCase):
                     )
                     self.assertEqual(html.count(f'data-value-color="{color}">{display}</span>'), 2)
 
+    def test_cancelled_departure_hides_even_recorded_operational_values(self):
+        from flask import render_template_string
+
+        row = dict(id=198, flight="UPS0198", route="SDF", route_label="2nd SDF",
+                   tail="N198UP", parking="E08", planned="21:12", etd="21:14",
+                   block="21:26", variance=12, status="cancelled", neo_fuel="PENDING",
+                   pure="21:03", mix="21:04", ramp="21:08", crew="21:09",
+                   deice="Completed Type I", deice_state="complete", no_return=True)
+        with self.app.test_request_context():
+            html = render_template_string(
+                "{% from 'neonodes/neoraiden/_mission.html' import mission,departures,mobile_departures %}"
+                "{{ mission(row,departures,false) }}{{ mission(row,mobile_departures,false,mobile=true) }}",
+                row=row,
+            )
+        self.assertEqual(html.count('data-status="cancelled">Cancelled</span>'), 2)
+        self.assertEqual(html.count(">UPS0198</span>"), 2)
+        self.assertEqual(html.count(">SDF</span>"), 2)
+        for hidden in ("2nd SDF", "N198UP", "E08", "21:", "+12", "Pending", "Type I", "No Return confirmed"):
+            self.assertNotIn(hidden, html)
+
     def test_milestones_use_exact_missions_and_respect_node_access(self):
         from app.models import NeoScorpionFuelAssignment
         from tests.neoraiden_fixtures import record_departure_milestones, record_pull_roster

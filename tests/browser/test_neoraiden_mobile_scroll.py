@@ -14,6 +14,78 @@ from tests.browser import test_neoscorpion_fuel_entry_postgres as pg
 
 @skipUnless(pg.URI, "Requires disposable loopback PostgreSQL")
 class RaidenMobileScrollTest(TestCase):
+    def test_cancelled_departure_updates_in_place_on_desktop_mobile_and_tv(self):
+        case = pg.FuelEntryBrowserTest()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        planned = case.inside.astimezone(timezone.utc).replace(tzinfo=None) + timedelta(minutes=15)
+        with case.app.app_context():
+            mission = SortDateMission(
+                sort_date_operation_id=case.operation_id, gateway_code="RFD",
+                sort_date=case.inside.date(), sort_name="night", mission_type="departure",
+                flight_number="UPS0198", assigned_tail_number="N198UP", origin="RFD", destination="SDF",
+                planned_datetime_utc=planned, actual_block_out_datetime_utc=planned + timedelta(minutes=5),
+                ramp_load_completed_at_utc=planned - timedelta(minutes=7), fuel_status="complete",
+                departure_status="departed",
+            )
+            db.session.add(mission)
+            db.session.commit()
+            mission_id = mission.id
+
+        def set_status(status):
+            with case.app.app_context():
+                mission = db.session.get(SortDateMission, mission_id)
+                mission.departure_status = status
+                db.session.commit()
+                self.assertEqual(mission.actual_block_out_datetime_utc, planned + timedelta(minutes=5))
+                self.assertEqual(mission.assigned_tail_number, "N198UP")
+
+        for mode, engine, width in (("desktop", "chromium", 1440), ("mobile", "webkit", 390),
+                                    ("tv", "chromium", 1280)):
+            with self.subTest(mode=mode), getattr(case.fixture.pw, engine).launch() as browser:
+                set_status("departed")
+                mobile = mode == "mobile"
+                page = browser.new_page(viewport={"width": width, "height": 850 if mobile else 720},
+                                        is_mobile=mobile, has_touch=mobile, service_workers="block")
+                case.fixture.login(page)
+                page.clock.install(time=case.inside - timedelta(minutes=1))
+                page.clock.pause_at(case.inside)
+                case.fixture.ready(page, "/neoraiden?gateway=RFD")
+                if mobile:
+                    page.locator('[data-show-missions="departures"]').tap()
+                elif mode == "tv":
+                    page.get_by_role("button", name="TV Mode", exact=True).click()
+                    expect(page.get_by_role("button", name="Exit TV Mode")).to_be_visible()
+                key = "data-paired-mission" if mobile else "data-mission"
+                row = page.locator(f'[{key}="{mission_id}"]')
+                expect(row).to_be_visible()
+                expect(row).to_contain_text("N198UP")
+                original = row.inner_text()
+                handle = row.element_handle()
+                page.evaluate("window.raidenCancellationTest = true")
+                for status in ("cancelled", "departed"):
+                    set_status(status)
+                    with page.expect_response(lambda response: "/neoraiden/state?" in response.url) as received:
+                        page.clock.fast_forward(30000)
+                    self.assertEqual(received.value.status, 200)
+                    if status == "cancelled":
+                        label = row.locator('[data-field="time"] .rd-status[data-status="cancelled"]')
+                        expect(label).to_have_text("Cancelled")
+                        self.assertEqual(row.inner_text().split(), ["UPS0198", "SDF", "Cancelled"])
+                        self.assertTrue(label.evaluate("""node => {
+                            const probe = document.createElement('span');
+                            probe.style.color = 'var(--danger)';
+                            node.after(probe);
+                            const matches = getComputedStyle(probe).color === getComputedStyle(node).color;
+                            probe.remove();
+                            return matches;
+                        }"""))
+                    else:
+                        expect(row).to_have_text(original)
+                    self.assertTrue(page.evaluate("window.raidenCancellationTest"))
+                    if mobile:
+                        self.assertTrue(handle.evaluate("node => node.isConnected"))
+
     def test_webkit_full_board_survives_live_refresh_while_scrolling(self):
         self.run_full_board("webkit")
 
