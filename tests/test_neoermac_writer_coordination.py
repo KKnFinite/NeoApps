@@ -173,6 +173,11 @@ class CoordinatedWriters(unittest.TestCase):
                     packet = client.get(url).get_json()
                     self.assertEqual(set(packet), {"ok", "changed", "refresh"})
                     self.assertFalse(packet["refresh"]["auto_refresh_enabled"])
+                for args, headers in ((f"?snapshot_operation={op}", {}),
+                                      ("", {"Referer": "http://localhost/neoermac/view-outbound"})):
+                    response = client.post("/motherbrain/google-live-poll/execute" + args, headers=headers)
+                    self.assertFalse(response.get_json()["continue_heartbeat"])
+                    self.assertEqual(response.headers["X-Neo-Ermac-Physical-End"], "0")
                 self.assertEqual(checkouts, [])
             with app.app_context():
                 db.engine.dispose()

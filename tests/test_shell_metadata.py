@@ -228,7 +228,8 @@ class ShellMetadataTest(unittest.TestCase):
         host._asset_test_login()
         host.app.config['CSRF_PROTECT_TESTING']=True
         from unittest.mock import patch
-        with patch('app.services.google_motherbrain_live_poll_execution.google_motherbrain_live_poll_preflight',return_value={'status':'eligible'}):
+        with patch('app.services.google_motherbrain_live_poll_execution.google_motherbrain_live_poll_preflight',
+                   return_value={'status': 'eligible', 'sort_end_ms': 1800000000000}):
             response=host.client.get('/motherbrain')
         root=__import__('tests.html_contracts',fromlist=['document']).document(response)
         self.assertEqual(len(root.findall('script',**{'data-google-live-poll-heartbeat':None})),1)

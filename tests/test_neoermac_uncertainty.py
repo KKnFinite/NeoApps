@@ -203,13 +203,20 @@ class UncertainFinalization(unittest.TestCase):
     def test_chromium_webkit_open_tab_cutoff_and_withdrawn_schedule(self):
         from playwright.sync_api import sync_playwright
         from app.models import SortTimelineSortSetting
+        from app.services.google_motherbrain_live_polling import set_google_motherbrain_live_polling_enabled
 
         with disposable_fixture() as (app, op, _, _):
             peer = self.policy(app, op)
             normal = peer.window_status.return_value
+            # Use the real eligibility, endpoint, session and cutoff guards. Only
+            # replace the external poll execution in this disposable browser test.
+            self.enterContext(patch("app.neomotherbrain.routes.execute_google_motherbrain_live_poll",
+                                    side_effect=lambda _: {"status": "not_due"}))
             with app.app_context():
                 engine = db.engine
                 gateway = current_state(op, "ermac")["gateway_id"]
+                set_google_motherbrain_live_polling_enabled(db.session.get(SortDateOperation, op).gateway, "night", True)
+                db.session.commit()
             @contextmanager
             def stage(gateways, proposed):
                 # Windows browser fixture substitutes only host storage. The
@@ -256,8 +263,13 @@ class UncertainFinalization(unittest.TestCase):
                                     address = f"{origin}/neoermac/{screen}" + ("?door=D1" if screen == "door-view" else "")
                                     def is_state(reply):
                                         return f"/{screen}/state?" in reply.url
-                                    with page.expect_response(is_state) as initial:
+                                    def is_heartbeat(reply):
+                                        return "/motherbrain/google-live-poll/execute?snapshot_operation=" in reply.url
+                                    def is_renewal(reply):
+                                        return "/csrf-token?snapshot_operation=" in reply.url
+                                    with page.expect_response(is_heartbeat) as pulse, page.expect_response(is_state) as initial:
                                         page.goto(address)
+                                    self.assertEqual(pulse.value.json(), {"status": "not_due", "continue_heartbeat": True})
                                     self.assertTrue(initial.value.json()["refresh"]["auto_refresh_enabled"])
                                     wire = []
                                     def collect(req):
@@ -269,14 +281,23 @@ class UncertainFinalization(unittest.TestCase):
                                     page.wait_for_timeout(100)
                                     self.assertEqual(wire, [])
                                     page.clock.set_system_time(OPEN)
-                                    with page.expect_response(is_state):
+                                    with page.expect_response(is_heartbeat), page.expect_response(is_state):
                                         page.reload()
                                     wire.clear()
                                     change_close(OPEN)
                                     self.assertEqual(peer.window_status.return_value, (None, True))
                                     checkouts.clear()
                                     stopped = []
-                                    page.on("response", lambda r: stopped.append(r) if is_state(r) else None)
+                                    page.on("response", lambda r: stopped.append(r) if is_state(r) or is_heartbeat(r) or is_renewal(r) else None)
+                                    # Each existing automatic transport can be the first to learn of closure.
+                                    if screen == "building-lineup":
+                                        page.evaluate("""() => { void window.fetch(
+                                            document.querySelector('[data-google-live-poll-heartbeat]').dataset.endpoint,
+                                            {method: 'POST', headers: {'X-Neo-Google-Live-Poll-Client':'2'}}); }""")
+                                    elif screen == "view-outbound":
+                                        page.evaluate("""() => { void window.fetch(window.NeoErmacScheduled.renewalUrl(
+                                            document.querySelector('meta[name=csrf-token]').dataset.renewUrl),
+                                            {headers: {'X-CSRF-Renewal':'1'}}); }""")
                                     # A pull edit may overlap the cutoff response. It must protect
                                     # the draft, but cannot suppress the instruction to stop.
                                     if screen == "door-view":
@@ -296,6 +317,9 @@ class UncertainFinalization(unittest.TestCase):
                                     self.assertEqual(checkouts, [])
                                     for response in stopped:
                                         packet = response.json()
+                                        if is_heartbeat(response) or is_renewal(response):
+                                            self.assertEqual(packet, {"continue_heartbeat": False, "status": "outside_sort_window"})
+                                            continue
                                         self.assertFalse(packet["changed"])
                                         self.assertFalse(packet["refresh"]["auto_refresh_enabled"])
                                         self.assertEqual(set(packet), {"changed", "ok", "refresh"})

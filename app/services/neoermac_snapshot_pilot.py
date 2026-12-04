@@ -7,9 +7,10 @@ from pathlib import Path
 import socket
 import stat
 import time
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from flask import after_this_request, current_app, has_app_context, jsonify, request, session as browser_session
+from flask import after_this_request, current_app, g, has_app_context, jsonify, request, session as browser_session
 from sqlalchemy import event, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, load_only
@@ -32,6 +33,7 @@ SCREENS = {
     "neoermac.door_view": "door",
 }
 STATE_ENDPOINTS = {f"{endpoint}_state": screen for endpoint, screen in SCREENS.items()}
+SCREEN_PATHS = frozenset("/neoermac/" + name.split(".")[1].replace("_", "-") for name in SCREENS)
 RELEVANT_TABLES = frozenset(SOURCES) - {STATE.name}
 MAX_AGE_SECONDS = 10
 MAX_UNCHANGED_PROJECTION_AGE_SECONDS = 30
@@ -572,31 +574,50 @@ def stop_closed_browser_request():
     The signed session scope can only stop a read. Serving any operational
     content still requires the regular session, gateway and node authorization.
     """
-    if not coordinated() or request.method != "GET" or request.endpoint not in STATE_ENDPOINTS:
+    state = request.method == "GET" and request.endpoint in STATE_ENDPOINTS
+    heartbeat = request.method == "POST" and request.endpoint == "neomotherbrain.execute_google_live_poll"
+    renewal = (request.method == "GET" and request.endpoint == "auth.renew_csrf"
+               and "snapshot_operation" in request.args)
+    if not (state or heartbeat or renewal) or not coordinated():
         return None
+    if heartbeat and "snapshot_operation" not in request.args:
+        # Older Ermac tabs predate signed operation scopes. Other nodes still
+        # use the existing importer. A referrer may only stop a request.
+        try:
+            screen_path = urlsplit(request.referrer or "").path
+        except ValueError:
+            screen_path = ""
+        if screen_path not in SCREEN_PATHS:
+            return None
     if "snapshot_operation" not in request.args and not current_app.config.get("NEOERMAC_COORDINATED_PILOT"):
         # Legacy unscoped calls are exercised by the isolated prototype only.
         return None
     operation = request.args.get("snapshot_operation", type=int)
     scope = browser_session.get("ermac_screen_scopes", {}).get(str(operation))
+    def stop(reason):
+        response = (_private(status=reason, continue_heartbeat=False) if heartbeat or renewal else
+                    _private(ok=True, changed=False, refresh=refresh_for_lifecycle({}, reason)))
+        response.headers["X-Neo-Ermac-Physical-End"] = "0"
+        return response
     if not scope or scope[0] != browser_session.get("_user_id"):
-        return _private(ok=True, changed=False, refresh=refresh_for_lifecycle({}, "unknown_sort_scope"))
+        return stop("unknown_sort_scope")
     window, _ = local_window(scope[1], operation)
     if not window or not window[0] <= clock(None) < window[1]:
-        return _private(ok=True, changed=False, refresh=refresh_for_lifecycle({}, "outside_sort_window"))
+        return stop("outside_sort_window")
     @after_this_request
     def retain_cutoff(response):
         if response.status_code != 200 or not response.is_json:
             return response
         latest, _ = local_window(scope[1], operation)
         if not latest or not max(window[0], latest[0]) <= clock(None) < min(window[1], latest[1]):
-            return _private(ok=True, changed=False, refresh=refresh_for_lifecycle({}, "outside_sort_window"))
-        if latest != window or pilot_store() is None:
+            return stop("outside_sort_window")
+        until = int(min(window[1], latest[1]).replace(tzinfo=timezone.utc).timestamp() * 1000)
+        response.headers["X-Neo-Ermac-Physical-End"] = str(until)
+        if state and (latest != window or pilot_store() is None):
             packet = response.get_json()
             if isinstance(packet, dict):
                 status = packet.get("refresh") or (packet.get("state") or {}).get("refresh")
                 if isinstance(status, dict):
-                    until = int(min(window[1], latest[1]).replace(tzinfo=timezone.utc).timestamp() * 1000)
                     status["physical_sort_end_ms"] = min(until, status.get("physical_sort_end_ms") or until)
                     response.set_data(current_app.json.dumps(packet))
         return response
@@ -616,6 +637,7 @@ def pilot_page_refresh(gateway, operation, refresh):
     if not window:
         return refresh_for_lifecycle(refresh, "outside_sort_window")
     if coordinated():
+        g.ermac_physical_scope = (operation.id, window[1])
         scopes = browser_session.get("ermac_screen_scopes", {})
         key, value = str(operation.id), [browser_session.get("_user_id"), gateway.id]
         if scopes.get(key) != value:
