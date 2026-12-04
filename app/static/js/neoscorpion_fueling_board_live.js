@@ -19,7 +19,7 @@
         roster: payload.sort_missions_revision || '',
     });
 
-    const reconcile = (nextPanel) => {
+    const reconcile = (nextPanel, sameSort) => {
         const currentPanel = root.querySelector("[data-fueling-board-panel]");
         const currentList = currentPanel?.querySelector("[data-board-list]");
         const nextList = nextPanel?.querySelector("[data-board-list]");
@@ -48,6 +48,16 @@
             // Refresh work, but never replace a driver's unsaved selection.
             const editing = id === "driver-controls" && card?.querySelector(
                 "[data-driver-form][data-driver-dirty='true'], [data-driver-form][data-driver-saving='true']");
+            if (id === "driver-controls" && card && !editing && sameSort) {
+                const management = nextCard.querySelector(".neoscorpion-driver-management");
+                if (management) management.open = card.querySelector(".neoscorpion-driver-management")?.open === true;
+                for (const selector of ["[data-driver-form]:not([data-driver-management])", "[data-driver-management]"]) {
+                    const receipt = card.querySelector(selector)?.querySelector("[data-driver-save-status]:not([hidden])");
+                    if (receipt && ["success", "info"].includes(receipt.dataset.feedbackState)) {
+                        nextCard.querySelector(selector)?.querySelector("[data-driver-save-status]")?.replaceWith(receipt.cloneNode(true));
+                    }
+                }
+            }
             if (card && !editing && !card.isEqualNode(nextCard)) {
                 card.replaceWith(nextCard);
                 card = nextCard;
@@ -90,7 +100,7 @@
         if (payload.unchanged !== true) {
             const template = document.createElement("template");
             template.innerHTML = String(payload.html || "").trim();
-            reconcile(template.content.querySelector("[data-fueling-board-panel]"));
+            reconcile(template.content.querySelector("[data-fueling-board-panel]"), incoming.operationId === operationId);
         }
         // A deferred driver draft has not applied the entire server panel.
         panelDigest = root.querySelector('[data-driver-dirty="true"], [data-driver-saving="true"]')

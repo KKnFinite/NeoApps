@@ -1464,7 +1464,7 @@ def truck_driver_assignment():
         db.session.rollback()
         error="Driver selection changed. Refresh and try again." if isinstance(exc,IntegrityError) else str(exc)
         if request.accept_mimetypes.best == "application/json":
-            return _json_no_store({"ok":False,"error":error},409)
+            return _json_no_store({"ok":False,"error":error,"field":getattr(exc, "field", None)},409)
         flash(error,"error")
         return redirect(url_for("neoscorpion.truck_driver"))
     if request.accept_mimetypes.best == "application/json":
