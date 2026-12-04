@@ -9,7 +9,7 @@
     const output = root.querySelector('[data-rain-override-message]');
     window.NeoFormFeedback.status(output, text, state);
     root.classList.toggle('is-error', state === 'error');
-    const input = root.querySelector('[data-rain-override-time]');
+    const input = root.querySelector('[data-rain-override-time], [data-rain-override-checkbox]');
     if (fieldError && input) {
       output.id ||= 'rain-override-receipt-' + (++nextReceipt);
       input.setAttribute('aria-invalid','true');
@@ -91,9 +91,9 @@
       } catch (error) {
         if (sequence !== root._rainSequence) return;
         root._rainPendingClear = null;
-        note(root, error instanceof SyntaxError || error instanceof TypeError
-          ? 'The save could not be confirmed. Check the current value before retrying.' : error.message, 'error');
         const checkbox = root.querySelector('[data-rain-override-checkbox]');
+        note(root, error instanceof SyntaxError || error instanceof TypeError
+          ? 'The save could not be confirmed. Check the current value before retrying.' : error.message, 'error', Boolean(checkbox));
         if (checkbox) { checkbox.checked = checkbox.dataset.saved === 'true'; delete root.dataset.rainOverrideDirty; }
         // Invalid/stale time remains an explicit unsaved draft, never falsely saved.
       }
