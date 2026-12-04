@@ -12,12 +12,13 @@ function lineup() {
     const selects = ['east', 'west'].map(name => {
         originals['original_' + name] = {value: name + '-0'};
         const listeners = {};
+        const feedback = {};
         return {
-            name, value: '', disabled: false, dataset: {}, options: [{textContent: 'DEST 1'}],
+            name, feedback, value: '', disabled: false, dataset: {}, options: [{textContent: 'DEST 1'}],
             addEventListener(event, fn) { listeners[event] = fn; },
             change(value) { this.value = value; listeners.change(); },
             replaceChildren(...options) { this.options = options; },
-            closest() { return {querySelectorAll() { return []; }}; },
+            closest() { return {querySelector() { return feedback; }, querySelectorAll() { return []; }}; },
         };
     });
     const form = {dataset: {lineupAutosaveUrl: '/save'}, querySelector() { return null; }, elements: {namedItem(name) { return originals[name]; }}};
@@ -25,6 +26,7 @@ function lineup() {
         querySelector(s) { return s === '[data-lineup-autosave-url]' ? form : null; }, querySelectorAll() { return selects; }};
     const context = {document: doc, Option: function(text, value) { this.textContent = text; this.value = value; }, FormData, URL,
         location: {origin: 'https://test'}, NeoErmacLiveIntegrity: integrity,
+        NeoFormFeedback: {status(node, text, state) { Object.assign(node, {text, state}); }},
         NeoLiveUpdates: {create() { return {setServerStatus(status) { statuses.push(status); }}; }},
         fetch(url, options) { const d = deferred(); pending.push({url: String(url), options, resolve(payload, ok = true) { d.resolve({ok, json: async () => payload}); }}); return d.promise; },
     };
@@ -42,6 +44,7 @@ test('Lineup reverses independent autosave responses without cross-slot overwrit
     h.pending[0].resolve({ok: true, destination: 'SDF', original: 'east-1'}); await tick();
     assert.deepEqual(h.selects.map(s => s.value), ['SDF','ONT']);
     assert.equal(h.originals.original_west.value, 'west-1');
+    assert.equal(h.selects[1].feedback.state, 'success');
 });
 
 test('Lineup serializes same-slot changes and never rolls back newer desired input', async () => {
@@ -93,6 +96,7 @@ test('reversed Lineup polls, focused/dirty controls and observed versus applied 
 test('Lineup conflict retains dirty choice, does not retry; refresh patches choices/times without reload', async () => {
     const h=lineup(); h.selects[0].change('PHX'); h.selects[0].change('ONT');
     h.pending[0].resolve({ok:false,error:'Conflict'}, false);await tick();
+    assert.deepEqual(h.selects[0].feedback,{text:'Conflict',state:'error'});
     assert.equal(h.pending.length,1); assert.equal(h.selects[0].value,'ONT');assert.equal(h.selects[0].dataset.localDirty,'true');
     assert.equal(h.live.reconcile(h.state),false); assert.equal(h.selects[0].value,'ONT');
     const source=fs.readFileSync('app/templates/neonodes/neoermac/building_lineup.html','utf8')+fs.readFileSync('app/static/js/neoermac_lineup_live.js','utf8');

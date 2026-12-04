@@ -42,7 +42,7 @@
     <label><span>Final Door</span><select name="shift_flow_final_door_work_area_id" data-employee-final><option value=""></option>{% for area in areas %}{% if shift_work_area_type(area)=='Door' %}<option value="{{ area.id }}"{% if plan and plan.final_door_work_area_id==area.id %} selected{% endif %}>{{ area.name }}</option>{% endif %}{% endfor %}</select></label>
   </fieldset>
   {% endif %}
-  <p data-employee-error role="alert" hidden></p>
+  <p class="form-feedback" data-employee-error role="alert" hidden></p>
   <div class="employee-editor-actions"><button type="submit">SAVE</button>{% if person and person.active and transfer_sources %}<button type="button" data-employee-transfer data-transfer-url="{{ url_for('neostaffing.transfer_employee',person_id=person.id) }}">TRANSFER</button>{% endif %}{% if person %}<button type="button" class="employee-delete" data-employee-delete>DELETE EMPLOYEE</button>{% endif %}</div>
 </form>
 {% if person and person.active and transfer_sources %}

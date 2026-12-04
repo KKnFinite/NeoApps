@@ -23,6 +23,7 @@ from app.auth.decorators import gateway_node_required
 from app.auth.permissions import can_manage_system
 from app.extensions import db
 from app.services.operator_errors import safe_mutation_error
+from app.services.form_feedback import flash_form_feedback
 from app.models import (
     FlightApiReviewItem,
     MasterFlightSchedule,
@@ -492,6 +493,7 @@ def gateway_matrix():
     if denied:
         return denied
     selected_operation = _selected_manage_sort_operation(gateway)
+    save_error = ""
     if request.method == "POST":
         denied = _permission_guard(GATEWAY_MATRIX_EDIT_PERMISSION)
         if denied:
@@ -502,21 +504,31 @@ def gateway_matrix():
                 if request.form.get(f"{day}_{sort_name}") == "1":
                     active_cells.append((day, sort_name))
 
-        save_gateway_matrix(gateway, active_cells)
-        flash("Gateway Matrix updated.", "info")
-        redirect_args = {}
-        if selected_operation:
-            redirect_args["operation_id"] = selected_operation.id
-        return redirect(url_for("neomotherbrain.gateway_matrix", **redirect_args))
+        try:
+            save_gateway_matrix(gateway, active_cells)
+        except SQLAlchemyError as exc:
+            db.session.rollback()
+            safe_mutation_error(exc, "save Gateway Matrix")
+            save_error = "The save could not be confirmed. Check current settings before retrying."
+            checked = set(active_cells)
+            matrix = {day: {sort: (day, sort) in checked for sort, _ in MATRIX_SORT_OPTIONS}
+                      for day, _ in MATRIX_DAY_OPTIONS}
+        else:
+            flash_form_feedback("gateway-matrix", "Gateway Matrix updated.")
+            redirect_args = {}
+            if selected_operation:
+                redirect_args["operation_id"] = selected_operation.id
+            return redirect(url_for("neomotherbrain.gateway_matrix", **redirect_args))
 
     return render_template(
         "neomotherbrain/gateway_matrix.html",
         gateway=gateway,
         day_options=MATRIX_DAY_OPTIONS,
         sort_options=MATRIX_SORT_OPTIONS,
-        matrix=matrix_state_for_gateway(gateway),
+        matrix=matrix if save_error else matrix_state_for_gateway(gateway),
+        save_error=save_error,
         selected_operation=selected_operation,
-    )
+    ), 503 if save_error else 200
 
 
 @bp.route("/motherbrain/system-settings", methods=["GET", "POST"])

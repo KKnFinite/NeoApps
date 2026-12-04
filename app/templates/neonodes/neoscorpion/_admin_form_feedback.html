@@ -1,6 +1,6 @@
 {% if admin_form_draft %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/neoscorpion_admin_forms.css', v='20261021-package2') }}">
-<div class="flash flash-error" role="alert" tabindex="-1" data-admin-form-error>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/neoscorpion_admin_forms.css', v='feedback-191') }}">
+<div class="form-feedback" data-feedback-state="error" role="alert" tabindex="-1" data-admin-form-error>
     <p>{{ admin_form_error }}</p>
     <a class="action-button action-button-secondary" href="{{ request.path }}" target="_blank" rel="noopener">Open current values in a new tab</a>
     <small>Keep this tab open to compare your entries. Resolve conflicts in the current-values tab before saving; this form is not automatically rebased.</small>

@@ -1,4 +1,5 @@
 {% extends "neostaffing/v11_shell.html" %}
+{% from "_form_feedback.html" import receipts %}
 {% macro employee(person, area_id='', assignment_id='', status='') %}
     {% if can_edit_people %}
         <button type="button" class="v11-board-person" data-board-person="{{ person.id }}"
@@ -15,6 +16,7 @@
 {% block workspace_content %}
 {{ heading('Sort Staffing', 'Staffing Board') }}
 <div class="v11-board-toolbar">
+    {{ receipts("staffing-editor") }}
     <div class="v11-board-summary">
         <span>{{ summary.total_roster }} assigned</span>
         {% if workspace_scope.operation %}<span>{{ summary.status_counts.get('here', 0) }} HERE</span><span>{{ summary.unmarked }} unmarked</span>{% endif %}

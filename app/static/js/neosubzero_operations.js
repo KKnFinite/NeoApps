@@ -98,8 +98,8 @@
             if (busy) break;
         }
     };
-    const notify = (text, error = false) => {
-        feedback.textContent = text; feedback.hidden = !text;
+    const notify = (text, error = false, state = '') => {
+        window.NeoFormFeedback.status(feedback, text, error ? 'error' : state);
         feedback.classList.toggle('is-error', error);
     };
     const formAction = form => new URL(form.getAttribute('action'), location.origin).pathname;
@@ -113,10 +113,9 @@
     const draftContents = () => [...root.querySelectorAll('[data-ops-inline]')];
     const inlineFor = element => element.closest('[data-ops-inline]') ||
         element.closest('[data-ops-row]')?.querySelector('[data-ops-inline]') || null;
-    const inlineMessage = (content, text, error = false) => {
+    const inlineMessage = (content, text, error = false, state = '') => {
         const line = content.querySelector('[data-ops-inline-feedback]');
-        line.textContent = text;
-        line.hidden = !text;
+        window.NeoFormFeedback.status(line, text, error ? 'error' : state);
         line.classList.toggle('is-error', error);
         content.querySelector('[data-ops-reload-inline]').hidden = !error || (!isPretreat && !needsReload(text));
         const retry = content.querySelector('[data-ops-pretreat-retry]');
@@ -428,7 +427,7 @@
             const feedback = editor.querySelector('[data-ops-inline-feedback]');
             if (!feedback.hidden && nextEditor.parentElement) {
                 const content = nextEditor.querySelector('[data-ops-inline]');
-                inlineMessage(content, feedback.textContent, feedback.classList.contains('is-error'));
+                inlineMessage(content, feedback.textContent, feedback.classList.contains('is-error'), feedback.dataset.feedbackState);
                 const retry = content.querySelector('[data-ops-pretreat-retry]');
                 if (retry && content.querySelector('[data-autosave-retry]')) retry.hidden = false;
             }
@@ -655,10 +654,10 @@
                 const receipt = await response.json();
                 if (!response.ok) throw new Error(receipt.error || 'Unable to confirm planning.');
                 committed = true;
-                notify((unplan ? 'UNPLANNED ' : 'PLANNED ') + receipt.count + ' · ' + scope + ' · ' + receipt.skipped.length + ' skipped.');
+                notify((unplan ? 'UNPLANNED ' : 'PLANNED ') + receipt.count + ' · ' + scope + ' · ' + receipt.skipped.length + ' skipped.', false, 'success');
                 await fetchPage(selected, null, true);
             } catch (error) {
-                notify(committed ? 'Planning changes saved. Reload Dispatch to see current values.' : error.message, true);
+                notify(committed ? 'Could not refresh the updated plans. Reload Dispatch to see current values.' : error.message, true);
             } finally {
                 planAll.disabled = false;
                 busy = false;
@@ -940,9 +939,9 @@
             if (planned) notify('');
             if (inline) {
                 if (!autosave && form.contains(document.activeElement)) document.activeElement.blur();
-                if (!planned && !quiet) inlineMessage(inline, payload.message);
+                if (!planned && (!quiet || event.submitter)) inlineMessage(inline, payload.message, false, 'success');
             }
-            else notify(quiet ? '' : payload.message);
+            else if (!quiet || event.submitter) notify(payload.message, false, 'success');
             if (!reasonSave) unlock();
             if (!isPretreat && !media.matches && root.dataset.layout === 'visual' && row &&
                 ['initial_contact','move_to_planned'].includes(body.get('action'))) {
@@ -956,7 +955,8 @@
             }
             if (reasonSave) unlock();
         } catch(error) {
-            const message = error.name === 'AbortError' ? 'Save timed out. Your draft is kept. Check current state before retrying; no automatic retry was sent.'
+            const message = saved ? 'Could not refresh the updated aircraft. Reload Dispatch to see current values.'
+                : error.name === 'AbortError' ? 'Save timed out. Your draft is kept. Check current state before retrying; no automatic retry was sent.'
                 : error instanceof TypeError ? 'Network error while saving. Your draft is kept. Check current state before retrying; no automatic retry was sent.'
                 : error.message;
             if (autosave && !saved && !correctionRequired) form.dataset.autosaveRetry = '';

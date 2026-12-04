@@ -12,7 +12,7 @@
 <label class="neoermac-slot neoermac-belt-cell neoermac-belt-destination-card" data-lineup-assignment-slot="{{ slot.field or 'empty' }}">
     {% set input_name = field_name(row, slot.field) if slot.field else "" %}
     {% if slot.field %}<input type="hidden" name="original_{{ input_name }}" value="{{ lineup_original(gateway, input_name, selected_value) }}">{% endif %}
-    <select class="neoermac-destination-select" name="{{ input_name }}" data-lineup-destination-select data-lineup-field="{{ input_name }}" {% if not can_edit or not slot.field %}disabled{% endif %}>
+    <select class="neoermac-destination-select" name="{{ input_name }}" data-lineup-destination-select data-lineup-field="{{ input_name }}" {% if not can_edit or not slot.field %}disabled{% else %}aria-describedby="lineup-feedback-{{ input_name }}"{% endif %}>
         <option value="">{{ slot.placeholder }}</option>
         {% if slot.field %}
         {% if selected_value and selected_value not in destination_choices|map(attribute="value")|list %}
@@ -23,6 +23,7 @@
         {% endfor %}
         {% endif %}
     </select>
+    {% if slot.field and can_edit %}<span id="lineup-feedback-{{ input_name }}" class="form-feedback form-feedback-field" data-lineup-slot-feedback role="status" hidden></span>{% endif %}
     {{ caller() }}
 </label>
 {%- endmacro %}
@@ -93,15 +94,13 @@
         <div class="neoermac-lineup-actions">
             {% if can_edit %}
             <button class="neoermac-menu-link" type="submit">SAVE BUILDING LINEUP</button>
-            <p class="neoermac-lineup-autosave-status" data-lineup-autosave-status hidden></p>
-            <p class="neoermac-lineup-autosave-error" data-lineup-autosave-error hidden></p>
             {% endif %}
             <a class="neoermac-menu-link neoermac-menu-link-secondary" href="{{ url_for('neoermac.index') }}" aria-label="BACK TO NeoErmac">BACK TO {{ neo_brand("Ermac", "ermac", "neo-node-ermac") }}</a>
         </div>
     </form>
 </section>
 <script src="{{ url_for('static', filename='js/neoermac_live_integrity.js', v='ermac-integrity-1') }}"></script>
-<script src="{{ url_for('static', live='20261101-poll-v1', filename='js/neoermac_lineup_live.js', v='ermac-flight-identity-2') }}"></script>
+<script src="{{ url_for('static', live='20261101-poll-v1', filename='js/neoermac_lineup_live.js', v='feedback-191') }}"></script>
 <script nonce="{{ csp_nonce() }}">
 NeoErmacLineupLive.create(document.querySelector('[data-neoermac-lineup-live]'), {
     pullTimes: {{ pull_time_lookup|tojson }}, choices: {{ destination_choices|tojson }},

@@ -1,0 +1,22 @@
+# Contextual form feedback for issue #191
+
+Use the shared `_form_feedback.html` macros for server-rendered feedback and `NeoFormFeedback` for forms updated in place. A completed POST can redirect to a named receipt inside the originating workspace. Put a validation message directly after its control and associate it with `aria-describedby` and `aria-invalid`. Focus the first invalid control and open its containing disclosure when necessary. Keep a general error next to submission controls when the server cannot identify one field. Render success only after a confirmed save. An ambiguous result must tell the user to check saved values before retrying.
+
+Keep rejected values and the original concurrency evidence. In workflows with a separate conflict screen, review the stale-token behavior before relocating the message. Passwords and recovery secrets must continue to follow their existing handling rules.
+
+## Inventory
+
+| Workspace | Changes in this release | Forms still to verify or convert |
+| --- | --- | --- |
+| NeoStaffing | People Union and Management creation, bulk creation, shared editor, attendance edits shared with Sektor and Ermac | People management-area assignment and other roster actions, Org Chart, Staffing Board workflows outside the shared editor, Shift Flow settings, timecards, leave and vacation editors, recovery, accountability and configuration |
+| NeoMotherBrain | Gateway Matrix receipt and retained checkboxes on failure | Sort Timeline, Master Schedule, mission CRUD, Planning, parking, import and review actions, Integrations, refresh settings and operation management |
+| NeoScorpion | Main Settings field validation, Settings and SPEAR receipts, Truck Manager, rejected admin drafts | Full server-side field mapping for planning, APU, SPEAR and truck settings. Dispatch, Fueler, Fuel Truck Driver, vendor actions, Quick Fuel, Hanzo and fuel reports |
+| NeoRain | Planned FPH and ground-time threshold settings | Inbound and Outbound operational edits, Mission Notes and delay dialogs, report inputs and Load Planner |
+| NeoErmac | Building Lineup slot autosave and employee attendance | Building Lineup explicit bulk save, Door View, Upcoming Pulls, Outbound edits and settings |
+| NeoSektor | Employee attendance edits | Tunnel Conductor, Driver Routing, Ballmat, Live Counts, Discharge and operational settings edits |
+| NeoSubZero | Shared status styling for Deice Dispatch aircraft actions and bulk planning receipts | Field-specific placement for deicing forms, standalone Deicer and DUCC forms, truck and fluid settings, callouts and FROST research controls |
+| NeoGateway and Accounts & Access | Preferences success receipt | Account and app access administration, access requests, scoped permissions, recovery and other authentication forms |
+| NeoRaiden | Read-only operational boards, with navigation and display controls | No operational write form found on the boards |
+| NeoReptile | Placeholder route | No write form found |
+
+The inventory distinguishes the covered form paths from other forms that still require individual validation. A shared CSS rule alone does not establish correct placement, retained inputs or confirmed success on those other forms.

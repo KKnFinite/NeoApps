@@ -3,6 +3,7 @@
     'use strict';
     const forms = Array.from(document.querySelectorAll('[data-admin-form]'));
     const source = document.querySelector('[data-admin-form-draft]');
+    let invalid;
     if (source) {
         try {
             const draft = JSON.parse(source.textContent);
@@ -19,14 +20,30 @@
                     const item = Array.from(list?.children || []).find(el => el.dataset.priorityKey === key);
                     if (item) list.appendChild(item);
                 });
+                const feedback = document.querySelector('[data-admin-form-error]');
+                if (feedback) {
+                    form.append(feedback);
+                    const field = Array.from(form.elements).find(control => control.name === draft.error_field);
+                    if (field?.willValidate) {
+                        const fields = window.NeoFormFeedback.attach(form);
+                        fields.mark(field, feedback.querySelector('p').textContent);
+                        invalid = field;
+                        feedback.hidden = true;
+                        field.addEventListener('input', () => fields.clear(field), {once: true});
+                        field.addEventListener('change', () => fields.clear(field), {once: true});
+                    }
+                }
             }
         } catch (_) { /* The server-rendered unsaved-entries disclosure remains. */ }
     }
     window.addEventListener('pageshow', () => {
         // The shared shell restores the old submit scroll after navigation.
-        // Failed admin submissions must expose feedback, not the old Save
-        // position below it. Leave successful-page scroll behavior unchanged.
+        // Failed admin submissions focus the receipt at the originating form.
         if (source) window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+            if (invalid) {
+                window.NeoFormFeedback.focus(invalid);
+                return;
+            }
             const error = document.querySelector('[data-admin-form-error]');
             error?.focus();
             error?.scrollIntoView({block:'start'});

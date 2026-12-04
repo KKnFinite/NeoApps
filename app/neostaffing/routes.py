@@ -12,6 +12,7 @@ from flask import (
 )
 from flask_login import current_user, login_required
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from app.services.form_feedback import flash_form_feedback
 
 from app.extensions import db
 from app.services.operator_errors import safe_mutation_error
@@ -2570,8 +2571,9 @@ def create_person():
         return redirect(_people_return_url())
     else:
         if shared:
+            flash_form_feedback("staffing-editor", "Person added.")
             return jsonify(ok=True, person_id=person.id)
-        flash("Person added.", "success")
+        flash_form_feedback(f"staffing-create-{creation_flow}", "Person added.")
         url = _people_return_url(creation_flow=creation_flow)
         if inline:
             return jsonify(ok=True, redirect_url=url)
@@ -2604,10 +2606,11 @@ def create_people_bulk():
         db.session.rollback()
         message = safe_mutation_error(error, "create people bulk")
         if request.form.get("inline_create") == "1":
-            return _person_validation_response(error, message, "employee_rows")
+            field = "employee_rows" if isinstance(error, (ValueError, IntegrityError)) else None
+            return _person_validation_response(error, message, field)
         flash(message, "error")
     else:
-        flash(f"Added {len(people)} employees.", "success")
+        flash_form_feedback("staffing-bulk", f"Added {len(people)} employees.")
         if request.form.get("inline_create") == "1":
             return jsonify(ok=True, redirect_url=_people_return_url(creation_flow="bulk"))
     return redirect(_people_return_url(creation_flow="bulk"))
@@ -2662,7 +2665,10 @@ def update_person(person_id):
             db.session.rollback()
             return _person_validation_response(error, safe_mutation_error(error, "save employee"))
         if old_classification != person.classification:
-            flash("Classification saved. Review this employee’s assignments and add any new assignment separately.", "success")
+            flash_form_feedback("staffing-editor",
+                "Classification saved. Review this employee’s assignments and add any new assignment separately.")
+        else:
+            flash_form_feedback("staffing-editor", "Employee saved.")
         return jsonify(ok=True, person_id=person.id)
     return _mutate_to_people(
         lambda: staffing_service.update_person(person, request.form, allow_classification_change=False),

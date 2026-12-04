@@ -2,6 +2,7 @@ from app.services.neoscorpion_fueling_status import aircraft_arrival_ready
 from app.services.neoscorpion_tail_notes import tail_notes_revision
 from app.services.neoscorpion_dispatch_fragments import panel_content, spear_fragments, DispatchParts, template_context as dispatch_template_context
 from app.services.neoscorpion_admin_forms import (SettingsConflict, guard_settings, admin_form_context, truck_integrity_message)
+from app.services.form_feedback import flash_form_feedback
 from flask import send_file, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user
 from sqlalchemy.exc import IntegrityError
@@ -1618,9 +1619,9 @@ def truck_manager():
             db.session.commit()
         except (IntegrityError, ValueError) as exc:
             db.session.rollback()
-            flash(str(exc) if isinstance(exc, ValueError) else truck_integrity_message(exc), "error")
+            flash_form_feedback("scorpion-admin", str(exc) if isinstance(exc, ValueError) else truck_integrity_message(exc), "error")
             return _truck_manager_response(gateway, access, status_code=400)
-        flash(success_message, "success")
+        flash_form_feedback("scorpion-trucks", success_message)
         return redirect(url_for("neoscorpion.truck_manager"))
 
     if not access["can_view"]:
@@ -1656,13 +1657,13 @@ def settings():
                     if isinstance(exc, ValueError)
                     else "APU rates changed. Reload Settings and try again."
                 )
-                flash(message, "error")
+                flash_form_feedback("scorpion-admin", message, "error")
                 return _settings_response(gateway, access, status_code=409 if isinstance(exc, SettingsConflict) else 400)
             if result.changed:
                 db.session.commit()
-                flash("AIRCRAFT APU RATES SAVED.", "success")
+                flash_form_feedback("scorpion-save_apu_rates", "AIRCRAFT APU RATES SAVED.")
             else:
-                flash("NO AIRCRAFT APU RATE CHANGES.", "info")
+                flash_form_feedback("scorpion-save_apu_rates", "NO AIRCRAFT APU RATE CHANGES.", "info")
             return redirect(url_for("neoscorpion.settings"))
 
         if action == "save_assignment_planning_settings":
@@ -1684,13 +1685,13 @@ def settings():
                     if isinstance(exc, ValueError)
                     else "Assignment planning settings changed. Reload Settings and try again."
                 )
-                flash(message, "error")
+                flash_form_feedback("scorpion-admin", message, "error")
                 return _settings_response(gateway, access, status_code=409 if isinstance(exc, SettingsConflict) else 400)
             if result.changed:
                 db.session.commit()
-                flash("ASSIGNMENT PLANNING SETTINGS SAVED.", "success")
+                flash_form_feedback("scorpion-save_assignment_planning_settings", "ASSIGNMENT PLANNING SETTINGS SAVED.")
             else:
-                flash("NO ASSIGNMENT PLANNING SETTING CHANGES.", "info")
+                flash_form_feedback("scorpion-save_assignment_planning_settings", "NO ASSIGNMENT PLANNING SETTING CHANGES.", "info")
             return redirect(url_for("neoscorpion.settings"))
 
         if not access["can_edit"]:
@@ -1702,10 +1703,11 @@ def settings():
             save_settings(gateway, request.form)
         except ValueError as exc:
             db.session.rollback()
-            flash(str(exc), "error")
-            return _settings_response(gateway, access, status_code=409 if isinstance(exc, SettingsConflict) else 400)
+            flash_form_feedback("scorpion-admin", str(exc), "error")
+            return _settings_response(gateway, access, status_code=409 if isinstance(exc, SettingsConflict) else 400,
+                                      error_field=getattr(exc, "field", None))
         db.session.commit()
-        flash("NEOSCORPION SETTINGS SAVED.", "success")
+        flash_form_feedback("scorpion-save_settings", "NEOSCORPION SETTINGS SAVED.")
         return redirect(url_for("neoscorpion.settings"))
 
     if not access["can_view"]:
@@ -1737,15 +1739,17 @@ def spear_settings():
                     _backfill_learning_after_enable(gateway, operation.id)
         except (IntegrityError, ValueError) as exc:
             db.session.rollback()
-            flash(
+            flash_form_feedback("scorpion-admin",
                 str(exc) if isinstance(exc, ValueError) else "SPEAR settings changed. Reload and try again.",
                 "error",
             )
             return _spear_settings_response(gateway, access, status_code=409 if isinstance(exc, SettingsConflict) else 400)
         db.session.commit()
-        flash("SPEAR SETTINGS SAVED." if result.changed else "NO SPEAR SETTING CHANGES.", "success" if result.changed else "info")
+        message = "SPEAR SETTINGS SAVED." if result.changed else "NO SPEAR SETTING CHANGES."
         if result.automation_just_enabled:
+            flash(message, "success")
             return redirect(url_for("neoscorpion.fuel_dispatch"))
+        flash_form_feedback("scorpion-spear", message, "success" if result.changed else "info")
         return redirect(url_for("neoscorpion.spear_settings"))
 
     if not access["can_view"]:
@@ -2315,9 +2319,10 @@ def _truck_manager_response(gateway, access, status_code=200):
     return response, status_code
 
 
-def _settings_response(gateway, access, status_code=200):
+def _settings_response(gateway, access, status_code=200, *, error_field=None):
     admin = admin_form_context(gateway, ('save_settings', 'save_assignment_planning_settings', 'save_apu_rates'),
-        status_code, can_edit=access['can_edit'] or (access['can_view'] and user_can(APU_RATES_EDIT_PERMISSION)))
+        status_code, can_edit=access['can_edit'] or (access['can_view'] and user_can(APU_RATES_EDIT_PERMISSION)),
+        error_field=error_field)
     response = render_template(
         "neonodes/neoscorpion/settings.html",
         gateway=gateway,

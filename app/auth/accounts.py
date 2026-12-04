@@ -16,6 +16,7 @@ from app.services.account_foundation import AccountConflict
 from app.services.account_security import guard_node_change, lock_administration, platform_grandmaster, record_security_change
 from app.services.access_control import get_current_gateway
 from app.services.auth_session_security import rotate_user_session_version
+from app.services.form_feedback import flash_form_feedback
 from app.services.accounts_workspace import (CRYOCHECK_URL, authorized_applications, available_applications,
     application_decision_reason, close_open_attempt, lock_self, new_attempt, preference, require_available_app, review_token, save_preferences, verify_review)
 from app.services.grandmaster_commissioning import may_commission
@@ -445,5 +446,5 @@ def my_account_preferences():
     except (ValueError, SQLAlchemyError) as error:
         db.session.rollback()
         return render_template("auth/accounts/conflict.html", target_user=None, error=str(error) if isinstance(error, ValueError) else "Preferences could not be saved.", draft={}, **_tabs("")), 409 if isinstance(error, AccountConflict) else 400
-    flash("Preferences saved.", "info")
+    flash_form_feedback("account-preferences", "Preferences saved.")
     return redirect(url_for("auth.my_account", _anchor="preferences"))

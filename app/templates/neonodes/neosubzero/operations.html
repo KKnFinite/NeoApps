@@ -28,10 +28,10 @@
             <strong>DEICE DATA</strong>
             <dl>{% for label, count in deice_counts %}<div><dt>{{ label }}</dt><dd>{{ count }}</dd></div>{% endfor %}</dl>
         </div>
-        <p class="ops-feedback" data-ops-feedback role="status" hidden></p>
+        <p class="ops-feedback form-feedback" data-ops-feedback role="status" hidden></p>
     </div>
     {% else %}
-    <p class="ops-feedback" data-ops-feedback role="status" hidden></p>
+    <p class="ops-feedback form-feedback" data-ops-feedback role="status" hidden></p>
     {% endif %}
     {% if mode == 'outbound' %}<details data-ops-plan-skips hidden><summary></summary><ul></ul></details>{% endif %}
     {% if not operation %}<p class="neosubzero-empty">No current sort.</p>{% endif %}
@@ -59,5 +59,5 @@
     {% if mode == 'pretreat' %}<p class="neosubzero-empty" data-ops-search-empty role="status" hidden>No Pretreat missions match your search.</p>{% endif %}
 </section>
 <script src="{{ url_for('static',live='20261101-poll-v1', filename='js/neosubzero_departure.js', hours='20261121',ops='20261117-outbound-v1') }}" defer></script>
-<script src="{{ url_for('static',live='20261101-poll-v1', filename='js/neosubzero_operations.js',v='deice-172') }}" defer></script>
+<script src="{{ url_for('static',live='20261101-poll-v1', filename='js/neosubzero_operations.js',v='feedback-191') }}" defer></script>
 {% endblock %}

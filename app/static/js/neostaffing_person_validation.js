@@ -5,7 +5,6 @@
     initial_assignment_unit_ids: '[data-assignment-search]',
     initial_work_area_unit_id: '[data-employee-area-search], [data-employee-start]',
   };
-  let nextError = 0;
 
   function checkSeniority(input) {
     const text = input.value.trim();
@@ -33,35 +32,8 @@
   function attach(form) {
     const summary = form.querySelector('[data-person-save-error], [data-employee-error]');
     const date = form.elements.seniority_date;
-    const errors = new Map();
-    function clear(input) {
-      const error = errors.get(input);
-      if (!error) return;
-      error.remove();
-      input.removeAttribute('aria-invalid');
-      const descriptions = (input.getAttribute('aria-describedby') || '').split(' ').filter(id => id && id !== error.id);
-      if (descriptions.length) input.setAttribute('aria-describedby', descriptions.join(' '));
-      else input.removeAttribute('aria-describedby');
-      errors.delete(input);
-    }
-    function mark(input, message) {
-      clear(input);
-      const error = document.createElement('span');
-      error.id = `staffing-person-error-${++nextError}`;
-      error.className = 'neostaffing-person-field-error';
-      error.textContent = message;
-      error.setAttribute('role', 'alert');
-      input.setAttribute('aria-invalid', 'true');
-      input.setAttribute('aria-describedby', [input.getAttribute('aria-describedby'), error.id].filter(Boolean).join(' '));
-      input.after(error);
-      errors.set(input, error);
-    }
-    function focus(input) {
-      for (let parent = input.parentElement; parent; parent = parent.parentElement) {
-        if (parent instanceof HTMLDetailsElement) parent.open = true;
-      }
-      input.focus();
-    }
+    const {focus, status} = window.NeoFormFeedback;
+    const {clear, mark, clearAll} = window.NeoFormFeedback.attach(form);
     function show(message, fieldErrors = {}) {
       const targets = new Map();
       for (const [field, reason] of Object.entries(fieldErrors)) {
@@ -74,8 +46,7 @@
       const first = Array.from(form.elements).find(input => targets.has(input));
       if (first) focus(first);
       else {
-        summary.textContent = message;
-        summary.hidden = false;
+        status(summary, message, 'error');
         focus(summary);
       }
     }
@@ -103,7 +74,7 @@
     return {
       show,
       validate() {
-        for (const input of errors.keys()) clear(input);
+        clearAll();
         summary.hidden = true;
         const dateError = date ? checkSeniority(date) : '';
         for (const input of form.elements) {

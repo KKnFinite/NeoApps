@@ -1,3 +1,4 @@
+{% from "_form_feedback.html" import receipts %}
 {% macro employee(entry, editable, draggable=false) -%}
 <a class="shift-door-person{% if entry.flow_color %} is-{{ entry.flow_color }}{% endif %}" data-roster-person="{{ entry.person.id }}" data-person-name="{{ entry.person.full_name }}" data-person-last="{{ entry.person.last_name.casefold() }}" data-person-first="{{ entry.person.first_name.casefold() }}" data-ballmat-start="{{ 'true' if shift_work_area_type(entry.assignment.work_area) == 'Ballmat' else 'false' }}" data-flow-color="{{ entry.flow_color }}" data-final-door="{{ entry.plan.final_door_work_area_id if entry.plan else '' }}" data-flow-version="{{ entry.version }}" href="{{ url_for('neostaffing.shift_flow', person_id=entry.person.id) }}"{% if editable and draggable %} draggable="true"{% endif %}>
   {{ entry.person.full_name }}<span class="shift-flow-warning" data-flow-warning role="img"{% if not entry.flow_warning %} hidden{% endif %} title="{{ entry.flow_warning }}" aria-label="Incomplete Shift Flow: {{ entry.flow_warning }}">!</span>
@@ -9,6 +10,7 @@
   <div class="shift-door-controls">
     <label class="shift-door-search">FIND EMPLOYEE <input type="search" data-roster-search autocomplete="off" placeholder="Search name" aria-label="Find employee in Final Doors or Needs Assignment"></label>
     {% if can_edit_shift_flow %}<button type="button" data-employee-add="shift">+ ADD EMPLOYEE</button>{% endif %}
+    {{ receipts("staffing-editor") }}
     <div class="shift-door-search-results" aria-live="polite"><button type="button" data-search-previous aria-label="Previous matching employee" disabled>‹</button><span data-search-status></span><button type="button" data-search-next aria-label="Next matching employee" disabled>›</button></div>
     <div class="shift-door-paging" data-roster-paging hidden>
       <button type="button" data-roster-previous aria-label="Previous doors">‹</button>

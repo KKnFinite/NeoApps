@@ -10,9 +10,10 @@
         let commonVersion = config.commonVersion || '';
         const empty = {pure: '--', mix: '--'};
         const work = new WeakMap();
-        const message = (selector, text, state = '') => {
-            const el = form.querySelector(selector);
-            if (el) { el.textContent = text; el.hidden = !text; el.dataset.state = state; }
+        const message = (select, text, state = '') => {
+            const slot = select.closest('[data-lineup-assignment-slot]');
+            const el = slot?.querySelector('[data-lineup-slot-feedback]');
+            global.NeoFormFeedback.status(el, text, state);
         };
         const paintTimes = (select) => select.closest('[data-lineup-assignment-slot]')
             ?.querySelectorAll('[data-pull-time-key]').forEach(el => {
@@ -61,8 +62,7 @@
             const body = new FormData();
             body.set('field', select.name); body.set('destination', destination);
             body.set('original', originalInput(select).value);
-            message('[data-lineup-autosave-error]', '');
-            message('[data-lineup-autosave-status]', 'SAVING', 'saving');
+            message(select, 'SAVING');
             let success = false;
             try {
                 const response = await fetch(form.dataset.lineupAutosaveUrl, {
@@ -81,13 +81,12 @@
                     paintTimes(select);
                 }
                 success = true;
-                message('[data-lineup-autosave-status]', 'SAVED', 'saved');
+                message(select, 'SAVED', 'success');
             } catch (error) {
                 // Retain the unsaved choice; never replay a conflict or roll it
                 // back with an older response. The normal error remains visible.
                 state.desired = null;
-                message('[data-lineup-autosave-status]', '');
-                message('[data-lineup-autosave-error]', error.message, 'error');
+                message(select, error.message, 'error');
             } finally {
                 state.saving = false;
                 delete select.dataset.lineupSaving;
