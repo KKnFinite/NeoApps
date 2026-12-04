@@ -3,11 +3,13 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='css/14-neoscorpion.css',v='vendor-20261015') }}">
 <link rel="stylesheet" href="{{ url_for('static',filename='css/26-neoscorpion.css',v='vendor-20261015') }}">
 <link rel="stylesheet" href="{{ url_for('static',filename='css/neoscorpion_vendor.css',v='20261124-outbound') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/interaction_states.css',v='feedback-191') }}">
+<script src="{{ url_for('static', filename='js/form_feedback.js', v='191-form-submitters') }}" defer></script>
 {% if view_as %}<link rel="stylesheet" href="{{ url_for('static',filename='css/accounts_view_as.css',v=config.STATIC_ASSET_VERSION) }}">{% endif %}
 {% block extra_head %}{% endblock %}</head>
 <body class="vendor-driver{% if view_as_fueler %} view-as-fueler blueprint-neoscorpion{% endif %}"><main{% block main_attributes %}{% endblock %}>
 {% if view_as %}{% include 'auth/accounts/_view_as_banner.html' %}{% endif %}
 <header class="vendor-header"><h1>NeoScorpion</h1>
 {% if not view_as %}{% block sign_out %}{% endblock %}{% endif %}</header>
-{% if not view_as %}{% for category,message in get_flashed_messages(with_categories=true) %}<p role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</p>{% endfor %}{% endif %}
+{% if not view_as %}{% for category,message in get_flashed_messages(with_categories=true) if not category.startswith('form:') %}<p role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</p>{% endfor %}{% endif %}
 {% block content %}{% endblock %}</main>{% block scripts %}{% endblock %}</body></html>

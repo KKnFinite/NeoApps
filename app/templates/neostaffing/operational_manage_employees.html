@@ -68,12 +68,13 @@
                                     <span>{{ row.assignment_label }}</span>
                                     {% elif can_edit_attendance and row.status_writable and row.get('authorized', True) %}
                                     <input type="hidden" name="original_{{ row.person.id }}" value="{{ row.original_snapshot }}">
-                                    <select name="status_{{ row.person.id }}" aria-label="Attendance for {{ row.person.full_name }}">
+                                    <select name="status_{{ row.person.id }}" aria-label="Attendance for {{ row.person.full_name }}" aria-describedby="attendance-feedback-{{ row.person.id }}">
                                         <option value="">Unmarked</option>
                                         {% for value, label in attendance.status_choices %}
                                         <option value="{{ value }}" {% if row.status == value %}selected{% endif %}>{{ label }}</option>
                                         {% endfor %}
                                     </select>
+                                    <span id="attendance-feedback-{{ row.person.id }}" class="form-feedback form-feedback-field" data-attendance-save-status role="status" hidden></span>
                                     {% else %}
                                     <span class="neostaffing-operational-status is-readonly">{{ row.status_label }}</span>
                                     {% endif %}
@@ -86,9 +87,6 @@
                         </tbody>
                     </table>
                 </div>
-                {% if attendance.operation and can_edit_attendance %}
-                <p role="status" aria-live="polite" data-attendance-save-status></p>
-                {% endif %}
             {% if attendance.operation %}</form>{% else %}</div>{% endif %}
         </section>
 
@@ -121,5 +119,5 @@
     <div class="neostaffing-operational-empty">No current Night Sort.</div>
     {% endif %}
 </section>
-<script src="{{ url_for('static', filename='js/neostaffing_node_attendance.js', v='20260915') }}" defer></script>
+<script src="{{ url_for('static', filename='js/neostaffing_node_attendance.js', v='feedback-191') }}" defer></script>
 {% endblock %}

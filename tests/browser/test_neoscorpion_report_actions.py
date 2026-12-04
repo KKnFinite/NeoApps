@@ -6,6 +6,7 @@ import subprocess
 import threading
 import unittest
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from jinja2 import ChoiceLoader, DictLoader
 from playwright.sync_api import sync_playwright, expect
@@ -17,6 +18,7 @@ from app.services import neoscorpion as fuel
 from app.services.neoscorpion_assets import record_nightly_operational_change
 from tests import test_neoscorpion_dispatch_details as cases
 from tests import test_neoscorpion_dispatch_planning as fixtures
+from tests.test_neorain_sort_refresh import configure_sort_window
 
 EVIDENCE = Path('instance/browser-evidence/report-actions')
 BASELINE = '02f7c1be08eeccec53883476ad97099d93a485d3'
@@ -39,6 +41,9 @@ class ReportActionsBrowserTest(unittest.TestCase):
         app.config.update(LIVE_SCREEN_REFRESH_INTERVAL_MS=0,
                           GOOGLE_MOTHERBRAIN_IMPORT_ENABLED=False,
                           GOOGLE_MOTHERBRAIN_READER_ENABLED=False, FLIGHT_API_ENABLED=False)
+        _, opening = configure_sort_window(case.gateway, case.operation.sort_date)
+        inside = opening.replace(tzinfo=ZoneInfo('America/Chicago')) + timedelta(minutes=15)
+        app.config['CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE'] = inside
         loader = app.jinja_env.loader
         old = subprocess.check_output(['git','show',BASELINE+':app/templates/neonodes/neoscorpion/_dispatch_operations.html']).decode()
         old_css = subprocess.check_output(['git','show',BASELINE+':app/static/css/26-neoscorpion.css']).decode()
@@ -58,6 +63,7 @@ class ReportActionsBrowserTest(unittest.TestCase):
                     page.goto(origin+'/login');page.locator('[name=email]').fill(case.dispatcher.email)
                     page.locator('[name=password]').fill('TestPassword123!')
                     page.locator('button[type=submit]').click();page.wait_for_url(lambda u:'/login' not in u)
+                    page.clock.install(time=inside)
                     page.evaluate("localStorage.setItem('neoapps.neoscorpion.spear-splash.v1','seen')")
                     def operations():
                         page.goto(origin+'/neoscorpion/fuel-dispatch')
@@ -80,11 +86,11 @@ class ReportActionsBrowserTest(unittest.TestCase):
                     page.route('**/css/26-neoscorpion.css*',lambda route:route.fulfill(body=old_css,content_type='text/css'))
                     ops=operations();ops.screenshot(path=str(EVIDENCE/f'{engine}-operations-before.png'))
                     app.jinja_env.loader=loader;app.jinja_env.cache.clear();page.unroute('**/css/26-neoscorpion.css*')
-                    app.config['LIVE_SCREEN_REFRESH_INTERVAL_MS']=1000
+                    app.config['LIVE_SCREEN_REFRESH_INTERVAL_MS']=5000
                     ops=operations()
                     expect(ops.locator('[data-fuel-data-open]')).to_have_count(0)
                     buttons=ops.locator('[data-operation-toggle]')
-                    self.assertEqual(buttons.count(),3)
+                    expect(buttons).to_have_text(['REMOVE ASSIGNMENT', 'PLAN ANOTHER TRUCK', 'START UPLIFT', 'START DEFUEL'])
                     self.assertEqual(ops.locator('summary').count(),0)
                     positions=buttons.evaluate_all('es=>es.map(e=>e.getBoundingClientRect().top)')
                     self.assertLessEqual(max(positions)-min(positions),1)
@@ -101,6 +107,7 @@ class ReportActionsBrowserTest(unittest.TestCase):
                         content_type='application/json',body='{"error":"Fixture stale plan; review refreshed state."}'))
                     planner.locator('form button').click()
                     expect(planner.locator('[data-lifecycle-status]')).to_contain_text('Fixture stale plan')
+                    expect(planner.locator('[data-lifecycle-status]')).to_have_css('color', 'rgb(255, 176, 184)')
                     expect(select).to_have_value(choice)
                     page.unroute('**/fuel-dispatch/pending-uplift')
                     with page.expect_response(lambda r:'live-panel' in r.url):
@@ -135,6 +142,17 @@ class ReportActionsBrowserTest(unittest.TestCase):
                         if kind=='defuel':
                             expect(form.locator('[name=assigned_fueler_user_id]')).to_be_visible()
                             expect(form.locator('[name=assigned_truck_id]')).to_be_visible()
+                    uplift_form = ops.locator('[data-console-section="start-uplift"] form')
+                    target = uplift_form.locator('[name=required_fuel]')
+                    target.fill("42.777")
+                    with page.expect_response(lambda r:r.request.method=="POST" and r.url.endswith("/start-follow-up")) as rejected:
+                        uplift_form.get_by_role('button', name="START UPLIFT").click()
+                    self.assertEqual(rejected.value.status, 400)
+                    expect(target).to_have_value("42.777")
+                    expect(target).to_be_focused()
+                    expect(uplift_form.locator('[name=required_fuel] + .form-feedback-field')).to_have_css('color','rgb(255, 176, 184)')
+                    expect(ops.locator('[data-console-section="start-defuel"] [name=required_fuel]')).to_have_value("42.7")
+                    target.fill("42.7")
                     for width,height in ((1920,900),(1920,1080),(1366,768),(3840,2160),(1024,768)):
                         page.set_viewport_size({'width':width,'height':height})
                         self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width+1)
@@ -174,6 +192,17 @@ class ReportActionsBrowserTest(unittest.TestCase):
                         if width==390:
                             page.locator('.neoscorpion-report-table-wrap').evaluate('e=>e.scrollLeft=e.scrollWidth')
                             page.screenshot(path=str(EVIDENCE/f'{engine}-report-mobile-fob.png'),full_page=True)
+                    page.set_viewport_size({'width':1440,'height':900})
+                    ops = operations()
+                    uplift = ops.locator('[data-console-section="start-uplift"]')
+                    if uplift.locator('[data-operation-toggle]').get_attribute('aria-expanded') != 'true':
+                        uplift.locator('[data-operation-toggle]').click()
+                    uplift.locator('[name=required_fuel]').fill("42.7")
+                    with page.expect_response(lambda r:r.request.method=="POST" and r.url.endswith("/start-follow-up")) as confirmed:
+                        uplift.locator('form').get_by_role('button', name="START UPLIFT").click()
+                    self.assertEqual(confirmed.value.status, 200)
+                    receipt = page.get_by_role('status').filter(has_text="UPLIFT STARTED.").first
+                    expect(receipt).to_have_css('color','rgb(162, 242, 196)')
                     self.assertEqual(errors,[])
                 finally:browser.close()
         finally:

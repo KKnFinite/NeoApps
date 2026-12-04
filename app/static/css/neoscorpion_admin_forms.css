@@ -1,5 +1,6 @@
 /* Failed-submit feedback only. The separate Settings layout is unchanged. */
 [data-admin-form-error] {
+    grid-column: 1 / -1;
     box-sizing: border-box;
     min-width: 0;
     width: 100%;

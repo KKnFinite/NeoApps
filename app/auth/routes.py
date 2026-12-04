@@ -3,13 +3,14 @@ from functools import wraps
 import re
 from types import SimpleNamespace
 
-from flask import Response, abort, current_app, flash, redirect, render_template, request, session, url_for
+from flask import Response, abort, current_app, flash, g, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required, login_user, logout_user
 from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.auth import bp
 from app.extensions import db
+from app.services.form_feedback import FormFieldError, contextual_form_error, flash_form_feedback
 from app.models import GatewayMembership, GatewayNodeRole, NeoNode, PermissionRule, PortalAppAccess, User
 from app.models.user import MANAGEMENT_LEVELS, ROLE_LEVELS
 from app.services import email_service
@@ -62,8 +63,10 @@ from app.services.auth_rate_limits import (
     reserve_registration_attempt,
 )
 from app.services.csrf import clear_csrf_session_state, csrf_renewal_response
+from app.services.form_feedback import flash_form_feedback
 from app.services.password_policy import (
     PASSWORD_POLICY_GUIDANCE,
+    PasswordPolicyError,
     set_user_password,
     user_requires_password_change,
 )
@@ -225,8 +228,7 @@ def login():
         client_ip = client_ip_for_request(request)
 
         if login_is_limited(client_ip, login_identifier):
-            flash("Invalid email or password.", "error")
-            return render_template("auth/login.html"), 401
+            return render_template("auth/login.html", login_email=email, form_error="Invalid email or password."), 401
 
         user = _find_user_by_login(login_identifier) if login_identifier else None
 
@@ -237,20 +239,19 @@ def login():
         if not credentials_valid or temporary_password_is_expired(user):
             record_login_failure(client_ip, login_identifier)
             db.session.commit()
-            flash("Invalid email or password.", "error")
-            return render_template("auth/login.html"), 401
+            return render_template("auth/login.html", login_email=email, form_error="Invalid email or password."), 401
 
         if vendor and not vendor.enabled:
-            flash("Your NeoScorpion driver account is disabled. Contact Dispatch for help.", "error")
-            return render_template("auth/login.html"), 403
+            return render_template("auth/login.html", login_email=email,
+                form_error="Your NeoScorpion driver account is disabled. Contact Dispatch for help."), 403
         if vendor and not user.email_verified_at:
-            flash("Verify your NeoApps email before signing in.", "error")
-            return render_template("auth/login.html"), 403
+            return render_template("auth/login.html", login_email=email,
+                form_error="Verify your NeoApps email before signing in."), 403
         if not password_session_allowed(user):
             # The shared login has no MFA challenge handler. A password alone
             # must never establish a session for an account that requires MFA.
-            flash("This account requires additional verification. Contact your NeoApps administrator.", "error")
-            return render_template("auth/login.html"), 403
+            return render_template("auth/login.html", login_email=email,
+                form_error="This account requires additional verification. Contact your NeoApps administrator."), 403
 
         clear_login_failures(client_ip, login_identifier)
         login_user(user)
@@ -261,8 +262,7 @@ def login():
             db.session.commit()
         except SQLAlchemyError:
             db.session.rollback()
-            flash("Login failed. Please try again.", "error")
-            return render_template("auth/login.html"), 500
+            return render_template("auth/login.html", login_email=email, form_error="Login failed. Please try again."), 500
 
         if user_requires_password_change(user):
             establish_authenticated_session(
@@ -380,14 +380,14 @@ def create_account():
             current_app.logger.warning(
                 "Registration admission unavailable: exception_class=%s", type(error).__name__
             )
-            flash("Account requests are temporarily unavailable. Please try again later.", "error")
             return render_template(
                 "auth/create_account.html", app_definitions=portal_app_definitions(), form=form,
+                form_error="Account requests are temporarily unavailable. Please try again later.",
             ), 503, {"Retry-After": "60", "Cache-Control": "no-store"}
         if retry_after:
-            flash("Too many account requests. Please wait before trying again or contact an administrator.", "error")
             return render_template(
                 "auth/create_account.html", app_definitions=portal_app_definitions(), form=form,
+                form_error="Too many account requests. Please wait before trying again or contact an administrator.",
             ), 429, {"Retry-After": str(retry_after), "Cache-Control": "no-store"}
         try:
             user = _build_user_from_account_form(form)
@@ -405,29 +405,29 @@ def create_account():
             db.session.commit()
         except ValueError as error:
             db.session.rollback()
-            flash(str(error), "error")
             return render_template(
                 "auth/create_account.html",
                 app_definitions=portal_app_definitions(),
                 form=form,
+                form_error=str(error), form_field=getattr(error, "field", None),
             ), 400
         except IntegrityError:
             # A concurrent registration can pass the preflight identity check.
             # Keep that database-level uniqueness outcome indistinguishable too.
             db.session.rollback()
-            flash(GENERIC_REGISTRATION_CONFLICT_RESPONSE, "error")
             return render_template(
                 "auth/create_account.html",
                 app_definitions=portal_app_definitions(),
                 form=form,
+                form_error=GENERIC_REGISTRATION_CONFLICT_RESPONSE,
             ), 400
         except SQLAlchemyError:
             db.session.rollback()
-            flash("Account creation failed. Please try again.", "error")
             return render_template(
                 "auth/create_account.html",
                 app_definitions=portal_app_definitions(),
                 form=form,
+                form_error="Account creation failed. Please try again.",
             ), 500
 
         email_service.send_email_verification(user, raw_token)
@@ -514,8 +514,7 @@ def forgot_password():
             elif eligible:
                 email_service.send_password_reset(user, raw_token)
 
-        flash(GENERIC_RESET_RESPONSE, "info")
-        return render_template("auth/forgot_password.html", submitted=True)
+        return render_template("auth/forgot_password.html", submitted=True, reset_message=GENERIC_RESET_RESPONSE)
 
     return render_template("auth/forgot_password.html", submitted=False)
 
@@ -527,9 +526,10 @@ def _password_recovery_allowed(user):
 
 @bp.route("/reset-password/<token>", methods=["GET", "POST"])
 def reset_password(token):
-    def render_reset(valid):
+    def render_reset(valid, *, error="", field=None):
         return render_template("auth/reset_password.html", token=token,
-                                  valid=valid, password_policy_guidance=PASSWORD_POLICY_GUIDANCE)
+                               valid=valid, password_policy_guidance=PASSWORD_POLICY_GUIDANCE,
+                               password_error=error, invalid_password_field=field)
 
     submitting = request.method == "POST"
     try:
@@ -553,16 +553,16 @@ def reset_password(token):
     except ValueError as error:
         # A policy rejection undoes the claim so the password can be corrected.
         db.session.rollback()
-        flash(str(error), "error")
-        return render_reset(True), 400
+        if isinstance(error, PasswordPolicyError):
+            return render_reset(True, error=str(error), field=error.field), 400
+        return render_reset(True, error="The password could not be reset. Check the reset link and try again."), 400
     except SQLAlchemyError:
         db.session.rollback()
         current_app.logger.warning("Password reset transaction could not be confirmed.")
-        flash("Password reset could not be confirmed. Try signing in or request a new reset link.", "error")
-        return render_reset(True), 500
+        return render_reset(True, error="Password reset could not be confirmed. Try signing in or request a new reset link."), 500
 
     if submitting:
-        flash("Password reset complete. You can log in now.", "info")
+        flash_form_feedback("login", "Password reset complete. You can log in now.")
         return redirect(url_for("auth.login"))
     return render_reset(True)
 
@@ -573,42 +573,39 @@ def change_password():
     forced_change = user_requires_password_change(
         current_user
     ) and forced_password_change_session_is_fresh(session, current_user)
+    def render_change(*, error="", field=None):
+        return render_template("auth/change_password.html",
+                               password_policy_guidance=PASSWORD_POLICY_GUIDANCE,
+                               require_current_password=not forced_change,
+                               password_error=error, invalid_password_field=field)
+
     if request.method == "POST":
         if not forced_change and not current_user.check_password(
             request.form.get("current_password", "")
         ):
-            flash("Current password is incorrect.", "error")
-            return render_template(
-                "auth/change_password.html",
-                password_policy_guidance=PASSWORD_POLICY_GUIDANCE,
-                require_current_password=True,
-            ), 400
+            return render_change(error="Current password is incorrect.", field="current_password"), 400
 
         password = request.form.get("password", "")
         confirm_password = request.form.get("confirm_password", "")
         try:
             set_user_password(current_user, password, confirm_password)
-        except ValueError as error:
-            flash(str(error), "error")
-            return render_template(
-                "auth/change_password.html",
-                password_policy_guidance=PASSWORD_POLICY_GUIDANCE,
-                require_current_password=not forced_change,
-            ), 400
+            current_user.password_reset_required = False
+            current_user.password_policy_update_required = False
+            current_user.temporary_password_expires_at = None
+            db.session.commit()
+        except PasswordPolicyError as error:
+            db.session.rollback()
+            return render_change(error=str(error), field=error.field), 400
+        except SQLAlchemyError:
+            db.session.rollback()
+            current_app.logger.warning("Password change transaction could not be confirmed.")
+            return render_change(error="Password change could not be confirmed. Check your sign-in before retrying."), 503
 
-        current_user.password_reset_required = False
-        current_user.password_policy_update_required = False
-        current_user.temporary_password_expires_at = None
-        db.session.commit()
         establish_authenticated_session(session, current_user)
-        flash("Password changed.", "info")
+        flash("Password changed.", "success")
         return redirect(_authenticated_landing_url(current_user))
 
-    return render_template(
-        "auth/change_password.html",
-        password_policy_guidance=PASSWORD_POLICY_GUIDANCE,
-        require_current_password=not forced_change,
-    )
+    return render_change()
 
 
 @bp.route("/portal/manage")
@@ -722,11 +719,16 @@ def permission_rules():
             lock_administration()
             _apply_permission_rule_form()
             db.session.commit()
-            flash("Permission rules updated.", "info")
+            flash_form_feedback("permission-rules", "Permission rules updated.")
             return redirect("/accounts/security/permissions" if workspace else url_for("auth.permission_rules"))
         except ValueError as error:
             db.session.rollback()
-            flash(str(error), "error")
+            if g.get("contextual_form_key"):
+                return contextual_form_error(error, str(error), 400)
+            policy_error = str(error)
+            policy_field = getattr(error, "field", None)
+    else:
+        policy_error = policy_field = None
 
     rules = scoped_rules()
     return render_template(
@@ -737,6 +739,7 @@ def permission_rules():
         rules=rules,
         workspace_tabs=_tabs("security")["workspace_tabs"] if workspace else [],
         active_tab="security", account_workspace=workspace,
+        policy_error=policy_error, policy_field=policy_field,
     )
 
 
@@ -758,6 +761,7 @@ def commission_platform_grandmaster(user_id):
         abort(403)
     target = User.query.get_or_404(user_id)
     status = 200
+    form_error = form_field = None
     if request.method == "POST":
         client_ip = client_ip_for_request(request)
         identifier = current_user.email
@@ -772,27 +776,27 @@ def commission_platform_grandmaster(user_id):
                 confirm_platform_authority=request.form.get("confirm_platform_authority", ""),
                 reason=request.form.get("reason", ""))
             db.session.commit()
-            flash("NeoApps platform Grandmaster commissioned. Existing sessions were invalidated; application and node grants were preserved.", "info")
+            flash_form_feedback("account-commission", "NeoApps platform Grandmaster commissioned. Existing sessions were invalidated; application and node grants were preserved.")
             return redirect(url_for("auth.account_profile", user_id=user_id, tab="security"))
         except ReauthenticationFailed as error:
             try:
                 record_login_failure(client_ip, identifier)
                 db.session.commit()
-                flash(str(error), "error")
+                form_error, form_field = str(error), "current_password"
                 status = 400
             except SQLAlchemyError:
                 db.session.rollback()
-                flash("Reauthentication could not be recorded. No change was made. Please retry.", "error")
+                form_error = "Reauthentication could not be recorded. No change was made. Please retry."
                 status = 503
         except CommissioningConflict as error:
-            flash(str(error), "error")
+            form_error = str(error)
             status = 409
         except CommissioningDenied as error:
-            flash(str(error), "error")
+            form_error, form_field = str(error), getattr(error, "field", None)
             status = 403
         except SQLAlchemyError:
             db.session.rollback()
-            flash("Commissioning could not be saved. No change was made. Please retry.", "error")
+            form_error = "Commissioning could not be saved. No change was made. Please retry."
             status = 503
         db.session.expire_all()
         if not may_initiate_commissioning(current_user):
@@ -802,9 +806,12 @@ def commission_platform_grandmaster(user_id):
         review_token = commissioning_review(current_user, target)
     except CommissioningDenied as error:
         return render_template("auth/commission_grandmaster.html", target_user=target,
-                               review_token=None, unavailable=str(error)), status if status != 200 else 409
+                               review_token=None, unavailable=form_error or str(error)), status if status != 200 else 409
     return render_template("auth/commission_grandmaster.html", target_user=target,
-                           review_token=review_token, unavailable=None), status
+                           review_token=review_token, unavailable=None, form_error=form_error,
+                           form_field=form_field, draft_reason=request.form.get("reason", ""),
+                           draft_target="" if status == 409 else request.form.get("confirmed_target_id", ""),
+                           draft_confirmed=status != 409 and request.form.get("confirm_platform_authority") == "yes"), status
 
 
 @bp.route("/admin/users/<int:user_id>/resend-verification", methods=["POST"])
@@ -815,13 +822,15 @@ def commission_platform_grandmaster(user_id):
 )
 def resend_user_verification_email(user_id):
     target_user = User.query.get_or_404(user_id)
+    destination = url_for("auth.user_detail", user_id=target_user.id,
+                          tab="security" if request.args.get("tab") == "security" else None)
 
     if target_user.email_verified_at:
-        flash("Email is already verified; no verification email was sent.", "info")
-        return redirect(url_for("auth.user_detail", user_id=target_user.id))
+        flash_form_feedback("account-verification", "Email is already verified.", "info")
+        return redirect(destination)
     if not target_user.email:
-        flash("This user has no email address; no verification email was sent.", "error")
-        return redirect(url_for("auth.user_detail", user_id=target_user.id))
+        flash_form_feedback("account-verification", "This user has no email address; no verification email was sent.", "error")
+        return redirect(destination)
 
     try:
         revoke_unused_email_verification_tokens(target_user)
@@ -833,8 +842,8 @@ def resend_user_verification_email(user_id):
             "Verification resend token creation failed for user id=%s.",
             target_user.id,
         )
-        flash("Verification email could not be prepared. Please try again.", "error")
-        return redirect(url_for("auth.user_detail", user_id=target_user.id))
+        flash_form_feedback("account-verification", "Verification email could not be prepared. Please try again.", "error")
+        return redirect(destination)
 
     try:
         delivery = email_service.send_email_verification(target_user, raw_token)
@@ -846,10 +855,10 @@ def resend_user_verification_email(user_id):
         delivery = {"sent": False}
 
     if delivery.get("sent"):
-        flash("Verification email sent.", "info")
+        flash_form_feedback("account-verification", "Verification email sent.")
     else:
-        flash("Verification email could not be delivered. No email was sent.", "error")
-    return redirect(url_for("auth.user_detail", user_id=target_user.id))
+        flash_form_feedback("account-verification", "Verification email could not be delivered. No email was sent.", "error")
+    return redirect(destination)
 
 
 @bp.post("/admin/users/<int:user_id>/account-type")
@@ -911,7 +920,7 @@ def edit_user(user_id):
             return _render_user_edit_form(target_user, gateway, membership, form), 400
 
         db.session.commit()
-        flash("User updated.", "info")
+        flash_form_feedback("account-legacy-identity", "User updated.")
         return redirect(url_for("auth.edit_user", user_id=target_user.id))
 
     return _render_user_edit_form(target_user, gateway, membership, form)
@@ -941,11 +950,13 @@ def user_roles(user_id):
             _apply_node_role_form(target_user, membership)
         except ValueError as error:
             db.session.rollback()
+            if g.get("contextual_form_key"):
+                return contextual_form_error(error, str(error), 400)
             flash(str(error), "error")
             return redirect(url_for("auth.user_roles", user_id=target_user.id))
 
         db.session.commit()
-        flash("Node roles updated.", "info")
+        flash_form_feedback(g.get("contextual_form_key") or "account-legacy-roles", "Node roles updated.")
         return redirect(url_for("auth.user_roles", user_id=target_user.id))
 
     return render_template(
@@ -1084,16 +1095,18 @@ def emergency_reset_user_password(user_id):
         confirm_password = request.form.get("confirm_password", "")
 
         if not reason:
-            flash("Emergency reset reason is required.", "error")
-            return render_template("auth/emergency_reset.html", target_user=target_user), 400
+            return render_template("auth/emergency_reset.html", target_user=target_user,
+                form_error="Emergency reset reason is required.", form_field="reason",
+                password_policy_guidance=PASSWORD_POLICY_GUIDANCE), 400
 
         try:
             set_user_password(target_user, password, confirm_password)
         except ValueError as error:
-            flash(str(error), "error")
             return render_template(
                 "auth/emergency_reset.html",
                 target_user=target_user,
+                form_error=str(error), form_field=getattr(error, "field", None),
+                reset_reason=reason,
                 password_policy_guidance=PASSWORD_POLICY_GUIDANCE,
             ), 400
 
@@ -1110,8 +1123,9 @@ def emergency_reset_user_password(user_id):
         record_security_change("emergency_password_reset", target_user, reason=reason)
         clear_login_identifier_failures(target_user.email, target_user.username)
         db.session.commit()
-        flash("Temporary password set. User must change it on next login.", "info")
-        return redirect(url_for("auth.user_detail", user_id=target_user.id))
+        flash_form_feedback("account-emergency-reset", "Temporary password set. User must change it on next login.")
+        return redirect(url_for("auth.user_detail", user_id=target_user.id,
+                                tab="security" if request.args.get("tab") == "security" else None))
 
     return render_template(
         "auth/emergency_reset.html",
@@ -1387,35 +1401,35 @@ def _build_user_from_account_form(form):
     last_name = form["last_name"].strip()
     employee_id = form["employee_id"].strip()
     if not re.fullmatch(r"(?:[0-9]{7}|[0-9]{10})", employee_id):
-        raise ValueError("Employee / UPS ID is required. Enter exactly 7 or 10 digits (1234567 or 1234567890), numbers only.")
+        raise FormFieldError("employee_id", "Employee / UPS ID is required. Enter exactly 7 or 10 digits (1234567 or 1234567890), numbers only.")
     account_type = form.get("account_type", "full")
     if account_type not in {"full", "fuel_driver", "vendor_supervisor"}:
-        raise ValueError("Choose Full NeoApps, Fuel Truck Driver or Vendor Supervisor.")
+        raise FormFieldError("account_type", "Choose Full NeoApps, Fuel Truck Driver or Vendor Supervisor.")
     if account_type != "full":
         if form["app_codes"] != ["neogateway"]:
             raise ValueError("Restricted account requests use NeoGateway access only.")
     password = request.form.get("password", "")
     confirm_password = request.form.get("confirm_password", "")
 
-    required_values = {
-        "First name": first_name,
-        "Last name": last_name,
-        "Supervisor / manager name": form["supervisor_name"].strip(),
-        "Email": email,
-        "Work area": form["work_area"].strip(),
-        "Reason for access": form["access_reason"].strip(),
-    }
-    missing = [label for label, value in required_values.items() if not value]
+    required_values = (
+        ("first_name", "First name", first_name),
+        ("last_name", "Last name", last_name),
+        ("supervisor_name", "Supervisor / manager name", form["supervisor_name"].strip()),
+        ("email", "Email", email),
+        ("work_area", "Work area", form["work_area"].strip()),
+        ("access_reason", "Reason for access", form["access_reason"].strip()),
+    )
+    missing = [(key, label) for key, label, value in required_values if not value]
     if missing:
-        raise ValueError(f"{', '.join(missing)} required.")
+        raise FormFieldError(missing[0][0], f"{', '.join(label for _, label in missing)} required.")
     from app.services.accounts_workspace import require_available_app
     for app_code in form["app_codes"]:
         require_available_app(app_code)
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email) or len(email) > 80:
-        raise ValueError("Enter a valid email address (80 characters maximum).")
+        raise FormFieldError("email", "Enter a valid email address (80 characters maximum).")
     for key, limit in (("first_name", 80), ("last_name", 80), ("employee_id", 80), ("supervisor_name", 160), ("work_area", 160), ("access_reason", 2000)):
         if len(form[key]) > limit:
-            raise ValueError(f"{key.replace('_', ' ').title()} is too long.")
+            raise FormFieldError(key, f"{key.replace('_', ' ').title()} is too long.")
 
     _raise_for_duplicate_identity(
         email,
@@ -1536,20 +1550,16 @@ def _apply_user_edit_form(user, form):
     email = _normalize_email(form["email"])
     employee_id = form["employee_id"].strip() or None
 
-    required_values = {
-        "First name": first_name,
-        "Last name": last_name,
-        "Email": email,
-    }
-    missing = [label for label, value in required_values.items() if not value]
-    if missing:
-        raise ValueError(f"{', '.join(missing)} required.")
+    for field, label, value in (("first_name", "First name", first_name),
+                                ("last_name", "Last name", last_name), ("email", "Email", email)):
+        if not value:
+            raise FormFieldError(field, f"{label} required.")
     import re
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email) or len(email) > 80:
-        raise ValueError("Enter a valid email address (80 characters maximum).")
+        raise FormFieldError("email", "Enter a valid email address (80 characters maximum).")
     for key, limit in (("first_name",80),("last_name",80),("employee_id",80),("supervisor_name",160),("work_area",160),("access_reason",2000)):
         if len(form[key]) > limit:
-            raise ValueError(f"{key.replace('_',' ').title()} is too long.")
+            raise FormFieldError(key, f"{key.replace('_',' ').title()} is too long.")
 
     if employee_id != user.employee_id:
         from app.services.staffing_identity import valid_id
@@ -1557,8 +1567,11 @@ def _apply_user_edit_form(user, form):
         if user.scorpion_vendor or requested_driver(user):
             raise ValueError("Use verified restricted-account ID correction.")
         if employee_id:
-            valid_id(employee_id)
-            guard_identity_unique(employee_id, user.id)
+            try:
+                valid_id(employee_id)
+                guard_identity_unique(employee_id, user.id)
+            except ValueError as error:
+                raise FormFieldError("employee_id", str(error)) from error
     _raise_for_duplicate_identity(email, employee_id, user_id=user.id)
 
     old_email = _normalize_email(user.email)
@@ -1590,7 +1603,7 @@ def _apply_user_edit_form(user, form):
     }
     management_level = str(form.get("management_level") or "").strip() or None
     if management_level and management_level not in MANAGEMENT_LEVELS:
-        raise ValueError("Unsupported management level.")
+        raise FormFieldError("management_level", "Unsupported management level.")
     user.management_level = management_level if user.is_management else None
     user.supervisor_name = form["supervisor_name"].strip()
     user.work_area = form["work_area"].strip()
@@ -2057,10 +2070,13 @@ def _apply_permission_rule_form():
             raise ValueError("You cannot modify permissions outside your administrative scope.")
 
         selected = request.form.get(f"minimum_role_{rule.id}")
-        minimum_role = validate_threshold(
-            rule.permission_key, rule.minimum_role,
-            selected.strip().lower() if selected is not None else None, scoped=False,
-        )
+        try:
+            minimum_role = validate_threshold(
+                rule.permission_key, rule.minimum_role,
+                selected.strip().lower() if selected is not None else None, scoped=False,
+            )
+        except ValueError as error:
+            raise FormFieldError(f"minimum_role_{rule.id}", str(error)) from error
         if selected is None:
             continue
         description = request.form.get(f"description_{rule.id}", "").strip()

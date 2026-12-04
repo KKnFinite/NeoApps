@@ -11,6 +11,8 @@ from app.models import (User, SortDateOperation, SortDateMission, NeoScorpionSor
 from app.services.access_control import ensure_default_gateway_and_nodes
 from app.services.neoscorpion_tail_notes import save_tail_note
 from tests.browser import test_mobile_drawer as fixtures
+from tests.test_neorain_sort_refresh import configure_sort_window
+from zoneinfo import ZoneInfo
 
 
 class TailNotesBrowserTest(unittest.TestCase):
@@ -21,6 +23,9 @@ class TailNotesBrowserTest(unittest.TestCase):
                 gateway = ensure_default_gateway_and_nodes(); user = User.query.filter_by(username='drawer-admin').one()
                 op = SortDateOperation(gateway_id=gateway.id, gateway_code=gateway.code, sort_date=date.today(),
                     sort_name='night', generated_by_user_id=user.id, window_minutes=60)
+                _, opening = configure_sort_window(gateway, op.sort_date)
+                inside = opening.replace(tzinfo=ZoneInfo('America/Chicago')) + timedelta(minutes=15)
+                F.app.config['CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE'] = inside
                 db.session.add(op); db.session.flush()
                 db.session.add_all([NeoScorpionSortAssetState(sort_date_operation_id=op.id, revision=1),
                     NeoScorpionSortFueler(sort_date_operation_id=op.id, user_id=user.id)])
@@ -47,20 +52,24 @@ class TailNotesBrowserTest(unittest.TestCase):
                 from app.services.live_screen_refresh import live_screen_refresh_value
                 stack.enter_context(patch('app.services.neoscorpion.live_screen_refresh_value',side_effect=lambda gateway,key,**kw:
                     replace(live_screen_refresh_value(gateway,key,**kw),effective_interval_ms=5000)))
-                for engine,width in (('chromium',1440),('webkit',390)):
+                for engine in ('chromium','webkit'):
                     browser=getattr(F.pw,engine).launch()
-                    context=browser.new_context(viewport={'width':width,'height':900},has_touch=width<900,is_mobile=width<900)
+                    context=browser.new_context(viewport={'width':1440,'height':900})
                     page=context.new_page();errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
                     F().login(page);page.evaluate("localStorage.setItem('neoapps.neoscorpion.spear-splash.v1','seen')")
+                    page.clock.install(time=inside)
                     F().ready(page,'/neoscorpion/fuel-dispatch')
-                    toggle=page.locator(f'[data-dispatch-mission-id="{ids[0]}"] [data-neoscorpion-mobile-details]:visible').first if width<900 else page.locator(f'[aria-controls="neoscorpion-dispatch-detail-{ids[0]}-1"]:visible').first
+                    toggle=page.locator(f'[aria-controls="neoscorpion-dispatch-detail-{ids[0]}-1"]:visible').first
                     toggle.click()
                     detail=page.locator(f'#neoscorpion-dispatch-detail-{ids[0]}-1');expect(detail).to_be_visible()
+                    disclosure=detail.locator('details[data-console-section="tail-notes"]')
+                    disclosure.locator('summary').click()
                     form=detail.locator('[data-tail-note-form]');note=form.locator('textarea')
                     text=f'{engine} tail note <literal>\nSecond line'
                     note.fill(text)
                     with page.expect_response(lambda r:'/fuel-dispatch/tail-notes' in r.url and r.request.method=='POST') as saved:form.get_by_role('button',name='SAVE',exact=True).click()
                     self.assertEqual(saved.value.status,200);expect(form.locator('[data-tail-note-status]')).to_have_text('SAVED')
+                    expect(form.locator('[data-tail-note-status]')).to_have_css('color', 'rgb(162, 242, 196)')
                     # Another browser sees the same canonical tail note; Fueler has no edit control.
                     fueler=context.new_page();F().ready(fueler,'/neoscorpion/fueler')
                     aircraft=fueler.locator('[data-tail-notes][data-tail="N430UP"]');expect(aircraft.locator('[data-tail-note-text]')).to_have_text(text)
@@ -77,8 +86,10 @@ class TailNotesBrowserTest(unittest.TestCase):
                     with page.expect_response(lambda r:'/fuel-dispatch/tail-notes' in r.url and r.request.method=='POST') as stale:form.get_by_role('button',name='SAVE',exact=True).click()
                     self.assertEqual(stale.value.status,409);expect(note).to_have_value('Unfinished draft')
                     expect(form.locator('[data-tail-note-status]')).to_contain_text('changed in another window')
+                    expect(form.locator('[data-tail-note-status]')).to_have_css('color', 'rgb(255, 176, 184)')
                     page.reload();page.wait_for_load_state('load')
                     if toggle.get_attribute('aria-expanded') != 'true': toggle.click()
+                    if disclosure.get_attribute('open') is None: disclosure.locator('summary').click()
                     expect(note).to_have_value('Other dispatcher')
                     # Clear persists while preserving the record/version, and updates Fueler by existing polling.
                     with page.expect_response(lambda r:'/fuel-dispatch/tail-notes' in r.url and r.request.method=='POST') as clear:form.get_by_role('button',name='CLEAR',exact=True).click()
@@ -97,21 +108,21 @@ class TailNotesBrowserTest(unittest.TestCase):
                     expect(detail).to_be_visible();expect(toggle).to_have_attribute('aria-expanded','true')
                     self.assertEqual(page.evaluate('window.tailNoteContinuity'),'kept')
                     metrics=[]
-                    for current_width in ((1440,1200,1920) if width>900 else (390,)):
+                    for current_width in (1440,1200,1920):
                         page.set_viewport_size({'width':current_width,'height':900})
-                        for board in ((False,True) if width>900 else (False,)):
+                        for board in (False,True):
                             if board:page.locator('[data-operational-board-toggle]:visible').first.click()
-                            for zoom in (1,1.25) if width>900 else (1,):
+                            for zoom in (1,1.25):
                                 page.locator('body').evaluate('(el,zoom)=>el.style.zoom=String(zoom)',zoom)
                                 measure=page.evaluate('''() => {
                                     const rect=s=>document.querySelector(s).getBoundingClientRect();
                                     const truck=rect('.neoscorpion-truck-visual-panel'),sort=rect('.neoscorpion-dispatch-sort'),table=rect('.neoscorpion-table-wrap--sticky');
                                     return {truckBottom:truck.bottom,sortTop:sort.top,sortBottom:sort.bottom,tableTop:table.top,tableHeight:table.height,
-                                        heights:[...document.querySelectorAll('.neoscorpion-dispatch-sort button')].map(b=>getComputedStyle(b).height),
+                                        heights:[...document.querySelectorAll('.neoscorpion-dispatch-sort [role="group"] button')].map(b=>getComputedStyle(b).height),
                                         overflow:document.documentElement.scrollWidth>innerWidth+1};
                                 }''')
                                 metrics.append(dict(width=current_width,board=board,zoom=zoom,**measure))
-                                self.assertTrue(all(h=='28px' for h in measure['heights']),measure)
+                                self.assertEqual(measure['heights'], ['28px'] * 4, measure)
                                 self.assertLessEqual(measure['truckBottom'],measure['sortTop']+1,measure)
                                 self.assertLessEqual(measure['sortBottom'],measure['tableTop']+1,measure)
                                 self.assertGreater(measure['tableHeight'],50,measure);self.assertFalse(measure['overflow'],measure)
@@ -141,6 +152,9 @@ class TailNotesBrowserTest(unittest.TestCase):
                             if board:self.assertAlmostEqual(page.locator('.neoscorpion-table-wrap--sticky').bounding_box()['height'],before,delta=2)
                             page.screenshot(path=str(F.evidence/f'scorpion-tail-notes-{engine}-{current_width}-{"board" if board else "normal"}.png'),full_page=True)
                             if board:page.locator('.operational-board-exit').click()
+                    page.set_viewport_size({'width':390,'height':844})
+                    expect(form).to_be_hidden()
+                    self.assertFalse(page.evaluate('document.documentElement.scrollWidth>innerWidth+1'))
                     import json
                     (F.evidence/f'scorpion-tail-notes-{engine}-metrics.json').write_text(json.dumps(metrics,indent=2),encoding='utf-8')
                     self.assertEqual(errors,[]);context.close();browser.close();browser=None

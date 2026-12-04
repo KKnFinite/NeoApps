@@ -16,8 +16,10 @@
     if (!container) continue;
     const status = row.querySelector('[data-row-status]');
     let busy = false, blocked = false, timer;
-    function notice(message, reload = false, label = ' Reload') {
-      status.textContent = message;
+    const fields = window.NeoFormFeedback.attach(row);
+    function notice(message, reload = false, label = ' Reload', state = '') {
+      status.classList.add('form-feedback');
+      window.NeoFormFeedback.status(status, message, state);
       if (reload) {
         const link = document.createElement('a'); link.href = window.location.href; link.textContent = label;
         status.append(link);
@@ -30,7 +32,10 @@
         const inputs = [part.querySelector('[data-start]'), part.querySelector('[data-end]')];
         if (inputs.every(input => !input.value.trim())) continue;
         const values = inputs.map(input => clock(input.value));
-        if (values.some(value => !value)) return null;
+        if (values.some(value => !value)) {
+          fields.mark(inputs[values.findIndex(value => !value)], 'Enter a valid time (HHMM).');
+          return null;
+        }
         const unchanged = inputs.map((input, index) => input.dataset.original && input.dataset.original.slice(11, 16) === values[index]);
         inputs.forEach((input, index) => { input.value = values[index]; });
         // Retain an unchanged start date/offset, including next-day combo segments.
@@ -44,8 +49,9 @@
       clearTimeout(timer);
       if (busy || blocked) return;
       const parts = segments();
-      if (!parts) { notice('Enter valid Start and End times (HHMM).'); return; }
+      if (!parts) return;
       busy = true; pending++; controls(true); notice('Saving…');
+      fields.clearAll();
       try {
         const response = await fetch('/neostaffing/timecards/save', {method:'POST', headers:{
           'Content-Type':'application/json', 'Accept':'application/json',
@@ -54,7 +60,18 @@
           commands:[{id:Number(row.dataset.timecardId), version:Number(row.dataset.version), segments:parts}]})});
         const payload = await response.json();
         const saved = payload.rows?.find(item => item.id === Number(row.dataset.timecardId));
-        if (!response.ok || !payload.saved || !saved) throw new Error(payload.error || 'Save failed. Reload before trying again.');
+        if (!response.ok || !payload.saved || !saved) {
+          const edited = [...container.querySelectorAll('.timecard-segment')].filter(part =>
+            [...part.querySelectorAll('input')].some(input => input.value.trim()));
+          const input = payload.row_id === Number(row.dataset.timecardId) && ['start', 'end'].includes(payload.field)
+            ? edited[payload.segment]?.querySelector(`[data-${payload.field}]`) : null;
+          if (input) {
+            fields.mark(input, payload.error);
+            notice('');
+            return;
+          }
+          throw new Error(payload.error || 'Save could not be confirmed. Check the current values before trying again.');
+        }
         row.dataset.version = String(saved.version);
         let index = 0;
         container.querySelectorAll('.timecard-segment').forEach(part => {
@@ -65,12 +82,13 @@
         });
         const hours = row.querySelector('[data-row-hours]'); if (hours) hours.textContent = `${saved.hours} hrs`;
         row.querySelectorAll('.timecard-exception').forEach(item => { item.hidden = true; });
-        dirty.delete(row); notice('Saved', true, ' Refresh checks');
+        dirty.delete(row); notice('Saved', true, ' Refresh checks', 'success');
       } catch (error) {
-        blocked = true; notice(error.message || 'Save failed. Reload before trying again.', true);
+        blocked = true; notice(error.message || 'Save failed. Reload before trying again.', true, undefined, 'error');
       } finally { busy = false; pending--; controls(blocked); }
     }
     row.addEventListener('input', event => {
+      fields.clear(event.target);
       dirty.add(row); notice('Not saved'); clearTimeout(timer);
       if (event.target.matches('[data-start], [data-end]')) return;
       timer = setTimeout(save, 400);

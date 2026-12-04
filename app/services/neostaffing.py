@@ -8,6 +8,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import joinedload
 
 from app.services.staffing_identity import Identity, linked_person
+from app.services.form_feedback import FormFieldError, parse_form_field
 from app.extensions import db
 from app.services.live_collaboration import entity_version, version_conflict
 from app.services import neostaffing_assignments as assignment_service
@@ -241,23 +242,27 @@ def create_shift_flow_plan(person, values, selected_work_area):
         return None
     options = shift_flow_area_options(selected_work_area)
     if not options:
-        raise ValueError("Shift Flow is available only for Night / Ramp / Shift Work Areas.")
+        raise PersonFieldError("initial_work_area_unit_id", "Shift Flow is available only for Night / Ramp / Shift Work Areas.")
     allowed = {unit.id: unit for unit in options}
-    setup = _shift_flow_area(values.get("shift_flow_setup_work_area_id"), allowed, "Setup Assignment", optional=True)
+    setup_field = "shift_flow_setup_work_area_id"
+    start_field = "shift_flow_sort_start_work_area_id"
+    final_field = "shift_flow_final_door_work_area_id"
+    setup = person_field(setup_field, _shift_flow_area, values.get(setup_field), allowed, "Setup Assignment", optional=True)
     home = assignment_service.shift_home(person)
     if not home:
         raise ValueError("Shift Flow requires a Night / Ramp / Shift Home assignment.")
-    start = _shift_flow_area(values.get("shift_flow_sort_start_work_area_id") or home.work_area_unit_id, allowed, "Home / Sort Start")
-    final = _shift_flow_area(values.get("shift_flow_final_door_work_area_id"), allowed, "Final Door", optional=True)
+    start = person_field(start_field, _shift_flow_area, values.get(start_field) or home.work_area_unit_id, allowed, "Home / Sort Start")
+    final = person_field(final_field, _shift_flow_area, values.get(final_field), allowed, "Final Door", optional=True)
     if final is None and shift_work_area_type(start) == SHIFT_FLOW_DOOR:
         final = start
     if setup and shift_work_area_type(setup) not in {SHIFT_FLOW_DOOR, SHIFT_FLOW_BALLMAT}:
-        raise ValueError("Setup Assignment must be a Shift Door or Ballmat.")
+        raise PersonFieldError(setup_field, "Setup Assignment must be a Shift Door or Ballmat.")
     if shift_work_area_type(start) not in {SHIFT_FLOW_DOOR, SHIFT_FLOW_BALLMAT, SHIFT_FLOW_DISCHARGE}:
-        raise ValueError("Sort Start Work Area must be a Shift Door, Ballmat, or Discharge.")
+        raise PersonFieldError(start_field, "Sort Start Work Area must be a Shift Door, Ballmat, or Discharge.")
     if final and shift_work_area_type(final) != SHIFT_FLOW_DOOR:
-        raise ValueError("Final Door must be a Shift Door.")
-    transition = _optional_flow_transition(start, values.get("shift_flow_ballmat_transition"))
+        raise PersonFieldError(final_field, "Final Door must be a Shift Door.")
+    transition_field = "shift_flow_ballmat_transition"
+    transition = person_field(transition_field, _optional_flow_transition, start, values.get(transition_field))
     plan = StaffingShiftFlowPlan(
         person=person, setup_work_area=setup, sort_start_work_area=start,
         ballmat_transition=transition, final_door_work_area=final,
@@ -313,10 +318,21 @@ def save_employee_editor(person, values):
     person = StaffingPerson.query.filter_by(id=person.id).populate_existing().with_for_update().one()
     if values.get("expected_person_version") != entity_version(person):
         raise ValueError("Employee changed while you were editing. Close and reopen the editor.")
-    home = assignment_service.shift_home(person)
-    if home and person.active:
-        save_shift_flow_plan(person, values, home.work_area)
-    update_person(person, values)
+    person_values = _person_values(values)
+    classification = person_values["classification"]
+    changing = classification != person.classification
+    converting = (classification in MANAGEMENT_CLASSIFICATIONS) != (person.classification in MANAGEMENT_CLASSIFICATIONS)
+    if changing:
+        if values.get("confirm_classification_change") != "yes":
+            raise PersonFieldError("classification", "Confirm the effect on active assignments before saving.")
+        assignment_service.validate_expected_version(person, values.get("expected_assignment_version"))
+    if converting and person_values["employee_id"] != person.employee_id:
+        raise PersonFieldError("employee_id", "Keep the existing Employee ID when converting this employee.")
+    if person.active and classification not in MANAGEMENT_CLASSIFICATIONS:
+        home = assignment_service.shift_home(person)
+        if home:
+            save_shift_flow_plan(person, values, home.work_area)
+    _update_person_values(person, person_values)
     db.session.flush()
     return person
 
@@ -2153,6 +2169,21 @@ def leadership_level_choices():
     return [(value, LEADERSHIP_LEVEL_LABELS[value]) for value in STAFFING_LEADERSHIP_LEVELS]
 
 
+class PersonFieldError(ValueError):
+    def __init__(self, field, message):
+        super().__init__(message)
+        self.field = field
+
+
+def person_field(field, validate, *args, **kwargs):
+    try:
+        return validate(*args, **kwargs)
+    except PersonFieldError:
+        raise
+    except ValueError as error:
+        raise PersonFieldError(field, str(error)) from error
+
+
 def create_person(values):
     person_values = _person_values(values)
     person = StaffingPerson()
@@ -2162,20 +2193,26 @@ def create_person(values):
             employee_id=person_values["employee_id"]
         ).first()
         if existing:
-            raise ValueError("Employee ID already exists.")
+            raise PersonFieldError("employee_id", "Employee ID already exists.")
     db.session.add(person)
     db.session.flush()
     return person
 
 
-def update_person(person, values, is_new=False):
+def update_person(person, values, is_new=False, *, allow_classification_change=True):
     person_values = _person_values(values)
+    if not allow_classification_change and person.classification != person_values["classification"]:
+        raise PersonFieldError("classification", "Open the employee editor to confirm a classification change.")
+    return _update_person_values(person, person_values, is_new)
+
+
+def _update_person_values(person, person_values, is_new=False):
     with db.session.no_autoflush:
         existing = StaffingPerson.query.filter_by(
             employee_id=person_values["employee_id"]
         ).first()
         if existing and existing.id != getattr(person, "id", None):
-            raise ValueError("Employee ID already exists.")
+            raise PersonFieldError("employee_id", "Employee ID already exists.")
 
     old_classification = None if is_new else person.classification
     old_active = None if is_new else person.active
@@ -2184,11 +2221,15 @@ def update_person(person, values, is_new=False):
 
     if old_classification and old_classification != person_values["classification"]:
         remove_invalid_assignments_for_person(person)
-    if person.id and person.classification != "twenty_c_full_time_supervisor" and (
+    if person.id and (
         old_classification != person_values["classification"]
         or old_active != person_values["active"]
     ):
-        end_invalid_reporting_relationships_for_person(person)
+        end_invalid_reporting_relationships_for_person(
+            person, purge_history=old_classification == person.classification
+        )
+    if person.id and old_classification != person.classification:
+        _end_incompatible_affiliations(person, old_classification)
     if person.id and (
         old_classification != person_values["classification"]
         or old_active != person_values["active"]
@@ -2244,23 +2285,25 @@ def create_people_batch(rows, work_area):
 
 
 def _person_values(values):
-    employee_id = validate_employee_id(values.get("employee_id"))
-    first_name = _normalize_person_name(values.get("first_name"), "First name")
-    last_name = _normalize_person_name(values.get("last_name"), "Last name")
-    classification = _normalize_choice(
+    employee_id = person_field("employee_id", validate_employee_id, values.get("employee_id"))
+    first_name = person_field("first_name", _normalize_person_name, values.get("first_name"), "First name")
+    last_name = person_field("last_name", _normalize_person_name, values.get("last_name"), "Last name")
+    classification = person_field(
+        "classification", _normalize_choice,
         values.get("classification"),
         STAFFING_CLASSIFICATIONS,
         "classification",
     )
     seniority_date = (None if classification == SEASONAL_CLASSIFICATION
                       and not str(values.get("seniority_date") or '').strip()
-                      else _parse_date(values.get("seniority_date"), "Seniority date"))
-    employee_status = _normalize_choice(
+                      else person_field("seniority_date", parse_seniority_date, values.get("seniority_date")))
+    employee_status = person_field(
+        "employee_status", _normalize_choice,
         values.get("employee_status") or "active",
         STAFFING_EMPLOYEE_STATUSES,
         "Employee Status",
     )
-    phone_number = _normalize_phone_number(values.get("phone_number"))
+    phone_number = person_field("phone_number", _normalize_phone_number, values.get("phone_number"))
     active = _parse_bool(values.get("active"), default=True)
 
     return {
@@ -2337,22 +2380,24 @@ def validated_unit_update_values(unit, values, is_new=False):
         unit_type = unit.unit_type
         if "unit_type" in values and values.get("unit_type") != unit_type:
             raise ValueError("An existing unit's type cannot be changed.")
-    name = _required_text(values.get("name"), "Unit name")
-    parent = _resolve_parent(values.get("parent_id"), unit_type)
-    display_order = _parse_int(values.get("display_order"), default=0)
+    name = parse_form_field(values, "name", _required_text, "Unit name")
+    parent = parse_form_field(values, "parent_id", _resolve_parent, unit_type)
+    try:
+        display_order = _parse_int(values.get("display_order"), default=0)
+    except ValueError as error:
+        raise FormFieldError("display_order", str(error)) from error
     active = _parse_bool(values.get("active"), default=True)
     required_headcount = None
     if unit_type == "work_area":
-        required_headcount = _parse_optional_int(
-            values.get("required_headcount"),
-            minimum=0,
-            label="Planned staffing",
-        )
+        try:
+            required_headcount = _parse_optional_int(values.get("required_headcount"), minimum=0, label="Planned staffing")
+        except ValueError as error:
+            raise FormFieldError("required_headcount", str(error)) from error
 
     if not is_new and parent and parent.id == unit.id:
-        raise ValueError("A unit cannot be its own parent.")
+        raise FormFieldError("parent_id", "A unit cannot be its own parent.")
     if not is_new and parent and _unit_is_descendant(parent, unit):
-        raise ValueError("A unit cannot move under one of its descendants.")
+        raise FormFieldError("parent_id", "A unit cannot move under one of its descendants.")
 
     return {
         "unit_type": unit_type,
@@ -2511,6 +2556,7 @@ def bulk_update_work_area_assignments(person_ids, action, work_area=None, *, exp
 
 
 def create_leadership_assignment(person, unit, leadership_level=None):
+    person = StaffingPerson.query.filter_by(id=person.id).populate_existing().with_for_update().one()
     level = leadership_level or default_leadership_level_for(person, unit)
     validate_leadership_assignment(person, unit, level)
     return _persist_leadership_assignment(person, unit, level)
@@ -2603,7 +2649,7 @@ def delete_leadership_assignment(assignment):
 def create_initial_twenty_c_affiliations(person, primary_value, secondary_value=""):
     """Validate Add Management's two supervisors before creating canonical links."""
     if not primary_value:
-        raise ValueError("Primary FT Supervisor is required for 20C.")
+        raise PersonFieldError("twenty_c_primary", "Primary FT Supervisor is required for 20C.")
     selections = []
     for role, value in (("primary", primary_value), ("secondary", secondary_value)):
         if not value:
@@ -2611,13 +2657,13 @@ def create_initial_twenty_c_affiliations(person, primary_value, secondary_value=
         try:
             sort_id, person_id = (int(part) for part in value.split(":", 1))
         except (TypeError, ValueError):
-            raise ValueError(f"Select a valid {role.title()} FT Supervisor.")
+            raise PersonFieldError(f"twenty_c_{role}", f"Select a valid {role.title()} FT Supervisor.")
         selections.append((role, sort_id, person_id))
     if len(selections) == 2:
         if selections[0][2] == selections[1][2]:
-            raise ValueError("Primary and Secondary must be different FT Supervisors.")
+            raise PersonFieldError("twenty_c_secondary", "Primary and Secondary must be different FT Supervisors.")
         if selections[0][1] != selections[1][1]:
-            raise ValueError("Secondary FT Supervisor must be in the same Sort as Primary.")
+            raise PersonFieldError("twenty_c_secondary", "Secondary FT Supervisor must be in the same Sort as Primary.")
     units = {unit.id: unit for unit in StaffingUnit.query.filter_by(active=True).all()}
     supervisors = {row.id: row for row in StaffingPerson.query.filter(
         StaffingPerson.id.in_([selection[2] for selection in selections]),
@@ -2637,7 +2683,7 @@ def create_initial_twenty_c_affiliations(person, primary_value, secondary_value=
             valid_scopes.add((sort_unit.id, assignment.person_id))
     for role, sort_id, supervisor_id in selections:
         if (sort_id, supervisor_id) not in valid_scopes:
-            raise ValueError(f"Select an active {role.title()} FT Supervisor assigned to that Sort.")
+            raise PersonFieldError(f"twenty_c_{role}", f"Select an active {role.title()} FT Supervisor assigned to that Sort.")
     for role, sort_id, supervisor_id in selections:
         create_twenty_c_affiliation(person, supervisors[supervisor_id], units[sort_id], role)
     update_reporting_relationship(person.id, selections[0][2], "none")
@@ -2652,6 +2698,7 @@ def create_twenty_c_affiliation(
 ):
     """Create one active, history-preserving 20C affiliation."""
     normalized_type = str(affiliation_type or "").strip().lower()
+    twenty_c_person, ft_supervisor_person = _lock_affiliation_people(twenty_c_person, ft_supervisor_person)
     _validate_twenty_c_affiliation_people(
         twenty_c_person, ft_supervisor_person, sort_unit, normalized_type
     )
@@ -2695,6 +2742,7 @@ def replace_twenty_c_primary_affiliation(
     effective_date=None,
 ):
     """Explicitly replace Primary affiliation without rewriting formal Reports To."""
+    twenty_c_person, ft_supervisor_person = _lock_affiliation_people(twenty_c_person, ft_supervisor_person)
     _validate_twenty_c_affiliation_people(
         twenty_c_person, ft_supervisor_person, sort_unit, "primary"
     )
@@ -2758,11 +2806,36 @@ def deactivate_twenty_c_affiliation(affiliation, effective_date=None):
         raise ValueError("The selected 20C affiliation is not active.")
     if affiliation.affiliation_type == "primary":
         raise ValueError("Replace the Primary affiliation instead of leaving the Sort without one.")
-    affiliation.active = False
-    affiliation.effective_end = effective_date or date.today()
-    affiliation.updated_at = datetime.utcnow()
+    _end_affiliation(affiliation, effective_date or date.today())
     db.session.flush()
     return affiliation
+
+
+def _lock_affiliation_people(twenty_c, supervisor):
+    if twenty_c is None or supervisor is None:
+        return twenty_c, supervisor
+    people = {person.id: person for person in StaffingPerson.query.filter(
+        StaffingPerson.id.in_((twenty_c.id, supervisor.id))
+    ).order_by(StaffingPerson.id).populate_existing().with_for_update().all()}
+    return people.get(twenty_c.id), people.get(supervisor.id)
+
+
+def _end_affiliation(affiliation, ended_on):
+    affiliation.active = False
+    affiliation.effective_end = ended_on
+    affiliation.updated_at = datetime.utcnow()
+
+
+def _end_incompatible_affiliations(person, old_classification):
+    if old_classification == "twenty_c_full_time_supervisor":
+        candidates = StaffingTwentyCAffiliation.query.filter_by(twenty_c_person_id=person.id, active=True)
+    elif old_classification == "full_time_supervisor":
+        candidates = StaffingTwentyCAffiliation.query.filter_by(ft_supervisor_person_id=person.id, active=True)
+    else:
+        return
+    today = date.today()
+    for row in candidates.with_for_update().all():
+        _end_affiliation(row, max(today, row.effective_start))
 
 
 def twenty_c_effective_scope_unit_ids(person, sort_unit=None, *, include_direct=True):
@@ -2844,15 +2917,18 @@ def _validate_twenty_c_affiliation_people(
 
 
 def remove_invalid_assignments_for_person(person):
-    if person.classification not in NON_MANAGEMENT_CLASSIFICATIONS:
-        for row in StaffingWorkAssignment.query.filter_by(person_id=person.id, active=True).all():
-            row.active = False
+    with db.session.no_autoflush:
+        if person.classification not in NON_MANAGEMENT_CLASSIFICATIONS:
+            for row in StaffingWorkAssignment.query.filter_by(person_id=person.id, active=True).all():
+                row.active = False
 
-    for assignment in list(person.leadership_assignments):
-        try:
-            _validate_leadership_assignment(person, assignment.unit, assignment.leadership_level)
-        except ValueError:
-            assignment.active = False
+        for assignment in person.leadership_assignments:
+            if not assignment.active:
+                continue
+            try:
+                _validate_leadership_assignment(person, assignment.unit, assignment.leadership_level)
+            except ValueError:
+                assignment.active = False
     db.session.flush()
     if person in db.session:
         db.session.expire(person, ["leadership_assignments"])
@@ -2991,7 +3067,7 @@ def purge_expired_reporting_relationship_history(as_of=None):
     return len(expired_rows)
 
 
-def end_invalid_reporting_relationships_for_person(person, as_of=None):
+def end_invalid_reporting_relationships_for_person(person, as_of=None, *, purge_history=True):
     if not person.id:
         return 0
     ended_on = as_of or date.today()
@@ -3035,7 +3111,8 @@ def end_invalid_reporting_relationships_for_person(person, as_of=None):
         relationship.effective_end = ended_on
         relationship.updated_at = now
         changed += 1
-    purge_expired_reporting_relationship_history(ended_on)
+    if purge_history:
+        purge_expired_reporting_relationship_history(ended_on)
     if changed:
         db.session.flush()
     return changed
@@ -3630,7 +3707,7 @@ def seniority_context(filters=None):
     }
 
 
-def people_context(filters=None, user=None):
+def people_context(filters=None, user=None, *, allowed_unit_ids=None):
     filters = filters or {}
     filters = _with_default_management_scope(filters, user)
     sorts = units_by_type("sort")
@@ -3665,7 +3742,7 @@ def people_context(filters=None, user=None):
         ]
 
     selected_unit = selected_work_area or selected_department or selected_operation or selected_sort
-    detail_query = _filtered_people_query(filters, selected_unit)
+    detail_query = _filtered_people_query(filters, selected_unit, allowed_unit_ids)
     query = detail_query
     classification = str(filters.get("classification") or "").strip()
     leadership_only = _parse_bool(filters.get("leadership_only"), default=False)
@@ -3730,7 +3807,10 @@ def people_context(filters=None, user=None):
         "selected_department": selected_department,
         "selected_work_area": selected_work_area,
         "selected_unit": selected_unit,
-        "selected_unit_leadership": _leadership_assignments_for_unit(selected_unit),
+        "selected_unit_leadership": (
+            _leadership_assignments_for_unit(selected_unit)
+            if selected_unit and (allowed_unit_ids is None or selected_unit.id in allowed_unit_ids) else []
+        ),
         "rows": paginated_rows,
         # Reports explicitly request per_page=all; paginated People never keeps
         # an additional full-roster collection behind the visible page.
@@ -3780,14 +3860,14 @@ def _people_search_selected_unit(filters):
     return _resolve_optional_unit(filters.get("sort_id"), "sort")
 
 
-def people_search_suggestions(filters=None, user=None, limit=8):
+def people_search_suggestions(filters=None, user=None, limit=8, *, allowed_unit_ids=None):
     """Return a small read-only People search result set without loading the full console."""
     filters = _with_default_management_scope(dict(filters or {}), user)
     search = str(filters.get("search") or "").strip()
     if len(search) < 2:
         return []
     selected_unit = _people_search_selected_unit(filters)
-    query = _filtered_people_query(filters, selected_unit)
+    query = _filtered_people_query(filters, selected_unit, allowed_unit_ids)
     people = (
         query.order_by(
             func.lower(StaffingPerson.last_name),
@@ -6318,7 +6398,7 @@ def _people_rows(people, selected_scope=None):
     return rows
 
 
-def _filtered_people_query(filters, selected_scope):
+def _filtered_people_query(filters, selected_scope, allowed_unit_ids=None):
     active = filters.get("active", "active")
     classification = str(filters.get("classification") or "").strip()
     employee_status = str(filters.get("employee_status") or "").strip()
@@ -6354,6 +6434,11 @@ def _filtered_people_query(filters, selected_scope):
             descendants, StaffingUnit.parent_id == descendants.c.id
         ))
         scope_ids = db.select(descendants.c.id)
+        if allowed_unit_ids is not None:
+            scope_ids = scope_ids.where(descendants.c.id.in_(allowed_unit_ids))
+    else:
+        scope_ids = allowed_unit_ids
+    if scope_ids is not None:
         query = query.filter(or_(
             StaffingPerson.work_assignments.any(db.and_(
                 StaffingWorkAssignment.active.is_(True),
@@ -6781,6 +6866,19 @@ def _normalize_choice(value, allowed, label):
     if normalized not in allowed:
         raise ValueError(f"Unsupported {label}.")
     return normalized
+
+
+def parse_seniority_date(value, *, current_year=None):
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    text = str(value or "").strip()
+    if re.fullmatch(r"[0-9]{2}/[0-9]{2}/[0-9]{2}", text):
+        # Use the most recent year ending in those digits, in the server's UTC calendar year.
+        if current_year is None:
+            current_year = datetime.utcnow().year
+        year = current_year - (current_year - int(text[-2:])) % 100
+        text = f"{text[:6]}{year:04d}"
+    return _parse_date(text, "Seniority date")
 
 
 def _parse_date(value, label):

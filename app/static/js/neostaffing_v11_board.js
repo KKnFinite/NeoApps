@@ -136,8 +136,7 @@
             }}, '');
             location.reload();
         } catch (error) {
-            feedback.textContent = error.message;
-            feedback.hidden = false;
+            window.NeoFormFeedback.status(feedback, error.message, 'error');
         } finally {
             saving = false;
             form.removeAttribute('aria-busy');

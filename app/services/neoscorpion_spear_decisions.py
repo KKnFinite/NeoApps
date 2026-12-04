@@ -14,6 +14,7 @@ from sqlalchemy import select, func, tuple_, or_
 from sqlalchemy.orm import aliased
 
 from app.extensions import db
+from app.services.form_feedback import FormFieldError
 from app.models.neoscorpion_spear_observation import NeoScorpionSpearObservation as Observation
 from app.models.neoscorpion_spear_observation import NeoScorpionSpearFleetObservation as FleetObservation
 from app.services.neoscorpion_learning_vault import learning_vault_status
@@ -229,10 +230,10 @@ def add_reason(gateway, actor, decision_id, reason, note):
     if not original or original.kind != 'decision' or original.gateway_id != gateway.id:
         raise ValueError('Select a valid decision observation.')
     if reason and reason not in TEACH_SPEAR_REASON_CODES:
-        raise ValueError('Choose a known optional SPEAR reason.')
+        raise FormFieldError("reason", 'Choose a known optional SPEAR reason.')
     note = str(note or '').strip()
     if len(note) > 1000:
-        raise ValueError('Decision note must be at most 1000 characters.')
+        raise FormFieldError("note", 'Decision note must be at most 1000 characters.')
     assignment = db.session.get(NeoScorpionFuelAssignment, original.assignment_id)
     payload = dict(decision_id=original.id, actor_id=actor.id, reason=reason or None, note=note or None)
     identifier = _enqueue('reason', assignment, gateway.id, payload, _hash([original.id, payload]))

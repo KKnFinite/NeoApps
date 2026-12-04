@@ -1,4 +1,25 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import feedback, invalid_field, receipts %}
+
+{% macro integration_result(action, field_error=false) -%}
+    {% if feedback_action == action and not field_error %}{{ feedback(feedback_error, 'error') }}{% endif %}
+    {{ receipts('integration:' ~ action) }}
+{%- endmacro %}
+
+{% macro integration_choices(action, field, options, current, label) -%}
+    {% set selected = integration_draft.get(field, '')|trim|lower if feedback_action == action else current %}
+    {% set invalid = feedback_action == action and selected not in options|map(attribute='value')|list %}
+    {% set error_id = 'integration-' ~ action ~ '-error' %}
+    <div class="system-settings-mode-options" role="radiogroup" aria-label="{{ label }}"{% if invalid %} {{ invalid_field(error_id) }}{% endif %}>
+        {% for option in options %}
+        <label class="system-settings-mode-option">
+            <input type="radio" name="{{ field }}" value="{{ option.value }}"{% if option.value == selected %} checked{% endif %}{% if not can_edit_system_settings %} disabled{% endif %}>
+            <span>{{ option.label }}</span>
+        </label>
+        {% endfor %}
+    </div>
+    {% if invalid %}{{ feedback(feedback_error, 'error', error_id, field=true) }}{% endif %}
+{%- endmacro %}
 
 {% block title %}Integrations &amp; Migration | NeoMotherBrain{% endblock %}
 
@@ -57,23 +78,18 @@
                 <strong>GOOGLE MIRROR NEEDS ATTENTION</strong>
                 <p>{{ neosektor_status.google_mirror_last_error or "Google mirror retry is required." }}</p>
                 {% if can_edit_system_settings and neosektor_status.mode == "neo_primary_google_mirror" and neosektor_status.google_mirror_writes_enabled %}
-                <form method="post">
+                <form method="post" id="integration-retry_neosektor_google_mirror">
                     <button class="action-button" type="submit" name="action" value="retry_neosektor_google_mirror">RETRY GOOGLE MIRROR</button>
+                    {% if feedback_action == 'retry_neosektor_google_mirror' %}{{ feedback(feedback_error, 'error') }}{% endif %}
                 </form>
                 {% endif %}
             </div>
             {% endif %}
-            <details class="admin-change"><summary>Integration mode</summary>
-                <form method="post" class="system-settings-form" data-neosektor-mode-form>
+            {{ receipts('integration:retry_neosektor_google_mirror') }}
+            <details class="admin-change"{% if feedback_action == 'set_neosektor_mode' or get_flashed_messages(category_filter=['form:integration:set_neosektor_mode:success']) %} open{% endif %}><summary>Integration mode</summary>
+                <form method="post" class="system-settings-form" data-neosektor-mode-form id="integration-set_neosektor_mode">
                     <input type="hidden" name="action" value="set_neosektor_mode">
-                    <div class="system-settings-mode-options" role="radiogroup" aria-label="NeoSektor integration mode">
-                        {% for mode in neosektor_status.modes %}
-                        <label class="system-settings-mode-option">
-                            <input type="radio" name="integration_mode" value="{{ mode.value }}" {% if mode.value == neosektor_status.mode %}checked{% endif %} {% if not can_edit_system_settings %}disabled{% endif %}>
-                            <span>{{ mode.label }}</span>
-                        </label>
-                        {% endfor %}
-                    </div>
+                    {{ integration_choices('set_neosektor_mode', 'integration_mode', neosektor_status.modes, neosektor_status.mode, 'NeoSektor integration mode') }}
                     <div class="system-settings-mode-help">
                         <p><strong>GOOGLE PRIMARY:</strong> Google owns the operational cells; Neo settings remain in Neon.</p>
                         <p><strong>NEO PRIMARY + GOOGLE MIRROR:</strong> Neon owns operational state; Google is an explicitly enabled one-way backup mirror.</p>
@@ -81,12 +97,13 @@
                     </div>
                     {% if can_edit_system_settings %}
                     <button class="action-button primary-action" type="submit">SAVE NEOSEKTOR MODE</button>
+                    {{ integration_result('set_neosektor_mode', integration_draft.get('integration_mode', '')|trim|lower not in neosektor_status.modes|map(attribute='value')|list) }}
                     {% else %}
                     <p class="view-only-pill">VIEW ONLY</p>
                     {% endif %}
                 </form>
             </details>
-            <div class="system-settings-mode-help" data-neosektor-google-mirror-writes>
+            <div class="system-settings-mode-help" data-neosektor-google-mirror-writes id="integration-set_neosektor_google_mirror_writes">
                 <p>
                     <strong>GOOGLE MIRROR WRITES:</strong>
                     {{ "ON" if neosektor_status.google_mirror_writes_enabled else "OFF" }}
@@ -98,17 +115,20 @@
                         <input type="hidden" name="action" value="set_neosektor_google_mirror_writes">
                         <input type="hidden" name="enabled" value="0">
                         <button class="action-button" type="submit">TURN GOOGLE MIRROR WRITES OFF</button>
+                        {% if feedback_action == 'set_neosektor_google_mirror_writes' %}{{ feedback(feedback_error, 'error') }}{% endif %}
                     </form>
                     {% elif neosektor_status.mode == "neo_primary_google_mirror" %}
                     <form method="post">
                         <input type="hidden" name="action" value="set_neosektor_google_mirror_writes">
                         <input type="hidden" name="enabled" value="1">
                         <button class="action-button primary-action" type="submit">TURN ON &amp; SYNC GOOGLE MIRROR</button>
+                        {% if feedback_action == 'set_neosektor_google_mirror_writes' %}{{ feedback(feedback_error, 'error') }}{% endif %}
                     </form>
                     {% else %}
                     <p class="muted">Select NEO PRIMARY + GOOGLE MIRROR before enabling one-way Google backup writes.</p>
                     {% endif %}
                 {% endif %}
+                {{ receipts('integration:set_neosektor_google_mirror_writes') }}
             </div>
 
         </section>
@@ -122,17 +142,10 @@
                 <strong class="system-settings-mode-badge" data-neorain-mode="{{ neorain_status.mode }}">{{ neorain_status.mode_label }}</strong>
             </div>
             <p class="admin-note">Authority changes apply to future entries between Sorts. eLMAC is managed separately.</p>
-            <details class="admin-change"><summary>Integration mode</summary>
-                <form method="post" class="system-settings-form" data-neorain-mode-form>
+            <details class="admin-change"{% if feedback_action == 'set_neorain_mode' or get_flashed_messages(category_filter=['form:integration:set_neorain_mode:success']) %} open{% endif %}><summary>Integration mode</summary>
+                <form method="post" class="system-settings-form" data-neorain-mode-form id="integration-set_neorain_mode">
                     <input type="hidden" name="action" value="set_neorain_mode">
-                    <div class="system-settings-mode-options" role="radiogroup" aria-label="NeoRain integration mode">
-                        {% for mode in neorain_status.modes %}
-                        <label class="system-settings-mode-option">
-                            <input type="radio" name="integration_mode" value="{{ mode.value }}" {% if mode.value == neorain_status.mode %}checked{% endif %} {% if not can_edit_system_settings %}disabled{% endif %}>
-                            <span>{{ mode.label }}</span>
-                        </label>
-                        {% endfor %}
-                    </div>
+                    {{ integration_choices('set_neorain_mode', 'integration_mode', neorain_status.modes, neorain_status.mode, 'NeoRain integration mode') }}
                 <div class="system-settings-mode-help">
                     {% if neorain_status.mode == "google_primary" %}
                     <p><strong>GOOGLE PRIMARY:</strong> Google owns Ramp Load Complete, Crew Load Complete, Official Block-Out, and No Return.</p>
@@ -146,6 +159,7 @@
                 </div>
                     {% if can_edit_system_settings %}
                     <button class="action-button primary-action" type="submit">SAVE NEORAIN MODE</button>
+                    {{ integration_result('set_neorain_mode', integration_draft.get('integration_mode', '')|trim|lower not in neorain_status.modes|map(attribute='value')|list) }}
                     {% else %}
                     <p class="view-only-pill">VIEW ONLY</p>
                     {% endif %}
@@ -164,10 +178,11 @@
                 <p>Last activation refused · {{ neorain_status.last_activation_refusal.created_at }} UTC · {{ neorain_status.last_activation_refusal.detail }}</p>
                 {% endif %}
                 {% if can_edit_rain_mirror %}
-                <form method="post" class="system-settings-form">
+                <form method="post" class="system-settings-form" id="integration-set_neorain_google_mirror_writes">
                     <input type="hidden" name="action" value="set_neorain_google_mirror_writes">
                     <button type="submit" class="action-button" name="enabled" value="0" {% if not neorain_status.mirror_requested %}disabled{% endif %}>Turn off</button>
                     <button type="submit" class="action-button" name="enabled" value="1" {% if neorain_status.mirror_blocker or neorain_status.mirror_enabled %}disabled{% endif %} aria-describedby="rain-mirror-reason">Turn on</button>
+                    {{ integration_result('set_neorain_google_mirror_writes') }}
                 </form>
                 {% else %}<p class="view-only-pill">VIEW ONLY</p>{% endif %}
             </section>
@@ -179,15 +194,12 @@
                     </div>
                     <strong class="system-settings-mode-badge">{{ neorain_fuel_status.source_label if neorain_status.mode == 'google_primary' else 'NEO' }}</strong>
                 </div>
-                <form method="post" class="system-settings-form">
+                <form method="post" class="system-settings-form" id="integration-set_neorain_fuel_data_source">
                     <input type="hidden" name="action" value="set_neorain_fuel_data_source">
-                    <div class="system-settings-mode-options" role="radiogroup" aria-label="Rain fuel data source">
-                        {% for source in neorain_fuel_status.sources %}
-                        <label class="system-settings-mode-option"><input type="radio" name="fuel_data_source" value="{{ source.value }}" {% if source.value == neorain_fuel_status.source %}checked{% endif %} {% if not can_edit_system_settings %}disabled{% endif %}><span>{{ source.label }}</span></label>
-                        {% endfor %}
-                    </div>
+                    {{ integration_choices('set_neorain_fuel_data_source', 'fuel_data_source', neorain_fuel_status.sources, neorain_fuel_status.source, 'Rain fuel data source') }}
                     <p class="system-settings-mode-help">This preference applies in GOOGLE PRIMARY. Both Neo-authoritative modes use completed NeoScorpion fuel results.</p>
                     {% if can_edit_system_settings %}<button class="action-button primary-action" type="submit">SAVE RAIN FUEL SOURCE</button>{% else %}<p class="view-only-pill">VIEW ONLY</p>{% endif %}
+                    {{ integration_result('set_neorain_fuel_data_source', integration_draft.get('fuel_data_source', '')|trim|lower not in neorain_fuel_status.sources|map(attribute='value')|list) }}
                 </form>
             </section>
         </section>
@@ -222,12 +234,14 @@
             {% endif %}
 
             {% if can_edit_system_settings %}
-            <form method="post" class="system-settings-form">
+            <form method="post" class="system-settings-form" id="integration-google_live_polling">
                 {% if google_live_polling_status.enabled %}
                 <button class="action-button destructive-action" type="submit" name="action" value="disable_google_live_polling">DISABLE LIVE POLLING</button>
                 {% else %}
                 <button class="action-button primary-action" type="submit" name="action" value="enable_google_live_polling">ENABLE LIVE POLLING</button>
                 {% endif %}
+                {% if feedback_action in ('enable_google_live_polling', 'disable_google_live_polling') %}{{ feedback(feedback_error, 'error') }}{% endif %}
+                {{ receipts('integration:google_live_polling') }}
             </form>
             {% else %}
             <p class="view-only-pill">VIEW ONLY</p>
@@ -241,9 +255,10 @@
                 <strong class="google-live-polling-badge {{ 'is-on' if google_live_polling_status.ramp_reads else 'is-off' }}">{{ 'ON' if google_live_polling_status.ramp_reads else 'OFF' }}</strong>
             </div>
             {% if can_edit_system_settings %}
-            <form method="post" class="system-settings-form">
+            <form method="post" class="system-settings-form" id="integration-set_ramp_staffing_reads">
                 <input type="hidden" name="action" value="set_ramp_staffing_reads">
                 <button class="action-button {{ 'destructive-action' if google_live_polling_status.ramp_reads else 'primary-action' }}" type="submit" name="enabled" value="{{ '0' if google_live_polling_status.ramp_reads else '1' }}">{{ 'DISABLE' if google_live_polling_status.ramp_reads else 'ENABLE' }} LOAD/UNLOAD STAFFING READS</button>
+                {{ integration_result('set_ramp_staffing_reads') }}
             </form>
             {% else %}<p class="view-only-pill">VIEW ONLY</p>{% endif %}
         </section>

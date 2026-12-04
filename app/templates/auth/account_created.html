@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import feedback %}
 {% from "_neo_brand.html" import neo_brand %}
 
 {% block title %}Account Created | NeoApps Portal{% endblock %}
@@ -8,6 +9,7 @@
     <div class="section-heading">
         <h1>Verify Your Email</h1>
     </div>
+    {{ feedback('Account request created.', 'success') }}
     <p class="hero-copy">
         Your {{ neo_brand("Apps", "apps") }} Portal account request was created. Verify your email address, then wait for app access approval before entering approved systems.
     </p>

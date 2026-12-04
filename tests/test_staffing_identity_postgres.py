@@ -202,11 +202,13 @@ class StaffingIdentityTest(unittest.TestCase):
                             form.locator("[name=last_name]").fill("Fixture")
                             form.locator("[name=classification]").select_option("seasonal")
                             form.locator("[name=seniority_date]").press_sequentially("01012020")
+                            expect(form.locator("[name=seniority_date]")).to_have_value("01/01/2020")
                             self.assertEqual(form.evaluate("(form) => [...form.querySelectorAll(':invalid')].map(el => el.name)"), [])
                             with page.expect_response(lambda r: r.request.method == "POST"
                                                       and r.url.endswith("/app-management/people"), timeout=10000) as saved:
                                 form.get_by_role("button", name="SAVE EMPLOYEE", exact=True).click()
-                            self.assertEqual(saved.value.status, 302)
+                            self.assertEqual(saved.value.status, 200)
+                            expect(page.get_by_text("Person added.", exact=True)).to_be_visible()
                             with self.app.app_context():
                                 self.assertEqual(linked_person(db.session.get(User, uid)).employee_id, union_id)
 
@@ -221,7 +223,8 @@ class StaffingIdentityTest(unittest.TestCase):
                             with page.expect_response(lambda r: r.request.method == "POST"
                                                       and r.url.endswith("/app-management/people"), timeout=10000) as saved:
                                 form.locator("button[type=submit]").click()
-                            self.assertEqual(saved.value.status, 302)
+                            self.assertEqual(saved.value.status, 200)
+                            expect(page.get_by_text("Person added.", exact=True)).to_be_visible()
                             with self.app.app_context():
                                 person_id = StaffingPerson.query.filter_by(employee_id=supervisor_id).one().id
 
@@ -233,7 +236,10 @@ class StaffingIdentityTest(unittest.TestCase):
                             with page.expect_response(lambda r: r.request.method == "POST"
                                                       and r.url.endswith("/management-assignments"), timeout=10000) as saved:
                                 form.get_by_role("button", name="ASSIGN MANAGEMENT", exact=True).click()
-                            self.assertEqual(saved.value.status, 302)
+                            self.assertEqual(saved.value.status, 200)
+                            self.assertEqual(saved.value.request.headers.get("x-neoapps-contextual-form"), "staffing-assignment")
+                            page.wait_for_url("**/neostaffing/people?*")
+                            expect(page.get_by_text("Management assignment added.", exact=True)).to_be_visible()
 
                             page.goto(origin + "/neostaffing/board")
                             primary = page.locator(f'[data-board-area="{area_id}"]')
@@ -543,7 +549,11 @@ class StaffingIdentityTest(unittest.TestCase):
                             db.session.commit()
                             admin.reload()
                             expect(admin.get_by_role("link", name=f"ID Errors ({count})")).to_be_visible()
-                            article.get_by_role("button", name="Accept Without Linking").click()
+                            with admin.expect_response(lambda response: response.request.method == "POST") as decision:
+                                article.get_by_role("button", name="Accept Without Linking").click()
+                            self.assertEqual(decision.value.status, 200)
+                            self.assertEqual(decision.value.request.headers.get("x-neoapps-contextual-form"), "staffing-id-resolution")
+                            expect(admin.get_by_text("Staffing identity decision saved.", exact=True)).to_have_css("color", "rgb(162, 242, 196)")
                             expect(article).to_have_count(0)
                             db.session.expire_all()
                             self.assertEqual(db.session.get(Identity, user_id).state, "accepted")
@@ -551,7 +561,11 @@ class StaffingIdentityTest(unittest.TestCase):
                             person = person_for(user, key, first="Other")
                             db.session.commit()
                             admin.reload()
-                            article.get_by_role("button", name="Approve link", exact=False).click()
+                            with admin.expect_response(lambda response: response.request.method == "POST") as decision:
+                                article.get_by_role("button", name="Approve link", exact=False).click()
+                            self.assertEqual(decision.value.status, 200)
+                            self.assertEqual(decision.value.request.headers.get("x-neoapps-contextual-form"), "staffing-id-resolution")
+                            expect(admin.get_by_text("Staffing identity decision saved.", exact=True)).to_have_css("color", "rgb(162, 242, 196)")
                             expect(article).to_have_count(0)
                             db.session.expire_all()
                             self.assertEqual(linked_person(user).id, person.id)

@@ -1,7 +1,10 @@
 {% if field.editable %}<input type="hidden" name="rule_ids" value="{{ rule.id }}">{% endif %}
 {% if legacy_threshold %}<span class="role-select-wrap">{% endif %}
+{% from "_form_feedback.html" import feedback %}
+{% set threshold_error = policy_field == 'minimum_role_' ~ rule.id %}
 <select name="minimum_role_{{ rule.id }}" aria-label="{{ threshold_label }} minimum role"
-        {% if field.reason or field.floor or field.minimum not in threshold_roles %}aria-describedby="threshold-note-{{ rule.id }}"{% endif %}
+        {% if threshold_error %}aria-invalid="true"{% endif %}
+        {% if threshold_error or field.reason or field.floor or field.minimum not in threshold_roles %}aria-describedby="{% if threshold_error %}threshold-error-{{ rule.id }}{% endif %}{% if field.reason or field.floor or field.minimum not in threshold_roles %}{% if threshold_error %} {% endif %}threshold-note-{{ rule.id }}{% endif %}"{% endif %}
         data-permission-role-select {% if not field.editable %}disabled{% endif %}>
     {% if field.minimum not in threshold_roles %}
     <option value="" selected disabled hidden>{{ field.minimum|role_label }} (current)</option>
@@ -11,6 +14,7 @@
             {% if not field.editable or role not in field.choices %}disabled{% endif %}>{{ role|role_label }}</option>
     {% endfor %}
 </select>
+{% if threshold_error %}{{ feedback(policy_error, 'error', 'threshold-error-' ~ rule.id, true) }}{% endif %}
 {% if legacy_threshold %}</span>{% endif %}
 {% if field.reason or field.floor or field.minimum not in threshold_roles %}
 <small id="threshold-note-{{ rule.id }}">

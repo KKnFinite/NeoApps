@@ -1,7 +1,8 @@
 """Current-sort Rain controls delegating to canonical MotherBrain services."""
-from flask import abort, flash, redirect, request, url_for
+from flask import abort, jsonify, redirect, request, url_for
 from flask_login import current_user
 from sqlalchemy.exc import IntegrityError
+from werkzeug.exceptions import HTTPException
 from app.auth.decorators import gateway_node_required
 from app.extensions import db
 from app.models import SortDateMission, SortDateOperation, SortDateTailState
@@ -9,6 +10,7 @@ from app.neonodes.neorain import bp
 from app.neonodes.neorain.services import current_neorain_outbound_operation
 from app.services.access_control import get_current_gateway
 from app.services.live_collaboration import entity_version, version_conflict
+from app.services.form_feedback import FormFieldError, flash_form_feedback
 from app.services.mission_identity import reject_duplicate_flight
 from app.services.permission_rules import user_can
 from app.services.parking_plan import (ParkingPlanError, assign_tail_to_lane,
@@ -68,7 +70,8 @@ def mission_form(board, mission_id=None):
     if request.method == 'POST':
         if mission and (not request.form.get('expected_version') or version_conflict(mission, request.form.get('expected_version'))):
             db.session.rollback()
-            return 'Mission changed. Reload before editing.', 409
+            return _render_mission_form(operation, form, 'edit', mission,
+                conflict={'message': 'Mission changed. Open the latest version before editing.'}), 409
         old_tail = mission.assigned_tail_number if mission else None
         old_type = _aircraft_type_for_tail(operation, old_tail) if old_tail else 'unknown'
         candidate = mission or SortDateMission(sort_date_operation=operation)
@@ -81,15 +84,18 @@ def mission_form(board, mission_id=None):
             parking = request.form.get('parking_position', '').strip().upper()
             if parking:
                 if not candidate.assigned_tail_number:
-                    raise ValueError('Choose a tail before assigning parking.')
-                assign_tail_to_lane(operation, candidate.assigned_tail_number,
-                    parking[0], parking, 1, user=current_user)
+                    raise FormFieldError('assigned_tail_number', 'Choose a tail before assigning parking.')
+                try:
+                    assign_tail_to_lane(operation, candidate.assigned_tail_number,
+                        parking[0], parking, 1, user=current_user)
+                except ParkingPlanError as exc:
+                    raise FormFieldError('parking_position', str(exc)) from exc
             db.session.commit()
         except (ValueError, ParkingPlanError, IntegrityError) as exc:
             db.session.rollback()
-            flash(str(exc) if not isinstance(exc, IntegrityError) else 'Flight or tail identity conflict. Reload and try again.', 'error')
-            return _render_mission_form(operation, form, 'edit' if mission else 'new', mission), 400
-        flash('One-off flight saved.', 'success')
+            error = 'Flight or tail identity conflict. Reload and try again.' if isinstance(exc, IntegrityError) else exc
+            return _render_mission_form(operation, form, 'edit' if mission else 'new', mission, error=error), 400
+        flash_form_feedback("mission", "One-off flight saved.")
         return redirect(url_for(f'neorain.{board}'))
     return _render_mission_form(operation, form, 'edit' if mission else 'new', mission)
 
@@ -105,17 +111,31 @@ def tail_tools_context(operation):
 @bp.route('/outbound/tails', methods=['POST'])
 @gateway_node_required('rain')
 def tail_action():
-    operation = scope('outbound', write=True)
+    wants_feedback = request.accept_mimetypes.best == 'application/json'
     action, tail_number = request.form.get('action'), request.form.get('tail_number', '').strip().upper()
     try:
+        operation = scope('outbound', write=True)
         if action == 'add_spare':
+            if not tail_number:
+                raise FormFieldError('tail_number', 'Tail is required to create a standalone Spare.')
             existing = SortDateTailState.query.filter_by(sort_date=operation.sort_date,
                 gateway_code=operation.gateway_code, sort_name=operation.sort_name, tail_number=tail_number).first()
             if existing:
-                raise ValueError('This tail already exists. Use its current tail controls.')
+                raise FormFieldError('tail_number', 'This tail already exists. Use its current tail controls.')
             parking = request.form.get('parking_position', '').strip().upper()
-            create_standalone_spare(operation, tail_number, request.form.get('aircraft_type'),
-                ramp_code=parking[0] if parking else None, position_code=parking or None, user=current_user)
+            try:
+                create_standalone_spare(operation, tail_number, request.form.get('aircraft_type'),
+                    ramp_code=parking[0] if parking else None, position_code=parking or None, user=current_user)
+            except ParkingPlanError as exc:
+                field = {
+                    'AC Type must be 757, 767, A300, or Other.': 'aircraft_type',
+                    'This tail already has an arrival. Use MARK SPARE instead.': 'tail_number',
+                    'A tail with a departure mission cannot be marked SPARE.': 'tail_number',
+                    'Select a valid parking position.': 'parking_position',
+                }.get(str(exc))
+                if field:
+                    raise FormFieldError(field, str(exc)) from exc
+                raise
         else:
             row = SortDateTailState.query.filter_by(sort_date=operation.sort_date,
                 gateway_code=operation.gateway_code, sort_name=operation.sort_name,
@@ -131,8 +151,33 @@ def tail_action():
             else:
                 raise ValueError('Choose a valid tail action.')
         db.session.commit()
-        flash('Tail state saved.', 'success')
+        flash_form_feedback('rain-tail:' + tail_number, 'Tail state saved.')
+    except HTTPException as exc:
+        if not wants_feedback and exc.code != 409:
+            raise
+        db.session.rollback()
+        if wants_feedback:
+            return jsonify(ok=False, error=exc.description), exc.code
+        return _tail_form_rejection(action, tail_number, exc.description)
     except (ValueError, ParkingPlanError, IntegrityError) as exc:
         db.session.rollback()
-        return 'Tail update rejected. ' + str(exc if not isinstance(exc, IntegrityError) else 'Identity conflict.'), 409
-    return redirect(url_for('neorain.outbound'))
+        message = 'Identity conflict.' if isinstance(exc, IntegrityError) else str(exc)
+        if wants_feedback:
+            return jsonify(ok=False, error=message, field=getattr(exc, 'field', None)), 409
+        return _tail_form_rejection(action, tail_number, message, getattr(exc, 'field', None), operation)
+    target = url_for('neorain.outbound', tail_tools=1, _anchor='rain-tail-tools')
+    return jsonify(ok=True, location=target) if wants_feedback else redirect(target)
+
+
+def _tail_form_rejection(action, tail_number, message, field=None, operation=None):
+    from app.neonodes.neorain.routes import _flight_access, _render_flight_board
+    access = _flight_access("neorain.outbound")
+    if not access["can_view"]:
+        abort(403)
+    gateway = get_current_gateway()
+    if operation is None:
+        operation = current_neorain_outbound_operation(gateway)
+    return _render_flight_board("outbound", gateway, operation, access, status=409, feedback={
+        "kind": "tail", "action": action, "id": tail_number, "error": message, "field": field,
+        "draft": request.form,
+    })

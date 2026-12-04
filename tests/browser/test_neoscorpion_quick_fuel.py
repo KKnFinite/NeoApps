@@ -14,9 +14,8 @@ class QuickFuelBrowserTest(unittest.TestCase):
         _Fixture.setUpClass()
         browser = None
         try:
-            browser = _Fixture.pw.chromium.launch()
-            for width, height in ((1440, 900), (390, 844)):
-                with self.subTest(width=width):
+            for engine, width, height in ((_Fixture.pw.chromium, 1440, 900), (_Fixture.pw.webkit, 390, 844)):
+                with self.subTest(width=width), engine.launch() as browser:
                     context = browser.new_context(viewport={"width": width, "height": height})
                     page = context.new_page()
                     _Fixture.login(_Fixture, page, "drawer-watcher")
@@ -56,12 +55,25 @@ class QuickFuelBrowserTest(unittest.TestCase):
                     page.locator('[name="apu_running"]').select_option("yes")
                     expect(page.locator("[data-quick-apu-source]")).to_be_visible()
                     page.locator('[name="apu_source_tank_code"]').select_option("ctr")
-                    expect(page.locator("[data-quick-issues]")).to_contain_text("departure time")
+                    departure_error = page.locator('[name="departure_local"] + .form-feedback-field')
+                    expect(departure_error).to_contain_text("departure time")
+                    expect(departure_error).to_have_css("color", "rgb(255, 176, 184)")
                     expect(page.locator('[data-quick-total="planned"]')).to_have_text("—")
                     page.locator('[name="apu_override_enabled"]').select_option("1")
                     page.locator('[name="apu_override_allowance"]').fill("0.5")
                     expect(page.locator('[data-quick-total="fuel_load"]')).to_have_text("30.5")
                     expect(page.locator('[data-quick-total="required"]')).to_have_text("30.0")
+                    expect(page.locator('[data-quick-total="neo_fuel"]')).to_have_text("29.5")
+                    transfer = page.locator('[name="transfer_fuel_gallons"]')
+                    transfer.fill("17001")
+                    error = page.locator('[name="transfer_fuel_gallons"] + .form-feedback-field')
+                    expect(error).to_have_css("color", "rgb(255, 176, 184)")
+                    expect(transfer).to_have_value("17001")
+                    expect(page.locator('[name="remaining_left"]')).to_have_value("5.0")
+                    expect(page.locator('[name="actual_right"]')).to_have_value("10.0")
+                    expect(page.locator('[data-quick-total="neo_fuel"]')).to_have_text("—")
+                    transfer.fill("500")
+                    expect(error).to_have_count(0)
                     expect(page.locator('[data-quick-total="neo_fuel"]')).to_have_text("29.5")
                     page.locator('[name="tail_number"]').fill("N123UP")
                     expect(page.locator("[data-quick-aircraft]")).to_contain_text("A300")

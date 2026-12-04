@@ -1,15 +1,17 @@
 {% extends "neostaffing/v11_shell.html" %}
+{% from "_form_feedback.html" import feedback, invalid_field, receipts %}
 {% block title %}NeoStaffing Org Chart{% endblock %}
-{% macro parent_select(unit_type, selected_id=none) %}
+{% macro parent_select(unit_type, selected_id=none, error=none) %}
     {% if unit_type == "operation" %}{% set options = sorts %}
     {% elif unit_type == "department" %}{% set options = operations %}
     {% elif unit_type == "work_area" %}{% set options = work_area_parents %}
     {% else %}{% set options = [] %}{% endif %}
-    {% if options %}<select name="parent_id" {% if unit_type != "sort" %}required{% endif %}>{% for option in options %}<option value="{{ option.id }}" {% if selected_id == option.id %}selected{% endif %}>{{ unit_type_labels[option.unit_type] }} / {{ unit_path(option) }}</option>{% endfor %}</select>{% else %}<input type="hidden" name="parent_id" value="">{% endif %}
+    {% if options %}<select name="parent_id" {% if unit_type != "sort" %}required{% endif %} {% if error %}{{ invalid_field('staffing-unit-parent-error') }}{% endif %}>{% for option in options %}<option value="{{ option.id }}" {% if selected_id == option.id %}selected{% endif %}>{{ unit_type_labels[option.unit_type] }} / {{ unit_path(option) }}</option>{% endfor %}</select>{% else %}<input type="hidden" name="parent_id" value="">{% endif %}
+    {% if error %}{{ feedback(error, 'error', 'staffing-unit-parent-error', true) }}{% endif %}
 {% endmacro %}
 
 {% macro add_unit_form(unit_type, parent_id, button_label, return_unit_id=none) %}
-<form class="neostaffing-org-form" method="post" action="{{ url_for('neostaffing.create_unit') }}" data-org-chart-state-form>
+<form data-contextual-post="staffing-structure" data-field-validation class="neostaffing-org-form" method="post" action="{{ url_for('neostaffing.create_unit') }}" data-org-chart-state-form>
     <input type="hidden" name="view" value="{{ 'structure' if structure_view else 'management' }}"><input type="hidden" name="unit_type" value="{{ unit_type }}"><input type="hidden" name="parent_id" value="{{ parent_id or '' }}"><input type="hidden" name="return_unit_id" value="{{ return_unit_id or parent_id or '' }}">
     <label>Name<input name="name" required></label>
     {% if unit_type == "work_area" %}<label>Required HC<input type="number" inputmode="numeric" min="0" name="required_headcount"></label>{% endif %}
@@ -68,6 +70,7 @@
 <header><h2>Management Reporting</h2><div class="v11-zoom" aria-label="Chart zoom">
 <button type="button" data-reporting-zoom="-1" aria-label="Zoom out">−</button><button type="button" data-reporting-zoom="1" aria-label="Zoom in">+</button>
 </div></header>
+{{ receipts("staffing-structure") }}{{ receipts("staffing-assignment") }}
 <section class="staffing-reporting-chart" aria-label="Management reporting hierarchy" tabindex="0" data-org-chart-viewport>
 {% if management.scope_tree %}<div class="staffing-reporting-canvas" data-org-forest><svg class="staffing-reporting-connectors" data-org-connectors aria-hidden="true" focusable="false"></svg>{{ reporting_tree(management.scope_tree) }}</div>{% else %}<p class="muted">No active management assigned to this scope.</p>{% endif %}
 </section>
@@ -77,6 +80,7 @@
 {% else %}<h2>Inspector</h2><p>Select a manager to review their reporting relationship and work areas.</p>{% endif %}
 </div></div>
 {% else %}
+{{ receipts("staffing-structure") }}{{ receipts("staffing-assignment") }}
 <div class="v11-structure-layout" data-org-structure="{{ current_user.id }}:{{ workspace_scope.gateway_code }}" data-org-selected="{{ selected.id if selected else '' }}">
 <section class="v11-panel v11-structure-panel" aria-label="Operational structure" data-org-tree>
 <h2>Operational Structure</h2>
@@ -94,12 +98,12 @@
 </section>
 <aside class="v11-panel" data-org-inspector>
 <h2>{{ selected.name if selected else 'Structure Inspector' }}</h2>
-{% if selected %}<p>{{ unit_type_labels[selected.unit_type] }} · {{ unit_path(selected) }}</p>
+{% if selected %}<p>{{ unit_type_labels[selected.unit_type] }}</p>{{ scope_breadcrumbs("Selected organizational unit") }}
 {% if selected.unit_type == 'work_area' %}
 <p>Required HC · {{ selected.required_headcount if selected.required_headcount is not none else 'Not set' }}</p>
 {% if can_edit_planned_staffing %}
 <details data-org-section="headcount"><summary>Edit required headcount</summary>
-    <form class="neostaffing-org-form" method="post" action="{{ url_for('neostaffing.update_planned_staffing', unit_id=selected.id) }}">
+    <form data-contextual-post="staffing-structure" data-field-validation class="neostaffing-org-form" method="post" action="{{ url_for('neostaffing.update_planned_staffing', unit_id=selected.id) }}">
         {{ csrf_field() }}<input type="hidden" name="view" value="structure">
         <input type="hidden" name="return_unit_id" value="{{ selected.id }}">
         <input type="hidden" name="expected_version" value="{{ selected_unit_version }}">
@@ -109,27 +113,29 @@
 </details>
 {% endif %}{% endif %}
 {% else %}<p>Select an operation, department or work area.</p>{% endif %}
-{% if can_edit_structure %}<details class="staffing-structure-secondary" data-org-section="actions"><summary>STRUCTURE ACTIONS</summary>
+{% if unit_error and not unit_draft %}{{ feedback(unit_error, 'error') }}{% endif %}
+{% if can_edit_structure %}<details class="staffing-structure-secondary" data-org-section="actions"{% if unit_draft %} open data-org-error-open{% endif %}><summary>STRUCTURE ACTIONS</summary>
 {% if selected %}<section class="neostaffing-org-structure">
-            <form class="neostaffing-org-form" method="post" action="{{ url_for('neostaffing.update_unit', unit_id=selected.id) }}" data-org-chart-state-form>
+            <form class="neostaffing-org-form" method="post" action="{{ url_for('neostaffing.update_unit', unit_id=selected.id) }}" data-org-chart-state-form data-field-validation>
                 {{ csrf_field() }}<input type="hidden" name="view" value="structure">
                 <input type="hidden" name="unit_type" value="{{ selected.unit_type }}">
                 <input type="hidden" name="return_unit_id" value="{{ selected.id }}">
-                <input type="hidden" name="expected_version" value="{{ selected_unit_version }}">
-                <label>Name<input name="name" value="{{ selected.name }}" required></label>
-                {% if selected.unit_type != 'sort' %}<label>Move / Parent{{ parent_select(selected.unit_type, selected.parent_id) }}</label>{% endif %}
-                {% if selected.unit_type == 'work_area' %}<label>Required HC<input type="number" inputmode="numeric" min="0" name="required_headcount" value="{{ selected.required_headcount if selected.required_headcount is not none else '' }}"></label>{% endif %}
-                <label>Order<input type="number" name="display_order" value="{{ selected.display_order }}"></label>
-                <input type="hidden" name="active" value="{{ 1 if selected.active else 0 }}">
+                <input type="hidden" name="expected_version" value="{{ unit_draft.get('expected_version', '') if unit_draft else selected_unit_version }}">
+                <label>Name<input name="name" value="{{ unit_draft.get('name', '') if unit_draft else selected.name }}" required {% if unit_field == 'name' %}{{ invalid_field('staffing-unit-name-error') }}{% endif %}>{% if unit_field == 'name' %}{{ feedback(unit_error, 'error', 'staffing-unit-name-error', true) }}{% endif %}</label>
+                {% if selected.unit_type != 'sort' %}<label>Move / Parent{{ parent_select(selected.unit_type, unit_draft.get('parent_id', '')|int if unit_draft else selected.parent_id, unit_error if unit_field == 'parent_id' else none) }}</label>{% endif %}
+                {% if selected.unit_type == 'work_area' %}<label>Required HC<input type="number" inputmode="numeric" min="0" name="required_headcount" value="{{ unit_draft.get('required_headcount', '') if unit_draft else selected.required_headcount if selected.required_headcount is not none else '' }}" {% if unit_field == 'required_headcount' %}{{ invalid_field('staffing-unit-hc-error') }}{% endif %}>{% if unit_field == 'required_headcount' %}{{ feedback(unit_error, 'error', 'staffing-unit-hc-error', true) }}{% endif %}</label>{% endif %}
+                <label>Order<input type="number" name="display_order" value="{{ unit_draft.get('display_order', '') if unit_draft else selected.display_order }}" {% if unit_field == 'display_order' %}{{ invalid_field('staffing-unit-order-error') }}{% endif %}>{% if unit_field == 'display_order' %}{{ feedback(unit_error, 'error', 'staffing-unit-order-error', true) }}{% endif %}</label>
+                <input type="hidden" name="active" value="{{ unit_draft.get('active', '') if unit_draft else 1 if selected.active else 0 }}">
                 <button type="submit">Save Unit</button>
+                {% if unit_error and not unit_field %}{{ feedback(unit_error, 'error') }}{% endif %}
             </form>
             <div class="neostaffing-org-inline-actions">
-                <form method="post" action="{{ url_for('neostaffing.toggle_unit_active', unit_id=selected.id) }}" data-org-chart-state-form>
+                <form data-contextual-post="staffing-structure" data-field-validation method="post" action="{{ url_for('neostaffing.toggle_unit_active', unit_id=selected.id) }}" data-org-chart-state-form>
                     {{ csrf_field() }}<input type="hidden" name="view" value="structure">
                     <input type="hidden" name="return_unit_id" value="{{ selected.id }}">
                     <button type="submit">{{ 'Deactivate' if selected.active else 'Activate' }}</button>
                 </form>
-                <form method="post" action="{{ url_for('neostaffing.delete_unit', unit_id=selected.id) }}" data-org-chart-state-form>
+                <form data-contextual-post="staffing-structure" data-field-validation method="post" action="{{ url_for('neostaffing.delete_unit', unit_id=selected.id) }}" data-org-chart-state-form>
                     {{ csrf_field() }}<input type="hidden" name="view" value="structure">
                     <button type="submit">Delete unit</button>
                 </form>

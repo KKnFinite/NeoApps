@@ -281,7 +281,9 @@
         const output = staffingOutput(slot);
         if (!output) return;
         output.dataset.state = state;
-        output.textContent = message || {saving: "Saving…", saved: "Saved", error: "Not saved"}[state];
+        output.classList.add("form-feedback");
+        window.NeoFormFeedback.status(output, message || {saving: "Saving…", saved: "Saved", error: "Not saved"}[state],
+            state === "saved" ? "success" : state === "error" ? "error" : "");
     }
     function setStaffingFeedback(form, state, message = "") {
         const slot = form.closest(".ucc-team")?.dataset?.uccEditor;
@@ -535,13 +537,20 @@
 
     const feedback = root.querySelector("[data-ucc-feedback]");
     const currentLink = root.querySelector("[data-ucc-current-link]");
-    const notify = (message, error = false, inline = false) => {
-        feedback.hidden = false;
-        feedback.textContent = message;
+    const notify = (message, error = false, inline = false, state = "") => {
+        feedback.classList.add("form-feedback");
+        window.NeoFormFeedback.status(feedback, message, error ? "error" : state);
         feedback.classList.toggle("is-error", error);
         feedback.classList.toggle("is-inline", inline);
         currentLink.hidden = !error;
     };
+    const feedbackByForm = new WeakMap();
+    root.addEventListener("input", ({target}) => {
+        if (target.form) feedbackByForm.get(target.form)?.clear(target);
+    });
+    root.addEventListener("change", ({target}) => {
+        if (target.form) feedbackByForm.get(target.form)?.clear(target);
+    });
     const editing = () => root.dataset.dirty === "true" || root.dataset.saving === "true" || Boolean(root.querySelector("input:focus, select:focus, textarea:focus")) || dialog?.open;
     let loading = null;
     let mutationEpoch = 0;
@@ -765,6 +774,7 @@
         root.dataset.saving = "true";
         const buttons = Array.from(form.querySelectorAll('button[type="submit"]'));
         const select = "uccAutoSave" in form.dataset ? form.querySelector("select") : null;
+        feedbackByForm.get(form)?.clearAll();
         select?.removeAttribute("aria-invalid");
         select?.removeAttribute("title");
         const body = new FormData(form);
@@ -790,12 +800,14 @@
             });
             updateDirtyState();
             const hasDraft = root.dataset.dirty === "true";
-            notify(payload.message + (hasDraft ? " Other unsaved drafts are preserved; live display will reconcile after editing." : ""), false, setStaffingFeedback(form, "saved") && !hasDraft);
+            notify(payload.message + (hasDraft ? " Other unsaved drafts are preserved; live display will reconcile after editing." : ""), false, setStaffingFeedback(form, "saved") && !hasDraft, "success");
         } catch (error) {
             const message = error.name === "AbortError" ? "Request timed out; its outcome is unknown. Check current UCC before retrying. Your draft is preserved."
                 : error.message || "Unable to save. Your draft is preserved; check current UCC before retrying.";
-            select?.setAttribute("aria-invalid", "true");
-            select?.setAttribute("title", message);
+            if (select) {
+                if (!feedbackByForm.has(form)) feedbackByForm.set(form, window.NeoFormFeedback.attach(form));
+                feedbackByForm.get(form).mark(select, message);
+            }
             setStaffingFeedback(form, "error", crewSaving ? message : "");
             notify(message, true);
         } finally {

@@ -5,7 +5,7 @@
 {% macro inclusion_control(row) -%}{{ rain_checkbox(row, 'included', 'Include', row.late_metrics_included) }}{%- endmacro %}
 
 {% macro delay_info_mobile(row) -%}
-<details class="neorain-mobile-detail-delay" data-neorain-mobile-delay>
+<details class="neorain-mobile-detail-delay" data-neorain-mobile-delay{% if row.mission_id == open_delay_id %} open{% endif %}>
     <summary>DELAY INFO ({{ row.delay_info|length }})</summary>
     {% with mission_id=row.mission_id, board="outbound", mobile=true %}{% include "neonodes/neorain/_delay_forms.html" %}{% endwith %}
 </details>
@@ -23,7 +23,7 @@
         {% set late_class = 'neorain-row--late' if (row.departure_variance|int) >= 1 else '' %}
         <article id="mobile-flight-{{ row.mission_id }}" class="neorain-mobile-mission {{ row_state }} {{ late_class }}" data-neorain-outbound-row data-neorain-mission-id="{{ row.mission_id }}" data-mission-version="{{ row.version }}" data-neorain-no-return="{{ 'true' if row.no_return else 'false' }}" data-neorain-service-version="{{ row.service_version }}" data-neorain-cancelled="{{ 'true' if row.status == 'CANCELLED' else 'false' }}">
             <div class="neorain-mobile-mission-grid neorain-mobile-mission-grid--outbound" role="row">
-                <div role="cell"><button type="button" class="neorain-mobile-mission-open" data-neorain-mobile-row-open aria-label="{{ row.flight_number }} DETAILS" aria-expanded="false" aria-controls="mobile-flight-detail-{{ row.mission_id }}">{{ row.flight_number }}</button><span>{{ row.destination_label or row.destination }}</span></div>
+                <div role="cell"><button type="button" class="neorain-mobile-mission-open" data-neorain-mobile-row-open aria-label="{{ row.flight_number }} DETAILS" aria-expanded="{{ 'true' if row.mission_id == open_delay_id else 'false' }}" aria-controls="mobile-flight-detail-{{ row.mission_id }}">{{ row.flight_number }}</button><a data-native-delay-link class="neorain-mobile-mission-open" href="{{ url_for('neorain.outbound', delay=row.mission_id, _anchor='mobile-flight-' ~ row.mission_id) }}" aria-label="Delay Info for {{ row.flight_number }}">{{ row.flight_number }}</a><span>{{ row.destination_label or row.destination }}</span></div>
                 <div role="cell"><span>{{ row.tail }}</span><span>{{ row.parking }}</span></div>
                 <div role="cell"><span>{{ row.planned_time }}</span><span data-neorain-display="etd">{{ row.etd }}</span></div>
                 <div role="cell">{% with compact_fuel=true %}{% include "neonodes/neorain/_scorpion_fuel.html" %}{% endwith %}<span{% if row.fuel_review_pending %} class="neorain-fuel-review-cue" title="Fuel data updated, please review"{% endif %}>{{ row.center_fuel_display }}{% if row.fuel_review_pending %} <span aria-label="Fuel review required">!</span>{% endif %}</span></div>
@@ -34,7 +34,7 @@
                 <div role="cell"><span data-neorain-display="ramp_load_complete">{{ row.ramp_load_complete }}</span><span data-neorain-display="crew_load_complete">{{ row.crew_load_complete }}</span></div>
             </div>
             {% if row.delay_info %}<div class="rain-saved-delays" id="mobile-saved-delay-{{ row.mission_id }}">{% for delay in row.delay_info %}{% include "neonodes/neorain/_saved_delay_text.html" %}{% endfor %}</div>{% endif %}
-            <div id="mobile-flight-detail-{{ row.mission_id }}" class="neorain-mobile-inline-detail" data-neorain-mobile-inline-detail hidden>
+            <div id="mobile-flight-detail-{{ row.mission_id }}" class="neorain-mobile-inline-detail" data-neorain-mobile-inline-detail{% if row.mission_id != open_delay_id %} hidden{% endif %}>
                 <header class="neorain-mobile-inline-detail-head"><strong>{{ row.flight_number or '-' }} DETAILS</strong><span data-neorain-display="status">{{ row.status }}</span></header>
                 <dl class="neorain-mobile-detail-facts">
                     <div><dt>WAVE</dt><dd>{{ row.wave }}</dd></div>

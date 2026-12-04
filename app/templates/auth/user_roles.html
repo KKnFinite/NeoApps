@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import receipts %}
 
 {% block title %}Node Roles | User Management{% endblock %}
 
@@ -10,9 +11,11 @@
         <p class="muted">{{ target_user.display_name }} · Change one node without affecting the others.</p>
     </div>
 
+    {{ receipts('account-legacy-roles') }}
     <div class="user-role-grid">
         {% for row in node_rows %}
-        <form class="user-role-card" method="post">
+        <form class="user-role-card" method="post" data-contextual-post="legacy-role-{{ row.node.id }}">
+            {{ csrf_field() }}
             <label class="node-role-control user-role-field">
                 <span>{{ row.node.name }}</span>
                 <span class="role-select-wrap">
@@ -25,6 +28,7 @@
             </label>
             <p class="muted">Current: {{ row.effective_role|role_label }}</p>
             <button type="submit">SAVE ROLE</button>
+            {{ receipts('legacy-role-' ~ row.node.id) }}
         </form>
         {% endfor %}
     </div>

@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from app.extensions import db
 from app.models import AccountSecurityEvent, FrostHistoryTask, Gateway
 from app.services.account_security import lock_administration, platform_grandmaster
+from app.services.form_feedback import FormFieldError
 
 VERSION = 'frost-intelligence-v1'
 KIND = 'intelligence_control'
@@ -55,7 +56,7 @@ def save(gateway_id, values, expected_revision, *, confirm_operational=False):
         raise ValueError('Supply all three FROST settings as true or false.')
     if values['operational_predictions'] and not before['operational_predictions']:
         if confirm_operational is not True:
-            raise ValueError('Explicitly confirm displaying historical-model predictions in DUCC.')
+            raise FormFieldError('confirm_operational', 'Explicitly confirm displaying historical-model predictions in DUCC.')
         # This opt-in controls display only. Operational inference/automatic
         # decisions retain their independent scientific approval gate below.
     changed = {key: dict(previous=before[key], new=values[key]) for key in KEYS if before[key] != values[key]}

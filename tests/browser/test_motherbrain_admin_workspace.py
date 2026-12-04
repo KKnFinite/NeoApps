@@ -8,6 +8,9 @@ from playwright.sync_api import expect
 
 from app.extensions import db
 from app.models import Gateway, SortDateMission, SortDateOperation
+from app.services.google_rain_integration_mode import RainIntegrationWindowError
+from app.services.google_motherbrain_sheets import GoogleMotherBrainReaderError
+from app.services.operation_lifecycle import ManualSortCreationError
 from app.services.live_screen_registry import registered_live_screen_keys
 from tests.browser import test_mobile_drawer as fixture
 from tests.test_google_motherbrain_sheets import FIXTURE_PATH, reader_config
@@ -86,6 +89,29 @@ class AdminWorkspaceTest(unittest.TestCase):
                             page.get_by_role("button", name="READ GOOGLE AGAIN").click()
                         expect(page.locator("[data-google-current-sort-preview]")).to_be_visible()
                         self.assertEqual(reader.call_count, start + 2)
+                        expect(page.get_by_text("Google preview refreshed.")).to_have_css("color", "rgb(162, 242, 196)")
+                        with patch("app.neomotherbrain.routes.read_google_motherbrain_envelope",
+                                   side_effect=GoogleMotherBrainReaderError("unavailable", "The reader is unavailable.")):
+                            with page.expect_navigation(wait_until="load"):
+                                page.get_by_role("button", name="READ GOOGLE AGAIN").click()
+                        reader_error = page.locator("#google-current-sort-reader [data-feedback-state=error]")
+                        expect(reader_error).to_have_text("The reader is unavailable.")
+                        expect(reader_error).to_have_css("color", "rgb(255, 176, 184)")
+                        env.app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = datetime(
+                            2026, 8, {1440: 10, 390: 11, 820: 12}[width], 12)
+                        page.goto(f"{env.origin}/motherbrain/manage-sort")
+                        create = page.get_by_role("button", name="Create tonight's Sort")
+                        with patch("app.neomotherbrain.routes.create_manual_current_sort_operation",
+                                   side_effect=ManualSortCreationError("Sort creation is temporarily unavailable.")):
+                            with page.expect_navigation(wait_until="load"):
+                                create.click()
+                        creation = page.locator("#sort-creation")
+                        expect(creation.get_by_text("Sort creation is temporarily unavailable.")).to_have_css(
+                            "color", "rgb(255, 176, 184)")
+                        with page.expect_navigation(wait_until="load"):
+                            create.click()
+                        expect(creation.get_by_text("Tonight's sort operation created.")).to_have_css(
+                            "color", "rgb(162, 242, 196)")
                     finally:
                         browser.close()
 
@@ -98,11 +124,21 @@ class AdminWorkspaceTest(unittest.TestCase):
         button = row.get_by_role("button", name="Save Arrival Planning interval")
         if width >= 820:
             self.assertLess(abs(button.bounding_box()["y"] - interval.bounding_box()["y"]), 5)
+        interval.evaluate("select => select.add(new Option('31 seconds', '31', true, true))")
+        with page.expect_navigation(wait_until="load") as rejected:
+            button.click()
+        self.assertEqual(rejected.value.status, 400)
+        error = row.locator('select + .form-feedback-field')
+        expect(error).to_contain_text("Select OFF")
+        expect(error).to_have_css("color", "rgb(255, 176, 184)")
+        expect(interval).to_be_focused()
+        expect(interval.locator('option:checked')).to_have_text("Rejected: 31")
+        self.assertGreaterEqual(error.bounding_box()["y"], interval.bounding_box()["y"] + interval.bounding_box()["height"])
         for value in ("15", "default"):
             interval.select_option(value)
             with page.expect_navigation(wait_until="load"):
                 button.click()
-            expect(page.get_by_text("Node refresh timing saved.", exact=True)).to_be_visible()
+            expect(row.get_by_text("Node refresh timing saved.", exact=True)).to_have_css("color", "rgb(162, 242, 196)")
             expect(interval).to_have_value(value)
 
     def check_authority_controls(self, page):
@@ -117,6 +153,23 @@ class AdminWorkspaceTest(unittest.TestCase):
                              {"google_primary", "neo_primary_google_mirror", "neo_only"})
             expect(form.locator("input:checked")).to_have_value("google_primary")
             form.locator("xpath=parent::details").locator("summary").click()
+
+        rain_mode = page.locator("[data-neorain-mode-form]")
+        rain_mode.locator("xpath=parent::details").locator("summary").click()
+        rain_mode.locator('[value="neo_only"]').check()
+        with patch("app.neomotherbrain.routes.change_rain_integration_mode",
+                   side_effect=RainIntegrationWindowError("The Sort is active.")):
+            with page.expect_navigation(wait_until="load"):
+                rain_mode.get_by_role("button", name="Save NeoRain mode").click()
+        expect(rain_mode.locator(".form-feedback")).to_have_text("The Sort is active.")
+        expect(rain_mode.locator(".form-feedback")).to_have_css("color", "rgb(255, 176, 184)")
+        expect(rain_mode.locator("input:checked")).to_have_value("neo_only")
+        expect(page.locator("[data-neorain-mode]")).to_have_attribute("data-neorain-mode", "google_primary")
+
+        fuel = page.locator("#integration-set_neorain_fuel_data_source")
+        with page.expect_navigation(wait_until="load"):
+            fuel.get_by_role("button", name="Save Rain Fuel Source").click()
+        expect(fuel.locator(".form-feedback")).to_have_css("color", "rgb(162, 242, 196)")
 
     def check_comparison(self, page, width):
         for key, expected in (("inbound-unmatched", "UPS1487"), ("outbound-missing", "UPS724"),

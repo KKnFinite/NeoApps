@@ -14,6 +14,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.extensions import db
 from app.services.departure_labels import departure_occurrences, destination_label, operation_departure_occurrences
+from app.services.form_feedback import FormFieldError, parse_form_field
 from app.services.request_cache import request_cached
 from app.services.neoscorpion_transfer_fuel import parse_transfer_fuel_gallons
 from app.models import (
@@ -2067,17 +2068,15 @@ def _save_dispatch_assignment(gateway, form, *, include_legacy_fields):
                 )
 
     if requested_fueler_id != current_fueler_id and requested_fueler_id is not None:
-        _validate_nightly_fueler_assignment(
-            gateway,
-            operation,
-            requested_fueler_id,
-        )
+        try:
+            _validate_nightly_fueler_assignment(gateway, operation, requested_fueler_id)
+        except ValueError as error:
+            raise FormFieldError("assigned_fueler_user_id", str(error)) from error
     if requested_truck_id != current_truck_id and requested_truck_id is not None:
-        _validate_nightly_truck_assignment(
-            gateway,
-            operation,
-            requested_truck_id,
-        )
+        try:
+            _validate_nightly_truck_assignment(gateway, operation, requested_truck_id)
+        except ValueError as error:
+            raise FormFieldError("assigned_truck_id", str(error)) from error
 
     changed = False
     now_utc = datetime.utcnow()
@@ -3930,17 +3929,20 @@ def start_follow_up_fuel_cycle(
     cycle_type = str(cycle_type or "").strip().lower()
     if cycle_type not in {"uplift", "defuel"}:
         raise ValueError("Select UPLIFT or DEFUEL.")
-    required_fuel_lbs = parse_authoritative_fuel_load(required_fuel)
+    try:
+        required_fuel_lbs = parse_authoritative_fuel_load(required_fuel)
+    except ValueError as error:
+        raise FormFieldError("required_fuel", str(error)) from error
     if required_fuel_lbs is None:
-        raise ValueError("Enter a new Required Fuel target.")
+        raise FormFieldError("required_fuel", "Enter a new Required Fuel target.")
     if cycle_type == "uplift" and required_fuel_lbs <= 0:
-        raise ValueError("Enter a positive TOTAL Required Fuel target.")
+        raise FormFieldError("required_fuel", "Enter a positive TOTAL Required Fuel target.")
     fueler_user_id = _int_or_none(fueler_user_id)
     fuel_truck_id = _int_or_none(fuel_truck_id)
     if cycle_type == "defuel" and fueler_user_id is None:
-        raise ValueError("Select an eligible nightly fueler.")
+        raise FormFieldError("assigned_fueler_user_id", "Select an eligible nightly fueler.")
     if cycle_type == "defuel" and fuel_truck_id is None:
-        raise ValueError("Select an available nightly truck.")
+        raise FormFieldError("assigned_truck_id", "Select an available nightly truck.")
     now_utc = now_utc or datetime.utcnow()
 
     operation, asset_state = lock_nightly_asset_scope_for_mutation(operation)
@@ -4438,7 +4440,7 @@ def reopen_fueler_off(gateway, user, assignment_id, reason, *, now_utc=None):
             audit_entries=(),
         )
 
-    reason = _required_correction_reason(reason)
+    reason = _required_correction_reason(reason, field="reopen_reason")
     old_off_value = (
         f"off_at_utc={fuel_work_state.off_at_utc.isoformat()};"
         f"off_by_user_id={fuel_work_state.off_by_user_id or ''}"
@@ -4487,7 +4489,7 @@ def correct_fuel_actuals(gateway, user, form, *, now_utc=None):
         current_work_only=True,
     )
     _validate_precompletion_assignment(assignment, mission, "Actual correction")
-    reason = _required_correction_reason(form.get("correction_reason"))
+    reason = _required_correction_reason(form.get("correction_reason"), field="correction_reason")
     fuel_work_state = _locked_current_fuel_work_state(assignment, mission)
     if fuel_work_state is None:
         raise ValueError("No current-tail fuel work exists to correct.")
@@ -4526,14 +4528,15 @@ def correct_fuel_actuals(gateway, user, form, *, now_utc=None):
     )
     tank_states_by_code = {state.tank_code: state for state in tank_states}
     changes = []
-    for tank_code, submitted_value in submitted_values.items():
+    for tank_code in submitted_values:
         tank_state = tank_states_by_code.get(tank_code)
-        new_actual_lbs = display_thousands_to_lbs(submitted_value)
+        field = f"correct_actual_{tank_code}"
+        new_actual_lbs = parse_form_field(form, field, display_thousands_to_lbs)
         old_actual_lbs = tank_state.actual_lbs if tank_state else None
         remaining_lbs = tank_state.remaining_lbs if tank_state else None
         if new_actual_lbs is not None and remaining_lbs is None:
-            raise ValueError(
-                f"Enter Remaining before Actual for {dict(tank_layout)[tank_code]}."
+            raise FormFieldError(
+                field, f"Enter Remaining before Actual for {dict(tank_layout)[tank_code]}."
             )
         if old_actual_lbs != new_actual_lbs:
             changes.append((tank_code, tank_state, old_actual_lbs, new_actual_lbs))
@@ -4943,7 +4946,7 @@ def remove_fuel_assignment(gateway, user, assignment_id, *, expected, now_utc=No
     """Detach only unstarted resources; keep mission, visit and measurements intact."""
     if expected.get("confirm_remove") != "yes":
         raise ValueError("Confirm REMOVE ASSIGNMENT before continuing.")
-    reason = _required_correction_reason(expected.get("reason"))
+    reason = _required_correction_reason(expected.get("reason"), field="reason")
     if len(reason) > 1000:
         raise ValueError("Removal reason must be 1,000 characters or fewer.")
     operation = current_sort_operation(gateway)
@@ -5222,7 +5225,7 @@ def end_fuel_work_early(
     if not operation:
         raise ValueError("No current sort operation is available for END EARLY.")
     now_utc = now_utc or datetime.utcnow()
-    reason = _required_interruption_reason(reason, "END EARLY")
+    reason = _required_interruption_reason(reason, "END EARLY", field="end_early_reason")
     operation, asset_state = lock_nightly_asset_scope_for_mutation(operation)
     assignment, mission = _locked_current_fuel_assignment(
         operation,
@@ -5378,10 +5381,10 @@ def _validate_precompletion_assignment(assignment, mission, action_label):
         raise ValueError(f"Completed fuel assignments cannot use {action_label}.")
 
 
-def _required_correction_reason(value):
+def _required_correction_reason(value, *, field="correction_reason"):
     reason = (value or "").strip()
     if not reason:
-        raise ValueError("A correction reason is required.")
+        raise FormFieldError(field, "A correction reason is required.")
     return reason
 
 
@@ -6042,9 +6045,11 @@ def _populate_fueling_event_snapshot(
         )
 
 
-def _required_interruption_reason(value, action_label):
+def _required_interruption_reason(value, action_label, *, field=None):
     reason = (value or "").strip()
     if not reason:
+        if field:
+            raise FormFieldError(field, f"A reason is required for {action_label}.")
         raise ValueError(f"A reason is required for {action_label}.")
     return reason
 
@@ -6053,7 +6058,7 @@ def save_truck(gateway, form, user=None):
     truck_id = _int_or_none(form.get("truck_id"))
     truck_number = (form.get("truck_number") or "").strip().upper()
     if not truck_number:
-        raise ValueError("Truck number is required.")
+        raise FormFieldError("truck_number", "Truck number is required.")
     # Keep the established trim/uppercase, gateway-scoped identity contract.
     # The unique constraint still arbitrates simultaneous creates/renames.
     with db.session.no_autoflush:
@@ -6061,7 +6066,7 @@ def save_truck(gateway, form, user=None):
         if truck_id:
             duplicate = duplicate.filter(NeoScorpionFuelTruck.id != truck_id)
         if duplicate.first() is not None:
-            raise ValueError('A truck with this number already exists at this gateway. Use its existing record or enter a different truck number.')
+            raise FormFieldError("truck_number", 'A truck with this number already exists at this gateway. Use its existing record or enter a different truck number.')
 
     truck = None
     if truck_id:
@@ -6096,12 +6101,12 @@ def save_truck(gateway, form, user=None):
     if 'capacity_gallons' in form:
         text_capacity = str(form.get('capacity_gallons') or '').strip()
         if text_capacity and not re.fullmatch(r'\d{1,9}', text_capacity):
-            raise ValueError('Truck capacity must be positive whole gallons.')
+            raise FormFieldError("capacity_gallons", 'Truck capacity must be positive whole gallons.')
         capacity = int(text_capacity) if text_capacity else None
         if capacity is None and not truck.id:
             capacity = 10000
         if capacity is not None and capacity <= 0:
-            raise ValueError('Truck capacity must be positive whole gallons.')
+            raise FormFieldError("capacity_gallons", 'Truck capacity must be positive whole gallons.')
         if capacity is not None:
             if truck.id and capacity != truck.capacity_gallons:
                 # TOP OFF and inventory actions also lock this master truck.
@@ -6182,18 +6187,19 @@ def deactivate_truck(gateway, form, user=None):
 
 
 def save_settings(gateway, form):
+
     row_height = None
     if "mission_row_height_percent" in form:
         value = str(form.get("mission_row_height_percent", "")).strip()
         if not re.fullmatch(r"[0-9]{2,3}", value) or not 75 <= int(value) <= 150:
-            raise ValueError("Mission Row Height must be a whole percentage from 75 to 150.")
+            raise FormFieldError("mission_row_height_percent", "Mission Row Height must be a whole percentage from 75 to 150.")
         row_height = int(value)
     if "ready_assignment_pulse_enabled" in form and form.get("ready_assignment_pulse_enabled") not in {"0", "1"}:
-        raise ValueError("READY Assignment Pulse must be ON or OFF.")
+        raise FormFieldError("ready_assignment_pulse_enabled", "READY Assignment Pulse must be ON or OFF.")
     if 'truck_fuel_discrepancy_threshold_gallons' in form:
         threshold_text = str(form.get('truck_fuel_discrepancy_threshold_gallons',''))
         if not re.fullmatch(r'\d{1,9}', threshold_text):
-            raise ValueError('Truck fuel discrepancy threshold must be nonnegative whole gallons.')
+            raise FormFieldError("truck_fuel_discrepancy_threshold_gallons", "Truck fuel discrepancy threshold must be nonnegative whole gallons.")
     settings = ensure_neoscorpion_settings(gateway)
     old_density = settings.fuel_density_lbs_per_gallon
     old_excess_threshold = settings.neo_fuel_excess_alert_gallons
@@ -6206,20 +6212,20 @@ def save_settings(gateway, form):
     if "neo_fuel_excess_alert_gallons" in form:
         submitted_excess = str(form.get("neo_fuel_excess_alert_gallons", "")).strip()
         if not re.fullmatch(r"[0-9]+", submitted_excess):
-            raise ValueError("FOB CALL DISPATCH Excess Threshold must be a nonnegative whole number of gallons.")
+            raise FormFieldError("neo_fuel_excess_alert_gallons", "FOB CALL DISPATCH Excess Threshold must be a nonnegative whole number of gallons.")
         if len(submitted_excess) > 10 or int(submitted_excess) > 2147483647:
-            raise ValueError("FOB CALL DISPATCH Excess Threshold is too large.")
+            raise FormFieldError("neo_fuel_excess_alert_gallons", "FOB CALL DISPATCH Excess Threshold is too large.")
         settings.neo_fuel_excess_alert_gallons = int(submitted_excess)
     if 'truck_fuel_discrepancy_threshold_gallons' in form:
         settings.truck_fuel_discrepancy_threshold_gallons = int(threshold_text)
     submitted_threshold = str(form.get("red_assignment_alert_threshold_minutes", "")).strip()
     if not re.fullmatch(r"[0-9]+", submitted_threshold):
-        raise ValueError("Red assignment alert threshold must be a nonnegative whole number of minutes.")
+        raise FormFieldError("red_assignment_alert_threshold_minutes", "Red assignment alert threshold must be a nonnegative whole number of minutes.")
     if len(submitted_threshold) > 10:
-        raise ValueError("Red assignment alert threshold is too large.")
+        raise FormFieldError("red_assignment_alert_threshold_minutes", "Red assignment alert threshold is too large.")
     threshold = int(submitted_threshold)
     if threshold > 2147483647:
-        raise ValueError("Red assignment alert threshold is too large.")
+        raise FormFieldError("red_assignment_alert_threshold_minutes", "Red assignment alert threshold is too large.")
     threshold_changed = settings.red_assignment_alert_threshold_minutes != threshold
     settings.red_assignment_alert_threshold_minutes = threshold
     try:
@@ -6234,20 +6240,17 @@ def save_settings(gateway, form):
             if not isfinite(float(density)) or float(density) <= 0:
                 raise ValueError('Fuel density is outside the supported numeric range.')
     except (ValueError, OverflowError) as exc:
-        raise ValueError('Fuel density must be a finite numeric value greater than zero (lb/gal), or blank to unset.') from exc
+        raise FormFieldError("fuel_density_lbs_per_gallon",
+                             "Fuel density must be a finite numeric value greater than zero (lb/gal), or blank to unset.") from exc
     if density is None:
         settings.fuel_density_lbs_per_gallon = None
     else:
         settings.fuel_density_lbs_per_gallon = float(
             _positive_decimal(density, "Fuel density must be greater than zero.")
         )
-    settings.planning_inbound_fuel_fallback_lbs = display_thousands_to_lbs(
-        form.get("planning_inbound_fuel_fallback")
-    )
-    settings.fob_difference_threshold_lbs = _int_or_none(form.get("fob_difference_threshold_lbs"))
-    settings.tf_vs_estimated_threshold_lbs = _int_or_none(
-        form.get("tf_vs_estimated_threshold_lbs")
-    )
+    settings.planning_inbound_fuel_fallback_lbs = parse_form_field(form, "planning_inbound_fuel_fallback", display_thousands_to_lbs)
+    settings.fob_difference_threshold_lbs = parse_form_field(form, "fob_difference_threshold_lbs", _int_or_none)
+    settings.tf_vs_estimated_threshold_lbs = parse_form_field(form, "tf_vs_estimated_threshold_lbs", _int_or_none)
     if current_user and getattr(current_user, "is_authenticated", False):
         settings.updated_by_user_id = current_user.id
     if (threshold_changed or old_density != settings.fuel_density_lbs_per_gallon
@@ -6283,7 +6286,7 @@ def save_aircraft_fuel_settings(gateway, user, form):
         target_rate = (
             DEFAULT_APU_RATE_THOUSAND_LBS_PER_HOUR
             if not submitted
-            else _parse_apu_rate(submitted)
+            else parse_form_field(form, field_name, _parse_apu_rate)
         )
         setting = existing.get(aircraft_type)
         if target_rate == DEFAULT_APU_RATE_THOUSAND_LBS_PER_HOUR:
@@ -6328,20 +6331,11 @@ def save_assignment_planning_settings(gateway, user, form):
     if "advance_setup_window_minutes" in form:
         raw = (form.get("advance_setup_window_minutes") or "").strip()
         if raw and (not raw.isdigit() or int(raw) > 2147483647):
-            raise ValueError("Advance Setup Window must be a valid nonnegative whole number of minutes.")
+            raise FormFieldError("advance_setup_window_minutes", "Advance Setup Window must be a valid nonnegative whole number of minutes.")
         advance = int(raw) if raw else None
-    setup_minutes = _parse_optional_minutes(
-        form.get("assignment_setup_minutes"),
-        "Setup Time",
-    )
-    finishing_minutes = _parse_optional_minutes(
-        form.get("assignment_finishing_minutes"),
-        "Finishing Time",
-    )
-    eta_safety_buffer_minutes = _parse_optional_minutes(
-        form.get("assignment_eta_safety_buffer_minutes"),
-        "Arrival ETA Safety Buffer",
-    )
+    setup_minutes = parse_form_field(form, "assignment_setup_minutes", _parse_optional_minutes, "Setup Time")
+    finishing_minutes = parse_form_field(form, "assignment_finishing_minutes", _parse_optional_minutes, "Finishing Time")
+    eta_safety_buffer_minutes = parse_form_field(form, "assignment_eta_safety_buffer_minutes", _parse_optional_minutes, "Arrival ETA Safety Buffer")
     changed = False
     for attribute, value in (
         ("advance_setup_window_minutes", advance),
@@ -6372,15 +6366,12 @@ def save_assignment_planning_settings(gateway, user, form):
         if pump_field not in form and imbalance_field not in form:
             continue
         target_rate = (
-            _parse_optional_pump_rate(form.get(pump_field), aircraft_type)
+            parse_form_field(form, pump_field, _parse_optional_pump_rate, aircraft_type)
             if pump_field in form
             else None
         )
         target_imbalance = (
-            _parse_optional_lateral_imbalance(
-                form.get(imbalance_field),
-                aircraft_type,
-            )
+            parse_form_field(form, imbalance_field, _parse_optional_lateral_imbalance, aircraft_type)
             if imbalance_field in form
             else None
         )

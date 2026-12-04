@@ -212,8 +212,9 @@ def driver_screen_context(account, user):
 @vendor_only
 def my_truck(account):
     if request.method == 'POST':
+        action = 'disconnect' if request.form.get('action') == 'disconnect' else 'claim'
         try:
-            if request.form.get('action') == 'disconnect':
+            if action == 'disconnect':
                 operation = operational(account)
                 operation,state=lock_nightly_asset_scope_for_mutation(operation)
                 vendors.current_operation(account.gateway, operation.id)
@@ -229,11 +230,27 @@ def my_truck(account):
                 vendors.request_claim(account,operation,request.form.get('truck_id'),request.form.get('gallons'))
             db.session.commit()
         except (ValueError,TypeError,IntegrityError) as exc:
-            db.session.rollback(); flash(str(exc) if isinstance(exc,ValueError) else 'Request changed. Refresh.','error')
+            db.session.rollback()
+            message = str(exc) if isinstance(exc, ValueError) else 'Request changed. Refresh.'
+            return driver_form_response(account, action, message, gallons_error=isinstance(exc, inventory.InventoryGallonsError))
+        flash('Driver disconnected.' if action == 'disconnect' else 'Truck request recorded for Dispatch approval.',
+              f'form:vendor-{action}:success')
         return redirect(url_for('scorpion_vendor.my_truck'))
     return render_template('neonodes/neoscorpion/vendor_truck.html',
         refresh_windows=vendor_refresh_windows(account.gateway),
         **driver_screen_context(account, current_user))
+
+
+def driver_form_response(account, action, message, *, gallons_error=False):
+    return render_template(
+        'neonodes/neoscorpion/vendor_truck.html',
+        refresh_windows=vendor_refresh_windows(account.gateway),
+        driver_form_action=action,
+        driver_form_error=message,
+        driver_gallons_error=gallons_error,
+        driver_form_values=request.form,
+        **driver_screen_context(account, current_user),
+    ), 400
 
 
 def connected_truck(account, operation):
@@ -330,16 +347,22 @@ def fuel_reading():
 @bp.post('/my-truck/fuel-reading')
 @vendor_only
 def driver_fuel_reading(account):
-    return submit_fuel_reading(account.gateway, 'scorpion_vendor.my_truck')
+    return submit_fuel_reading(account.gateway, 'scorpion_vendor.my_truck', account=account)
 
 
-def submit_fuel_reading(gateway, destination):
+def submit_fuel_reading(gateway, destination, *, account=None):
     try:
         operation=vendors.current_operation(gateway,request.form.get('operation_id'))
         inventory.submit_verification(gateway,operation,current_user,request.form.get('truck_id'),request.form.get('gallons'))
-        db.session.commit();flash('Fuel reading recorded. High discrepancies await Dispatch approval.','success')
+        db.session.commit()
+        flash('Fuel reading recorded. High discrepancies await Dispatch approval.',
+              'form:vendor-reading:success' if account else 'success')
     except (ValueError,TypeError,IntegrityError) as exc:
-        db.session.rollback();flash(str(exc) if isinstance(exc,ValueError) else 'Reading changed. Refresh.','error')
+        db.session.rollback()
+        message = str(exc) if isinstance(exc, ValueError) else 'Reading changed. Refresh.'
+        if account:
+            return driver_form_response(account, 'reading', message, gallons_error=isinstance(exc, inventory.InventoryGallonsError))
+        flash(message, 'error')
     return redirect(url_for(destination))
 
 
@@ -361,7 +384,8 @@ def manage_inventory():
         db.session.rollback()
         message=str(exc) if isinstance(exc,ValueError) else 'Inventory changed. Refresh.'
         if request.form.get('dispatch_assets_workspace')=='1':
-            return jsonify(ok=False,error=message),400
+            return jsonify(ok=False, error=message,
+                           field='gallons' if isinstance(exc, inventory.InventoryGallonsError) else None), 400
         flash(message,'error')
     if request.form.get('dispatch_assets_workspace')=='1':
         return workspace_result(gateway)
@@ -381,7 +405,15 @@ def manage():
                 from app.services.fuel_driver_invitations import send_signup_invitation
                 from app.services.auth_rate_limits import client_ip_for_request
                 sent = send_signup_invitation(request.form.get('email'), client_ip_for_request(request), gateway)
-                flash('NeoApps signup invitation sent.' if sent else 'Invitation delivery could not be confirmed. No account was created.', 'info' if sent else 'error')
+                if request.form.get('dispatch_assets_workspace') == '1':
+                    if sent:
+                        return jsonify(ok=True, changed=True, message='NeoApps signup invitation sent.', refresh=False)
+                    return jsonify(ok=False, error='Invitation delivery could not be confirmed. No account was created.'), 400
+                if not sent:
+                    return render_template('neonodes/neoscorpion/vendor_manage.html', gateway=gateway, operation=operation,
+                        vendor_admin_error='Invitation delivery could not be confirmed. No account was created.',
+                        vendor_admin_draft=request.form, **driver_management_context(gateway, operation)), 400
+                flash('NeoApps signup invitation sent.', 'form:vendor-invite:success')
                 return redirect(url_for('scorpion_vendor.manage'))
             if action not in {'invite','resend','disable','enable'}:
                 operation=vendors.current_operation(gateway,request.form.get('operation_id'))
@@ -451,14 +483,26 @@ def manage():
         except (ValueError,TypeError,IntegrityError) as exc:
             db.session.rollback()
             message=str(exc) if isinstance(exc,ValueError) else 'Driver state changed. Refresh.'
+            field = getattr(exc, 'field', None)
+            if action == 'assign' and field == 'driver_user_id':
+                field = 'user_id'
             if request.form.get('dispatch_assets_workspace')=='1':
-                return jsonify(ok=False,error=message),400
-            flash(message,'error')
-            return redirect(url_for('scorpion_vendor.manage'))
+                return jsonify(ok=False,error=message,field=field),400
+            operation = current_sort_operation(gateway)
+            return render_template('neonodes/neoscorpion/vendor_manage.html', gateway=gateway, operation=operation,
+                vendor_admin_error=message, vendor_admin_field=field, vendor_admin_draft=request.form,
+                **driver_management_context(gateway, operation)), 400
         if request.form.get('dispatch_assets_workspace')=='1':
             account_id = (int(request.form['user_id'])
                           if action in {'approved', 'denied', 'revoked', 'enable', 'disable'} else None)
             return workspace_result(gateway, account_id=account_id)
+        if action in {'claim_approve', 'claim_deny'}:
+            flash('Truck request approved.' if action == 'claim_approve' else 'Truck request denied.',
+                  'form:vendor-claims:success')
+        elif action in {'approved', 'denied', 'revoked', 'enable', 'disable'}:
+            flash('Driver access updated.', f'form:vendor-account-{int(request.form["user_id"])}:success')
+        elif action in {'assign', 'manual'}:
+            flash('Driver connection saved.', f'form:vendor-{action}-{int(request.form["truck_id"])}:success')
         return redirect(url_for('scorpion_vendor.manage'))
     return render_template('neonodes/neoscorpion/vendor_manage.html',gateway=gateway,operation=operation,
         **driver_management_context(gateway,operation))

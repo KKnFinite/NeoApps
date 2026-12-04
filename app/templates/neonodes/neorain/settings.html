@@ -1,4 +1,18 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import feedback, receipts %}
+
+{% macro setting_input(name, id, current, editable) %}
+    {% set rejected = settings_feedback.field == name %}
+    <div>
+        <input id="{{ id }}" name="{{ name }}" inputmode="numeric" value="{{ settings_feedback.value if rejected else current }}"{% if not editable %} readonly{% endif %}{% if rejected and settings_feedback.field_error %} aria-invalid="true" aria-describedby="{{ id }}-error"{% endif %}>
+        {% if rejected and settings_feedback.field_error %}{{ feedback(settings_feedback.error, 'error', id ~ '-error', field=true) }}{% endif %}
+    </div>
+{% endmacro %}
+
+{% macro setting_receipt(name) %}
+    {% if settings_feedback.field == name and not settings_feedback.field_error %}{{ feedback(settings_feedback.error, 'error') }}{% endif %}
+    {{ receipts('rain-' ~ name) }}
+{% endmacro %}
 
 {% block title %}Settings | NeoRain{% endblock %}
 
@@ -14,19 +28,21 @@
 
     <section class="neorain-settings-panel" aria-labelledby="neorain-fph-title">
         <header><div><h2 id="neorain-fph-title">DEFAULT PLANNED FPH</h2><p>Captured for new sorts only. Existing sort values and overrides are unchanged.</p></div></header>
-        <form method="post" class="neorain-refresh-form">
+        <form method="post" class="neorain-refresh-form" data-field-validation>
             <input type="hidden" name="action" value="save_planned_fph">
-            <label for="rain-default-fph">Planned FPH</label><input id="rain-default-fph" name="default_planned_fph" inputmode="numeric" value="{{ default_planned_fph }}"{% if not can_edit %} readonly{% endif %}>
+            <label for="rain-default-fph">Planned FPH</label>{{ setting_input('default_planned_fph', 'rain-default-fph', default_planned_fph, can_edit) }}
+            {{ setting_receipt('default_planned_fph') }}
             {% if can_edit %}<button type="submit">SAVE</button>{% endif %}
         </form>
     </section>
     <section class="neorain-settings-panel" aria-labelledby="neorain-ground-time-title">
         <header><div><h2 id="neorain-ground-time-title">GROUND TIME THRESHOLD</h2><p>Flag connected arrivals below this gateway threshold.</p></div></header>
-        <form method="post" class="neorain-refresh-form">
+        <form method="post" class="neorain-refresh-form" data-field-validation>
             <input type="hidden" name="action" value="save_ground_time_threshold">
             <label for="neorain-ground-time-threshold">Threshold (minutes)</label>
-            <input id="neorain-ground-time-threshold" name="ground_time_threshold_minutes" inputmode="numeric" value="{{ ground_time_threshold_minutes }}" {% if not can_edit_ground_time %}readonly{% endif %}>
+            {{ setting_input('ground_time_threshold_minutes', 'neorain-ground-time-threshold', ground_time_threshold_minutes, can_edit_ground_time) }}
             <output>{{ (ground_time_threshold_minutes // 60) }}:{{ '%02d'|format(ground_time_threshold_minutes % 60) }}</output>
+            {{ setting_receipt('ground_time_threshold_minutes') }}
             {% if can_edit_ground_time %}<button type="submit">SAVE</button>{% endif %}
         </form>
     </section>

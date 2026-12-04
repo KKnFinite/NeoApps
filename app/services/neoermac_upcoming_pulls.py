@@ -1,5 +1,6 @@
 """Gap filling for a canonical Upcoming Pulls mission, across the current lineup."""
 from app.extensions import db
+from app.services.form_feedback import FormFieldError
 from app.services.neoermac_building_lineup import normalize_destination
 from app.services.neoermac_door_view import (
     DoorPullConflict, _door_pull_for_mission, _door_pull_record,
@@ -19,9 +20,12 @@ def fill_upcoming_pull(gateway, *, operation_id, mission_id, destination, pull_k
     field = _pull_field_by_key(pull_key)
     if field is None:
         raise ValueError("Select PURE or MIX.")
-    actual = _parse_optional_time(actual_pull)
+    try:
+        actual = _parse_optional_time(actual_pull)
+    except ValueError as exc:
+        raise FormFieldError("actual_pull", str(exc)) from exc
     if actual is None:
-        raise ValueError("Enter an actual HH:MM time.")
+        raise FormFieldError("actual_pull", "Enter an actual HH:MM time.")
     try:
         operation_id, mission_id = int(operation_id), int(mission_id)
     except (TypeError, ValueError) as exc:

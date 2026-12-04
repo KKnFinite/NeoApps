@@ -12,7 +12,7 @@
   let busy = false, opener = null;
   const error = message => {
     const node = content.querySelector('[data-employee-error]');
-    if (node) { node.textContent = message; node.hidden = false; }
+    window.NeoFormFeedback.status(node, message, 'error');
   };
   const close = () => { if (!busy) { dialog.close(); opener?.focus({preventScroll:true}); } };
   const remember = () => {
@@ -46,7 +46,11 @@
           headers:{'X-CSRFToken':document.querySelector('meta[name="csrf-token"]')?.content || ''}});
       } catch (cause) { if (controller) throw new Error(unknown); throw cause; }
       const payload = await response.json().catch(() => ({error:controller ? unknown : 'Unable to save. Please try again.'}));
-      if (!response.ok || payload.ok !== true) throw new Error(payload.error || (controller ? unknown : 'Unable to save. Please try again.'));
+      if (!response.ok || payload.ok !== true) {
+        const failure = new Error(payload.error || (controller ? unknown : 'Unable to save. Please try again.'));
+        failure.fieldErrors = payload.field_errors;
+        throw failure;
+      }
       return payload;
     } finally { if (timer !== null) clearTimeout(timer); }
   };
@@ -81,24 +85,49 @@
           digits.length > 3 ? `${digits.slice(0,3)}-${digits.slice(3)}` : digits;
       });
       const date = form.elements.seniority_date;
-      date.addEventListener('input', () => {
-        const digits = date.value.replace(/\D/g,'').slice(0,8);
-        date.value = digits.length > 4 ? `${digits.slice(0,2)}/${digits.slice(2,4)}/${digits.slice(4)}` :
-          digits.length > 2 ? `${digits.slice(0,2)}/${digits.slice(2)}` : digits;
-      });
+      const validation = window.NeoStaffingPersonValidation.attach(form);
       const classification = form.elements.classification;
       const syncSeniority = () => { date.required = classification.value !== 'seasonal'; date.setAttribute('aria-required', String(date.required)); };
       classification.addEventListener('change', syncSeniority); syncSeniority();
+      const conversion = form.querySelector('[data-employee-classification-change]');
+      const transferButton = form.querySelector('[data-employee-transfer]');
+      if (conversion) {
+        const confirm = form.elements.confirm_classification_change;
+        const flow = form.querySelector('.employee-shift-fields');
+        const syncConversion = () => {
+          const changing = classification.value !== classification.dataset.currentClassification;
+          conversion.hidden = !changing;
+          confirm.disabled = !changing;
+          confirm.required = changing;
+          confirm.checked = false;
+          if (transferButton) transferButton.hidden = changing;
+          if (flow) {
+            const management = classification.selectedOptions[0]?.parentElement.label === 'Management';
+            flow.hidden = management;
+            flow.disabled = management;
+          }
+        };
+        classification.addEventListener('change', syncConversion);
+        syncConversion();
+      }
       const savedFields = JSON.stringify([...new FormData(form)].filter(([key]) => key !== 'csrf_token'));
       const mutate = async (url, extra = {}) => {
         if (busy) return;
         busy = true; form.setAttribute('aria-busy','true');
         form.querySelectorAll('button').forEach(button => { button.disabled = true; });
         try { await post(url, form, extra); reload(); }
-        catch (cause) { error(cause.message); }
+        catch (cause) {
+          if (extra.confirm_delete || cause.fieldErrors === undefined && !form.elements.creation_flow) error(cause.message);
+          else validation.show(cause.fieldErrors === undefined
+            ? 'The save could not be confirmed. Check the roster before retrying. Your entries are still here.'
+            : cause.message, cause.fieldErrors);
+        }
         finally { busy = false; form.removeAttribute('aria-busy'); form.querySelectorAll('button').forEach(button => { button.disabled = false; }); }
       };
-      form.addEventListener('submit', event => { event.preventDefault(); syncStart(); void mutate(form.action); });
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        if (!busy && validation.validate()) { syncStart(); void mutate(form.action); }
+      });
       content.querySelector('[data-employee-close]').addEventListener('click', close);
       form.querySelector('[data-employee-delete]')?.addEventListener('click', () => {
         if (busy || !confirmation) return;
@@ -109,7 +138,6 @@
       });
       form.employeeDelete = () => mutate(form.dataset.deleteUrl,
         {confirm_delete:'yes',confirmed_employee_id:form.dataset.deleteId});
-      const transferButton = form.querySelector('[data-employee-transfer]');
       transferButton?.addEventListener('click', event => {
         if (busy || !transferForm) return;
         if (savedFields !== JSON.stringify([...new FormData(form)].filter(([key]) => key !== 'csrf_token'))) {

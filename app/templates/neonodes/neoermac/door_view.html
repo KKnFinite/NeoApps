@@ -1,8 +1,24 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import feedback, invalid_field, receipts %}
 
 {% block title %}DOOR VIEW | NeoErmac{% endblock %}
 
-{% macro uld_request_row(request_record, can_edit=False, selected_door="") -%}
+{% macro uld_count_fields(counts, dom_id, is_new=false, draft=none, error=none, field=none) -%}
+    {% for uld_type in ('A2', 'A1', 'AMP') %}
+    {% set name = 'uld_' ~ uld_type|lower ~ '_count' %}
+    {% set error_id = dom_id ~ '-' ~ name ~ '-error' %}
+    <label>
+        <span{% if is_new %} class="neoermac-uld-type-label"{% endif %}>{{ uld_type }}</span>
+        <input class="neoermac-ios-safe-input" type="number" name="{{ name }}" min="0" step="1" inputmode="numeric"
+               value="{{ draft.get(name, '') if draft is not none else counts.get(uld_type, 0) }}"
+               {% if is_new %}data-uld-count="{{ uld_type }}"{% endif %} {% if field == name %}{{ invalid_field(error_id) }}{% endif %}>
+        {% if field == name %}{{ feedback(error, 'error', error_id, true) }}{% endif %}
+    </label>
+    {% endfor %}
+{%- endmacro %}
+
+{% macro uld_request_row(request_record, can_edit=False, selected_door="", draft=none, error=none, error_field=none) -%}
+    {% set editing = draft and draft.action == 'edit_uld_request' %}
     <div class="neoermac-uld-request-row{% if request_record.setup_needed %} is-setup-needed{% endif %}" data-uld-request-row>
         <a
             class="neoermac-uld-door-link"
@@ -15,40 +31,34 @@
         <span class="neoermac-uld-request-priority">{{ "SETUP" if request_record.setup_needed else "RESPOT" }}</span>
         <time>{{ request_record.updated_at_label or "-" }}</time>
         {% if can_edit %}
-        <details class="neoermac-uld-request-edit" data-uld-request-edit>
+        <details class="neoermac-uld-request-edit" data-uld-request-edit{% if editing %} open{% endif %}>
             <summary class="neoermac-uld-request-edit-button">EDIT</summary>
-            <form method="post" class="neoermac-uld-request-edit-form">
+            <form method="post" class="neoermac-uld-request-edit-form" data-field-validation>
+                {{ csrf_field() }}
                 <input type="hidden" name="active_door" value="{{ selected_door }}">
                 <input type="hidden" name="request_door" value="{{ request_record.door }}">
                 <input type="hidden" name="action" value="edit_uld_request">
                 <input type="hidden" name="request_id" value="{{ request_record.id }}">
-                <label>
-                    <span>A2</span>
-                    <input class="neoermac-ios-safe-input" type="number" name="uld_a2_count" min="0" step="1" inputmode="numeric" value="{{ request_record.counts.A2 }}">
-                </label>
-                <label>
-                    <span>A1</span>
-                    <input class="neoermac-ios-safe-input" type="number" name="uld_a1_count" min="0" step="1" inputmode="numeric" value="{{ request_record.counts.A1 }}">
-                </label>
-                <label>
-                    <span>AMP</span>
-                    <input class="neoermac-ios-safe-input" type="number" name="uld_amp_count" min="0" step="1" inputmode="numeric" value="{{ request_record.counts.AMP }}">
-                </label>
+                {{ uld_count_fields(request_record.counts, 'ermac-uld-' ~ request_record.id, draft=draft if editing else none, error=error, field=error_field if editing else none) }}
+                {% if editing and not error_field %}{{ feedback(error, 'error') }}{% endif %}
                 <button class="neoermac-uld-request-save" type="submit">SAVE</button>
             </form>
         </details>
         <form method="post" class="neoermac-uld-request-cancel-form">
+            {{ csrf_field() }}
             <input type="hidden" name="active_door" value="{{ selected_door }}">
             <input type="hidden" name="request_door" value="{{ request_record.door }}">
             <input type="hidden" name="action" value="delete_uld_request">
             <input type="hidden" name="request_id" value="{{ request_record.id }}">
             <button class="neoermac-uld-request-cancel" type="submit" aria-label="Cancel {{ 'setup' if request_record.setup_needed else 'respot' }} ULD request">&times;</button>
+            {% if draft and draft.action == 'delete_uld_request' %}{{ feedback(error, 'error') }}{% endif %}
         </form>
         {% endif %}
     </div>
 {%- endmacro %}
 
 {% block content %}
+{% set new_uld_draft = door_draft if door_draft is defined and door_draft.action == 'save_uld_request' else none %}
 <section
     class="neoermac-shell neoermac-door-shell neoermac-door-mobile-tight{% if not selected_door %} neoermac-door-launcher{% endif %}"
     aria-labelledby="neoermac-door-title"
@@ -105,6 +115,7 @@
             type="button"
             data-door-supervision-open
         >{{ "EDIT DOORS" if supervised_doors else "+ ADD DOOR" }}</button>
+        {{ receipts('ermac-door-supervision') }}
         {% if supervised_doors %}
         <a
             class="neoermac-menu-link neoermac-door-supervision-edit neoermac-door-attendance-link"
@@ -117,8 +128,9 @@
     {% endif %}
 
     {% if operation or supervised_doors %}
-    <dialog class="neoermac-door-supervision-dialog" data-door-supervision-dialog>
+    <dialog class="neoermac-door-supervision-dialog" data-door-supervision-dialog{% if supervision_error %} open{% endif %}>
         <form method="post" action="{{ url_for('neoermac.door_view_supervision') }}">
+            {{ csrf_field() }}
             <input type="hidden" name="active_door" value="{{ selected_door or '' }}">
             <header>
                 <h2>SUPERVISED DOORS</h2>
@@ -132,13 +144,14 @@
                         type="checkbox"
                         name="doors"
                         value="{{ door_option }}"
-                        {% if door_option in supervised_doors %}checked{% endif %}
+                        {% if door_option in (supervision_draft if supervision_draft is defined else supervised_doors) %}checked{% endif %}
                     >
                     <span>{{ door_option }}</span>
                 </label>
                 {% endfor %}
             </fieldset>
             <footer>
+                {% if supervision_error %}{{ feedback(supervision_error, 'error') }}{% endif %}
                 <button class="neoermac-menu-link neoermac-menu-link-secondary" type="button" data-door-supervision-close>CANCEL</button>
                 <button class="neoermac-menu-link" type="submit">SAVE DOORS</button>
             </footer>
@@ -201,49 +214,47 @@
             <section class="neoermac-door-panel neoermac-door-support-panel" aria-label="ULD request">
                 <h2>REQUEST ULDS</h2>
                 {% if can_edit %}
-                <form method="post" class="neoermac-uld-form" data-uld-request-form>
+                <form method="post" class="neoermac-uld-form" data-uld-request-form data-field-validation>
+                    {{ csrf_field() }}
                     <input type="hidden" name="active_door" value="{{ selected_door or '' }}">
                     <input type="hidden" name="action" value="save_uld_request">
                     <label class="neoermac-uld-door-selector">
                         <span>DOOR</span>
-                        <select name="request_door" class="neoermac-destination-select" required>
+                        <select name="request_door" class="neoermac-destination-select" required {% if new_uld_draft and door_error_field == 'request_door' %}{{ invalid_field('ermac-uld-door-error') }}{% endif %}>
                             <option value="">Select door</option>
                             {% for door_option in canonical_door_options %}
-                            <option value="{{ door_option }}" {% if selected_door == door_option %}selected{% endif %}>{{ door_option }}</option>
+                            <option value="{{ door_option }}" {% if (new_uld_draft.request_door if new_uld_draft else selected_door) == door_option %}selected{% endif %}>{{ door_option }}</option>
                             {% endfor %}
                         </select>
+                        {% if new_uld_draft and door_error_field == 'request_door' %}{{ feedback(door_error, 'error', 'ermac-uld-door-error', true) }}{% endif %}
                     </label>
                     <div class="neoermac-uld-grid">
-                        <label>
-                            <span class="neoermac-uld-type-label">A2</span>
-                            <input class="neoermac-ios-safe-input" type="number" name="uld_a2_count" min="0" step="1" inputmode="numeric" value="0" data-uld-count="A2">
-                        </label>
-                        <label>
-                            <span class="neoermac-uld-type-label">A1</span>
-                            <input class="neoermac-ios-safe-input" type="number" name="uld_a1_count" min="0" step="1" inputmode="numeric" value="0" data-uld-count="A1">
-                        </label>
-                        <label>
-                            <span class="neoermac-uld-type-label">AMP</span>
-                            <input class="neoermac-ios-safe-input" type="number" name="uld_amp_count" min="0" step="1" inputmode="numeric" value="0" data-uld-count="AMP">
-                        </label>
+                        {{ uld_count_fields({}, 'ermac-uld-new', true, new_uld_draft, door_error, door_error_field if new_uld_draft else none) }}
                     </div>
                     <label class="neoermac-door-toggle neoermac-setup-toggle neoermac-large-checkbox-toggle">
-                        <input type="checkbox" name="setup_needed" data-uld-setup>
+                        <input type="checkbox" name="setup_needed" data-uld-setup{% if new_uld_draft and new_uld_draft.setup_needed == 'on' %} checked{% endif %}>
                         <span>Needed for setup</span>
                     </label>
                     <div class="neoermac-door-action-row">
                         <button class="neoermac-menu-link" type="submit">REQUEST ULDS</button>
                     </div>
+                    {{ receipts('ermac-uld-new') }}
+                    {% if new_uld_draft and not door_error_field %}{{ feedback(door_error, 'error') }}{% endif %}
                 </form>
                 {% else %}
                 <p class="neoermac-door-empty">View-only access. ULD request controls are disabled.</p>
+                {% endif %}
+                {{ receipts('ermac-uld-requests') }}
+                {% if door_draft is defined and door_draft.action in ['edit_uld_request', 'delete_uld_request'] and door_request_id not in uld_requests|map(attribute='id')|list %}
+                {{ feedback(door_error, 'error') }}
                 {% endif %}
                 <section class="neoermac-uld-request-list" aria-label="Active ULD request state" data-uld-request-list>
                     <h3>ACTIVE REQUESTS</h3>
                     {% if uld_requests %}
                     <div class="neoermac-uld-request-rows">
                         {% for request_record in uld_requests %}
-                        {{ uld_request_row(request_record, can_edit, selected_door) }}
+                        {% set rejected = door_draft if door_draft is defined and door_request_id == request_record.id else none %}
+                        {{ uld_request_row(request_record, can_edit, selected_door, rejected, door_error, door_error_field) }}
                         {% endfor %}
                     </div>
                     {% else %}
@@ -333,7 +344,7 @@
     'doorViewUrl': url_for('neoermac.door_view'),
     'doorTabAlerts': door_tab_alerts|default({})
 }|tojson }}</script>
-<script src="{{ url_for('static', live='coordinated-cutoff-v2', filename='js/neoermac_door_live.js', v='ermac-flight-identity-2') }}"></script>
+<script src="{{ url_for('static', live='coordinated-cutoff-v2', filename='js/neoermac_door_live.js', v='ermac-fields-191') }}"></script>
 {% endif %}
 
 

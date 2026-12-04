@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import receipts %}
 {% set neorain_heartbeat_sort_end_ms = refresh_status.sort_end_ms %}
 
 {% block title %}Outbound | NeoRain{% endblock %}
@@ -26,18 +27,20 @@
         <button type="button" class="neorain-board-collapse" data-neorain-board-collapse aria-expanded="true" aria-controls="neorain-board-support">HIDE TOP</button>
     </header>
     {% include "neonodes/neorain/_flight_directions.html" %}
+    {{ receipts('mission') }}
+    {% include "neonodes/neorain/_delay_unavailable.html" %}
     <output data-neorain-refresh-status role="status" hidden></output>
     <div data-neorain-live-content>
     {% include "neonodes/neorain/_outbound_live.html" %}
     </div>
 
 </section>
-<script src="{{ url_for('static', filename='js/neorain_board_live.js', v=config.STATIC_ASSET_VERSION, rev='rain-board-178') }}"></script>
+<script src="{{ url_for('static', filename='js/neorain_board_live.js', v=config.STATIC_ASSET_VERSION, rev='rain-native-feedback-191') }}"></script>
 {% include "neonodes/neorain/_delay_panel_shared.html" %}
 {% include "neonodes/neorain/_board_layout_shared.html" %}
 {% include "neonodes/neorain/_override_assets.html" %}
 {% if can_edit_service_fields %}
-<script defer src="{{ url_for('static', filename='js/neorain_outbound_service_fields.js', v=config.STATIC_ASSET_VERSION, ui='20261008-service-fields-v1') }}"></script>
+<script defer src="{{ url_for('static', filename='js/neorain_outbound_service_fields.js', v=config.STATIC_ASSET_VERSION, ui='feedback-191') }}"></script>
 {% endif %}
 <script nonce="{{ csp_nonce() }}">
 (() => {

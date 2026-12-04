@@ -252,6 +252,7 @@
     };
 
     const setSelectedTail = (tail) => {
+        const previousTail = selectedTail;
         selectedTail = normalizeTail(tail);
         page.classList.toggle("has-selected-tail", Boolean(selectedTail));
         page.querySelectorAll("[data-parking-tail]").forEach((card) => {
@@ -279,7 +280,7 @@
         if (typedTail) {
             typedTail.value = selectedTail;
         }
-        clearTypedError();
+        if (previousTail !== selectedTail) clearTypedError();
         closeDirectSlotSelectors();
     };
 
@@ -573,9 +574,9 @@
         formData.set("expected_target_version", target.version);
     };
 
-    const handleWriteConflict = async (payload) => {
+    const handleWriteConflict = async (payload, report = showMessage) => {
         const conflict = payload.conflict || payload;
-        showMessage(
+        report(
             conflict.message || "Parking changed while you were editing. Latest plan has been loaded.",
             "conflict"
         );
@@ -604,9 +605,9 @@
         if (!canEdit || !tail || !lane) {
             return false;
         }
-        const reportError = options.errorTarget ? showTypedError : (message) => {
-            showMessage(message, "error");
-        };
+        const reportError = options.errorTarget
+            ? message => window.NeoFormFeedback.status(options.errorTarget, message, "error")
+            : message => showMessage(message, "error");
         const source = dragContext?.tail === tail
             ? dragContext.source
             : sourceSnapshot(tail);
@@ -630,7 +631,7 @@
             if (!currentPayloadMatchesSnapshot(latest, tail, lane, source, target)) {
                 await handleWriteConflict({
                     message: "Parking changed while you were dragging or editing. Latest plan has been loaded.",
-                });
+                }, options.errorTarget ? reportError : undefined);
                 return false;
             }
 
@@ -653,18 +654,20 @@
                 ({ response, payload } = await sendAssignment(formData));
             }
             if (response.status === 409 && payload.conflict) {
-                await handleWriteConflict(payload);
+                await handleWriteConflict(payload, options.errorTarget ? reportError : undefined);
                 return false;
             }
             if (!response.ok || !payload.ok) {
                 reportError(payload.message || "Parking assignment failed.");
                 return false;
             }
-            showMessage(payload.message || `${tail} parking saved.`, "success");
+            const message = payload.message || `${tail} parking saved.`;
+            if (options.successTarget) window.NeoFormFeedback.status(options.successTarget, message, "success");
+            else showMessage(message, "success");
             setSelectedTail("");
             return true;
         } catch (_error) {
-            reportError("Parking could not be verified or saved. No move was applied.");
+            reportError("The move could not be confirmed. Check the current parking assignment before retrying.");
             return false;
         } finally {
             dragContext = null;
@@ -674,7 +677,7 @@
         }
     };
 
-    const unassignTail = async (tail) => {
+    const unassignTail = async (tail, report = showMessage) => {
         if (!canEdit || !tail || !page.dataset.unassignUrl) {
             return false;
         }
@@ -692,7 +695,7 @@
             ) {
                 await handleWriteConflict({
                     message: `${tail} parking changed while you were dragging it. Latest plan has been loaded.`,
-                });
+                }, report);
                 return false;
             }
             const formData = new URLSearchParams();
@@ -711,17 +714,17 @@
             });
             const payload = await response.json().catch(() => ({}));
             if (response.status === 409 && payload.conflict) {
-                await handleWriteConflict(payload);
+                await handleWriteConflict(payload, report);
                 return false;
             }
             if (!response.ok || !payload.ok) {
-                showMessage(payload.message || "Parking unassign failed.", "error");
+                report(payload.message || "Parking unassign failed.", "error");
                 return false;
             }
-            showMessage(payload.message || `${tail} unassigned.`, "success");
+            report(payload.message || `${tail} unassigned.`, "success");
             return true;
         } catch (_error) {
-            showMessage("Parking could not be verified or saved. No move was applied.", "error");
+            report("The change could not be confirmed. Check the current parking assignment before retrying.", "error");
             return false;
         } finally {
             dragContext = null;
@@ -735,19 +738,24 @@
     const typedPositionInput = page.querySelector("[data-typed-position-input]");
     const typedSlotSelect = page.querySelector("[data-typed-slot-select]");
     const typedAssignError = page.querySelector("[data-typed-assign-error]");
-    function showTypedError(message) {
+    let typedFieldFeedback;
+    function showTypedError(message, field) {
+        const feedback = window.NeoFormFeedback;
+        if (field) {
+            typedFieldFeedback ??= feedback.attach(typedAssignForm);
+            typedFieldFeedback.mark(field, message);
+            feedback.focus(field);
+            return;
+        }
         if (!typedAssignError) {
             showMessage(message, "error");
             return;
         }
-        typedAssignError.textContent = message;
-        typedAssignError.hidden = false;
+        feedback.status(typedAssignError, message, "error");
     }
     function clearTypedError() {
-        if (typedAssignError) {
-            typedAssignError.textContent = "";
-            typedAssignError.hidden = true;
-        }
+        typedFieldFeedback?.clearAll();
+        window.NeoFormFeedback?.status(typedAssignError, "");
     }
 
     const directSlotInput = directSlotEditor?.querySelector("[data-direct-slot-input]");
@@ -1015,6 +1023,7 @@
 
     const mobileForm = page.querySelector(".parking-mobile-assign-controls");
     if (mobileForm) {
+        const mobileReceipt = mobileForm.querySelector("[data-parking-form-feedback]");
         const positionSelect = mobileForm.querySelector("select[name='position_code']");
         const rampSelect = mobileForm.querySelector("select[name='ramp_code']");
         const slotSelect = mobileForm.querySelector("select[name='lane_number']");
@@ -1042,7 +1051,10 @@
             event.preventDefault();
             const lane = laneFor(positionSelect?.value || "", slotSelect?.value || "1");
             const tail = mobileForm.querySelector("select[name='tail_number']")?.value || "";
-            if (lane && tail) await assignTailToLane(lane, tail);
+            window.NeoFormFeedback.status(mobileReceipt, "");
+            if (lane && tail) await assignTailToLane(lane, tail, {
+                errorTarget: mobileReceipt, successTarget: mobileReceipt,
+            });
         });
         updateChoices();
     }
@@ -1053,6 +1065,7 @@
     });
     typedAssignForm?.addEventListener("input", () => {
         typedAssignForm.dataset.parkingDirty = "true";
+        clearTypedError();
     });
     typedAssignForm?.addEventListener("submit", async (event) => {
         event.preventDefault();
@@ -1065,11 +1078,12 @@
         if (typedPositionInput) typedPositionInput.value = position;
         const lane = laneFor(position, typedSlotSelect?.value || "1");
         if (!lane) {
-            showTypedError("Enter a valid parking position.");
+            showTypedError("Enter a valid parking position.", typedPositionInput);
             return;
         }
         const succeeded = await assignTailToLane(lane, selectedTail, {
             errorTarget: typedAssignError,
+            successTarget: page.querySelector("[data-parking-typed-receipt]"),
         });
         if (succeeded) typedAssignForm.removeAttribute("data-parking-dirty");
     });
@@ -1077,16 +1091,20 @@
     const removeForm = page.querySelector(".parking-mobile-remove-controls");
     removeForm?.addEventListener("submit", async (event) => {
         event.preventDefault();
-        await unassignTail(removeForm.elements.tail_number.value);
+        const receipt = removeForm.querySelector("[data-parking-form-feedback]");
+        const report = (message, state = "error") => window.NeoFormFeedback.status(receipt, message, state === "conflict" ? "error" : state);
+        report("Saving…", "");
+        await unassignTail(removeForm.elements.tail_number.value, report);
     });
 
     const hotForm = page.querySelector(".parking-mobile-hot-note-controls");
     hotForm?.elements.tail_number.addEventListener("change", () => {
+        if (hotForm.hasAttribute("data-parking-hot-rejected") || hotForm.elements.note.value !== hotForm.elements.note.defaultValue) return;
         hotForm.elements.note.value = tailCard(hotForm.elements.tail_number.value)?.dataset.parkingNote || "";
         hotForm.elements.note.defaultValue = hotForm.elements.note.value;
     });
     hotForm?.addEventListener("formdata", (event) => {
-        if (hotForm.elements.note.value === hotForm.elements.note.defaultValue) {
+        if (!hotForm.hasAttribute("data-parking-hot-rejected") && hotForm.elements.note.value === hotForm.elements.note.defaultValue) {
             event.formData.delete("note");
         }
     });

@@ -4,6 +4,7 @@ from flask import current_app
 
 from app.extensions import db
 from app.models import Gateway, LiveScreenRefreshSetting
+from app.services.form_feedback import FormFieldError
 from app.services.live_screen_registry import live_screen_definition
 
 
@@ -161,7 +162,7 @@ def save_live_screen_refresh_override(
 
     interval_seconds = _parse_override_seconds(normalized_value)
     if not screen.allow_off and interval_seconds == 0:
-        raise ValueError("Select 5, 10, 15, 30, or 60 seconds. This screen must stay live.")
+        raise FormFieldError("refresh_interval_seconds", "Select 5, 10, 15, 30, or 60 seconds. This screen must stay live.")
     if setting is not None and setting.interval_seconds == interval_seconds:
         return LiveScreenRefreshMutationResult(False, setting)
     if setting is None:
@@ -213,9 +214,9 @@ def _parse_override_seconds(value):
     try:
         interval_seconds = int(value)
     except (TypeError, ValueError) as error:
-        raise ValueError("Select OFF, 5, 10, 15, 30, or 60 seconds.") from error
+        raise FormFieldError("refresh_interval_seconds", "Select OFF, 5, 10, 15, 30, or 60 seconds.") from error
     if interval_seconds not in LIVE_SCREEN_REFRESH_ALLOWED_SECONDS:
-        raise ValueError("Select OFF, 5, 10, 15, 30, or 60 seconds.")
+        raise FormFieldError("refresh_interval_seconds", "Select OFF, 5, 10, 15, 30, or 60 seconds.")
     return interval_seconds
 
 

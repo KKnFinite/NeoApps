@@ -8,12 +8,13 @@ function run(draft,scope='save_settings'){
         {name:'automation_enabled',type:'checkbox',value:'1',checked:true}];
     const other={name:'fuel_density_lbs_per_gallon',value:'unrelated'};
     const events={},calls=[];
-    const form={dataset:{adminForm:scope},elements:controls,querySelector:()=>null};
+    const feedback=[];
+    const form={dataset:{adminForm:scope},elements:controls,querySelector:()=>null,append:node=>feedback.push(node)};
     const error={focus:()=>calls.push('focus'),scrollIntoView:opts=>calls.push(opts.block)};
     vm.runInNewContext(script,{Object,document:{querySelectorAll:()=>[form,{dataset:{adminForm:'other'},elements:[other]}],
         querySelector:selector=>selector==='[data-admin-form-draft]'?(draft===null?null:{textContent:typeof draft==='string'?draft:JSON.stringify(draft)}):error},
         window:{addEventListener:(name,fn)=>events[name]=fn,requestAnimationFrame:fn=>fn()}});
-    return {controls,other,events,calls};
+    return {controls,other,events,calls,feedback,error};
 }
 test('failed draft retains original baseline and entries, never CSRF or other forms',()=>{
     const h=run({scope:'save_settings',values:{fuel_density_lbs_per_gallon:'6.7',settings_baseline:'old-token',csrf_token:'bad'}});
@@ -23,6 +24,7 @@ test('failed draft retains original baseline and entries, never CSRF or other fo
 });
 test('admin rejection scrolls feedback into view after shared navigation restoration',()=>{
     const h=run({scope:'save_settings',values:{}});assert.deepEqual(h.calls,[]);
+    assert.deepEqual(h.feedback,[h.error]);
     h.events.pageshow();assert.deepEqual(h.calls,['focus','start']);
 });
 test('successful navigation preserves existing scroll behavior',()=>{

@@ -11,7 +11,9 @@ from flask import (
     session,
     url_for,
 )
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from app.services.form_feedback import FormFieldError, flash_form_feedback
+from app.services.operator_errors import safe_mutation_error
 from flask_login import current_user
 
 from app.auth.decorators import gateway_node_required
@@ -374,6 +376,8 @@ def reports_inputs():
         db.session.rollback()
         conflict = isinstance(exc, (BriefingConflict, IntegrityError))
         message = str(exc) if isinstance(exc, ValueError) else "Inputs changed. Review the saved values before retrying."
+        if isinstance(exc, (FormFieldError, BriefingConflict)) and exc.field:
+            return jsonify(ok=False, error=message, field_errors={exc.field: message}), 409 if conflict else 400
         return jsonify(ok=False, error=message), 409 if conflict else 400
     response = jsonify(ok=True, **_reports_payload(operation, current, tabs))
     response.headers["Cache-Control"] = "no-store"
@@ -525,10 +529,22 @@ def inbound():
     session[NEORAIN_LAST_PAGE_SESSION_KEY] = page[1]
     gateway = get_current_gateway()
     operation = current_neorain_outbound_operation(gateway)
-    revision = neorain_inbound_revision(gateway, operation=operation)
-    return render_template("neonodes/neorain/inbound.html", inbound_revision=revision,
-                           refresh_status=neorain_inbound_refresh_status(gateway, operation=operation),
-                           **_inbound_board_context(gateway, operation, access))
+    return _render_flight_board("inbound", gateway, operation, access)
+
+
+def _render_flight_board(board, gateway, operation, access, *, feedback=None, status=200):
+    if board == "inbound":
+        revision = neorain_inbound_revision(gateway, operation=operation)
+        context = _inbound_board_context(gateway, operation, access)
+        context["inbound_revision"] = revision
+        context["refresh_status"] = neorain_inbound_refresh_status(gateway, operation=operation)
+    else:
+        revision = neorain_outbound_revision(gateway, operation=operation)
+        context = _outbound_board_context(gateway, operation, access)
+        context["outbound_revision"] = revision
+    open_delay_id = feedback["id"] if feedback and feedback["kind"] == "delay" else request.args.get("delay", type=int)
+    return render_template(f"neonodes/neorain/{board}.html", native_feedback=feedback or {},
+                           open_delay_id=open_delay_id, **context), status
 
 
 def _inbound_board_context(gateway, operation, access):
@@ -553,16 +569,17 @@ def inbound_crew_admin():
         return "Access denied.", 403
     gateway = get_current_gateway()
     operation = current_neorain_outbound_operation(gateway)
-    if operation is None:
-        flash("No current sort.", "error")
-        return redirect(url_for("neorain.inbound"))
     action = request.form.get("action")
+    assignment_id = request.form.get("assignment_id", type=int)
+    accepts_feedback = request.accept_mimetypes.best == "application/json"
     try:
+        if operation is None:
+            raise NeoRainCrewAdminError("There is no current Sort.")
         if action == "add":
             person = db.session.get(StaffingPerson, request.form.get("person_id", type=int))
-            add_neorain_crew_admin_assignment(operation, person, request.form.getlist("ramps"), request.form.get("printer_number"), request.form.get("van_number"))
+            row = add_neorain_crew_admin_assignment(operation, person, request.form.getlist("ramps"), request.form.get("printer_number"), request.form.get("van_number"))
         else:
-            row = db.session.execute(db.select(NeoRainCrewAdminAssignment).where(NeoRainCrewAdminAssignment.id == request.form.get("assignment_id", type=int), NeoRainCrewAdminAssignment.sort_date_operation_id == operation.id).with_for_update()).scalar_one_or_none()
+            row = db.session.execute(db.select(NeoRainCrewAdminAssignment).where(NeoRainCrewAdminAssignment.id == assignment_id, NeoRainCrewAdminAssignment.sort_date_operation_id == operation.id).with_for_update()).scalar_one_or_none()
             if row is None:
                 raise NeoRainCrewAdminError("Crew Admin assignment was not found.")
             if request.form.get("expected_version") != entity_version(row):
@@ -574,10 +591,27 @@ def inbound_crew_admin():
                 update_neorain_crew_admin_assignment(row, person, request.form.getlist("ramps"), request.form.get("printer_number"), request.form.get("van_number"))
             else:
                 raise NeoRainCrewAdminError("Choose a valid Crew Admin action.")
-        db.session.commit(); flash("CREW ADMIN SAVED.", "success")
-    except (NeoRainCrewAdminError, IntegrityError) as exc:
-        db.session.rollback(); flash(str(exc) if isinstance(exc, NeoRainCrewAdminError) else "Unable to save Crew Admin.", "error")
-    return redirect(url_for("neorain.inbound"))
+        if action != "remove":
+            db.session.flush()
+            assignment_id = row.id
+        db.session.commit()
+    except (NeoRainCrewAdminError, FormFieldError, IntegrityError) as exc:
+        db.session.rollback()
+        message = "Unable to save Crew Admin." if isinstance(exc, IntegrityError) else str(exc)
+        if accepts_feedback:
+            return jsonify(ok=False, error=message, field=getattr(exc, "field", None)), 400
+        access = _flight_access("neorain.inbound")
+        if not access["can_view"]:
+            return "Access denied.", 403
+        return _render_flight_board("inbound", gateway, operation, access, status=400, feedback={
+            "kind": "crew", "action": action, "id": assignment_id, "error": message,
+            "field": getattr(exc, "field", None), "draft": request.form,
+        })
+    else:
+        key = "crew-admin" if action == "remove" else f"crew-admin:{assignment_id}"
+        flash_form_feedback(key, "Crew Admin removed." if action == "remove" else "Crew Admin saved.")
+    target = url_for("neorain.inbound", crew_admin=1, _anchor="crew-admin-title")
+    return jsonify(ok=True, location=target) if accepts_feedback else redirect(target)
 
 
 @bp.route("/delay-info", methods=["POST"])
@@ -586,11 +620,17 @@ def delay_info():
     """One bounded form mutation shared by the two current-sort Rain boards."""
     wants_json = request.headers.get("X-Requested-With") == "XMLHttpRequest"
 
-    def failure(message, status=400):
+    def failure(message, status=400, *, field=None, missing=False):
         if wants_json:
-            return jsonify(ok=False, error=message), status
-        flash(message, "error")
-        return redirect(url_for(endpoint))
+            payload = {"ok": False, "error": message}
+            if field is not None:
+                payload["field"] = field
+            return jsonify(payload), status
+        return _render_flight_board(board, gateway, operation, _flight_access(endpoint), status=status, feedback={
+            "kind": "delay", "id": mission_id, "mobile": mobile,
+            "action": request.form.get("action"), "entry": request.form.get("delay_id"),
+            "error": message, "field": field, "draft": request.form, "missing": missing,
+        })
 
     board = str(request.form.get("board") or "").strip().lower()
     mission_type, endpoint, permission = {
@@ -601,8 +641,9 @@ def delay_info():
         return jsonify(ok=False, error="Your current gateway role does not permit editing this board."), 403
     gateway = get_current_gateway(); operation = current_neorain_outbound_operation(gateway)
     mission_id = request.form.get("mission_id", type=int)
+    mobile = request.form.get("return_view") == "mobile"
     if operation is None:
-        return failure("No current sort. Open the current board before saving.", 409)
+        return failure("No current sort. Open the current board before saving.", 409, missing=True)
     mission = db.session.execute(db.select(SortDateMission).select_from(SortDateOperation)
         .join(SortDateMission, SortDateMission.sort_date_operation_id == SortDateOperation.id).where(
         SortDateMission.id == mission_id,
@@ -614,7 +655,7 @@ def delay_info():
     ).with_for_update()).scalar_one_or_none()
     if mission is None:
         db.session.rollback()
-        return failure("Mission is not in the current sort. Your entry has not been saved.", 409)
+        return failure("Mission is not in the current sort. Your entry has not been saved.", 409, missing=True)
     action = request.form.get("action")
     try:
         if action == "add":
@@ -645,12 +686,14 @@ def delay_info():
                     mission_id=mission_id, board=board, mobile=False) if entry else "",
                 mobile_html=render_template("neonodes/neorain/_delay_entry.html", delay=entry,
                     mission_id=mission_id, board=board, mobile=True) if entry else "")
-        flash("DELAY INFO SAVED.", "success")
+        flash_form_feedback(f"rain-delay:{mission_id}", "Delay Info deleted." if action == "delete" else "Delay Info saved.")
     except (NeoRainDelayInfoError, IntegrityError) as exc:
         db.session.rollback()
-        return failure(str(exc) if isinstance(exc, NeoRainDelayInfoError) else "Unable to save Delay Info. Check the current records before retrying.")
-    anchor = f"mobile-flight-{mission_id}" if request.form.get("return_view") == "mobile" else f"delay-info-{mission_id}"
-    return redirect(f"{url_for(endpoint)}#{anchor}")
+        if isinstance(exc, NeoRainDelayInfoError):
+            return failure(str(exc), field=exc.field)
+        return failure("Unable to save Delay Info. Check the current records before retrying.")
+    anchor = f"mobile-flight-{mission_id}" if mobile else f"delay-info-{mission_id}"
+    return redirect(url_for(endpoint, delay=mission_id, _anchor=anchor))
 
 
 @bp.route("/inbound/revision")
@@ -753,9 +796,7 @@ def outbound():
     session[NEORAIN_LAST_PAGE_SESSION_KEY] = page[1]
     gateway = get_current_gateway()
     operation = current_neorain_outbound_operation(gateway)
-    revision = neorain_outbound_revision(gateway, operation=operation)
-    return render_template("neonodes/neorain/outbound.html", outbound_revision=revision,
-                           **_outbound_board_context(gateway, operation, access))
+    return _render_flight_board("outbound", gateway, operation, access)
 
 
 def _outbound_board_context(gateway, operation, access):
@@ -935,12 +976,17 @@ def load_planner():
     gateway = get_current_gateway()
     if request.endpoint == "neorain.load_planner_revision":
         return load_planner_workspace(gateway, person, partial=True)
+    session[NEORAIN_LAST_PAGE_SESSION_KEY] = "neorain.load_planner"
+    return _render_personal_planner(gateway, person)
+
+
+def _render_personal_planner(gateway, person, *, feedback=None, status=200):
     context = load_planner_workspace(gateway, person)
     operation = context["operation"]
-    session[NEORAIN_LAST_PAGE_SESSION_KEY] = "neorain.load_planner"
-    response = current_app.make_response(render_template("neonodes/neorain/load_planner.html",
-        **context, planner_revision_url=url_for("neorain.load_planner_revision", automatic=1,
-                                                operation_id=operation.id if operation else None)))
+    response = current_app.make_response((render_template("neonodes/neorain/load_planner.html",
+        **context, ack_feedback=feedback or {},
+        planner_revision_url=url_for("neorain.load_planner_revision", automatic=1,
+                                    operation_id=operation.id if operation else None)), status))
     response.headers["Cache-Control"] = "private, no-store"
     return response
 
@@ -971,14 +1017,27 @@ def load_planner_workspace(gateway, person, *, partial=False, read_only=False):
 @bp.route("/outbound/fuel-reviewed", methods=["POST"])
 @gateway_node_required("rain")
 def outbound_fuel_reviewed():
-    operation = current_neorain_outbound_operation(get_current_gateway())
+    gateway = get_current_gateway()
+    operation = current_neorain_outbound_operation(gateway)
+    mission_id = _positive_integer(request.form.get("mission_id"))
+    wants_json = request.form.get("return_view") != "planner" or request.accept_mimetypes.best == "application/json"
+
+    def rejected(message, status):
+        if wants_json:
+            return jsonify(error=message), status
+        if not user_can("neorain.load_planner.view"):
+            abort(403)
+        return _render_personal_planner(gateway, linked_load_planner(current_user), status=status, feedback={
+            "id": mission_id, "error": message, "draft": request.form,
+        })
+
     if not operation or operation.id != _positive_integer(request.form.get("operation_id")):
-        return jsonify(error="The current Sort changed."), 409
+        return rejected("The current Sort changed.", 409)
     action = request.form.get("acknowledged")
     if action not in {"true", "false"}:
-        return jsonify(error="A current acknowledgment choice is required."), 400
+        return rejected("A current acknowledgment choice is required.", 400)
     try:
-        receipt = acknowledge_fuel_review(operation, _positive_integer(request.form.get("mission_id")),
+        receipt = acknowledge_fuel_review(operation, mission_id,
             request.form.get("fuel_revision"), current_user, acknowledged=action == "true")
         next_revision = planner_ack_token(receipt.evidence["fuel"], receipt.id)
         db.session.commit()
@@ -987,7 +1046,11 @@ def outbound_fuel_reviewed():
         abort(403)
     except (IntegrityError, ValueError):
         db.session.rollback()
-        return jsonify(error="Fuel, assignment or acknowledgment changed. Check the current values."), 409
+        return rejected("Fuel, assignment or acknowledgment changed. Check the current values.", 409)
+    if not wants_json:
+        flash_form_feedback(f"rain-planner-ack:{mission_id}",
+                            "Fuel review acknowledged." if action == "true" else "Fuel acknowledgment cleared.")
+        return redirect(url_for("neorain.load_planner", _anchor=f"planner-flight-{mission_id}"))
     return jsonify(ok=True, fuel_revision=next_revision, acknowledged=action == "true")
 
 
@@ -1017,7 +1080,7 @@ def load_planner_lineup():
                 operation,
                 access,
                 status_code=403,
-                message=("Edit access denied.", "error"),
+                message="Edit access denied.",
             )
         is_planner_contact = request.form.get("action") == "save_planner_contact"
         try:
@@ -1033,7 +1096,7 @@ def load_planner_lineup():
                 operation,
                 access,
                 status_code=409,
-                message=(str(exc), "error"),
+                message=str(exc),
             )
         except (LoadPlannerAssignmentError, ValueError) as exc:
             db.session.rollback()
@@ -1042,7 +1105,7 @@ def load_planner_lineup():
                 operation,
                 access,
                 status_code=400,
-                message=(str(exc), "error"),
+                message=exc,
             )
         except IntegrityError:
             db.session.rollback()
@@ -1051,7 +1114,7 @@ def load_planner_lineup():
                 operation,
                 access,
                 status_code=409,
-                message=("The Load Planner contact changed. Refresh and try again.", "error"),
+                message="The Load Planner assignment or contact changed. Refresh and try again.",
             )
         except Exception as exc:
             db.session.rollback()
@@ -1064,13 +1127,16 @@ def load_planner_lineup():
                 operation,
                 access,
                 status_code=500,
-                message=("NeoRain could not save the Load Planner assignment.", "error"),
+                message="The save could not be confirmed. Check the current assignment or contact before retrying.",
             )
-        if is_planner_contact:
-            flash("LOAD PLANNER CONTACT SAVED.", "success")
-        else:
-            flash(f"LOAD PLANNER ASSIGNMENT SAVED FOR {saved.flight_number}.", "success")
-        return redirect(url_for("neorain.load_planner_lineup"))
+        scope, record_id = _load_planner_feedback_target()
+        message = ("LOAD PLANNER CONTACT SAVED." if is_planner_contact else
+                   f"LOAD PLANNER ASSIGNMENT SAVED FOR {saved.flight_number}.")
+        flash_form_feedback(f"load-planner:{scope}:{record_id}", message)
+        view = "mobile" if request.form.get("return_view") == "mobile" else "desktop"
+        return redirect(url_for("neorain.load_planner_lineup",
+            open_contacts=1 if is_planner_contact and view == "mobile" else None,
+            _anchor=f"planner-{view}-{scope}-{record_id}"))
 
     return _render_load_planner_lineup(gateway, operation, access)
 
@@ -1088,10 +1154,10 @@ def _save_load_planner_assignment(gateway, operation):
     if planner_value:
         planner_id = _positive_integer(planner_value)
         if planner_id is None:
-            raise ValueError("Choose a valid Load Planner.")
+            raise FormFieldError("planner_person_id", "Choose a valid Load Planner.")
     planner = db.session.get(StaffingPerson, planner_id) if planner_id else None
     if planner_id and planner is None:
-        raise ValueError("Choose an eligible Load Planner.")
+        raise FormFieldError("planner_person_id", "Choose an eligible Load Planner.")
 
     if scope == "master":
         # Lock affected live operations before the departure, matching Dispatch's
@@ -1218,8 +1284,6 @@ def _render_load_planner_lineup(
     message=None,
 ):
     session[NEORAIN_LAST_PAGE_SESSION_KEY] = "neorain.load_planner_lineup"
-    if message:
-        flash(*message)
     eligible_load_planners = eligible_neorain_load_planners()
     contact_by_planner_id = neorain_load_planner_contacts(
         gateway,
@@ -1240,6 +1304,18 @@ def _render_load_planner_lineup(
         }
         for planner in eligible_load_planners
     )
+    lineup = neorain_load_planner_lineup(
+        gateway, operation, eligible_planners=eligible_load_planners,
+        planner_contacts=contact_by_planner_id,
+    )
+    scope, record_id = _load_planner_feedback_target()
+    matched = False
+    if message and access["can_edit"]:
+        if scope == "contact":
+            matched = any(person.id == record_id for person in eligible_load_planners)
+        else:
+            collection = {"master": "master_departures", "current_sort": "current_sort_only_departures"}.get(scope)
+            matched = any(row["departure"].id == record_id for row in lineup.get(collection, ()))
     return render_template(
         "neonodes/neorain/load_planner_lineup.html",
         can_edit=access["can_edit"],
@@ -1248,11 +1324,20 @@ def _render_load_planner_lineup(
         operation=operation,
         eligible_load_planners=eligible_load_planners,
         planner_contacts=planner_contacts,
-        lineup=neorain_load_planner_lineup(
-            gateway, operation, eligible_planners=eligible_load_planners,
-            planner_contacts=contact_by_planner_id,
-        ),
+        lineup=lineup,
+        feedback_scope=scope if matched else None,
+        feedback_id=record_id if matched else None,
+        feedback_error=str(message) if matched else "",
+        feedback_field=getattr(message, "field", None),
+        general_error=str(message) if message and not matched else "",
+        draft=request.form,
     ), status_code
+
+
+def _load_planner_feedback_target():
+    if request.form.get("action") == "save_planner_contact":
+        return "contact", _positive_integer(request.form.get("planner_person_id"))
+    return request.form.get("assignment_scope"), _positive_integer(request.form.get("departure_id"))
 
 
 @bp.route("/settings", methods=["GET", "POST"])
@@ -1264,6 +1349,8 @@ def settings():
 
     if request.method == "POST":
         action = request.form.get("action")
+        fields = {"save_ground_time_threshold": "ground_time_threshold_minutes",
+                  "save_planned_fph": "default_planned_fph"}
         if not access["can_view"] or not access["can_edit"]:
             db.session.rollback()
             response = _render_neorain_settings(
@@ -1273,44 +1360,37 @@ def settings():
                 message=("Access denied.", "error"),
             )
             return response
-        if action not in ("save_ground_time_threshold", "save_planned_fph"):
+        if action not in fields:
             return _render_neorain_settings(
                 gateway,
                 access,
                 status_code=400,
                 message=("Choose a valid NeoRain settings action.", "error"),
             )
+        field = fields[action]
+        value = request.form.get(field, "")
         try:
             if action == 'save_planned_fph':
                 from app.services.neorain_rainrock import set_default_planned_fph
-                set_default_planned_fph(gateway, request.form.get('default_planned_fph'))
+                set_default_planned_fph(gateway, value)
             else:
-                set_neorain_ground_time_threshold_minutes(
-                    gateway, request.form.get("ground_time_threshold_minutes")
-                )
-            result = type("Result", (), {"changed": True})()
-        except (IntegrityError, ValueError) as exc:
+                set_neorain_ground_time_threshold_minutes(gateway, value)
+            db.session.commit()
+        except (ValueError, SQLAlchemyError) as exc:
             db.session.rollback()
-            message = (
-                str(exc)
-                if isinstance(exc, ValueError)
-                else "Unable to save live refresh setting."
-            )
+            message = safe_mutation_error(exc, "save NeoRain settings")
+            field_error = isinstance(exc, ValueError)
             return _render_neorain_settings(
                 gateway,
                 access,
-                status_code=400,
-                message=(message, "error"),
+                status_code=400 if field_error else 503,
+                settings_feedback=dict(
+                    field=field, value=value, field_error=field_error,
+                    error=message if field_error else "The save could not be confirmed. Check current settings before retrying.",
+                ),
             )
-        if result.changed:
-            db.session.commit()
-            flash(
-                "DEFAULT PLANNED FPH SAVED." if action == 'save_planned_fph' else "GROUND TIME THRESHOLD SAVED.",
-                "success",
-            )
-        else:
-            db.session.rollback()
-            flash("NO LIVE REFRESH SETTING CHANGES.", "info")
+        flash_form_feedback("rain-" + field,
+            "DEFAULT PLANNED FPH SAVED." if action == 'save_planned_fph' else "GROUND TIME THRESHOLD SAVED.")
         return redirect(url_for("neorain.settings"))
 
     if not access["can_view"]:
@@ -1328,6 +1408,7 @@ def _render_neorain_settings(
     *,
     status_code=200,
     message=None,
+    settings_feedback=None,
 ):
     from app.services.neorain_rainrock import default_planned_fph
     session[NEORAIN_LAST_PAGE_SESSION_KEY] = "neorain.settings"
@@ -1341,6 +1422,7 @@ def _render_neorain_settings(
         can_edit_ground_time=access["can_edit"],
         ground_time_threshold_minutes=neorain_ground_time_threshold_minutes(gateway),
         default_planned_fph=default_planned_fph(gateway),
+        settings_feedback=settings_feedback or {},
     )
     return response, status_code
 

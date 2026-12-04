@@ -1,4 +1,9 @@
 /* NeoRain Load Planner mobile presentation; the desktop tables are unchanged. */
+.neorain-load-planner-page .lineup-picker { min-width: 0; }
+.neorain-load-planner-page :is(.lineup-picker, .neorain-load-planner-contact-table td) > .form-feedback-field {
+    white-space: normal;
+}
+.neorain-load-planner-page [id^="planner-"] { scroll-margin-top: 95px; }
 .neorain-load-planner-page .neorain-mobile-lineup-cards,
 .neorain-load-planner-page .neorain-mobile-contact-details {
     display: none;
@@ -213,7 +218,7 @@
         grid-column: 1 / -1;
         justify-self: end;
     }
-    .neorain-load-planner-page .neorain-mobile-contact-card p {
+    .neorain-load-planner-page .neorain-mobile-contact-card > p {
         margin: 0;
         color: #fff;
         font-size: .7rem;

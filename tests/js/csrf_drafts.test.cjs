@@ -45,14 +45,9 @@ test('SubZero evidence cleans old CSRF without discarding unsaved evidence',()=>
     assert.equal(fields.expected_revision.value,'original-revision');assert.ok(!sessionStorage.getItem(key).includes('csrf_token'));
     events.input();assert.ok(!sessionStorage.getItem(key).includes('csrf_token'));assert.ok(sessionStorage.getItem(key).includes('Old unsaved note'));
 });
-test('Staffing single-add preserves input without persisting or restoring CSRF',()=>{
-    const script=source('staffing_people.js');const start=script.indexOf('        singleForm?.addEventListener("submit"');const end=script.indexOf('        const destination =',start);
-    const sessionStorage=storage(),fields={csrf_token:{value:'current-token'},first_name:{value:'Initial'}};let submit;
-    const singleForm={elements:{namedItem:name=>fields[name]},addEventListener:(_,fn)=>{submit=fn;}};
-    sessionStorage.setItem('neostaffing.people.single-add',JSON.stringify({csrf_token:'stale-token',first_name:'Operator draft'}));
-    class FormData {constructor(){this.rows=Object.entries(fields).map(([name,field])=>[name,field.value]);}entries(){return this.rows.values();}}
-    vm.runInNewContext(script.slice(start,end),{singleForm,sessionStorage,FormData,document:{body:{textContent:''},querySelector:()=>null},requestAnimationFrame:fn=>fn(),employeeId:null});
-    assert.equal(fields.csrf_token.value,'current-token');assert.equal(fields.first_name.value,'Operator draft');
-    submit();const saved=JSON.parse(sessionStorage.getItem('neostaffing.people.single-add'));
-    assert.deepEqual(saved,{first_name:'Operator draft'});
+test('Staffing creation uses the live form token without storing personal drafts',()=>{
+    const script=source('neostaffing_person_validation.js');
+    assert.match(script,/new FormData\(form\)/);
+    assert.doesNotMatch(script,/sessionStorage|localStorage/);
+    assert.doesNotMatch(source('staffing_people.js'),/neostaffing\.people\.single-add/);
 });

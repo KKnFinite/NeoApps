@@ -50,6 +50,10 @@ COMMON_COMPROMISED_PASSWORDS = frozenset(
 class PasswordPolicyError(ValueError):
     """Raised when a password does not meet the NeoApps policy."""
 
+    def __init__(self, message, *, field="password"):
+        super().__init__(message)
+        self.field = field
+
 
 def validate_password(
     password,
@@ -63,7 +67,7 @@ def validate_password(
     if not isinstance(password, str):
         raise PasswordPolicyError("Password must be text.")
     if confirmation is not None and password != confirmation:
-        raise PasswordPolicyError("Passwords do not match.")
+        raise PasswordPolicyError("Passwords do not match.", field="confirm_password")
     if len(password) < MIN_PASSWORD_LENGTH:
         raise PasswordPolicyError(
             f"Password must be at least {MIN_PASSWORD_LENGTH} characters."

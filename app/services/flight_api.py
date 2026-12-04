@@ -413,7 +413,7 @@ def run_flight_api_replay(gateway, operation=None, payload_text="", now=None):
             settings,
             now,
             provider_error=True,
-        )
+        ) | {"validation_field": "replay_payload"}
 
     result = process_provider_payload(
         payload,

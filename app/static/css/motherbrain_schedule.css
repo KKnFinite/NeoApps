@@ -46,7 +46,7 @@
 .mb-time-pair legend { padding: 0; color: #d6e6ec; font: 620 .8rem/1.45 system-ui, sans-serif; }
 .mb-schedule .operation-form label { min-width: 0; text-align: left; }
 .mb-schedule .mb-time-pair label, .mb-schedule .sort-timeline-grid label { display: grid; gap: 3px; }
-.mb-schedule .operation-form label > span, .mb-schedule .sort-timeline-field-label {
+.mb-schedule .operation-form label > span:not(.form-feedback), .mb-schedule .sort-timeline-field-label {
     color: var(--mb-muted); text-transform: none; letter-spacing: normal; font: 600 .79rem/1.3 system-ui, sans-serif;
 }
 .mb-schedule .operation-form :is(input[type=text], input[type=number]) {

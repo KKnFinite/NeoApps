@@ -12,6 +12,24 @@
     const needsReload = message => /changed|conflict|stale|session|current sort|identity|network|timed out|could not be confirmed|expired|restored.*draft|another.*(?:inspection|coordinator|saved|user)/i.test(message);
     const accordion = row => row.querySelector('[data-ops-accordion]');
     const dirtyForm = 'form[data-dirty="true"]';
+    const formFeedback = new WeakMap();
+    const feedbackFor = form => {
+        if (!formFeedback.has(form)) formFeedback.set(form, window.NeoFormFeedback.attach(form));
+        return formFeedback.get(form);
+    };
+    for (const type of ['input', 'change']) {
+        root.addEventListener(type, ({target}) => {
+            if (target.form) formFeedback.get(target.form)?.clear(target);
+        });
+    }
+    root.addEventListener('invalid', event => {
+        const field = event.target, form = field.form;
+        if (!form?.closest('[data-ops-inline]')) return;
+        event.preventDefault();
+        feedbackFor(form).mark(field, field.validationMessage);
+        const first = Array.from(form.elements).find(control => control.willValidate && !control.validity.valid);
+        if (first === field) window.NeoFormFeedback.focus(field);
+    }, true);
     let epoch = 0, busy = false, preferenceBusy = false;
     let controller = null;
     const navigationAbort = new AbortController();
@@ -98,8 +116,8 @@
             if (busy) break;
         }
     };
-    const notify = (text, error = false) => {
-        feedback.textContent = text; feedback.hidden = !text;
+    const notify = (text, error = false, state = '') => {
+        window.NeoFormFeedback.status(feedback, text, error ? 'error' : state);
         feedback.classList.toggle('is-error', error);
     };
     const formAction = form => new URL(form.getAttribute('action'), location.origin).pathname;
@@ -113,10 +131,9 @@
     const draftContents = () => [...root.querySelectorAll('[data-ops-inline]')];
     const inlineFor = element => element.closest('[data-ops-inline]') ||
         element.closest('[data-ops-row]')?.querySelector('[data-ops-inline]') || null;
-    const inlineMessage = (content, text, error = false) => {
+    const inlineMessage = (content, text, error = false, state = '') => {
         const line = content.querySelector('[data-ops-inline-feedback]');
-        line.textContent = text;
-        line.hidden = !text;
+        window.NeoFormFeedback.status(line, text, error ? 'error' : state);
         line.classList.toggle('is-error', error);
         content.querySelector('[data-ops-reload-inline]').hidden = !error || (!isPretreat && !needsReload(text));
         const retry = content.querySelector('[data-ops-pretreat-retry]');
@@ -428,7 +445,7 @@
             const feedback = editor.querySelector('[data-ops-inline-feedback]');
             if (!feedback.hidden && nextEditor.parentElement) {
                 const content = nextEditor.querySelector('[data-ops-inline]');
-                inlineMessage(content, feedback.textContent, feedback.classList.contains('is-error'));
+                inlineMessage(content, feedback.textContent, feedback.classList.contains('is-error'), feedback.dataset.feedbackState);
                 const retry = content.querySelector('[data-ops-pretreat-retry]');
                 if (retry && content.querySelector('[data-autosave-retry]')) retry.hidden = false;
             }
@@ -655,10 +672,10 @@
                 const receipt = await response.json();
                 if (!response.ok) throw new Error(receipt.error || 'Unable to confirm planning.');
                 committed = true;
-                notify((unplan ? 'UNPLANNED ' : 'PLANNED ') + receipt.count + ' · ' + scope + ' · ' + receipt.skipped.length + ' skipped.');
+                notify((unplan ? 'UNPLANNED ' : 'PLANNED ') + receipt.count + ' · ' + scope + ' · ' + receipt.skipped.length + ' skipped.', false, 'success');
                 await fetchPage(selected, null, true);
             } catch (error) {
-                notify(committed ? 'Planning changes saved. Reload Dispatch to see current values.' : error.message, true);
+                notify(committed ? 'Could not refresh the updated plans. Reload Dispatch to see current values.' : error.message, true);
             } finally {
                 planAll.disabled = false;
                 busy = false;
@@ -891,15 +908,17 @@
         if (!autosave) controls.forEach(control => { control.disabled = true; });
         const unlock = () => { if (!autosave) controls.forEach(control => { control.disabled = false; }); };
         if (toggleError) toggleError.hidden = true;
+        formFeedback.get(form)?.clearAll();
         if (quiet) { if (inline) inlineMessage(inline, ''); else notify(''); }
         else if (inline && !planned) inlineMessage(inline, 'SAVING…');
         else if (!planned) notify('SAVING…');
-        let saved = false, correctionRequired = false;
+        let saved = false, correctionRequired = false, rejectedField;
         try {
             const response = await fetch(root.dataset.mutateUrl,{method:'POST',body,signal:abort.signal});
             let payload; try { payload=await response.json(); } catch (_) { throw new Error(`Save could not be confirmed (${response.status}). Your entries are kept. Check current state before retrying.`); }
             if (!response.ok || !payload.ok) {
                 correctionRequired = payload.correction_required === true;
+                rejectedField = Array.from(form.elements).find(field => field.name === payload.field && field.type !== 'hidden');
                 throw new Error(payload.error || 'Save rejected. Your entries are kept.');
             }
             saved = true;
@@ -937,12 +956,11 @@
             }
             if (!autosave || autosaveValues(form) === sentValues) delete form.dataset.dirty;
             saveDraft();
-            if (planned) notify('');
             if (inline) {
                 if (!autosave && form.contains(document.activeElement)) document.activeElement.blur();
-                if (!planned && !quiet) inlineMessage(inline, payload.message);
+                inlineMessage(inline, payload.message, false, 'success');
             }
-            else notify(quiet ? '' : payload.message);
+            else notify(payload.message, false, 'success');
             if (!reasonSave) unlock();
             if (!isPretreat && !media.matches && root.dataset.layout === 'visual' && row &&
                 ['initial_contact','move_to_planned'].includes(body.get('action'))) {
@@ -956,10 +974,16 @@
             }
             if (reasonSave) unlock();
         } catch(error) {
-            const message = error.name === 'AbortError' ? 'Save timed out. Your draft is kept. Check current state before retrying; no automatic retry was sent.'
+            const message = saved ? 'Could not refresh the updated aircraft. Reload Dispatch to see current values.'
+                : error.name === 'AbortError' ? 'Save timed out. Your draft is kept. Check current state before retrying; no automatic retry was sent.'
                 : error instanceof TypeError ? 'Network error while saving. Your draft is kept. Check current state before retrying; no automatic retry was sent.'
                 : error.message;
             if (autosave && !saved && !correctionRequired) form.dataset.autosaveRetry = '';
+            if (rejectedField && rejectedField.value === body.get(rejectedField.name)) {
+                unlock();
+                feedbackFor(form).mark(rejectedField, message);
+                if (!autosave) window.NeoFormFeedback.focus(rejectedField);
+            }
             if (toggle && !saved) toggle.checked = !toggle.checked;
             if (toggleError) {
                 toggleError.textContent = 'Save error';

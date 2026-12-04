@@ -1,12 +1,13 @@
 from io import BytesIO
 import json
 
-from flask import abort, render_template, request, redirect, url_for, send_file
+from flask import abort, flash, render_template, request, redirect, url_for, send_file
 from flask_login import current_user, login_required
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.neostaffing import bp
 from app.extensions import db
+from app.services.form_feedback import contextual_form_error
 from app.services import neostaffing_employee_records as records
 from app.services.operator_errors import safe_mutation_error
 
@@ -32,11 +33,12 @@ def employee_records():
         if request.method == "POST":
             records.configure(current_user, int(request.form["unit_id"]), request.form.get("enabled") == "on", request.form.get("version"))
             db.session.commit()
+            flash("Employee Records configuration saved.", "success")
             return redirect(url_for("neostaffing.employee_records"))
         people, units, settings = records.directory(current_user, request.args.get("search"), max(1, request.args.get("page", 1, type=int)))
     except (ValueError, KeyError, SQLAlchemyError) as error:
         db.session.rollback()
-        return safe_mutation_error(error, "open or configure Employee Records"), 403
+        return contextual_form_error(error, safe_mutation_error(error, "open or configure Employee Records"), 403)
     return render_template("neostaffing/employee_records.html", people=people, units=units, settings=settings,
         master=records.user_can_access_app(current_user, "neostaffing", minimum_role="master"))
 
@@ -48,6 +50,7 @@ def employee_record_person(person_id):
         if request.method == "POST":
             record = records.create(current_user, person_id, request.form.get("kind"), request.form.get("body"), request.form.get("resolution_id"))
             db.session.commit()
+            flash("Employee record draft saved.", "success")
             return redirect(url_for("neostaffing.employee_record_detail", record_id=record.id))
         person, hierarchy, ids = records.access(current_user, person_id)
         # Grandmaster historical fallback is read-only, not a new write grant.
@@ -61,7 +64,7 @@ def employee_record_person(person_id):
         on = records.enabled(hierarchy, ids)
     except (ValueError, KeyError, SQLAlchemyError) as error:
         db.session.rollback()
-        return safe_mutation_error(error, "open or create Employee Record"), 403
+        return contextual_form_error(error, safe_mutation_error(error, "open or create Employee Record"), 403)
     return render_template("neostaffing/employee_record_person.html", person=person, history=history, enabled=on,
         editable=editable, kinds=records.KINDS)
 
@@ -87,6 +90,7 @@ def employee_record_detail(record_id):
             else:
                 raise ValueError("Unknown record action.")
             db.session.commit()
+            flash({"edit": "Draft saved.", "finalize": "Delivery recorded.", "addendum": "Addendum recorded."}[command], "success")
             return redirect(url_for("neostaffing.employee_record_detail", record_id=record.id))
         try:
             records.access(current_user, record.person_id, require_write=True)
@@ -98,7 +102,8 @@ def employee_record_detail(record_id):
         sequence = db.session.scalar(records.select(records.func.max(records.Event.sequence)).where(records.Event.record_id == record.id))
     except (ValueError, KeyError, SQLAlchemyError) as error:
         db.session.rollback()
-        return safe_mutation_error(error, "save Employee Record; reload before retrying"), 409 if request.method == "POST" else 403
+        return contextual_form_error(error, safe_mutation_error(error, "save Employee Record; reload before retrying"),
+                                     409 if request.method == "POST" else 403)
     return render_template("neostaffing/employee_record_detail.html", person=person, record=record, events=events,
         context=json.loads(record.context_json), editable=editable, kinds=records.KINDS, sequence=sequence,
         event_text={event.id: (json.loads(event.body)["body"] if event.kind in ("created", "edited") else event.body) for event in events.items},

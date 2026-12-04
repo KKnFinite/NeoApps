@@ -29,6 +29,7 @@
         <button type="button" data-upcoming-side-button="west" aria-pressed="true">WEST</button>
         <button type="button" data-upcoming-side-button="both" aria-pressed="false">BOTH</button>
     </div>
+    <p class="form-feedback" data-upcoming-receipt role="status" hidden></p>
     <section
         class="neoermac-dashboard-panel neoermac-upcoming-panel"
         aria-label="NeoErmac current sort dashboard"
@@ -37,5 +38,5 @@
         {% include "neonodes/neoermac/_upcoming_pulls_board.html" %}
     </section>
 </section>
-<script src="{{ url_for('static', live='coordinated-cutoff-v2', filename='js/neoermac_upcoming_pulls.js', v='20260925-hhmm') }}" defer data-upcoming-pulls-live-updates></script>
+<script src="{{ url_for('static', live='coordinated-cutoff-v2', filename='js/neoermac_upcoming_pulls.js', v='ermac-fields-191') }}" defer data-upcoming-pulls-live-updates></script>
 {% endblock %}

@@ -1,7 +1,9 @@
 {% extends "neostaffing/_record_shell.html" %}
+{% from "_form_feedback.html" import receipts %}
 {% block records_content %}
+{{ receipts("staffing-records") }}
 <h1>{{ person.full_name }}</h1><p>{{ person.employee_id or '' }} · Employee Records {{ 'ON' if enabled else 'OFF' }}</p>
-{% if enabled and editable %}<details><summary>NEW RECORD</summary><form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+{% if enabled and editable %}<details><summary>NEW RECORD</summary><form data-contextual-post="staffing-records" data-field-validation method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <label>Type<select name="kind">{% for value,label in kinds.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
 <label>Documentation<textarea name="body" maxlength="12000" required rows="6"></textarea></label>
 <label>Existing Discipline resolution ID (optional)<input name="resolution_id" type="number" min="1" value="{{ request.args.get('resolution_id','') }}"></label><button>CREATE DRAFT</button></form></details>{% endif %}

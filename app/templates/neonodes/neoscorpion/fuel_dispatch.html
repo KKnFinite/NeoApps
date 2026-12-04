@@ -47,7 +47,6 @@
         </div>
     </header>
     {% include "neonodes/neoscorpion/_menu.html" %}
-    <div class="flash flash-error" data-assignment-errors role="alert" aria-live="assertive" tabindex="-1" hidden></div>
     {% include "neonodes/neoscorpion/_fuel_dispatch_panel.html" %}
 </section>
 <dialog class="neoscorpion-fuel-data-dialog neoscorpion-fueler-screen" data-fuel-data-dialog aria-label="Fueler Data mobile preview">
@@ -56,9 +55,9 @@
 </dialog>
 <script src="{{ url_for('static', filename='js/neoscorpion_fuel_header.js', scorpion='20261102-fuel-header-v1') }}"></script>
 <script src="{{ url_for('static', filename='js/neoscorpion_fuel_planning.js', v=config.STATIC_ASSET_VERSION, scorpion='20261130-fuel-draft-review') }}"></script>
-<script src="{{ url_for('static', filename='js/neoscorpion_fuel_data.js', v=config.STATIC_ASSET_VERSION, scorpion='20261130-fuel-draft-review') }}"></script>
+<script src="{{ url_for('static', filename='js/neoscorpion_fuel_data.js', v=config.STATIC_ASSET_VERSION, scorpion='fuel-feedback-191') }}"></script>
 <script src="{{ url_for('static', filename='js/neoscorpion_fuel_assignments_copy.js', v=config.STATIC_ASSET_VERSION) }}"></script>
-<script src="{{ url_for('static', filename='js/neoscorpion_tail_notes.js', scorpion='20261106-break-notes-v1') }}"></script>
+<script src="{{ url_for('static', filename='js/neoscorpion_tail_notes.js', scorpion='fuel-feedback-191') }}"></script>
 <script src="{{ url_for('static', filename='js/neoscorpion_dispatch_delta.js', v='20261104-scorpion-phase3-v1') }}"></script>
-<script src="{{ url_for('static', filename='js/neoscorpion_fuel_dispatch_live.js', hours='20261121', v='20261122-compact-manifest', scorpion='20261130-fuel-draft-review') }}"></script>
+<script src="{{ url_for('static', filename='js/neoscorpion_fuel_dispatch_live.js', hours='20261121', v='20261122-compact-manifest', scorpion='dispatch-actions-191') }}"></script>
 {% endblock %}

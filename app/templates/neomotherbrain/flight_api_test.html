@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import feedback, invalid_field, receipts %}
 
 {% block title %}Manage API | NeoApps{% endblock %}
 
@@ -53,6 +54,7 @@
                     </select>
                 </label>
                 {% if can_run_api %}
+                {{ csrf_field() }}
                 <input type="hidden" name="flight_api_action" value="pull">
                 <button class="action-button api-primary" {% if not selected_operation %}disabled{% endif %}>PULL {{ gateway.code }} API NOW</button>
                 {% else %}
@@ -72,10 +74,10 @@
             {% endif %}
         </div>
         {% if can_trigger_auto_poll %}<p class="muted">The auto-poll check pulls data only if the current Sort is eligible.</p>{% endif %}
-        {% if import_result and import_result.message %}<p class="api-feedback" role="status">{{ import_result.message }}</p>{% endif %}
+        {{ receipts('api-pull') }}
         <section class="auto-poll-trigger-result" data-auto-poll-result hidden aria-live="polite" aria-labelledby="auto-poll-result-title">
             <h3 id="auto-poll-result-title">AUTO POLL TRIGGER RESULT</h3>
-            <p class="muted" data-auto-poll-message>Waiting for manual trigger.</p>
+            <p class="form-feedback" data-auto-poll-message>Waiting for manual trigger.</p>
             <details><summary>Check details and response</summary>
             <div class="status-grid" aria-label="Auto poll trigger returned status">
                 <article class="status-card"><span>ELIGIBLE</span><strong data-auto-poll-field="eligible">-</strong></article>
@@ -790,7 +792,8 @@
     <details class="mb-disclosure api-replay" {% if request.form.get('flight_api_action') == 'replay' %}open{% endif %}>
         <summary id="flight-api-replay-title">REPLAY PROVIDER PAYLOAD</summary>
         <p>Preview pasted JSON against a Sort. Replay spends no provider units and saves no changes to the Sort or queue.</p>
-        <form class="operation-form" method="post">
+        <form class="operation-form" method="post" data-field-validation>
+            {{ csrf_field() }}
             <input type="hidden" name="flight_api_action" value="replay">
             <label>
                 <span>Replay Sort</span>
@@ -804,9 +807,11 @@
             </label>
             <label>
                 <span>AeroDataBox JSON</span>
-                <textarea name="replay_payload" rows="10" spellcheck="false" placeholder='{"arrivals": [], "departures": []}'>{{ replay_payload or "" }}</textarea>
+                <textarea name="replay_payload" rows="10" spellcheck="false" placeholder='{"arrivals": [], "departures": []}'{% if import_result and import_result.validation_field == 'replay_payload' %} {{ invalid_field('api-replay-json-error') }}{% endif %}>{{ replay_payload or "" }}</textarea>
+                {% if import_result and import_result.validation_field == 'replay_payload' %}{{ feedback(import_result.message, 'error', 'api-replay-json-error', field=true) }}{% endif %}
             </label>
             <button class="action-button action-button-secondary" type="submit" {% if not selected_operation %}disabled{% endif %}>RUN REPLAY</button>
+            {{ receipts('api-replay') }}
         </form>
     </details>
     {% endif %}
@@ -860,7 +865,10 @@
             : "-";
 
         resultPanel.hidden = false;
-        message.textContent = payload.safe_error_text || payload.reason || (responseOk ? "Check completed." : "Check failed.");
+        const failed = !responseOk || Boolean(payload.safe_error_text);
+        const state = failed ? "error" : (payload.skipped ? "info" : "success");
+        window.NeoFormFeedback.status(message, payload.safe_error_text || payload.reason ||
+            (failed ? "Check failed." : "Check completed."), state);
         setField("eligible", payload.eligible);
         setField("skipped", payload.skipped);
         setField("reason", payload.reason);
@@ -904,7 +912,7 @@
             renderPayload(payload, response.ok);
         } catch (error) {
             resultPanel.hidden = false;
-            message.textContent = "Auto-poll check failed before a JSON response was received.";
+            window.NeoFormFeedback.status(message, "The check could not be confirmed. Review the latest poll status before retrying.", "error");
             jsonOutput.textContent = redactedJson({ error: String(error) });
         } finally {
             trigger.textContent = originalText;

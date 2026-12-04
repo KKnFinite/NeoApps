@@ -1,10 +1,11 @@
 {% extends "base.html" %}
 {% from "_neo_brand.html" import neo_brand %}
+{% from "_form_feedback.html" import feedback, invalid_field, receipts %}
 {% macro group_label(group) %}{{ neo_brand("Raiden", "raiden") if group.key == "raiden" else group.label }}{% endmacro %}
 {% block title %}Node Refresh Timings | NeoMotherBrain{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/motherbrain_planning.css', v=config.STATIC_ASSET_VERSION) }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/motherbrain_admin.css', v=config.STATIC_ASSET_VERSION) }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/motherbrain_admin.css', v=config.STATIC_ASSET_VERSION, rev='feedback-191') }}">
 <section class="panel mb-planning mb-admin" aria-labelledby="refresh-timings-title" data-node-refresh-timings>
     <header class="mb-heading"><div><p>{{ gateway.code }} · Live screens</p><h1 id="refresh-timings-title">Node Refresh Timings</h1></div>
         <nav class="mb-jumps"><a href="{{ url_for('neomotherbrain.system_settings') }}">System Settings</a></nav>
@@ -13,6 +14,7 @@
     <nav class="mb-jumps admin-jumps" aria-label="Screen groups">
         {% for group in refresh_groups %}<a href="#refresh-group-{{ group.key }}">{{ group_label(group) }}</a>{% endfor %}
     </nav>
+    {% if error_message and not rejected_screen %}{{ feedback(error_message, 'error') }}{% endif %}
     <div>
         {% for group in refresh_groups %}
         <section class="mb-section admin-timings" aria-labelledby="refresh-group-{{ group.key }}">
@@ -20,7 +22,12 @@
             <div class="admin-timing-list">
                 {% for screen in group.screens %}
                 {% set setting = refresh_values[screen.screen_key] %}
-                <form method="post" class="admin-timing-row" data-refresh-screen="{{ screen.screen_key }}">
+                {% set rejected = rejected_screen == screen.screen_key %}
+                {% set interval_error = rejected and field_error %}
+                {% set interval_id = 'refresh-' ~ group.key ~ '-' ~ loop.index %}
+                {% set current_interval = 'default' if setting.override_seconds is none else setting.override_seconds|string %}
+                {% set selected_interval = rejected_interval if rejected and rejected_interval is not none else current_interval %}
+                <form method="post" class="admin-timing-row" id="refresh-screen-{{ screen.screen_key }}" data-refresh-screen="{{ screen.screen_key }}" data-field-validation>
                     <input type="hidden" name="screen_key" value="{{ screen.screen_key }}">
                     <div class="admin-screen"><strong>{{ screen.label }}</strong><small>{{ screen.screen_key }}</small></div>
                     <dl class="admin-intervals">
@@ -28,13 +35,19 @@
                         <div><dt>Effective</dt><dd>{{ setting.effective_label }}</dd></div>
                         <div><dt>Source</dt><dd>{{ setting.source_label }}</dd></div>
                     </dl>
-                    <select aria-label="{{ screen.label }} refresh interval" id="refresh-{{ group.key }}-{{ loop.index }}" name="refresh_interval_seconds" {% if not can_edit_system_settings %}disabled{% endif %}>
-                        <option value="default" {% if setting.override_seconds is none %}selected{% endif %}>{{ "Screen Default" if screen.default_interval_seconds is not none else "Render Default" }}</option>
-                        {% for seconds in live_refresh_allowed_seconds if seconds or screen.allow_off %}
-                        <option value="{{ seconds }}" {% if setting.override_seconds == seconds %}selected{% endif %}>{{ 'OFF' if seconds == 0 else seconds ~ ' seconds' }}</option>
-                        {% endfor %}
-                    </select>
+                    <div class="admin-interval-field">
+                        <select aria-label="{{ screen.label }} refresh interval" id="{{ interval_id }}" name="refresh_interval_seconds" required {% if not can_edit_system_settings %}disabled{% endif %} {% if interval_error %}{{ invalid_field(interval_id ~ '-error') }}{% endif %}>
+                            {% if interval_error %}<option selected disabled value="">Rejected: {{ rejected_interval }}</option>{% endif %}
+                            <option value="default" {% if not interval_error and selected_interval == 'default' %}selected{% endif %}>{{ "Screen Default" if screen.default_interval_seconds is not none else "Render Default" }}</option>
+                            {% for seconds in live_refresh_allowed_seconds if seconds or screen.allow_off %}
+                            <option value="{{ seconds }}" {% if not interval_error and selected_interval == seconds|string %}selected{% endif %}>{{ 'OFF' if seconds == 0 else seconds ~ ' seconds' }}</option>
+                            {% endfor %}
+                        </select>
+                        {% if interval_error %}{{ feedback(error_message, 'error', interval_id ~ '-error', field=true) }}{% endif %}
+                    </div>
                     {% if can_edit_system_settings %}<button class="action-button" type="submit" aria-label="Save {{ screen.label }} interval">SAVE</button>{% else %}<span class="view-only-pill">VIEW ONLY</span>{% endif %}
+                    {% if rejected and not interval_error %}{{ feedback(error_message, 'error') }}{% endif %}
+                    {{ receipts('refresh-timing:' ~ screen.screen_key) }}
                 </form>
                 {% endfor %}
             </div>

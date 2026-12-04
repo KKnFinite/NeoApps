@@ -6,13 +6,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.extensions import db
 from app.services.account_security import lock_administration, platform_grandmaster, record_security_change
 from app.services.auth_rate_limits import reserve_signup_invitation
+from app.services.form_feedback import FormFieldError
 from app.services import email_service
 
 
 def send_signup_invitation(email, ip, gateway):
     email = str(email or "").strip().lower()
     if len(email) > 255 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
-        raise ValueError("Enter a valid invitation email address.")
+        raise FormFieldError("email", "Enter a valid invitation email address.")
     def authorize():
         from app.services.neoscorpion_vendors import dispatcher
         actor = lock_administration()

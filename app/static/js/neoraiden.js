@@ -64,9 +64,7 @@
                 if (!response.ok) throw Error();
                 const data = await response.json();
                 if (typeof data.html !== "string") throw Error();
-                root.dispatchEvent(new Event("raiden:before-update"));
-                get("board").innerHTML = data.html;
-                root.dispatchEvent(new Event("raiden:updated"));
+                root.dispatchEvent(new CustomEvent("raiden:updated", {detail:data.html}));
             }
             revision = (response.headers.get("ETag") || "").replaceAll('"',"");
             const next = Number(response.headers.get("X-Raiden-Next-Ms"));

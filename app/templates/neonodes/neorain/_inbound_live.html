@@ -1,50 +1,79 @@
 {% from "neonodes/neorain/_operational_values.html" import arrival_value %}
 {% from "neonodes/neorain/_override_controls.html" import rain_time with context %}
+{% from "_form_feedback.html" import receipts %}
+{% from "neonodes/neorain/_board_form_feedback.html" import field_attrs, field_message, action_message, retained_values %}
+{% set crew_result = native_feedback if native_feedback is defined and native_feedback.kind == 'crew' else {} %}
+{% macro crew_fields(result, item=none) %}
+    {% set draft = result.get('draft') %}
+    {% set name = (draft.get('person_id', '')|int) if draft else (item.assignment.person_id if item else none) %}
+    {% set ramps = draft.getlist('ramps') if draft else (item.ramps if item else ()) %}
+    <label class="neorain-crew-admin-field">
+        <span>Name</span>
+        <select name="person_id" {{ field_attrs(result, 'person_id', 'rain-crew') }}>
+            {% if result.field == 'person_id' and name not in eligible_crew_admins|map(attribute='id')|list %}
+            <option value="{{ draft.get('person_id', '') }}" selected>Unavailable selection</option>
+            {% endif %}
+            {% for person in eligible_crew_admins %}
+            <option value="{{ person.id }}"{% if person.id == name %} selected{% endif %}>{{ person.full_name }}</option>
+            {% endfor %}
+        </select>
+        {{ field_message(result, 'person_id', 'rain-crew') }}
+    </label>
+    <fieldset class="neorain-crew-admin-field neorain-crew-admin-fieldset neorain-crew-admin-ramps" {{ field_attrs(result, 'ramps', 'rain-crew') }}>
+        <legend>Ramp(s)</legend>
+        <div class="neorain-crew-admin-ramp-options">
+            {% for ramp in ['Remote','Alpha','Bravo','Charlie','Delta','Echo'] %}
+            <label class="neorain-crew-admin-ramp-option"><input type="checkbox" name="ramps" value="{{ ramp }}" {% if ramp in ramps %}checked{% endif %}>{{ ramp }}</label>
+            {% endfor %}
+        </div>
+        {{ field_message(result, 'ramps', 'rain-crew') }}
+    </fieldset>
+    {% for name, label in (('printer_number', 'Printer #'), ('van_number', 'Van #')) %}
+    <label class="neorain-crew-admin-field">
+        <span>{{ label }}</span>
+        <input name="{{ name }}" value="{{ draft.get(name, '') if draft else (item.assignment|attr(name) or '' if item else '') }}" {{ field_attrs(result, name, 'rain-crew') }}>
+        {{ field_message(result, name, 'rain-crew') }}
+    </label>
+    {% endfor %}
+{% endmacro %}
     {% include "neonodes/neorain/_flight_data.html" %}
     <div id="neorain-board-support" class="neorain-board-support" data-neorain-board-support>
     {% include 'neonodes/neorain/_mission_tools.html' %}
-    <details class="neorain-settings-panel neorain-crew-admin" data-neorain-crew-collapse data-crew-preference="{{ gateway.id }}:{{ current_user.id }}" aria-labelledby="crew-admin-title">
+    <details class="neorain-settings-panel neorain-crew-admin" data-neorain-crew-collapse data-crew-preference="{{ gateway.id }}:{{ current_user.id }}" aria-labelledby="crew-admin-title"{% if crew_result or request.args.get('crew_admin') == '1' %} open data-crew-keep-open{% endif %}>
         <summary id="crew-admin-title">CREW ADMIN · {{ crew_admin_assignments|length }} assigned · Show / Hide</summary>
+        {{ receipts('crew-admin') }}
+        {% if crew_result and (not operation or (crew_result.action != 'add' and crew_result.id not in crew_admin_assignments|map(attribute='assignment.id')|list)) %}
+            {{ action_message(crew_result) }}
+            {% if crew_result.action in ('add', 'update') %}
+            {{ retained_values(crew_result.draft, (('ramps', 'Ramps'), ('printer_number', 'Printer #'), ('van_number', 'Van #'))) }}
+            {% endif %}
+        {% endif %}
         {% if operation %}
         <div class="neorain-crew-admin-list">
             {% for item in crew_admin_assignments %}
             <article class="neorain-crew-admin-card">
                 {% if can_edit_crew_admin %}
-                <form class="neorain-crew-admin-form" method="post" action="{{ url_for('neorain.inbound_crew_admin') }}">
+                {% set update = crew_result if crew_result.action == 'update' and crew_result.id == item.assignment.id else {} %}
+                {% set remove = crew_result if crew_result.action == 'remove' and crew_result.id == item.assignment.id else {} %}
+                <form class="neorain-crew-admin-form" method="post" action="{{ url_for('neorain.inbound_crew_admin') }}" data-field-validation>
+                    {{ csrf_field() }}
                     <input type="hidden" name="action" value="update">
                     <input type="hidden" name="assignment_id" value="{{ item.assignment.id }}">
-                    <input type="hidden" name="expected_version" value="{{ item.assignment.updated_at.isoformat() if item.assignment.updated_at else '' }}">
-                    <label class="neorain-crew-admin-field">
-                        <span>Name</span>
-                        <select name="person_id">
-                            {% for person in eligible_crew_admins %}
-                            <option value="{{ person.id }}" {% if person.id == item.assignment.person_id %}selected{% endif %}>{{ person.full_name }}</option>
-                            {% endfor %}
-                        </select>
-                    </label>
-                    <fieldset class="neorain-crew-admin-field neorain-crew-admin-fieldset neorain-crew-admin-ramps">
-                        <legend>Ramp(s)</legend>
-                        <div class="neorain-crew-admin-ramp-options">
-                            {% for ramp in ['Remote','Alpha','Bravo','Charlie','Delta','Echo'] %}
-                            <label class="neorain-crew-admin-ramp-option"><input type="checkbox" name="ramps" value="{{ ramp }}" {% if ramp in item.ramps %}checked{% endif %}>{{ ramp }}</label>
-                            {% endfor %}
-                        </div>
-                    </fieldset>
-                    <label class="neorain-crew-admin-field">
-                        <span>Printer #</span>
-                        <input name="printer_number" value="{{ item.assignment.printer_number or '' }}">
-                    </label>
-                    <label class="neorain-crew-admin-field">
-                        <span>Van #</span>
-                        <input name="van_number" value="{{ item.assignment.van_number or '' }}">
-                    </label>
+                    <input type="hidden" name="expected_version" value="{{ update.draft.get('expected_version', '') if update else (item.assignment.updated_at.isoformat() if item.assignment.updated_at else '') }}">
+                    {{ crew_fields(update, item) }}
                     <div class="neorain-crew-admin-actions"><button type="submit">SAVE</button></div>
+                    <p class="form-feedback" data-rain-form-feedback hidden></p>
+                    {{ action_message(update) }}
+                    {{ receipts('crew-admin:' ~ item.assignment.id) }}
                 </form>
                 <form class="neorain-crew-admin-remove-form" method="post" action="{{ url_for('neorain.inbound_crew_admin') }}">
+                    {{ csrf_field() }}
                     <input type="hidden" name="action" value="remove">
                     <input type="hidden" name="assignment_id" value="{{ item.assignment.id }}">
-                    <input type="hidden" name="expected_version" value="{{ item.assignment.updated_at.isoformat() if item.assignment.updated_at else '' }}">
+                    <input type="hidden" name="expected_version" value="{{ remove.draft.get('expected_version', '') if remove else (item.assignment.updated_at.isoformat() if item.assignment.updated_at else '') }}">
                     <button type="submit">REMOVE</button>
+                    <p class="form-feedback" data-rain-form-feedback hidden></p>
+                    {{ action_message(remove) }}
                 </form>
                 {% else %}
                 <div class="neorain-crew-admin-readonly">
@@ -60,33 +89,14 @@
             {% endfor %}
             {% if can_edit_crew_admin %}
             <article class="neorain-crew-admin-card neorain-crew-admin-card--add">
-                <form class="neorain-crew-admin-form" method="post" action="{{ url_for('neorain.inbound_crew_admin') }}">
+                {% set add = crew_result if crew_result.action == 'add' else {} %}
+                <form class="neorain-crew-admin-form" method="post" action="{{ url_for('neorain.inbound_crew_admin') }}" data-field-validation>
+                    {{ csrf_field() }}
                     <input type="hidden" name="action" value="add">
-                    <label class="neorain-crew-admin-field">
-                        <span>Name</span>
-                        <select name="person_id">
-                            {% for person in eligible_crew_admins %}
-                            <option value="{{ person.id }}">{{ person.full_name }}</option>
-                            {% endfor %}
-                        </select>
-                    </label>
-                    <fieldset class="neorain-crew-admin-field neorain-crew-admin-fieldset neorain-crew-admin-ramps">
-                        <legend>Ramp(s)</legend>
-                        <div class="neorain-crew-admin-ramp-options">
-                            {% for ramp in ['Remote','Alpha','Bravo','Charlie','Delta','Echo'] %}
-                            <label class="neorain-crew-admin-ramp-option"><input type="checkbox" name="ramps" value="{{ ramp }}">{{ ramp }}</label>
-                            {% endfor %}
-                        </div>
-                    </fieldset>
-                    <label class="neorain-crew-admin-field">
-                        <span>Printer #</span>
-                        <input name="printer_number" placeholder="Printer #">
-                    </label>
-                    <label class="neorain-crew-admin-field">
-                        <span>Van #</span>
-                        <input name="van_number" placeholder="Van #">
-                    </label>
+                    {{ crew_fields(add) }}
                     <div class="neorain-crew-admin-actions"><button type="submit">ADD CREW ADMIN</button></div>
+                    <p class="form-feedback" data-rain-form-feedback hidden></p>
+                    {{ action_message(add) }}
                 </form>
             </article>
             {% endif %}
@@ -124,10 +134,10 @@
         <thead><tr><th>Wave</th><th>Flight #</th><th>Tail</th><th>Origin</th><th>Parking</th><th class="neorain-arrival-clocks-heading">STA / ETA</th><th>Block-In</th><th>+/-</th><th>Status</th><th>Include/Exclude</th><th>Connecting Outbound</th><th>Ground Time</th><th>Delay Info</th></tr></thead>
         <tbody>{% for row in rows %}{% set row_state = 'neorain-inbound-row--cancelled' if row.status == 'CANCELLED' else ('neorain-inbound-row--blocked-in' if row.block_in else '') %}{% set late_class = 'neorain-row--late' if (row.arrival_variance|int) >= 1 else '' %}<tr class="{{ row_state }} {{ late_class }}" data-neorain-inbound-row data-rain-arrival-tone="{{ row.variance_color }}" data-neorain-mission-id="{{ row.mission_id }}" data-mission-version="{{ row.version }}" data-neorain-cancelled="{{ 'true' if row.status == 'CANCELLED' else 'false' }}">
             <td data-label="Wave" {{ arrival_value('wave', row.wave) }}>{{ row.wave }}</td><td data-label="Flight #"><strong {{ arrival_value('flight_number', row.flight_number) }}>{{ row.flight_number or '-' }}</strong></td><td data-label="Tail" {{ arrival_value('tail', row.tail) }}>{{ row.tail or '-' }}</td><td data-label="Origin" {{ arrival_value('origin', row.origin) }}>{{ row.origin or '-' }}</td><td data-label="Parking" {{ arrival_value('parking', row.parking) }}>{{ row.parking or '-' }}</td><td data-label="STA / ETA"><div class="neorain-arrival-clocks">{{ rain_time(row, 'sta', 'STA', row.sta) }}<span data-arrival-eta {% if row.block_in %}hidden{% endif %} class="neorain-clock-divider" aria-hidden="true">/</span><time data-arrival-eta {% if row.block_in %}hidden{% endif %} class="neorain-eta" data-neorain-display="eta" data-rain-arrival-empty="—" {{ arrival_value('eta', row.eta) }} aria-label="ETA for {{ row.flight_number }}">{{ row.eta or '—' }}</time></div></td><td data-label="Block-In">{{ rain_time(row, 'block_in', 'BLOCK-IN', row.block_in) }}</td><td data-label="+/-" data-neorain-display="arrival_variance" data-rain-arrival-empty="-" {{ arrival_value('arrival_variance', row.arrival_variance) }}>{{ row.arrival_variance }}</td><td data-label="Status" data-neorain-display="status" data-rain-arrival-status="{{ row.arrival_status_color }}">{{ row.status }}</td>
-            <td data-label="Include/Exclude" data-neorain-late-inclusion-cell>{% if can_edit %}<button type="button" class="neorain-late-inclusion-control" data-neorain-late-inclusion-toggle data-neorain-included="{{ 'true' if row.late_metrics_included else 'false' }}" aria-label="Toggle late metrics inclusion ({{ row.late_metrics_inclusion_source }})" {% if row.status == 'CANCELLED' %}disabled{% endif %}>{{ 'INCLUDED' if row.late_metrics_included else 'EXCLUDED' }}</button><button type="button" class="neorain-no-return-control" data-neorain-inbound-edit {% if row.status != 'CANCELLED' %}hidden{% endif %}>EDIT</button><output class="neorain-late-inclusion-message" data-neorain-late-inclusion-message aria-live="polite" hidden></output>{% else %}<span data-neorain-display="late_metrics_included">{{ 'INCLUDED' if row.late_metrics_included else 'EXCLUDED' }}</span>{% endif %}</td><td data-label="Connecting Outbound" data-neorain-display="connecting_outbound" data-rain-arrival-empty="-" {{ arrival_value('connecting_outbound', row.connecting_outbound) }}>{{ row.connecting_outbound or '-' }}</td><td data-label="Ground Time" data-neorain-display="ground_time" data-rain-arrival-empty="-" {{ arrival_value('ground_time', row.ground_time) }} class="{% if row.ground_time_warning %}neorain-ground-time-warning{% endif %}">{{ row.ground_time or '-' }}</td><td data-label="Delay Info"><button type="button" class="neorain-delay-toggle" data-neorain-delay-toggle aria-expanded="false" aria-controls="delay-info-{{ row.mission_id }}">Delay {{ row.delay_info|length }}</button></td>
+            <td data-label="Include/Exclude" data-neorain-late-inclusion-cell>{% if can_edit %}<button type="button" class="neorain-late-inclusion-control" data-neorain-late-inclusion-toggle data-neorain-included="{{ 'true' if row.late_metrics_included else 'false' }}" aria-label="Toggle late metrics inclusion ({{ row.late_metrics_inclusion_source }})" {% if row.status == 'CANCELLED' %}disabled{% endif %}>{{ 'INCLUDED' if row.late_metrics_included else 'EXCLUDED' }}</button><button type="button" class="neorain-no-return-control" data-neorain-inbound-edit {% if row.status != 'CANCELLED' %}hidden{% endif %}>EDIT</button><output class="form-feedback neorain-late-inclusion-message" data-neorain-late-inclusion-message role="status" hidden></output>{% else %}<span data-neorain-display="late_metrics_included">{{ 'INCLUDED' if row.late_metrics_included else 'EXCLUDED' }}</span>{% endif %}</td><td data-label="Connecting Outbound" data-neorain-display="connecting_outbound" data-rain-arrival-empty="-" {{ arrival_value('connecting_outbound', row.connecting_outbound) }}>{{ row.connecting_outbound or '-' }}</td><td data-label="Ground Time" data-neorain-display="ground_time" data-rain-arrival-empty="-" {{ arrival_value('ground_time', row.ground_time) }} class="{% if row.ground_time_warning %}neorain-ground-time-warning{% endif %}">{{ row.ground_time or '-' }}</td><td data-label="Delay Info"><button type="button" class="neorain-delay-toggle" data-neorain-delay-toggle aria-expanded="{{ 'true' if row.mission_id == open_delay_id else 'false' }}" aria-controls="delay-info-{{ row.mission_id }}">Delay {{ row.delay_info|length }}</button><a data-native-delay-link class="neorain-delay-toggle" href="{{ url_for('neorain.inbound', delay=row.mission_id, _anchor='delay-info-' ~ row.mission_id) }}">Delay Info</a></td>
         </tr>
         {% if row.delay_info %}<tr id="saved-delay-{{ row.mission_id }}" class="rain-saved-delays"><td colspan="13">{% for delay in row.delay_info %}{% include "neonodes/neorain/_saved_delay_text.html" %}{% endfor %}</td></tr>{% endif %}
-        <tr id="delay-info-{{ row.mission_id }}" class="neorain-delay-panel-row" data-neorain-delay-panel data-neorain-delay-mission-id="{{ row.mission_id }}" hidden>
+        <tr id="delay-info-{{ row.mission_id }}" class="neorain-delay-panel-row" data-neorain-delay-panel data-neorain-delay-mission-id="{{ row.mission_id }}"{% if row.mission_id != open_delay_id %} hidden{% endif %}>
             <td colspan="13" class="neorain-delay-panel-cell">
                 <div class="neorain-delay-panel">
                     {% with mission_id=row.mission_id, board="inbound", mobile=false %}{% include "neonodes/neorain/_delay_forms.html" %}{% endwith %}

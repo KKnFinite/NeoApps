@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import feedback %}
 
 {% block title %}Google Current Sort Preview | NeoApps{% endblock %}
 
@@ -79,7 +80,9 @@
             <header class="mb-heading"><div><p>{{ operation.gateway_code }} · {{ operation.sort_name|title }} Sort · {{ operation.sort_date.isoformat() }}</p>
                 <h1>Google Current Sort Preview</h1></div>
                 <form method="post" action="{{ url_for('neomotherbrain.google_current_sort_preview', operation_id=operation.id) }}">
+                    {{ csrf_field() }}
                     <button class="action-button" type="submit">READ GOOGLE AGAIN</button>
+                    {{ feedback('Google preview refreshed.', 'success') }}
                 </form>
             </header>
             <section class="mb-section admin-read">

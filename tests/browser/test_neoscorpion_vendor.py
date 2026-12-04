@@ -206,8 +206,10 @@ class VendorBrowserTest(unittest.TestCase):
                 driver.locator('select[name=truck_id]').select_option(str(truck_id))
                 submit(driver,driver.get_by_role('button',name='REQUEST TRUCK',exact=True))
                 expect(driver.get_by_role('status').filter(has_text='CLAIM')).to_contain_text('PENDING')
+                expect(driver.get_by_text('Truck request recorded for Dispatch approval.')).to_have_css('color', 'rgb(162, 242, 196)')
                 self.assertEqual(driver.request.get(F.origin+'/neoscorpion/driver/live').status,403)
                 admin.reload();submit(admin,admin.locator('button[value=claim_approve]'))
+                expect(admin.get_by_text('Truck request approved.')).to_have_css('color', 'rgb(162, 242, 196)')
                 driver.reload();expect(driver.locator('[data-vendor-live]')).to_contain_text('TRUCK 422808')
                 with F.app.app_context():
                     service.confirm_fueler_truck_on(db.session.get(Gateway,gateway_id),db.session.get(User,actor_id),assignment_id,
@@ -224,6 +226,13 @@ class VendorBrowserTest(unittest.TestCase):
                 admin.evaluate("localStorage.setItem('neoapps.neoscorpion.spear-splash.v1','seen')")
                 F().ready(admin,'/neoscorpion/fuel-dispatch?assets=open')
                 correction=admin.locator('#nightly-trucks .scorpion-inventory-inline').first
+                correction.locator('[name=gallons]').fill('10001')
+                with admin.expect_response(lambda response: response.request.method == 'POST'
+                        and response.url.endswith('/driver/inventory')) as rejected_correction:
+                    correction.get_by_role('button', name='CORRECT').click()
+                self.assertEqual(rejected_correction.value.status, 400)
+                expect(correction.locator('[name=gallons]')).to_have_value('10001')
+                expect(correction.locator('[name=gallons] + .form-feedback-field')).to_have_css('color','rgb(255, 176, 184)')
                 correction.locator('[name=gallons]').fill('5500')
                 with admin.expect_response(lambda response: response.request.method == 'POST'
                         and response.url.endswith('/driver/inventory')) as corrected:
@@ -234,8 +243,16 @@ class VendorBrowserTest(unittest.TestCase):
                     service.mark_fueler_off(db.session.get(Gateway,gateway_id),db.session.get(User,actor_id),assignment_id);db.session.commit()
                     self.assertIsNone(db.session.get(NeoScorpionFuelAssignment,assignment_id).completed_at_utc)
                 driver.reload();driver.get_by_text('OPTIONAL FUEL VERIFICATION · SKIP',exact=True).click()
-                reading=driver.locator('form[action$="fuel-reading"]');reading.locator('[name=gallons]').fill('4000')
+                reading=driver.locator('form[action$="fuel-reading"]')
+                gallons=reading.locator('[name=gallons]')
+                gallons.fill('10001')
                 submit(driver,reading.get_by_role('button',name='SUBMIT READING'))
+                expect(gallons).to_have_value('10001')
+                expect(gallons).to_be_focused()
+                expect(reading.locator('[name=gallons] + .form-feedback-field')).to_have_css('color', 'rgb(255, 176, 184)')
+                gallons.fill('4000')
+                submit(driver,reading.get_by_role('button',name='SUBMIT READING'))
+                expect(driver.get_by_text('Fuel reading recorded. High discrepancies await Dispatch approval.')).to_have_css('color', 'rgb(162, 242, 196)')
                 admin.reload();expect(admin.locator('#nightly-trucks .scorpion-inventory-pending')).to_contain_text('4000')
                 # Actual Board View mode, not a separate imitation of truck cards.
                 admin.locator('[data-operational-board-toggle]:visible').first.click()
@@ -263,9 +280,33 @@ class VendorBrowserTest(unittest.TestCase):
                         self.assertFalse(driver.evaluate('document.documentElement.scrollWidth>innerWidth+1'))
                         driver.screenshot(path=str(F.evidence/f'vendor-{path}-{width}.png'),full_page=True)
                     self.assertEqual(driver.locator('input[name^=actual_],input[name^=remaining_],button:has-text("COMPLETE")').count(),0)
-                # Revocation removes access on the next operational request.
+                # A real manager override keeps the selected driver and
+                # confirmation while requiring its existing audit reason.
+                with F.app.app_context():
+                    replacement = NeoScorpionFuelTruck(gateway_id=gateway_id, truck_number='422809', capacity_gallons=10000)
+                    db.session.add(replacement);db.session.flush()
+                    db.session.add(NeoScorpionSortTruck(sort_date_operation_id=operation_id, fuel_truck_id=replacement.id,
+                        status='available', starting_gallons=7000, current_gallons=7000))
+                    replacement_id = replacement.id
+                    db.session.commit()
                 admin.goto(F.origin+'/neoscorpion/driver/manage')
                 admin.set_viewport_size({'width':375,'height':568})
+                override = admin.locator('article').filter(has_text='TRUCK 422809').locator('[data-vendor-driver-assignment]')
+                override.locator('[name=user_id]').select_option(str(vendor_id))
+                override.locator('[name=override]').check()
+                submit(admin,override.get_by_role('button',name='SAVE DRIVER'))
+                expect(override.locator('[name=user_id]')).to_have_value(str(vendor_id))
+                expect(override.locator('[name=override]')).to_be_checked()
+                expect(override.locator('[name=reason]')).to_be_focused()
+                expect(override.locator('[name=reason] + .form-feedback-field')).to_have_css('color','rgb(255, 176, 184)')
+                override.locator('[name=reason]').fill('Verified truck change during the test Sort')
+                submit(admin,override.get_by_role('button',name='SAVE DRIVER'))
+                expect(override.get_by_text('Driver connection saved.')).to_have_css('color','rgb(162, 242, 196)')
+                with F.app.app_context():
+                    from app.models import NeoScorpionTruckDriver
+                    self.assertEqual(NeoScorpionTruckDriver.query.filter_by(
+                        sort_date_operation_id=operation_id, driver_user_id=vendor_id).one().fuel_truck_id, replacement_id)
+                # Revocation removes access on the next operational request.
                 self.assertFalse(admin.evaluate('document.documentElement.scrollWidth>innerWidth+1'),
                     admin.evaluate('Array.from(document.querySelectorAll("body *")).filter(el=>el.getBoundingClientRect().right>innerWidth+1).slice(-12).map(el=>({tag:el.tagName,cls:el.className,width:el.getBoundingClientRect().width,text:el.textContent.slice(0,90)}))'))
                 submit(admin,admin.get_by_role('button',name='REVOKE',exact=True))

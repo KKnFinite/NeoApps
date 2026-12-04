@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import receipts %}
 
 {% block title %}{{ mission.flight_number|upper }} | Mission{% endblock %}
 
@@ -16,6 +17,7 @@
         {% endif %}
         <a class="action-button action-button-secondary" href="{{ url_for('neomotherbrain.operation_detail', operation_id=operation.id) }}">BACK TO OPERATION</a>
     </div>
+    {{ receipts('mission') }}
 
     <dl class="detail-list manage-sort-detail-list">
         <div>

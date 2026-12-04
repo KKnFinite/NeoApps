@@ -28,6 +28,10 @@ DEFAULT_DEPARTURE_REASON = "Frost"
 class NeoSubZeroSprayError(ValueError):
     """Safe operator-facing truck/gallons validation error."""
 
+    def __init__(self, message, *, field=None):
+        super().__init__(message)
+        self.field = field
+
 
 def departure_deice_reason(event):
     """Return the event-scoped explicit reason or the departure default."""
@@ -186,14 +190,14 @@ def spray_gallons_amount(value, *, recorded):
     raw = str(value or '').strip()
     if not raw:
         if recorded is not None:
-            raise NeoSubZeroSprayError('Enter a corrected positive amount to change recorded gallons.')
+            raise NeoSubZeroSprayError('Enter a corrected positive amount to change recorded gallons.', field='gallons')
         return None
     try:
         amount = Decimal(raw)
     except InvalidOperation as exc:
-        raise NeoSubZeroSprayError('Gallons must be a positive number.') from exc
+        raise NeoSubZeroSprayError('Gallons must be a positive number.', field='gallons') from exc
     if not amount.is_finite() or amount <= 0 or amount.as_tuple().exponent < -2 or amount >= Decimal('1000000'):
-        raise NeoSubZeroSprayError('Gallons must be positive, below 1,000,000 and have no more than two decimal places.')
+        raise NeoSubZeroSprayError('Gallons must be positive, below 1,000,000 and have no more than two decimal places.', field='gallons')
     return amount
 
 

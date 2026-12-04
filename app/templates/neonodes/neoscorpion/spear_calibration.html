@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "neonodes/neoscorpion/_spear_calibration_display.html" import calibration_mode, calibration_values %}
+{% from "_form_feedback.html" import receipts %}
 {% block title %}SPEAR Live Calibration | NeoScorpion{% endblock %}
 {% block content %}
 <section class="neoscorpion-shell neoscorpion-screen neoscorpion-spear-settings" aria-label="SPEAR Live Calibration">
@@ -12,6 +13,7 @@
         <div class="neoscorpion-panel-head"><span>Current Sort</span><strong>{{ spear_calibration.label }}</strong></div>
         <p>{{ calibration_mode(spear_settings.live_calibration_mode) }}</p>
         {% if not operation %}<p class="neoscorpion-empty">No current sort is available.</p>{% endif %}
+        {{ receipts("scorpion-calibration") }}
         <div class="neoscorpion-spear-calibration-list">
         {% for item in spear_calibration["items"] %}
             <article>
@@ -19,7 +21,7 @@
                 <span>{{ calibration_values(item, spear_settings.live_calibration_mode) }}</span>
                 <span>{{ item.samples }} qualifying · {{ item.excluded_samples }} excluded · {{ item.confidence }}</span>
                 <small>{{ item.explanation }}</small>
-                {% if can_edit and operation %}<form method="post"><input type="hidden" name="metric" value="{{ item.metric }}"><input type="hidden" name="scope_key" value="{{ item.scope_key }}"><button class="action-button" type="submit">RESET</button></form>{% endif %}
+                {% if can_edit and operation %}<form method="post">{{ csrf_field() }}<input type="hidden" name="metric" value="{{ item.metric }}"><input type="hidden" name="scope_key" value="{{ item.scope_key }}"><button class="action-button" type="submit">RESET</button>{{ receipts("scorpion-calibration-" ~ item.metric ~ "-" ~ item.scope_key) }}</form>{% endif %}
                 <details><summary>Observations</summary>{% for observation in item.observations %}<span>{{ observation.source_label }} · mission {{ observation.mission_id }} · {{ observation.value }} at {{ observation.observed_at_utc.strftime('%H:%M') }}</span>{% else %}<span>No qualifying observations yet.</span>{% endfor %}{% for observation in item.excluded_observations %}<span>EXCLUDED · {{ observation.excluded_reason }}</span>{% endfor %}</details>
             </article>
         {% else %}<p class="neoscorpion-empty">Collecting verified completed work within the rolling 30-day window.</p>{% endfor %}
@@ -28,7 +30,7 @@
     <section class="neoscorpion-panel">
         <div class="neoscorpion-panel-head"><span>Calibration Review</span><strong>REVIEW ONLY</strong></div>
         <p>Configured versus recency-weighted 30-day observations are shown above. Baseline weight: 3; recency half-life: 7 days. Fewer than 3 reliable independent visits retain the baseline. Preparation opportunity is review-only; configured travel is never treated as measured travel.</p>
-        {% if spear_learning_vault.configured and can_edit %}<form method="post" action="{{ url_for('neoscorpion.spear_calibration_archive') }}"><button class="action-button" type="submit">SAVE TO SPEAR VAULT</button></form>{% else %}<button class="action-button" type="button" disabled title="SPEAR Vault is not configured.">SAVE TO SPEAR VAULT · NOT CONFIGURED</button>{% endif %}
+        {% if spear_learning_vault.configured and can_edit %}<form method="post" action="{{ url_for('neoscorpion.spear_calibration_archive') }}">{{ csrf_field() }}<button class="action-button" type="submit">SAVE TO SPEAR VAULT</button>{{ receipts("scorpion-calibration-archive") }}</form>{% else %}<button class="action-button" type="button" disabled title="SPEAR Vault is not configured.">SAVE TO SPEAR VAULT · NOT CONFIGURED</button>{{ receipts("scorpion-calibration-archive") }}{% endif %}
     </section>
 </section>
 {% endblock %}

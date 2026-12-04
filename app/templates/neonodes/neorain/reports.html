@@ -8,7 +8,7 @@
   {% if kind == 'note' %}<textarea id="report-{{ key }}" name="{{ key }}" aria-label="{{ label }}" data-report-field data-version="{{ field.version }}" data-saved-value="{{ field.input_value }}" maxlength="2000" rows="2" title="{{ help }}" {% if not can_edit or not field.editable %}readonly{% endif %}>{{ field.input_value }}</textarea>
   {% else %}<input id="report-{{ key }}" name="{{ key }}" aria-label="{{ label }}" data-report-field data-version="{{ field.version }}" data-saved-value="{{ field.input_value }}" value="{{ field.input_value }}" inputmode="{{ 'decimal' if kind == 'percent' else 'numeric' }}" maxlength="32" placeholder="{{ field.value if field.value is not none and not field.input_value else '—' }}" title="{{ help }}" {% if not can_edit or not field.editable %}readonly{% endif %}>
   {% endif %}
-  <small data-field-status="{{ key }}" role="status"></small><button type="button" data-report-use-saved="{{ key }}" hidden>Use saved value</button>
+  <small id="report-{{ key }}-status" class="form-feedback form-feedback-field" data-field-status="{{ key }}" role="status" hidden></small><button type="button" data-report-use-saved="{{ key }}" hidden>Use saved value</button>
 </label>
 {% endmacro %}
 
@@ -35,12 +35,13 @@
       <noscript><button type="submit">Open Sort</button></noscript>
     </form>
     {% if operation %}<span class="neorain-report-period">{{ 'Current Sort' if is_current else 'Historical Sort' }}</span>{% endif %}
-    <span class="rainrock-save-state" data-report-save-status role="status">{% if operation %}{{ 'Auto-saves' if can_edit else 'Read-only' }}{% endif %}</span>
   </header>
   {% if operation %}
   <details class="neorain-report-inputs" data-sort-inputs>
     <summary>Sort Inputs</summary>
     <form method="post" action="{{ url_for('neorain.reports_inputs', operation_id=operation.id) }}" data-report-inputs data-can-edit="{{ 'true' if can_edit else 'false' }}">
+      <p class="form-feedback" data-report-save-status role="status">{{ 'Auto-saves' if can_edit else 'Read-only' }}</p>
+      <p class="form-feedback" data-report-form-error role="alert" hidden></p>
       <div class="neorain-report-input-grid">
         {% for heading, keys in groups %}
         {% if keys|select('in', fields)|list %}
@@ -100,7 +101,7 @@
 <script src="{{ url_for('static',filename='vendor/html2canvas-1.4.1.min.js') }}" defer></script>
 <script src="{{ url_for('static',filename='js/neorain_board_live.js',v=config.STATIC_ASSET_VERSION, rev='unified-delay-1') }}" defer></script>
 {% endif %}
-<script src="{{ url_for('static',filename='js/neorain_rainrock.js',v='staffing-components-1') }}" defer></script>
+<script src="{{ url_for('static',filename='js/neorain_rainrock.js',v='feedback-191-2') }}" defer></script>
 {% if briefing %}
 <script src="{{ url_for('static',filename='js/neorain_daily_briefing.js',v='unified-delay-1') }}" defer></script>
 {% endif %}

@@ -77,17 +77,57 @@ class MissionPlanningBrowserTest(unittest.TestCase):
                                 self.assertTrue(last.evaluate("""r => r.querySelector('select')
                                     .getBoundingClientRect().bottom <= r.getBoundingClientRect().bottom + 1"""))
                             page.get_by_role("link", name="Spares", exact=True).click()
-                            expect(page.locator(".planning-spare-create-form")).to_be_visible()
+                            candidate = page.locator(".planning-spare-candidates-table tr").filter(has_text="N610UP")
+                            with page.expect_navigation(wait_until="load"):
+                                candidate.get_by_role("button", name="Mark Spare").click()
+                            section = page.locator("#planning-spares")
+                            expect(section.get_by_text("N610UP marked SPARE.", exact=True)).to_have_css(
+                                "color", "rgb(162, 242, 196)")
+                            new_spare = section.locator(".planning-spares-table tr").filter(has_text="N610UP")
+                            with page.expect_navigation(wait_until="load"):
+                                new_spare.get_by_role("button", name="Clear Spare").click()
+                            expect(section.get_by_text("N610UP cleared from SPARE.", exact=True)).to_have_css(
+                                "color", "rgb(162, 242, 196)")
+                            spare = page.locator(".planning-spare-create-form")
+                            tail = spare.locator("[name=tail_number]")
+                            tail.fill("N612UP")
+                            spare.locator("[name=aircraft_type]").select_option("767")
+                            spare.locator("[name=position_code]").select_option("A01")
+                            spare.locator("[name=lane_number]").select_option("2")
+                            with page.expect_navigation(wait_until="load"):
+                                spare.get_by_role("button", name="Create Spare").click()
+                            expect(spare.locator("[name=tail_number] + .form-feedback-field")).to_have_css(
+                                "color", "rgb(255, 176, 184)")
+                            expect(tail).to_be_focused()
+                            expect(tail).to_have_value("N612UP")
+                            expect(spare.locator("[name=aircraft_type]")).to_have_value("767")
+                            expect(spare.locator("[name=position_code]")).to_have_value("A01")
+                            expect(spare.locator("[name=lane_number]")).to_have_value("2")
+                            tail.fill("N988UP")
+                            spare.locator("[name=position_code]").select_option("")
+                            with page.expect_navigation(wait_until="load"):
+                                spare.get_by_role("button", name="Create Spare").click()
+                            expect(spare.get_by_text("N988UP standalone SPARE created.")).to_have_css(
+                                "color", "rgb(162, 242, 196)")
+                            with page.expect_navigation(wait_until="load"):
+                                page.get_by_role("row").filter(has_text="N988UP").get_by_role(
+                                    "button", name="Remove Spare").click()
+                            expect(page.locator("#planning-spares").get_by_text("N988UP standalone SPARE removed.")).to_have_css(
+                                "color", "rgb(162, 242, 196)")
                         if not mobile:
                             page.get_by_role("link", name="ALP import").click()
                             expect(page.locator("[name=paste_text]")).to_be_visible()
                             if direction == "arrival":
                                 paste = "25-JUN-2026\tUPS610\tEWR\tN610UP\tA01\tScheduled\t03:00 (S)"
                                 unmatched = paste.replace("UPS610", "UPS999").replace("N610UP", "N999UP")
-                                page.locator("[name=paste_text]").fill("\n".join((paste, paste, unmatched, "BROKEN ROW")))
+                                draft = "\n".join((paste, paste, unmatched, "BROKEN ROW"))
+                                page.locator("[name=paste_text]").fill(draft)
                                 with page.expect_navigation():
                                     page.get_by_role("button", name="PREVIEW", exact=True).click()
                                 expect(page.get_by_text("Expected 7 ALP columns.")).to_be_visible()
+                                expect(page.locator("[name=paste_text]")).to_have_value(draft)
+                                expect(page.locator("[name=paste_text] + .form-feedback-field")).to_have_css(
+                                    "color", "rgb(255, 176, 184)")
                                 expect(page.get_by_role("button", name="APPLY PREVIEW")).to_be_visible()
                                 expect(page.locator(".mb-review-flag")).to_be_visible()
                                 expect(page.locator("[data-live-rows=review]")).to_contain_text("UPS0999")
@@ -97,6 +137,8 @@ class MissionPlanningBrowserTest(unittest.TestCase):
                                 with page.expect_navigation():
                                     page.get_by_role("button", name="CLEAR PREVIEW").click()
                                 expect(page.get_by_role("button", name="APPLY PREVIEW")).to_have_count(0)
+                                expect(page.locator("#alp-import").get_by_text("ALP preview cleared.")).to_have_css(
+                                    "color", "rgb(162, 242, 196)")
                 finally:
                     browser.close()
         # Exercise a real poll response after an independent synthetic mission change.

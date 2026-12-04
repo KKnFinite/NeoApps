@@ -131,6 +131,7 @@ class UccBrowserTest(unittest.TestCase):
                     self.assertLess(len(response.body()), len(legacy.body()) // 2)
                     expect(other).to_be_enabled()
                     expect(other).to_have_value(next_choice)
+                    expect(other_team.locator('[data-ucc-management-save]')).to_have_css('color','rgb(162, 242, 196)')
                     reference = page.context.new_page()
                     self.ready(reference, '/neosubzero/ucc')
                     read = """() => Object.fromEntries(Array.from(document.querySelectorAll('[data-ucc-crew-form] select[name=person_id]'),
@@ -161,7 +162,7 @@ class UccBrowserTest(unittest.TestCase):
                         weather_body = refreshed_weather.value.body()
                         self.assertEqual(weather_body.count(b'<template data-ucc-grid='), 7)
                         self.assertNotIn(b'class="ucc-staffing-grid"', weather_body)
-                        expect(page.locator('.neosubzero-weather-primary strong')).to_have_text('31°F')
+                        expect(page.locator('[data-metric=temperature] [data-observation-value]')).to_have_text('31°F')
                         expect(focused).to_be_focused()
                 finally:
                     browser.close()

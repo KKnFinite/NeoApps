@@ -1,5 +1,8 @@
 {% extends "base.html" %}
 {% from "neomotherbrain/_time_inputs.html" import military_datetime_input, military_time_script, military_time_select %}
+{% from "_form_feedback.html" import feedback, invalid_field %}
+{% macro mark(name) %}{% if field_error == name %}{{ invalid_field(name ~ '-error') }}{% endif %}{% endmacro %}
+{% macro problem(name) %}{% if field_error == name %}{{ feedback(error_message, 'error', name ~ '-error', field=true) }}{% endif %}{% endmacro %}
 
 {% block title %}{{ "EDIT" if mode == "edit" else "ADD" }} MISSION | NeoApps{% endblock %}
 
@@ -12,11 +15,12 @@
     </div>
     {% else %}<header class="mb-heading"><div><p>{{ operation.gateway_code }} · {{ operation.sort_name|title }} Sort · {{ operation.sort_date }}</p><h1>{{ "Edit" if mode == "edit" else "Add" }} Mission</h1></div></header>{% endif %}
 
-    <form class="operation-form" method="post">
+    <form class="operation-form mission-edit-form" method="post" data-field-validation>
         {% set view_only = not neorain_form and not user_can('neomotherbrain.manage_sort.edit') %}
         {% if view_only %}<fieldset class="mb-fields mb-readonly" disabled><legend>View only</legend>{% endif %}
         {% if neorain_form %}<input type="hidden" name="operation_id" value="{{ operation.id }}">
-        <label><span>Parking (optional)</span><input name="parking_position" maxlength="8" placeholder="Leave unchanged"></label>{% endif %}
+        <label><span>Parking (optional)</span><input name="parking_position" maxlength="8" placeholder="Leave unchanged" value="{{ form.parking_position }}" {{ mark('parking_position') }}>
+        {{ problem('parking_position') }}</label>{% endif %}
         {% if return_endpoint %}
         <input type="hidden" name="return_to" value="{{ return_endpoint }}">
         {% endif %}
@@ -28,46 +32,54 @@
         <div class="live-conflict-panel" role="alert">
             <p>{{ conflict.message }}</p>
             <div class="live-conflict-actions">
-                <a class="action-button action-button-secondary" href="{{ url_for('neomotherbrain.edit_mission', operation_id=operation.id, mission_id=mission.id) }}">USE LATEST</a>
+                <a class="action-button action-button-secondary" href="{{ request.path }}">USE LATEST</a>
+                {% if not neorain_form %}
                 <button class="action-button" type="submit" name="force_overwrite" value="1">OVERWRITE WITH MINE</button>
+                {% endif %}
             </div>
         </div>
         {% endif %}
         <label>
             <span>MISSION TYPE</span>
-            <select name="mission_type" required data-mission-type-select>
+            <select name="mission_type" required data-mission-type-select {{ mark('mission_type') }}>
                 <option value="arrival" {% if form.mission_type == "arrival" %}selected{% endif %}>Arrival</option>
                 <option value="departure" {% if form.mission_type == "departure" %}selected{% endif %}>Departure</option>
             </select>
+            {{ problem('mission_type') }}
         </label>
         <label>
             <span>WAVE</span>
-            <select name="wave" required>
+            <select name="wave" required {{ mark('wave') }}>
                 {% for wave_value, wave_label in wave_options %}
                 <option value="{{ wave_value }}" {% if (form.wave|wave_label) == wave_value %}selected{% endif %}>{{ wave_label }}</option>
                 {% endfor %}
             </select>
+            {{ problem('wave') }}
         </label>
         <label>
             <span>FLIGHT NUMBER</span>
-            <input type="text" name="flight_number" value="{{ form.flight_number }}" maxlength="32" required>
+            <input type="text" name="flight_number" value="{{ form.flight_number }}" maxlength="32" required {{ mark('flight_number') }}>
+            {{ problem('flight_number') }}
         </label>
         <label>
             <span>ORIGIN</span>
-            <input type="text" name="origin" value="{{ form.origin }}" maxlength="8" required>
+            <input type="text" name="origin" value="{{ form.origin }}" maxlength="8" required {{ mark('origin') }}>
+            {{ problem('origin') }}
         </label>
         <label>
             <span>DESTINATION</span>
-            <input type="text" name="destination" value="{{ form.destination }}" maxlength="8" required>
+            <input type="text" name="destination" value="{{ form.destination }}" maxlength="8" required {{ mark('destination') }}>
+            {{ problem('destination') }}
         </label>
         <label>
             <span>ASSIGNED TAIL NUMBER</span>
-            <input type="text" name="assigned_tail_number" value="{{ form.assigned_tail_number }}" maxlength="32">
+            <input type="text" name="assigned_tail_number" value="{{ form.assigned_tail_number }}" maxlength="32" {{ mark('assigned_tail_number') }}>
+            {{ problem('assigned_tail_number') }}
         </label>
         {% if departure_parking_options %}
         <label data-mission-parking {% if form.mission_type != "departure" %}hidden{% endif %}>
             <span>PARKING POSITION (OPTIONAL)</span>
-            <select name="parking_position" {% if form.mission_type != "departure" %}disabled{% endif %}>
+            <select name="parking_position" {% if form.mission_type != "departure" %}disabled{% endif %} {{ mark('parking_position') }}>
                 <option value="">Leave parking unchanged</option>
                 {% for name, ramp, positions in departure_parking_options %}
                 <optgroup label="{{ name }}">
@@ -77,12 +89,13 @@
                 </optgroup>
                 {% endfor %}
             </select>
+            {{ problem('parking_position') }}
             <small>New parking assignments use Slot 1.</small>
         </label>
         {% endif %}
         <label>
             <span data-mission-scheduled-label>{{ "STA" if form.mission_type == "arrival" else "STD" }}</span>
-            {{ military_time_select("planned_time_local", form.planned_time_local, True) }}
+            {{ military_time_select("planned_time_local", form.planned_time_local, True, submitted, error_message if field_error == 'planned_time_local' else '') }}
         </label>
         <label>
             <span>TIMEZONE</span>
@@ -90,15 +103,15 @@
         </label>
         <label>
             <span>ETA UTC</span>
-            {{ military_datetime_input("eta_datetime_utc", form.eta_datetime_utc) }}
+            {{ military_datetime_input("eta_datetime_utc", form.eta_datetime_utc, submitted, error_message if field_error == 'eta_datetime_utc' else '') }}
         </label>
         <label>
             <span>ACTUAL BLOCK IN UTC</span>
-            {{ military_datetime_input("actual_block_in_datetime_utc", form.actual_block_in_datetime_utc) }}
+            {{ military_datetime_input("actual_block_in_datetime_utc", form.actual_block_in_datetime_utc, submitted, error_message if field_error == 'actual_block_in_datetime_utc' else '') }}
         </label>
         <label>
             <span>ACTUAL BLOCK OUT UTC</span>
-            {{ military_datetime_input("actual_block_out_datetime_utc", form.actual_block_out_datetime_utc) }}
+            {{ military_datetime_input("actual_block_out_datetime_utc", form.actual_block_out_datetime_utc, submitted, error_message if field_error == 'actual_block_out_datetime_utc' else '') }}
         </label>
         <label>
             <span>FUEL LOAD (NEOSCORPION)</span>
@@ -107,39 +120,43 @@
         </label>
         <label>
             <span>FUEL STATUS</span>
-            <select name="fuel_status">
+            <select name="fuel_status" {{ mark('fuel_status') }}>
                 {% for status in fuel_statuses %}
                 <option value="{{ status }}" {% if form.fuel_status == status %}selected{% endif %}>{{ status|status_label }}</option>
                 {% endfor %}
             </select>
+            {{ problem('fuel_status') }}
         </label>
         <label data-mission-arrival-only {% if form.mission_type != "arrival" %}hidden{% endif %}>
             <span>ARRIVAL STATUS</span>
-            <select name="arrival_status">
+            <select name="arrival_status" {{ mark('arrival_status') }}>
                 {% for status in arrival_statuses %}
                 <option value="{{ status }}" {% if form.arrival_status == status %}selected{% endif %}>{{ status|status_label }}</option>
                 {% endfor %}
             </select>
+            {{ problem('arrival_status') }}
         </label>
         <label data-mission-departure-only {% if form.mission_type != "departure" %}hidden{% endif %}>
             <span>DEPARTURE STATUS</span>
-            <select name="departure_status">
+            <select name="departure_status" {{ mark('departure_status') }}>
                 {% for status in departure_statuses %}
                 <option value="{{ status }}" {% if form.departure_status == status %}selected{% endif %}>{{ status|status_label }}</option>
                 {% endfor %}
             </select>
+            {{ problem('departure_status') }}
         </label>
         {% if form.mission_type == "departure" %}
         <label data-mission-departure-only>
             <span>PURE PULL</span>
-            {{ military_time_select("pure_pull_time_local", form.pure_pull_time_local) }}
+            {{ military_time_select("pure_pull_time_local", form.pure_pull_time_local, submitted=submitted, error=error_message if field_error == 'pure_pull_time_local' else '') }}
         </label>
         <label data-mission-departure-only>
             <span>MIX PULL</span>
-            {{ military_time_select("mix_pull_time_local", form.mix_pull_time_local) }}
+            {{ military_time_select("mix_pull_time_local", form.mix_pull_time_local, submitted=submitted, error=error_message if field_error == 'mix_pull_time_local' else '') }}
         </label>
         {% endif %}
 
+        {% if error_message and not field_error %}{{ feedback(error_message, 'error') }}{% endif %}
         <div class="action-row">
             <button class="action-button" type="submit">{{ "SAVE" if mode == "edit" else "CREATE" }}</button>
             <a class="action-button action-button-secondary" href="{{ url_for(return_endpoint) if return_endpoint else url_for('neomotherbrain.operation_detail', operation_id=operation.id) }}">{{ "BACK TO NEO RAIN" if return_endpoint else "BACK TO OPERATION" }}</a>

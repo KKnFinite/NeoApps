@@ -14,7 +14,7 @@
                     <option value="{{ truck.id }}" data-driver-id="{{ driver.driver_user_id if driver and driver.driver_user_id else '' }}" {% if selected_driver_truck and selected_driver_truck.id==truck.id %}selected{% endif %}>{{ truck.truck_number }}{% if driver and driver.driver %} · {{ driver.driver.display_name }}{% endif %}</option>
                     {% endfor %}
                 </select></label>
-                <button class="action-button" type="submit">SELECT TRUCK</button><button class="action-button" type="button" data-driver-reset>CANCEL</button><small data-driver-save-status role="status"></small>
+                <button class="action-button" type="submit">SELECT TRUCK</button><button class="action-button" type="button" data-driver-reset>CANCEL</button><small class="form-feedback" data-driver-save-status role="status" hidden></small>
             </form>
         {% else %}<p class="neoscorpion-helper">Truck selection requires Fuel Truck Driver edit permission.</p>{% endif %}
         {% if can_manage_drivers %}
@@ -31,7 +31,7 @@
                 </select></label>
                 <label class="neoscorpion-driver-override"><input type="checkbox" name="override" value="1"> Confirm dispatcher override</label>
                 <label>REASON<input name="reason" maxlength="240" placeholder="Required for an override"></label>
-                <button class="action-button" type="submit">SAVE DRIVER</button><button class="action-button" type="button" data-driver-reset>CANCEL</button><small data-driver-save-status role="status"></small>
+                <button class="action-button" type="submit">SAVE DRIVER</button><button class="action-button" type="button" data-driver-reset>CANCEL</button><small class="form-feedback" data-driver-save-status role="status" hidden></small>
             </form></details>
         {% endif %}
         {% else %}<p class="neoscorpion-empty">No current sort. Driver selections begin with each sort's nightly roster.</p>{% endif %}

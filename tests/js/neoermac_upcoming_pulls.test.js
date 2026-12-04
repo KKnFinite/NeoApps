@@ -11,31 +11,42 @@ function setup(refresh = {}) {
         setAttribute(name, value) { this[name] = value; }, closest() {return this;}}));
     const panels = ['west', 'east', 'both'].map(side => ({dataset: {upcomingSide: side}, hidden: side !== 'west'}));
     const status = {textContent: ''};
+    const receipt = {textContent: ''};
     const input = {value: '', dataset: {}, matches: s => s === '[data-upcoming-actual]',
-        closest: () => form, blur() {if(doc.activeElement === this) doc.activeElement = null;}};
+        closest: () => form, getAttribute: () => 'SDF MIX actual time',
+        blur() {if(doc.activeElement === this) doc.activeElement = null;}};
     const form = {matches: s => s === '[data-upcoming-pull-form]',
         querySelector: s => s === '[data-upcoming-actual]' ? input : status};
+    input.form = form;
     const board = {replacements: [],
         querySelectorAll: s => s === '[data-upcoming-actual]' ? [input] : panels,
         addEventListener: (name, fn) => {boardEvents[name] = fn;},
         replaceChildren(next) {this.replacements.push(next); panels.forEach(p => p.hidden = false);}};
     const root = {dataset: {upcomingRevision: 'r0', refreshStatus: JSON.stringify(refresh), refreshIntervalMs: '10000',
         stateUrl: '/state', saveUrl: '/save'},
-        querySelector: s => s === '[data-upcoming-pulls-board-host]' ? board : null,
+        querySelector: s => s === '[data-upcoming-pulls-board-host]' ? board : s === '[data-upcoming-receipt]' ? receipt : null,
         querySelectorAll: () => buttons, addEventListener: (name, fn) => {rootEvents[name] = fn;}};
     doc.querySelector = () => root;
     let poll;
     const context = {document: doc, URL, setTimeout: fn => timers.push(fn),
         FormData: class {constructor() {this.value = input.value;}},
         DOMParser: class {parseFromString(html) {return {querySelector: () => ({html})};}},
-        window: {location: {origin: 'http://test'}, NeoLiveUpdates: {insidePhysicalSort: () => true, create(options) {
+        window: {location: {origin: 'http://test'},
+            NeoFormFeedback: {
+                status(node, textContent, state) { Object.assign(node, {textContent, state}); },
+                attach: () => ({
+                    mark(control, error) { control.error = error; },
+                    clear(control) { delete control.error; },
+                }),
+            },
+            NeoLiveUpdates: {insidePhysicalSort: () => true, create(options) {
             poll = options.poll; return {setServerStatus() {}};
         }}},
         fetch(url, options) {return new Promise(resolve => pending.push({url: String(url), options,
             resolve: (payload, ok=true) => resolve({ok, json: async () => payload})}));}};
     vm.runInNewContext(fs.readFileSync('app/static/js/clock_time.js', 'utf8'), context);
     vm.runInNewContext(fs.readFileSync('app/static/js/neoermac_upcoming_pulls.js', 'utf8'), context);
-    return {pending, doc, input, status, board, panels, buttons, timers, poll,
+    return {pending, doc, input, receipt, status, board, panels, buttons, timers, poll,
         side(name) {rootEvents.click({target:buttons.find(b=>b.dataset.upcomingSideButton === name)});},
         change(value) {input.value=value; boardEvents.change({target:input});},
         key(key) {boardEvents.keydown({target:input,key,preventDefault(){}});},
@@ -124,6 +135,8 @@ test('valid change autosaves once then immediately refreshes and retains side', 
     assert.equal(h.pending[0].options.body.value,'12:18');assert.equal(h.status.textContent,'Saving…');
     h.pending[0].resolve({ok:true,filled:3});await tick();
     assert.equal(h.input.value,'');assert.equal(h.pending.length,2);
+    assert.equal(h.receipt.textContent,'SDF MIX saved.');
+    assert.equal(h.receipt.state,'success');
     h.pending[1].resolve(state('r2'));await tick();
     assert.equal(h.board.replacements.length,1);assert.equal(h.panels[1].hidden,false);
 });
@@ -136,9 +149,10 @@ test('successful no-op Enter save refreshes too; late pre-save poll is ignored',
 });
 
 test('invalid and failed saves retain typed value until retry or abandonment', async () => {
-    const h=setup();h.change('24:00');assert.equal(h.pending.length,0);assert.equal(h.status.textContent,'Use HHMM (0000–2359)');
+    const h=setup();h.change('24:00');assert.equal(h.pending.length,0);assert.equal(h.input.error,'Use HHMM (0000–2359)');
     h.change('12:18');h.pending[0].resolve({ok:false,error:'Current sort changed'},false);await tick();
     assert.equal(h.input.value,'12:18');assert.equal(h.status.textContent,'Current sort changed');
+    assert.equal(h.status.state,'error');
     await h.poll();assert.equal(h.pending.length,1);h.key('Enter');assert.equal(h.pending.length,2);
 });
 
@@ -160,6 +174,6 @@ for (const typed of ['2401', '2965', '1267', 'abcd', '12']) {
     test(`invalid HHMM ${typed} does not save`, () => {
         const h = setup(); h.change(typed);
         assert.equal(h.pending.length, 0);
-        assert.equal(h.status.textContent, 'Use HHMM (0000–2359)');
+        assert.equal(h.input.error, 'Use HHMM (0000–2359)');
     });
 }

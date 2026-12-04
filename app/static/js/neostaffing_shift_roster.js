@@ -101,9 +101,7 @@
     const draggedClicks = new WeakSet();
     const announce = (message, error = false) => {
         clearTimeout(toastTimer);
-        feedback.textContent = message;
-        feedback.classList.toggle('is-error', error);
-        feedback.hidden = false;
+        window.NeoFormFeedback.status(feedback, message, error ? 'error' : 'success');
         if (!error) toastTimer = setTimeout(() => { feedback.hidden = true; }, 3500);
     };
     const refreshColumn = column => {

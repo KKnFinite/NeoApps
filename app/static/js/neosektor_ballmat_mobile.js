@@ -1,6 +1,6 @@
 /* Mobile controls share the page's existing reconciliation/poll controller. */
 window.NeoBallmatMobile = {
-    create(root, {state, canEdit, send, statusLabels}) {
+    create(root, {state, canEdit, send, statusLabels, feedback}) {
         const panel = root.querySelector('[data-ballmat-mobile]');
         let current = state;
         let derived = state;
@@ -91,8 +91,17 @@ window.NeoBallmatMobile = {
                 countInFlight = task.kind === 'count';
                 render();
                 let succeeded = false;
-                try { succeeded = await send(task.payload) !== false; }
-                catch (_) { /* The adapter reports/reconciles failures; never retry a write. */ }
+                let error;
+                try {
+                    const result = await send(task.payload);
+                    error = result?.error;
+                    succeeded = result !== false && !error;
+                } catch (failure) { error = failure.message; }
+                if (task.control && !queue.some(next => next.control === task.control)) {
+                    const message = error || "Ballmat update could not be confirmed.";
+                    feedback?.(task.control, succeeded ? "Saved." : message + (task.entered === undefined
+                        ? "" : ` Entered: ${task.entered}.`), succeeded ? "success" : "error");
+                }
                 if (task.kind === 'count') {
                     const remaining = queue.filter(item => item.kind === 'count' && item.key === task.key);
                     if (!remaining.length) counts.delete(task.key);
@@ -134,7 +143,7 @@ window.NeoBallmatMobile = {
             const mode = event.target.closest('[data-bm-mode]');
             const step = event.target.closest('[data-bm-step]');
             if (mode && !mode.disabled) {
-                enqueue({kind: 'request', payload: {mode_request: {expected_mode: current.spotters.mode,
+                enqueue({kind: 'request', control: mode, payload: {mode_request: {expected_mode: current.spotters.mode,
                     expected_mode_version: current.spotters.mode_version, mode: Number(mode.dataset.bmMode)}}});
             }
             if (step && !step.disabled) {
@@ -155,7 +164,8 @@ window.NeoBallmatMobile = {
                         expected_mode_version: current.spotters.mode_version, metric: key, position, delta}};
                 }
                 counts.set(key, value);
-                enqueue({kind: 'count', key, position, delta, value: value.total, payload});
+                const control = panel.querySelector(`[data-bm-value="${key}:${position}"]`);
+                enqueue({kind: 'count', key, position, delta, value: value.total, payload, control, entered: value[position]});
             }
         });
         const previewBay = input => {
@@ -163,7 +173,8 @@ window.NeoBallmatMobile = {
             const desired = {status: statusLabels[Number(input.value)], sequence: ++sequence};
             bays.set(key, desired);
             render();
-            return {kind: 'bay', key, sequence: desired.sequence, payload: {bay_statuses: {[key]: desired.status}}};
+            return {kind: 'bay', key, sequence: desired.sequence, control: input, entered: desired.status,
+                payload: {bay_statuses: {[key]: desired.status}}};
         };
         panel.addEventListener('input', event => {
             const input = event.target;
@@ -178,9 +189,13 @@ window.NeoBallmatMobile = {
             const input = event.target;
             if (canEdit && !input.disabled && !input.readOnly && input.matches('[data-bm-input]')) {
                 const guard = drafts.get(input.dataset.bmValue);
+                if (guard && !/^\d+$/.test(input.value)) {
+                    feedback?.(input, "Enter a whole number from 0 to 99.", "error");
+                    return;
+                }
                 drafts.delete(input.dataset.bmValue);
                 // A generation reconciliation clears drafts; never reinterpret one.
-                if (!guard || !/^\d+$/.test(input.value)) { render(); return; }
+                if (!guard) { render(); return; }
                 const [key, position] = input.dataset.bmValue.split(':');
                 const absolute = clamp(Number(input.value));
                 const value = {...(counts.get(key) || current.spotters.counts[key])};
@@ -194,7 +209,7 @@ window.NeoBallmatMobile = {
                     payload.mode_guard = guard;
                 }
                 counts.set(key, value);
-                enqueue({kind: 'count', key, position, value: value.total, payload});
+                enqueue({kind: 'count', key, position, value: value.total, payload, control: input, entered: input.value});
             }
             if (canEdit && !event.target.disabled && event.target.matches('[data-bm-bay]')) enqueue(previewBay(event.target));
         });

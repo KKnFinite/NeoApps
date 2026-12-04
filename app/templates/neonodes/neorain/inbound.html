@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% from "neonodes/neorain/_override_controls.html" import rain_time with context %}
+{% from "_form_feedback.html" import receipts %}
 {% block title %}Inbound | NeoRain{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/neorain_csp_inbound.css', v='20261031-csp-v1') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/neorain_csp_inbound.css', v=config.STATIC_ASSET_VERSION, rev='crew-feedback-191') }}">
 <section class="neorain-outbound-shell" data-neorain-board-page="inbound" data-neorain-inbound-live data-revision-url="{{ url_for('neorain.inbound_revision', automatic=1, operation_id=operation.id if operation else none) }}" data-late-inclusion-url="{{ url_for('neorain.inbound_late_inclusion') }}" data-block-in-url="{{ url_for('neorain.inbound_block_in') }}" data-inbound-revision="{{ inbound_revision }}">
     <header class="neorain-outbound-head mobile-shell-duplicate-title">
         <div><p>LIVE OPERATIONS</p><h1>INBOUND</h1></div>
@@ -11,6 +12,8 @@
         <button type="button" class="neorain-board-collapse" data-neorain-board-collapse aria-expanded="true" aria-controls="neorain-board-support">HIDE TOP</button>
     </header>
     {% include "neonodes/neorain/_flight_directions.html" %}
+    {{ receipts('mission') }}
+    {% include "neonodes/neorain/_delay_unavailable.html" %}
     <output data-neorain-refresh-status role="status" hidden></output>
     <div data-neorain-live-content>
     {% include "neonodes/neorain/_inbound_live.html" %}
@@ -20,7 +23,7 @@
       const panel = document.querySelector('[data-neorain-crew-collapse]');
       if (!panel) return;
       const key = 'neorain:crew-admin:' + panel.dataset.crewPreference;
-      try { panel.open = localStorage.getItem(key) === 'open'; } catch (_) {}
+      try { if (!panel.hasAttribute('data-crew-keep-open')) panel.open = localStorage.getItem(key) === 'open'; } catch (_) {}
       panel.addEventListener('toggle', () => {
         try { localStorage.setItem(key, panel.open ? 'open' : 'closed'); } catch (_) {}
       });
@@ -32,7 +35,7 @@
     })();
     </script>
 </section>
-<script src="{{ url_for('static', filename='js/neorain_board_live.js', v=config.STATIC_ASSET_VERSION, rev='rain-board-178') }}"></script>
+<script src="{{ url_for('static', filename='js/neorain_board_live.js', v=config.STATIC_ASSET_VERSION, rev='rain-native-feedback-191') }}"></script>
 {% include "neonodes/neorain/_delay_panel_shared.html" %}
 {% include "neonodes/neorain/_board_layout_shared.html" %}
 {% include "neonodes/neorain/_override_assets.html" %}
@@ -99,15 +102,29 @@
         const included = button.dataset.neorainIncluded !== "true";
         button.dataset.neorainSaving = "true";
         row.dataset.neorainLateInclusionSaving = "true";
+        window.NeoFormFeedback.status(message, "Saving…");
         try {
             const response = await fetch(root.dataset.lateInclusionUrl, { method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: JSON.stringify({mission_id: Number(row.dataset.neorainMissionId), included, expected_version: row.dataset.missionVersion}) });
             const payload = await response.json();
             if (payload.row) applyRow(row.dataset.neorainMissionId, payload.row);
-            if (!response.ok) { message.textContent = payload.error || "Unable to save inclusion."; message.hidden = false; return; }
-            message.hidden = true;
+            if (!response.ok || !payload.ok) {
+                window.NeoFormFeedback.status(message, payload.error || "Unable to save inclusion.", "error");
+                return;
+            }
+            // A confirmed inclusion save advances the same version used by time editors.
+            // Keep the original version on any editor with an unsaved draft.
+            if (payload.row?.version) {
+                rowsFor(row.dataset.neorainMissionId).forEach(view => {
+                    view.querySelectorAll("[data-rain-override-version]:not([data-rain-override-dirty='true'])")
+                        .forEach(editor => { editor.dataset.rainOverrideVersion = payload.row.version; });
+                });
+            }
+            window.NeoFormFeedback.status(message, "Saved.", "success");
             if (payload.late_summary) root.dispatchEvent(new CustomEvent("neorain:late-summary", {detail: {lateSummary: payload.late_summary, flightData: payload.flight_data}}));
             if (payload.revision) root.dispatchEvent(new CustomEvent("neorain:inbound-revision", { detail: { revision: payload.revision } }));
-        } catch (_) { message.textContent = "Unable to save inclusion."; message.hidden = false; }
+        } catch (_) {
+            window.NeoFormFeedback.status(message, "The save could not be confirmed. Check the current value before retrying.", "error");
+        }
         finally { delete button.dataset.neorainSaving; delete row.dataset.neorainLateInclusionSaving; }
     });
     const setBlockInMessage = (input, text = "") => {

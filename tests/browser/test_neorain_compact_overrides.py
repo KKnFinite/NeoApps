@@ -220,7 +220,7 @@ class CompactRainBrowserTest(unittest.TestCase):
                             self.assertEqual(cleared.value.status,200)
                             self.assertTrue(cleared.value.json()['cleared'])
                             expect(self.cell(page,field)).not_to_have_attribute('data-rain-override-dirty','true')
-                            page.wait_for_function('!window.rainClearDocument',timeout=20000)
+                            self.assertTrue(page.evaluate('window.rainClearDocument'))
                             self.reveal(page,field)
                             expect(self.input(page,field)).to_have_value('')
                             # Existing live polling receives a genuine new upstream fact,
@@ -229,6 +229,7 @@ class CompactRainBrowserTest(unittest.TestCase):
                             with page.expect_response(lambda r:revision_url in r.url) as poll:
                                 self.upstream(kind,field,datetime(2026,10,16,8,10))
                             self.assertEqual(poll.value.status,200)
+                            self.assertTrue(page.evaluate('window.rainClearDocument'))
                             # Shielding an import need not change visible board facts
                             # or force a reload. Check the next ordinary poll and reload.
                             page.reload()
@@ -337,6 +338,28 @@ class CompactRainBrowserTest(unittest.TestCase):
                             context.close()
             finally:
                 browser.close()
+
+    def test_contextual_clock_feedback(self):
+        for engine, mobile in (("chromium", False), ("webkit", True)):
+            with self.subTest(engine=engine), getattr(self.fixture.pw, engine).launch() as browser:
+                page = browser.new_page(viewport={"width": 390 if mobile else 1440, "height": 900},
+                                        is_mobile=mobile, has_touch=mobile)
+                self.login_for_sort(page)
+                for board, kind, field in self.cases:
+                    self.clear(kind, field)
+                    self.fixture().ready(page, "/neorain/" + board)
+                    control = self.input(page, field)
+                    receipt = self.cell(page, field).locator("[data-rain-override-message]")
+                    control.fill("2460")
+                    expect(receipt).to_have_text("Invalid time.")
+                    expect(receipt).to_have_css("color", "rgb(255, 176, 184)")
+                    expect(control).to_have_value("2460")
+                    expect(control).to_have_attribute("aria-invalid", "true")
+                    self.assertGreaterEqual(receipt.bounding_box()["y"], control.bounding_box()["y"])
+                    self.assertEqual(self.save(page, field, "1234")["value"], "12:34")
+                    expect(receipt).to_have_text("Saved.")
+                    expect(receipt).to_have_css("color", "rgb(162, 242, 196)")
+                    self.assertGreaterEqual(receipt.bounding_box()["y"], control.bounding_box()["y"] + control.bounding_box()["height"])
 
     def test_google_refresh_populates_empty_protects_drafts_and_active_override(self):
         browser = self.fixture.pw.chromium.launch(headless=True)

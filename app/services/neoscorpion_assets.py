@@ -12,6 +12,7 @@ from flask import has_request_context, request
 from sqlalchemy import and_
 
 from app.extensions import db
+from app.services.form_feedback import FormFieldError
 from app.models import (
     GatewayMembership,
     GatewayNodeRole,
@@ -986,9 +987,12 @@ def _validate_truck_status(status):
 def _validate_gallons(value, label):
     if value is None or str(value).strip() == "":
         return None
-    value = _integer_value(value, label)
+    try:
+        value = _integer_value(value, label)
+    except ValueError as error:
+        raise FormFieldError("current_gallons", str(error)) from error
     if value < 0:
-        raise ValueError(f"{label} cannot be negative.")
+        raise FormFieldError("current_gallons", f"{label} cannot be negative.")
     return value
 
 
@@ -1045,7 +1049,7 @@ def _validate_truck_state(truck, status, starting_gallons, current_gallons):
         if value is not None and value > capacity:
             if label == 'Starting gallons':
                 raise ValueError('Starting gallons cannot exceed truck capacity. Restore the correct master capacity in Fuel Trucks before RETURN; the historical opening snapshot cannot be reduced.')
-            raise ValueError(f"{label} cannot exceed truck capacity. Check the reading and the master capacity in Fuel Trucks; no gallons were changed.")
+            raise FormFieldError("current_gallons", f"{label} cannot exceed truck capacity. Check the reading and the master capacity in Fuel Trucks; no gallons were changed.")
 
 
 def _truck_values(nightly_truck):

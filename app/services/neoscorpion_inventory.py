@@ -11,14 +11,18 @@ from app.services.neoscorpion_assets import lock_nightly_asset_scope_for_mutatio
 from app.services.neoscorpion_vendors import dispatcher, audit, vendor_account, require_approved, current_operation
 
 
+class InventoryGallonsError(ValueError):
+    pass
+
+
 def gallons_value(truck, value):
     if not re.fullmatch(r'\d{1,9}', str(value or '0') if value == 0 else str(value or '')):
-        raise ValueError('Enter nonnegative whole gallons.')
+        raise InventoryGallonsError('Enter nonnegative whole gallons.')
     number = int(value)
     if truck.capacity_gallons is None:
         raise ValueError('Configure this truck capacity in Settings first.')
     if number > truck.capacity_gallons:
-        raise ValueError('Gallons exceed this truck capacity.')
+        raise InventoryGallonsError('Gallons exceed this truck capacity.')
     return number
 
 

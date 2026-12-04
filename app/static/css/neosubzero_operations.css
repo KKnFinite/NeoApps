@@ -38,11 +38,12 @@
 .neosubzero-operations[data-layout="visual"] .ops-pass { grid-template-columns:auto 1fr; gap:3px 6px; }
 .neosubzero-operations[data-layout="visual"] .ops-pass > span:last-child { grid-column:1 / -1; }
 .neosubzero-operations[data-layout="visual"] .ops-location { display:flex; flex-wrap:wrap; gap:5px 10px; }
-.neosubzero-operations .ops-feedback { position:sticky; top:84px; z-index:45; margin:6px 0; padding:9px; background:#123e32; color:#d8ffed; border:1px solid #64a992; font-size:.8rem; }
-.neosubzero-operations .ops-feedback.is-error,.neosubzero-operations .ops-review { background:#4a242b; color:#ffe1dc; border:1px solid #c6797d; }
+.neosubzero-operations .ops-feedback { position:sticky; top:84px; z-index:45; margin:6px 0; padding:9px; background:#123e32; border:1px solid #64a992; font-size:.8rem; }
+.neosubzero-operations .ops-feedback.is-error,.neosubzero-operations .ops-review { background:#4a242b; border:1px solid #c6797d; }
+.neosubzero-operations .ops-review { color:#ffe1dc; }
 .neosubzero-operations:has(.ops-detail:not([hidden])) > .ops-feedback { display:none; }
-.neosubzero-operations .ops-detail-feedback { padding:8px; color:#d8ffed; background:#123e32; font-size:.8rem; }
-.neosubzero-operations .ops-detail-feedback.is-error { background:#4a242b; color:#ffe1dc; }
+.neosubzero-operations .ops-detail-feedback { padding:8px; background:#123e32; font-size:.8rem; }
+.neosubzero-operations .ops-detail-feedback.is-error { background:#4a242b; }
 .neosubzero-operations .ops-detail { position:fixed; right:12px; top:100px; bottom:14px; width:min(660px,55vw); z-index:80; overflow:auto; background:#081824; border:1px solid #6eb1d7; border-radius:5px; box-shadow:-10px 0 35px #0008; padding:0 12px 14px; box-sizing:border-box; }
 .neosubzero-operations .ops-detail[hidden],.neosubzero-operations [hidden] { display:none !important; }
 .neosubzero-operations .ops-detail-head { display:flex; justify-content:space-between; gap:8px; align-items:center; position:sticky; top:0; z-index:5; padding:10px 0; background:#081824; border-bottom:1px solid #41627a; }

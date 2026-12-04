@@ -1,7 +1,7 @@
 /* Conductor discharge controls use the existing page transport.
  * No poller, retry, or client-side routing calculation. */
 window.NeoSektorDischargeControls = {
-    create(root, {state, canEdit, send, onError}) {
+    create(root, {state, canEdit, send, onError, onSaved}) {
         let current = state;
         const pending = new Set();
         const queued = new Map();
@@ -40,15 +40,15 @@ window.NeoSektorDischargeControls = {
                 if (statusLabel) statusLabel.textContent = labels[Number(status.value)];
             }
         };
-        const save = async (key, command) => {
+        const save = async (key, command, control) => {
             if (!canEdit) return;
             if (pending.has(key)) { queued.set(key, command); return; }
             pending.add(key);
             render();
             try {
                 do {
-                    try { await send(command); }
-                    catch (error) { onError(error.message || 'Discharge update failed.'); }
+                    try { await send(command); onSaved?.(control); }
+                    catch (error) { onError(error.message || 'Discharge update failed.', control); }
                     command = queued.get(key);
                     queued.delete(key);
                 } while (command);
@@ -69,17 +69,17 @@ window.NeoSektorDischargeControls = {
                 action: 'stop_sign', enabled: input.checked,
                 expected_version: current.routing.stop_sign_version,
                 expected_scope: current.routing.stop_sign_scope,
-            });
+            }, input);
             if (input.matches('[data-discharge-cut]')) void save('cut', {
                 action: 'cut', enabled: input.checked, expected_cut: current.routing.cut_discharge,
-            });
+            }, input);
             if (input.matches('[data-discharge-back]')) void save('back:' + input.dataset.dischargeBack, {
                 action: 'back_pickup', side: input.dataset.dischargeBack, enabled: input.checked,
                 expected_enabled: current.routing.back_pickups[input.dataset.dischargeBack],
-            });
+            }, input);
             if (input.matches('[data-discharge-status]')) void save(input.dataset.dischargeStatus, {
                 side: input.dataset.side, bay_statuses: {[input.dataset.dischargeStatus]: labels[Number(input.value)]},
-            });
+            }, input);
         });
         const move = (button, target) => {
             if (!canEdit || pending.has('priority') || !target || button === target) return;
@@ -89,7 +89,7 @@ window.NeoSektorDischargeControls = {
         const saveOrder = () => {
             const next = order();
             if (JSON.stringify(next) !== JSON.stringify(current.routing.bay_priority_order))
-                void save('priority', {action: 'priority', order: next, expected_order: current.routing.bay_priority_order});
+                void save('priority', {action: 'priority', order: next, expected_order: current.routing.bay_priority_order}, orderHost);
         };
         if (orderHost) {
             orderHost.addEventListener('dragstart', event => {

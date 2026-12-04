@@ -53,12 +53,21 @@ class MissionRemovalBrowserTest(TestCase):
                     self.assertEqual(missing_token.status, 400)
                     self.assertEqual(missing_token.headers.get("x-neoapps-csrf-rejected"), "1")
                     page.screenshot(path=str(evidence/f"{engine.name}-{direction}.png"))
+                    page.locator("input[name=expected_version]").evaluate("input => input.value = 'stale-mission'")
+                    with page.expect_navigation(wait_until="load") as rejected:
+                        page.get_by_role("button", name="Confirm deletion").click()
+                    self.assertEqual(rejected.value.status, 409)
+                    expect(page.locator("main [data-feedback-state=error]")).to_have_css(
+                        "color", "rgb(255, 176, 184)")
+                    expect(page.locator("main")).to_contain_text(flight)
                     page.get_by_role("link",name="Back to planning").click()
                     expect(action).to_be_visible()
                     action.click()
                     page.get_by_role("button",name="Confirm deletion").click()
                     expect(page).to_have_url(fixture.origin+path)
                     expect(action).to_have_count(0)
+                    expect(page.get_by_text(f"{flight} removed from this Sort.", exact=True)).to_have_css(
+                        "color", "rgb(162, 242, 196)")
                     with case.app.app_context():
                         self.assertIsNone(db.session.get(SortDateMission,mid))
                         self.assertEqual(db.session.get(SortDateOperation,case.operation_id).mission_removals[-1]["mission_id"],mid)

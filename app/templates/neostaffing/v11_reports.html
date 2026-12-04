@@ -16,7 +16,6 @@
                 {% for key, title in library %}<option value="{{ key }}" {% if reports.view == key %}selected{% endif %}>{{ title }}</option>{% endfor %}
             </select></label><button type="submit">Open report</button>
         </form>
-        {% if reports.scope_args %}<p class="v11-report-scope">Scope · {{ reports.scope_label }}</p>{% endif %}
         <form class="v11-report-filters" method="get">
             <input name="report_type" type="hidden" value="{{ reports.view }}">
             {% for key, value in reports.scope_args.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}

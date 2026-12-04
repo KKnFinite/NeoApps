@@ -1,7 +1,7 @@
 {{ csrf_field() }}
 <input type="hidden" name="operation_id" value="{{ operation_id if operation_id is not none else '' }}">
 <input type="hidden" name="user_id" value="{{ profile.user_id }}">
-<input type="hidden" name="version" value="{{ night.version if night else 0 }}">
+<input type="hidden" name="version" value="{{ submitted_night_version if submitted_night_version is defined and submitted_night_version is not none else night.version if night else 0 }}">
 {% set registered = profile.user.email_verified_at %}
 {% if operation_id and profile.enabled and profile.user.is_active and registered %}
     {% if night and night.status == 'approved' %}

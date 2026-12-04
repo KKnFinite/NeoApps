@@ -54,30 +54,35 @@ class NeoRainMissionNotesBrowserTest(unittest.TestCase):
                 expect(form.locator('[name="minutes"]')).to_have_value('')
                 expect(form.locator('[name="code"]')).to_have_value('')
                 form.get_by_role('textbox', name='Notes', exact=True).fill('Mechanical issue; aircraft removed')
-                form.get_by_role('button', name='SAVE', exact=True).click()
-                expect(panel.locator('[data-neorain-delay-feedback]')).to_have_text('DELAY INFO SAVED.')
+                with page.expect_response(lambda response:
+                        response.url.endswith('/neorain/delay-info') and response.request.method == 'POST') as saved:
+                    form.get_by_role('button', name='SAVE', exact=True).click()
+                self.assertEqual(saved.value.status, 200)
+                expect(panel.locator('[data-feedback-state="success"]')).to_have_text('DELAY INFO SAVED.')
                 page.screenshot(path=self.evidence / f"legacy-editor-{engine}.png")
 
                 self.env().ready(page, "/neorain/daily-briefing")
                 preview = page.locator("#briefing-text")
-                expect(preview).to_contain_text("UPS123 — CANCELLED")
-                expect(preview).not_to_contain_text("Mechanical issue")
+                cancellation = "UPS123 — CANCELLED — Mechanical issue; aircraft removed"
+                expect(preview).to_contain_text(cancellation)
+                expect(preview).not_to_contain_text("Aircraft reassigned to East ramp")
                 toggle = page.locator("#briefing-delay-details")
                 toggle.check()
-                expect(preview).to_contain_text("UPS123 — CANCELLED — Mechanical issue; aircraft removed")
+                expect(preview).to_contain_text(cancellation)
                 expect(preview).to_contain_text("15 WX - Weather delay; Aircraft reassigned to East ramp")
                 expect(preview).not_to_contain_text("Mission Notes")
                 toggle.uncheck()
-                expect(preview).not_to_contain_text("Mechanical issue")
+                expect(preview).to_contain_text(cancellation)
+                expect(preview).not_to_contain_text("Aircraft reassigned to East ramp")
 
                 self.env().ready(page, "/neorain/rainrock")
                 cancelled = page.locator(f'[data-rainrock-flight="{arrival_id}"]')
                 details = page.locator(f'[data-rainrock-flight="{self.rain.ids["departure"]}"] .rainrock-delay')
-                self.assertEqual(cancelled.inner_text().strip(), "UPS123 — CANCELLED")
+                self.assertEqual(cancelled.inner_text().strip(), cancellation)
                 self.assertEqual(details.inner_text().strip(), "15 WX - Weather delay")
                 page.locator("[data-rainrock-notes]").check()
                 self.assertEqual(details.inner_text().strip(), "15 WX - Weather delay; Aircraft reassigned to East ramp")
-                self.assertEqual(cancelled.inner_text().strip(), "UPS123 — CANCELLED — Mechanical issue; aircraft removed")
+                self.assertEqual(cancelled.inner_text().strip(), cancellation)
                 page.evaluate("""() => {
                     const capture = window.html2canvas;
                     window.html2canvas = (report, options) => {

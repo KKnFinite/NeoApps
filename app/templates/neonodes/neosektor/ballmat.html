@@ -38,7 +38,7 @@
     </header>
 
     <main class="counts-wrap{% if not state.refresh.auto_refresh_enabled %} has-refresh-notice{% endif %}">
-        <div class="neosektor-inline-edit-error" data-neosektor-edit-error hidden aria-live="polite"></div>
+        <div class="form-feedback" data-neosektor-edit-error hidden role="status"></div>
         {% set operation_refresh_status = state.refresh %}
         {% set operation_refresh_class = "neosektor-refresh-paused" %}
         {% set operation_refresh_hook = "neosektor-refresh-paused" %}
@@ -152,8 +152,8 @@
     </main>
 </section>
 
-<script src="{{ url_for('static', filename='js/neosektor_ballmat_mobile.js', ballmat='20260915-side-back') }}"></script>
-<script src="{{ url_for('static', filename='js/neosektor_live.js', v=config.STATIC_ASSET_VERSION, live='20261121-hours') }}"></script>
+<script src="{{ url_for('static', filename='js/neosektor_ballmat_mobile.js', ballmat='sektor-feedback-191') }}"></script>
+<script src="{{ url_for('static', filename='js/neosektor_live.js', v=config.STATIC_ASSET_VERSION, live='sektor-feedback-191') }}"></script>
 <script nonce="{{ csp_nonce() }}">
 (() => {
     const root = document.querySelector("[data-ballmat-operations]");
@@ -172,6 +172,9 @@
     const pendingEdits = new Map();
     const countsWrap = root.querySelector(".counts-wrap");
     const editError = root.querySelector("[data-neosektor-edit-error]");
+    const editFeedback = window.NeoSektorLive.editFeedback(root);
+    const controlsByKey = new Map(Array.from(selectedPanel.querySelectorAll("[data-neosektor-edit-key]"),
+        control => [control.dataset.neosektorEditKey, control]));
     const refreshPaused = root.querySelector("[data-neosektor-refresh-paused]");
     let pendingSequence = 0;
     let saveTimer = null;
@@ -217,22 +220,23 @@
     };
 
     const showEditError = (message) => {
-        if (!editError) {
-            return;
+        window.NeoFormFeedback.status(editError, message || "Update failed.", "error");
+    };
+
+    const reportTokens = (tokens, message, state) => {
+        for (const [key, token] of tokens) {
+            const draft = pendingEdits.get(key);
+            if (draft && draft.sequence === token) {
+                editFeedback(controlsByKey.get(key), state === "error"
+                    ? `${message} Entered: ${draft.value || "(blank)"}.` : message, state);
+            }
         }
-        editError.textContent = message || "Update failed. Restored the latest server value.";
-        editError.hidden = false;
-        countsWrap?.classList.add("has-edit-error");
-        window.clearTimeout(showEditError.timer);
-        showEditError.timer = window.setTimeout(() => {
-            editError.hidden = true;
-            countsWrap?.classList.remove("has-edit-error");
-        }, 5200);
     };
 
     const restoreAfterFailure = (tokens, message) => {
+        reportTokens(tokens, message, "error");
+        if (!tokens.length) showEditError(message);
         clearPendingTokens(tokens);
-        showEditError(message);
         refreshState({manual: true});
     };
 
@@ -434,9 +438,9 @@
             });
             const payload = await response.json().catch(() => ({}));
             if (response.status === 409 && payload.state) {
+                reportTokens(tokens, payload.error || "Ballmat changed. Review current values.", "error");
                 clearPendingTokens(tokens);
                 applyMutationState(payload, requestSequence);
-                showEditError(payload.error);
                 return;
             }
             if (!response.ok || !payload.ok) {
@@ -444,6 +448,7 @@
                 return;
             }
             if (payload.ok) {
+                reportTokens(tokens, "Saved.", "success");
                 clearPendingTokens(tokens);
                 applyMutationState(payload, requestSequence);
             }
@@ -547,13 +552,11 @@
                 const payload = await response.json();
                 if (response.status === 409 && payload.state) {
                     applyMutationState(payload, requestSequence);
-                    showEditError(payload.error);
-                    return false; // Canonical conflict response; never replay the stale write.
+                    return {error: payload.error || "Ballmat changed. Review current values."};
                 }
                 if (!response.ok || !payload.ok) throw new Error(payload.error || 'Ballmat update failed.');
                 applyMutationState(payload, requestSequence);
             } catch (error) {
-                showEditError(error.message);
                 // Reconcile even outside the auto-refresh window. Never retry a write.
                 try {
                     const response = await fetch(stateUrl, {cache: 'no-store', credentials: 'same-origin'});
@@ -565,11 +568,11 @@
                         }
                     }
                 } catch (_) { /* Keep the safe error visible until connectivity returns. */ }
-                return false;
+                return {error: error.message || "Ballmat update could not be confirmed."};
             }
         };
     mobile = window.NeoBallmatMobile.create(root, {
-        state: {{ state|tojson }}, canEdit, statusLabels, send: sendMobileChanges,
+        state: {{ state|tojson }}, canEdit, statusLabels, send: sendMobileChanges, feedback: editFeedback,
     });
     setRefreshStatus(initialRefreshStatus);
 })();

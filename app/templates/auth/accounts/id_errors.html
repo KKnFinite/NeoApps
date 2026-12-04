@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import receipts %}
 {% block content %}
 <section class="aa-workspace">
   {% include "auth/accounts/_nav.html" %}
@@ -9,13 +10,13 @@
     <input type="hidden" name="action" value="{{ action }}">
     <input type="hidden" name="evidence" value="{{ row.evidence }}">
   {% endmacro %}
-  {% for row, people in entries %}
+  {{ receipts('staffing-id-resolution') }}{% for row, people in entries %}
   <article class="aa-section">
     <h3>{{ row.user.display_name }}</h3>
     <p>{{ row.state|title }} · NeoApps employee ID {{ row.user.employee_id or 'missing' }}</p>
     {% set destination = url_for('auth.staffing_id_resolution', user_id=row.user_id) %}
     {% if row.user_id != current_user.id and row.user.role != 'grandmaster' %}
-    <form class="aa-scope-form" action="{{ destination }}" method="post">
+    <form class="aa-scope-form" action="{{ destination }}" method="post" data-field-validation data-contextual-post="staffing-id-resolution">
       {{ fields(row, 'account') }}
       <label>NeoApps employee ID<input name="employee_id" value="{{ row.user.employee_id or '' }}" inputmode="numeric" pattern="([0-9]{7}|[0-9]{10})" maxlength="10" required></label>
       <button class="aa-button" type="submit">Edit NeoApps Employee ID</button>
@@ -30,7 +31,7 @@
     {% for person in people %}
     <section>
       <h4>{{ person.first_name }} {{ person.last_name }} · NeoStaffing ID {{ person.employee_id or 'missing' }}</h4>
-      <form class="aa-scope-form" action="{{ destination }}" method="post">
+      <form class="aa-scope-form" action="{{ destination }}" method="post" data-field-validation data-contextual-post="staffing-id-resolution">
         {{ fields(row, 'staffing') }}
         <input type="hidden" name="previous_first" value="{{ person.first_name }}"><input type="hidden" name="previous_last" value="{{ person.last_name }}">
         <input type="hidden" name="person_id" value="{{ person.id }}"><input type="hidden" name="previous_id" value="{{ person.employee_id }}">
@@ -38,7 +39,7 @@
         <button class="aa-button" type="submit">Edit NeoStaffing Employee ID</button>
       </form>
       {% if row.state == 'conflicting' and row.user.employee_id and row.user.employee_id.strip() == person.employee_id.strip() %}
-      <form action="{{ destination }}" method="post">
+      <form action="{{ destination }}" method="post" data-contextual-post="staffing-id-resolution">
         {{ fields(row, 'confirm') }}
         <input type="hidden" name="previous_first" value="{{ person.first_name }}"><input type="hidden" name="previous_last" value="{{ person.last_name }}">
         <input type="hidden" name="person_id" value="{{ person.id }}"><input type="hidden" name="previous_id" value="{{ person.employee_id }}">
@@ -48,7 +49,7 @@
     </section>
     {% endfor %}
     {% endif %}
-    <form action="{{ destination }}" method="post">
+    <form action="{{ destination }}" method="post" data-contextual-post="staffing-id-resolution">
       {{ fields(row, 'accept') }}
       <button class="aa-button secondary" type="submit">Accept Without Linking</button>
     </form>

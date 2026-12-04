@@ -3,6 +3,7 @@ import re
 from sqlalchemy import select, text
 from app.extensions import db
 from app.models import SortDateMission, SortDateOperation
+from app.services.form_feedback import FormFieldError
 
 
 def flight_identity(value):
@@ -20,7 +21,7 @@ def reject_duplicate_flight(operation, mission):
             .where(SortDateMission.sort_date_operation_id == operation.id)).all()
         if any(mid != mission.id and flight_identity(number) == flight_identity(mission.flight_number)
                for mid, number in rows):
-            raise ValueError("A mission with this flight number already exists in this operation.")
+            raise FormFieldError("flight_number", "A mission with this flight number already exists in this operation.")
 
 
 def sync_mission_identity_schema(connection):

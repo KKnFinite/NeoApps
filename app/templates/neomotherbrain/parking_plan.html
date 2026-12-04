@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import feedback, invalid_field, receipts %}
 {% from "neomotherbrain/_parking_plan_macros.html" import tail_card with context %}
 
 {% block title %}Parking Plan | NeoApps{% endblock %}
@@ -258,7 +259,10 @@
                 <h2>UNPARKED TAILS</h2>
             </div>
             {% if can_edit_parking_plan %}
-            <details class="mb-parking-mobile-tools">
+            {% set hot_error = parking_feedback if parking_feedback is defined and parking_feedback.action == 'hot' else {} %}
+            {% set hot_draft = hot_error.get('draft', {}) %}
+            {% set hot_receipt = get_flashed_messages(category_filter=['form:parking-hot:success']) %}
+            <details class="mb-parking-mobile-tools" id="parking-mobile-actions"{% if hot_error or hot_receipt %} open{% endif %}>
             <summary>Assignment and HOT / notes</summary>
             <div class="parking-mobile-assignment" aria-label="Mobile parking assignment controls">
                 <form class="parking-mobile-action-section parking-mobile-assign-controls" method="post" action="{{ url_for('neomotherbrain.assign_parking_plan_tail', operation_id=operation.id) }}">
@@ -314,36 +318,43 @@
                     <input type="hidden" name="replace_occupied" value="0">
                     <input type="hidden" name="parking_snapshot" value="0">
                     <button type="submit">ASSIGN TAIL</button>
+                    <output class="form-feedback" data-parking-form-feedback hidden></output>
                 </form>
 
-                <form class="parking-mobile-action-section parking-mobile-hot-note-controls" method="post" action="{{ url_for('neomotherbrain.update_parking_plan_hot', operation_id=operation.id) }}">
+                <form class="parking-mobile-action-section parking-mobile-hot-note-controls" method="post" action="{{ url_for('neomotherbrain.update_parking_plan_hot', operation_id=operation.id) }}" data-field-validation{% if hot_error %} data-parking-hot-rejected data-parking-dirty="true"{% endif %}>
+                    {{ csrf_field() }}
                     <input type="hidden" name="operation_id" value="{{ operation.id }}">
                     <h3>HOT / NOTE</h3>
                     <label>
                         <span>TAIL</span>
-                        <select name="tail_number" required>
+                        <select name="tail_number" required{% if hot_error.field == 'tail_number' %} {{ invalid_field('parking-hot-tail-error') }}{% endif %}>
                             <option value="">SELECT TAIL</option>
+                            {% if hot_error.field == 'tail_number' and hot_draft.get('tail_number') %}<option selected value="{{ hot_draft.get('tail_number') }}">{{ hot_draft.get('tail_number') }}</option>{% endif %}
                             {% for row in tail_rows %}
-                            <option value="{{ row.tail }}">{{ row.tail }} {{ row.assigned_position or "UNASSIGNED" }}</option>
+                            <option value="{{ row.tail }}"{% if row.tail == hot_draft.get('tail_number') %} selected{% endif %}>{{ row.tail }} {{ row.assigned_position or "UNASSIGNED" }}</option>
                             {% endfor %}
                         </select>
+                        {% if hot_error.field == 'tail_number' %}{{ feedback(hot_error.error, 'error', 'parking-hot-tail-error', field=true) }}{% endif %}
                     </label>
                     <label>
                         <span>NOTE</span>
-                        <input type="text" name="note" maxlength="240" placeholder="OPTIONAL">
+                        <input type="text" name="note" maxlength="240" placeholder="OPTIONAL" value="{{ hot_draft.get('note', '') }}">
                     </label>
                     <label>
                         <span>HOT STATE</span>
                         <select name="is_hot">
                             <option value="">NO CHANGE</option>
-                            <option value="1">MARK HOT</option>
-                            <option value="0">CLEAR HOT</option>
+                            <option value="1"{% if hot_draft.get('is_hot') == '1' %} selected{% endif %}>MARK HOT</option>
+                            <option value="0"{% if hot_draft.get('is_hot') == '0' %} selected{% endif %}>CLEAR HOT</option>
                         </select>
                     </label>
                     <button type="submit">SAVE HOT / NOTE</button>
+                    {% if hot_error and not hot_error.field %}{{ feedback(hot_error.error, 'error') }}{% endif %}
+                    {{ receipts('parking-hot') }}
                 </form>
 
-                <form class="parking-mobile-action-section parking-mobile-remove-controls" method="post" action="{{ url_for('neomotherbrain.unassign_parking_plan_tail', operation_id=operation.id) }}">
+                <form class="parking-mobile-action-section parking-mobile-remove-controls" method="post" action="{{ url_for('neomotherbrain.unassign_parking_plan_tail', operation_id=operation.id) }}" data-field-validation>
+                    {{ csrf_field() }}
                     <input type="hidden" name="operation_id" value="{{ operation.id }}">
                     <h3>REMOVE</h3>
                     <label>
@@ -356,6 +367,7 @@
                         </select>
                     </label>
                     <button class="parking-remove-button" type="submit">REMOVE / UNASSIGN</button>
+                    <output class="form-feedback" data-parking-form-feedback hidden></output>
                 </form>
             </div>
             </details>
@@ -402,8 +414,9 @@
                     </select>
                 </label>
                 <button type="submit">ASSIGN</button>
-                <p class="parking-typed-assign-error" data-typed-assign-error hidden></p>
+                <output class="form-feedback parking-typed-assign-error" data-typed-assign-error hidden></output>
             </form>
+            <output class="form-feedback" data-parking-typed-receipt hidden></output>
             {% endif %}
 
             <div class="parking-unassigned" aria-label="Unassigned tails">
@@ -521,6 +534,7 @@
         {% else %}
         <p class="muted">Your current permissions allow viewing Parking Plan, but not running optimizer previews.</p>
         {% endif %}
+        {{ receipts('parking-optimizer') }}
 
         {% if optimizer_preview %}
         <div class="parking-optimizer-results" aria-label="Parking optimizer preview results">
@@ -603,7 +617,7 @@
             {% endif %}
             {% if optimizer_preview.suggested_assignments %}
             {% if can_apply_parking_optimizer and optimizer_preview.can_apply_preview %}
-            <form class="parking-optimizer-apply-form" method="post" action="{{ url_for('neomotherbrain.apply_parking_plan_optimizer', operation_id=operation.id) }}">
+            <form class="parking-optimizer-apply-form" method="post" action="{{ url_for('neomotherbrain.apply_parking_plan_optimizer', operation_id=operation.id) }}" data-field-validation>
                 <input type="hidden" name="include_remote" value="{{ 1 if optimizer_preview.runtime_toggles.include_remote else 0 }}">
                 <input type="hidden" name="include_throat" value="{{ 1 if optimizer_preview.runtime_toggles.include_throat else 0 }}">
                 <input type="hidden" name="expected_plan_revision" value="{{ parking_live_state.revision }}">
@@ -653,6 +667,7 @@
         {% endif %}
     </section>
 
+    <div id="parking-clear">
     {% if summary.assigned_tails and can_edit_parking_plan %}
     <form class="mb-parking-clear"
         method="post"
@@ -660,11 +675,14 @@
         data-confirm-message="Clear all parked tails for this sort operation?"
     >
         <input type="hidden" name="operation_id" value="{{ operation.id }}">
+        {{ csrf_field() }}
         <button class="parking-clear-button" type="submit">CLEAR PARKING</button>
     </form>
     {% endif %}
+    {{ receipts('parking-clear') }}
+    </div>
     {% endif %}
 </section>
 
-<script src="{{ url_for('static', filename='js/parking_plan_live.js', v=config.STATIC_ASSET_VERSION ~ '-parking-sync-v2') }}"></script>
+<script src="{{ url_for('static', filename='js/parking_plan_live.js', v=config.STATIC_ASSET_VERSION ~ '-parking-actions-feedback-191') }}"></script>
 {% endblock %}

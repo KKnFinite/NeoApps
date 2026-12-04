@@ -1,3 +1,4 @@
+{% from "_form_feedback.html" import receipts %}
 {% macro employee(row) %}
     <strong>{{ row.person.full_name }}</strong><span>{{ row.person.employee_id }}</span>
 {% endmacro %}
@@ -20,6 +21,7 @@
                                 <input type="hidden" name="person_id" value="{{ row.person.id }}">
                                 <input type="hidden" name="expected_version" value="{{ row.version }}">
                                 <button name="action" value="{{ 'remove' if selected else 'add' }}">{{ 'REMOVE' if selected else 'ADD CALLOUT' }}</button>
+                                {{ receipts('subzero-callout-' ~ row.person.id) }}
                             </form>
                         {% endif %}</td>
                     </tr>
@@ -36,6 +38,7 @@
         <label for="subzero-qualification-search">RAMP EMPLOYEES</label>
         <input id="subzero-qualification-search" type="search" name="search" value="{{ search }}" placeholder="Employee ID or name">
         <button type="submit">SEARCH</button>
+        {{ receipts('subzero-qualification') }}
     </form>
     <div class="neosubzero-staffing-table-wrap">
         <table class="neosubzero-staffing-table">
@@ -50,6 +53,7 @@
                             <input type="hidden" name="person_id" value="{{ row.person.id }}">
                             <input type="hidden" name="expected_version" value="{{ row.version }}">
                             <button name="action" value="{{ 'unqualify' if row.qualified else 'qualify' }}">{{ 'REVOKE' if row.qualified else 'GRANT' }}</button>
+                            {{ receipts('subzero-qualification-' ~ row.person.id) }}
                         </form>
                     {% endif %}</td>
                 </tr>
@@ -58,6 +62,7 @@
     </div>
 {% elif not operation %}
     <p class="neosubzero-empty">No Night Sort is available for staffing.</p>
+    {{ receipts('subzero-callout') }}
 {% elif tab == 'permanent' %}
     <section class="neosubzero-staffing-section" data-attendance-roster
              data-save-url="{{ url_for('neosubzero.callouts', tab='permanent') }}">
@@ -98,6 +103,7 @@
         </div>
     </section>
 {% else %}
+    {{ receipts('subzero-callout') }}
     {{ callout_table("TONIGHT’S CALLOUT POOL", callouts, true) }}
     {{ callout_table("QUALIFIED CALLOUT CANDIDATES", candidates, false) }}
 {% endif %}

@@ -14,6 +14,7 @@ from app.models import (AccountAccessRequest, AccountScopedRole, AccountSecurity
 from app.services.account_foundation import AccountConflict, atomic_account_change
 from app.services.account_security import lock_administration, platform_grandmaster
 from app.services.auth_session_security import rotate_user_session_version
+from app.services.form_feedback import FormFieldError
 
 ACTION = 'account_deleted'
 
@@ -69,7 +70,10 @@ def delete_account(user_id, token, confirmation, confirmed_user_id):
         raise AccountConflict('This account has already been deleted.')
     verify_review(target,token)
     if confirmation != 'yes' or str(confirmed_user_id).strip() != str(target.id):
-        raise ValueError('Confirm DELETE ACCOUNT and enter the target NeoApps account number.')
+        raise FormFieldError(
+            'confirm_delete' if confirmation != 'yes' else 'confirmed_user_id',
+            'Confirm DELETE ACCOUNT and enter the target NeoApps account number.',
+        )
     if operations.keys() != _operations(gateways).keys():
         raise AccountConflict('The current Sort changed. Reload before deleting this account.')
     ids=list(operations)

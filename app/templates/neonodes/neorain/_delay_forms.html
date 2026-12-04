@@ -1,4 +1,17 @@
+{% from "_form_feedback.html" import receipts %}
+{% from "neonodes/neorain/_board_form_feedback.html" import field_attrs, field_message, action_message, retained_values %}
+{% set delay_result = native_feedback if native_feedback is defined and native_feedback.kind == 'delay' and native_feedback.id == mission_id and native_feedback.mobile == mobile else {} %}
+{% set add = delay_result if delay_result.action == 'add' else {} %}
+{% set draft = add.get('draft', {}) %}
+{% set prefix = 'rain-delay-mobile' if mobile else 'rain-delay-desktop' %}
 <div data-neorain-delay-editor>
+    {{ receipts('rain-delay:' ~ mission_id) }}
+    {% if delay_result and delay_result.action != 'add' and delay_result.entry|string not in row.delay_info|map(attribute='id')|map('string')|list %}
+        {{ action_message(delay_result) }}
+        {% if delay_result.action == 'update' %}
+        {{ retained_values(delay_result.draft, (('minutes', 'Minutes'), ('code', 'Code'), ('notes', 'Notes'))) }}
+        {% endif %}
+    {% endif %}
     <div class="neorain-delay-existing-list">
         {% for delay in row.delay_info %}
             {% if can_edit %}{% include "neonodes/neorain/_delay_entry.html" %}
@@ -19,10 +32,11 @@
         <input type="hidden" name="action" value="add">
         {% if mobile %}<input type="hidden" name="return_view" value="mobile">{% endif %}
         <input type="hidden" name="mission_id" value="{{ mission_id }}">
-        <input name="minutes" inputmode="numeric" placeholder="Minutes" aria-label="Minutes">
-        <input name="code" maxlength="2" placeholder="Code" aria-label="Code">
-        <textarea name="notes" placeholder="Notes" aria-label="Notes" rows="1"></textarea>
+        <div class="neorain-delay-field"><input name="minutes" inputmode="numeric" placeholder="Minutes" aria-label="Minutes" value="{{ draft.get('minutes', '') }}" {{ field_attrs(add, 'minutes', prefix) }}>{{ field_message(add, 'minutes', prefix) }}</div>
+        <div class="neorain-delay-field"><input name="code" maxlength="2" placeholder="Code" aria-label="Code" value="{{ draft.get('code', '') }}" {{ field_attrs(add, 'code', prefix) }}>{{ field_message(add, 'code', prefix) }}</div>
+        <div class="neorain-delay-field"><textarea name="notes" placeholder="Notes" aria-label="Notes" rows="1" {{ field_attrs(add, 'notes', prefix) }}>{{ draft.get('notes', '') }}</textarea>{{ field_message(add, 'notes', prefix) }}</div>
         <button type="submit">ADD</button>
+        {{ action_message(add) }}
     </form>
     {% endif %}
 </div>

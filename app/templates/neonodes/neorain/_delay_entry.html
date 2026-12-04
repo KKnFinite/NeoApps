@@ -1,3 +1,8 @@
+{% from "neonodes/neorain/_board_form_feedback.html" import field_attrs, field_message, action_message %}
+{% set rejected = delay_result if delay_result is defined and delay_result.entry|string == delay.id|string else {} %}
+{% set update = rejected if rejected.action == 'update' else {} %}
+{% set remove = rejected if rejected.action == 'delete' else {} %}
+{% set draft = update.get('draft', {}) %}
 <div class="neorain-delay-existing-row">
     <form class="neorain-delay-line-form" method="post" action="{{ url_for('neorain.delay_info') }}">
         {{ csrf_field() }}
@@ -6,12 +11,12 @@
         {% if mobile %}<input type="hidden" name="return_view" value="mobile">{% endif %}
         <input type="hidden" name="mission_id" value="{{ mission_id }}">
         <input type="hidden" name="delay_id" value="{{ delay.id }}">
-        <input type="hidden" name="expected_version" value="{{ delay.version }}">
-        <input name="minutes" inputmode="numeric" value="{{ delay.minutes if delay.minutes is not none else '' }}" aria-label="Minutes">
-        <input name="code" maxlength="2" value="{{ delay.code or '' }}" aria-label="Code">
-        <textarea name="notes" rows="1" aria-label="Notes">
-{{ delay.notes }}</textarea>
+        <input type="hidden" name="expected_version" value="{{ draft.get('expected_version', delay.version) }}">
+        <div class="neorain-delay-field"><input name="minutes" inputmode="numeric" value="{{ draft.get('minutes', delay.minutes if delay.minutes is not none else '') }}" aria-label="Minutes" {{ field_attrs(update, 'minutes', prefix) }}>{{ field_message(update, 'minutes', prefix) }}</div>
+        <div class="neorain-delay-field"><input name="code" maxlength="2" value="{{ draft.get('code', delay.code or '') }}" aria-label="Code" {{ field_attrs(update, 'code', prefix) }}>{{ field_message(update, 'code', prefix) }}</div>
+        <div class="neorain-delay-field"><textarea name="notes" rows="1" aria-label="Notes" {{ field_attrs(update, 'notes', prefix) }}>{{ draft.get('notes', delay.notes) }}</textarea>{{ field_message(update, 'notes', prefix) }}</div>
         <button type="submit">SAVE</button>
+        {{ action_message(update) }}
     </form>
     <form class="neorain-delay-delete-form" method="post" action="{{ url_for('neorain.delay_info') }}">
         {{ csrf_field() }}
@@ -20,7 +25,8 @@
         {% if mobile %}<input type="hidden" name="return_view" value="mobile">{% endif %}
         <input type="hidden" name="mission_id" value="{{ mission_id }}">
         <input type="hidden" name="delay_id" value="{{ delay.id }}">
-        <input type="hidden" name="expected_version" value="{{ delay.version }}">
+        <input type="hidden" name="expected_version" value="{{ remove.draft.get('expected_version') if remove else delay.version }}">
         <button type="submit">DELETE</button>
+        {{ action_message(remove) }}
     </form>
 </div>

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -62,6 +63,47 @@ def rain_browser():
 
 @unittest.skipUnless(URI, "Requires disposable PostgreSQL.")
 class NeoRainOperationalRefinementsTest(unittest.TestCase):
+    def test_outbound_service_field_feedback_keeps_stale_draft(self):
+        with rain_browser() as host:
+            for engine, width in (("chromium", 1440), ("webkit", 390)):
+                with self.subTest(engine=engine), getattr(host.fixture.pw, engine).launch() as browser:
+                    context = browser.new_context(viewport={"width": width, "height": 850}, has_touch=width < 600)
+                    page = context.new_page()
+                    host().login_for_sort(page)
+
+                    def open_jump(tab):
+                        tab.goto(host.fixture.origin + "/neorain/outbound")
+                        if width < 600:
+                            tab.locator("[data-neorain-mobile-row-open]:visible").first.click()
+                        return tab.locator('[data-neorain-service-field="jump"]:visible').first
+
+                    def save(tab, field, value):
+                        field.fill(value)
+                        with tab.expect_response(lambda response: response.url.endswith("/outbound/service-field")) as receipt:
+                            field.press("Tab")
+                        return receipt.value.status
+
+                    opening = host.sort_time.replace(tzinfo=ZoneInfo("America/Chicago"))
+                    page.clock.install(time=opening - timedelta(minutes=1))
+                    page.clock.pause_at(opening)
+                    jump = open_jump(page)
+                    jump.fill("X")
+                    jump.press("Tab")
+                    message = jump.locator("xpath=following-sibling::*[1]")
+                    expect(message).to_have_css("color", "rgb(255, 176, 184)")
+                    expect(jump).to_be_focused()
+                    expect(jump).to_have_value("X")
+                    second = context.new_page()
+                    target = open_jump(second)
+                    next_value = "2" if target.input_value() != "2" else "5"
+                    self.assertEqual(save(second, target, next_value), 200)
+                    self.assertEqual(save(page, jump, "3"), 409)
+                    expect(message).to_have_css("color", "rgb(255, 176, 184)")
+                    expect(jump).to_have_value("3")
+                    self.assertEqual(save(page, jump, "4"), 200)
+                    expect(message).to_have_css("color", "rgb(162, 242, 196)")
+                    expect(jump).to_have_value("4")
+
     def test_flight_data_geometry_matches_for_empty_populated_and_refreshed_values(self):
         with rain_browser() as host:
             fixture = host.fixture
@@ -220,7 +262,8 @@ class NeoRainOperationalRefinementsTest(unittest.TestCase):
 
                     def fields():
                         if mobile:
-                            contacts.locator("summary").tap()
+                            if contacts.locator("details").get_attribute("open") is None:
+                                contacts.locator("summary").tap()
                             surface = contacts.locator(".neorain-mobile-contact-card")
                         else:
                             surface = contacts.locator("tbody tr")
@@ -237,15 +280,30 @@ class NeoRainOperationalRefinementsTest(unittest.TestCase):
                     if not mobile:
                         extension.press("Tab")
                         expect(radio).to_be_focused()
-                    radio.fill("OPS 7")
                     def contact_save(response):
-                        return response.request.method == "POST" and response.url.endswith("/neorain/load-planner-lineup")
+                        return response.request.method == "POST" and urlsplit(response.url).path == "/neorain/load-planner-lineup"
 
+                    radio.evaluate("input => { input.value = 'X'.repeat(65); }")
+                    with page.expect_response(contact_save) as invalid:
+                        save.click()
+                    self.assertEqual(invalid.value.status, 400)
+                    extension, radio, save = fields()
+                    error = radio.locator("xpath=following-sibling::*[1]")
+                    expect(error).to_have_text("Radio Channel must be 64 characters or fewer.")
+                    expect(error).to_have_css("color", "rgb(255, 176, 184)")
+                    expect(radio).to_be_focused()
+                    self.assertGreaterEqual(error.bounding_box()["y"], radio.bounding_box()["y"] + radio.bounding_box()["height"])
+                    expect(extension).to_have_value("0705")
+                    expect(radio).to_have_value("X" * 65)
+                    radio.fill("OPS 7")
                     with page.expect_response(contact_save) as persisted:
                         save.click()
                     self.assertEqual(persisted.value.status, 302)
                     page.wait_for_load_state("load")
                     extension, radio, save = fields()
+                    expect(contacts.locator('[data-feedback-state="success"]:visible')).to_have_css(
+                        "color", "rgb(162, 242, 196)"
+                    )
                     expect(extension).to_have_value("0705")
                     expect(radio).to_have_value("OPS 7")
                     contacts.screenshot(path=fixture.evidence / f"contacts-{engine}.png")

@@ -113,6 +113,10 @@ class NeoRainMilestoneError(ValueError):
 class LoadPlannerAssignmentError(ValueError):
     """Safe validation error for canonical NeoRain Load Planner assignments."""
 
+    def __init__(self, message, *, field=None):
+        super().__init__(message)
+        self.field = field
+
 
 @memory_diagnostics("neorain_outbound_context")
 def neorain_outbound_context(gateway, *, operation=_OPERATION_UNSET):
@@ -878,9 +882,9 @@ def _validated_load_planner_id(planner):
     if planner is None:
         return None
     if not isinstance(planner, StaffingPerson) or planner.id is None:
-        raise LoadPlannerAssignmentError("Choose an eligible Load Planner.")
+        raise LoadPlannerAssignmentError("Choose an eligible Load Planner.", field="planner_person_id")
     if planner.id not in _eligible_load_planner_person_ids():
-        raise LoadPlannerAssignmentError("Choose an active eligible Load Planner.")
+        raise LoadPlannerAssignmentError("Choose an active eligible Load Planner.", field="planner_person_id")
     return planner.id
 
 

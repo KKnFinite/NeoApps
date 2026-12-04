@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from app.auth.decorators import gateway_node_required
 from app.neonodes.landing import node_landing
 from app.extensions import db
+from app.services.form_feedback import flash_form_feedback
 from app.services.operator_errors import safe_mutation_error
 from app.models import SortDateOperation
 from app.services.neostaffing_attendance_authority import inbound_attendance_areas
@@ -677,7 +678,10 @@ def discharge():
         flash("Access denied.", "error")
         return redirect(url_for("neosektor.index"))
 
-    gateway = get_current_gateway()
+    return _render_discharge(get_current_gateway(), access, request.args.get("request_id", type=int))
+
+
+def _render_discharge(gateway, access, selected_request_id, **feedback):
     context = discharge_context(gateway)
     context["refresh_status"] = neosektor_refresh_status(
         gateway,
@@ -687,7 +691,6 @@ def discharge():
         gateway,
         operation_id=(context["operation"].id if context["operation"] else None),
     )
-    selected_request_id = request.args.get("request_id", type=int)
     selected_request = next(
         (
             request_row
@@ -704,6 +707,7 @@ def discharge():
         can_view=access["can_view"],
         can_edit=access["can_edit"],
         selected_request=selected_request,
+        **feedback,
         **context,
     )
 
@@ -752,14 +756,20 @@ def discharge_send():
                 payload.get("quantity"),
                 request_id=payload.get("request_id"),
             )
-    except ValueError as exc:
+        db.session.commit()
+    except (ValueError, IntegrityError) as exc:
         db.session.rollback()
+        message = safe_mutation_error(exc, "send ULDs")
+        field = getattr(exc, "field", None)
+        if field and field.startswith("uld_"):
+            field = field.replace("uld_", "send_", 1)
         if request.is_json:
-            return jsonify({"ok": False, "error": str(exc)}), 400
-        flash(str(exc), "error")
-        return redirect(url_for("neosektor.discharge", request_id=payload.get("request_id")))
+            return jsonify({"ok": False, "error": message, "field": field}), 400
+        return _render_discharge(
+            get_current_gateway(), access, request.form.get("request_id", type=int),
+            send_draft=request.form, send_error=message, send_field=field,
+        ), 400
 
-    db.session.commit()
     if request.is_json:
         gateway = get_current_gateway()
         state = discharge_state_payload(gateway)
@@ -779,7 +789,7 @@ def discharge_send():
             }
         )
 
-    flash("ULDs marked on the way.", "success")
+    flash_form_feedback("sektor-discharge", f"ULDs for {event.door} marked on the way.")
     return redirect(url_for("neosektor.discharge"))
 
 

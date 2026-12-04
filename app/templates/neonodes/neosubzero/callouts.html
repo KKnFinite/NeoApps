@@ -10,7 +10,7 @@
         <strong>{{ gateway.code }}{% if operation and tab != 'eligibility' %} · NIGHT · {{ operation.sort_date }}{% endif %}</strong>
     </header>
     {% include "neonodes/neosubzero/_nav.html" %}
-    <nav class="neosubzero-nav" aria-label="Deicer Management">
+    <nav class="neosubzero-deicer-tabs" aria-label="Deicer Management">
         {% for key, label, visible in [('permanent', 'PERMANENT', access.can_view),
                 ('callouts', 'CALL OUTS', access.can_view), ('eligibility', 'MANAGE ELIGIBILITY', eligibility.can_view)] %}
         {% if visible %}<a href="{{ url_for('neosubzero.callouts', tab=key) }}"{% if tab == key %} class="active" aria-current="page"{% endif %}>{{ label }}</a>{% endif %}

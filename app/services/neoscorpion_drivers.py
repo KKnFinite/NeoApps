@@ -7,6 +7,7 @@ from app.models import NeoScorpionTruckDriver, NeoScorpionTruckDriverAudit, NeoS
 from app.services.neoscorpion_assets import (eligible_nightly_fueler_users,
     lock_nightly_asset_scope_for_mutation, record_nightly_operational_change)
 from app.services.request_cache import request_cached
+from app.services.form_feedback import FormFieldError
 
 DRIVER_VIEW = "neoscorpion.truck_driver.view"
 DRIVER_EDIT = "neoscorpion.truck_driver.edit"
@@ -38,8 +39,14 @@ def change_driver(gateway, operation, actor, truck_id, driver_id, *, dispatcher=
     operation, state = lock_nightly_asset_scope_for_mutation(operation)
     if operation.gateway_id != gateway.id:
         raise ValueError("This sort belongs to another gateway.")
-    truck_id = int(truck_id)
-    driver_id = int(driver_id) if driver_id else None
+    try:
+        truck_id = int(truck_id)
+    except (TypeError, ValueError):
+        raise FormFieldError("truck_id", "Choose a truck from this Sort’s nightly roster.") from None
+    try:
+        driver_id = int(driver_id) if driver_id else None
+    except (TypeError, ValueError):
+        raise FormFieldError("driver_user_id", "Choose a valid driver.") from None
     if not dispatcher and driver_id != actor.id:
         raise ValueError("Drivers may select only their own truck.")
     truck = NeoScorpionFuelTruck.query.join(NeoScorpionSortTruck,
@@ -50,7 +57,7 @@ def change_driver(gateway, operation, actor, truck_id, driver_id, *, dispatcher=
         truck = truck.filter(NeoScorpionFuelTruck.is_active.is_(True))
     truck = truck.first()
     if not truck:
-        raise ValueError("Choose a truck from this sort's nightly roster.")
+        raise FormFieldError("truck_id", "Choose a truck from this sort's nightly roster.")
     if driver_id:
         from app.models import NeoScorpionVendorAccount
         from app.services.neoscorpion_vendors import require_approved
@@ -61,7 +68,7 @@ def change_driver(gateway, operation, actor, truck_id, driver_id, *, dispatcher=
             require_approved(vendor, operation)
         elif not eligible_nightly_fueler_users(gateway, permission_key=DRIVER_EDIT,
                 active_users=User.query.filter_by(id=driver_id,is_active=True).all()):
-            raise ValueError("Choose an active driver with Fuel Truck Driver selection access in this gateway.")
+            raise FormFieldError("driver_user_id", "Choose an active driver with Fuel Truck Driver selection access in this gateway.")
     target = NeoScorpionTruckDriver.query.filter_by(sort_date_operation_id=operation.id,
         fuel_truck_id=truck_id).with_for_update().populate_existing().first()
     previous = target.driver_user_id if target else None
@@ -76,12 +83,14 @@ def change_driver(gateway, operation, actor, truck_id, driver_id, *, dispatcher=
     conflict = previous is not None and driver_id is not None and previous != driver_id
     moving_other = dispatcher and own is not None and own.fuel_truck_id != truck_id
     if conflict or moving_other:
-        if not dispatcher or not override:
+        if not dispatcher:
             raise ValueError("Driver already assigned. An authorized dispatcher must confirm the override.")
+        if not override:
+            raise FormFieldError("override", "Driver already assigned. Confirm the dispatcher override.")
         if not reason:
-            raise ValueError("Enter a reason for the dispatcher override.")
+            raise FormFieldError("reason", "Enter a reason for the dispatcher override.")
     if len(reason)>240:
-        raise ValueError("Driver change reason must be 240 characters or fewer.")
+        raise FormFieldError("reason", "Driver change reason must be 240 characters or fewer.")
     now = datetime.utcnow()
 
     def set_driver(item, value, explanation):

@@ -1,25 +1,53 @@
-{% if operation and can_edit %}
-<details class="neorain-mission-tools">
+{% set tail_result = native_feedback if native_feedback is defined and native_feedback.kind == 'tail' else {} %}
+{% if can_edit and (operation or tail_result) %}
+{% from "_form_feedback.html" import receipts %}
+{% from "neonodes/neorain/_board_form_feedback.html" import field_attrs, field_message, action_message, retained_values %}
+{% set tail_rows = rain_tail_tools(operation) if board == 'outbound' else [] %}
+<details class="neorain-mission-tools" id="rain-tail-tools"{% if tail_result or request.args.get('tail_tools') == '1' %} open{% endif %}>
   <summary>FLIGHT / TAIL TOOLS</summary>
+  {% if tail_result and (not operation or (tail_result.action != 'add_spare' and tail_result.id not in tail_rows|map(attribute='tail.tail_number')|list)) %}
+    {{ action_message(tail_result) }}
+    {% if tail_result.action == 'add_spare' %}
+    {{ retained_values(tail_result.draft, (('tail_number', 'Tail'), ('aircraft_type', 'Aircraft'), ('parking_position', 'Parking'))) }}
+    {% endif %}
+  {% endif %}
+  {% if operation %}
   <a class="neorain-add-flight" href="{{ url_for('neorain.mission_new', board='inbound' if board == 'inbound' else 'outbound') }}">{{ 'ADD ARRIVAL' if board == 'inbound' else 'ADD DEPARTURE' }}</a>
   {% for mission in operation.missions if mission.mission_source == 'manual' and not mission.master_flight_schedule_id and mission.mission_type == ('arrival' if board == 'inbound' else 'departure') %}
   <a class="neorain-add-flight" href="{{ url_for('neorain.mission_edit', board='inbound' if mission.mission_type == 'arrival' else 'outbound', mission_id=mission.id) }}">EDIT {{ mission.flight_number }}</a>
   {% endfor %}
   {% if board == 'outbound' %}
-  <form method="post" action="{{ url_for('neorain.tail_action') }}">
-    <input type="hidden" name="operation_id" value="{{ operation.id }}"><input type="hidden" name="action" value="add_spare">
-    <label>Spare tail <input name="tail_number" required maxlength="32"></label>
-    <label>Aircraft <select name="aircraft_type"><option>757</option><option>767</option><option>A300</option><option>Other</option></select></label>
-    <label>Parking <input name="parking_position" maxlength="8"></label><button>ADD SPARE</button>
+  {% set add = tail_result if tail_result.action == 'add_spare' else {} %}
+  {% set draft = add.get('draft', {}) %}
+  <form method="post" action="{{ url_for('neorain.tail_action') }}" data-field-validation>
+    {{ csrf_field() }}
+    <input type="hidden" name="operation_id" value="{{ draft.get('operation_id', operation.id) }}"><input type="hidden" name="action" value="add_spare">
+    <label>Spare tail <input name="tail_number" required maxlength="32" value="{{ draft.get('tail_number', '') }}" {{ field_attrs(add, 'tail_number', 'rain-spare') }}>
+        {{ field_message(add, 'tail_number', 'rain-spare') }}</label>
+    <label>Aircraft <select name="aircraft_type" {{ field_attrs(add, 'aircraft_type', 'rain-spare') }}>
+        {% if add.field == 'aircraft_type' %}<option selected>{{ draft.get('aircraft_type', '') }}</option>{% endif %}
+        {% for kind in ('757', '767', 'A300', 'Other') %}<option{% if draft.get('aircraft_type') == kind %} selected{% endif %}>{{ kind }}</option>{% endfor %}
+    </select>{{ field_message(add, 'aircraft_type', 'rain-spare') }}</label>
+    <label>Parking <input name="parking_position" maxlength="8" value="{{ draft.get('parking_position', '') }}" {{ field_attrs(add, 'parking_position', 'rain-spare') }}>
+        {{ field_message(add, 'parking_position', 'rain-spare') }}</label><button>ADD SPARE</button>
+    {{ action_message(add) }}
+    <p class="form-feedback" data-rain-form-feedback hidden></p>
   </form>
-  {% for item in rain_tail_tools(operation) %}
+  {% for item in tail_rows %}
+  {% set rejected = tail_result if tail_result.action != 'add_spare' and tail_result.id == item.tail.tail_number else {} %}
+  {% set attempted = rejected.get('draft', {}) %}
   <form method="post" action="{{ url_for('neorain.tail_action') }}">
-    <input type="hidden" name="operation_id" value="{{ operation.id }}"><input type="hidden" name="tail_number" value="{{ item.tail.tail_number }}"><input type="hidden" name="expected_version" value="{{ item.version }}">
+    {{ csrf_field() }}
+    <input type="hidden" name="operation_id" value="{{ attempted.get('operation_id', operation.id) }}"><input type="hidden" name="tail_number" value="{{ item.tail.tail_number }}"><input type="hidden" name="expected_version" value="{{ attempted.get('expected_version', item.version) }}">
     <strong>{{ item.tail.tail_number }} · {{ item.tail.operational_status|upper }}</strong>
     <button name="action" value="{{ 'clear_hot' if item.tail.operational_status == 'hot' else 'hot' }}">{{ 'CLEAR HOT' if item.tail.operational_status == 'hot' else 'MARK HOT' }}</button>
     <button name="action" value="{{ 'clear_spare' if item.tail.operational_status == 'spare' else 'spare' }}">{{ 'CLEAR SPARE' if item.tail.operational_status == 'spare' else 'MARK SPARE' }}</button>
+    <p class="form-feedback" data-rain-form-feedback hidden></p>
+    {{ action_message(rejected) }}
+    {{ receipts('rain-tail:' ~ item.tail.tail_number) }}
   </form>
   {% endfor %}{% endif %}
+  {% endif %}
 </details>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/neorain_csp_mission_tools.css', v='20261031-csp-v1') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/neorain_csp_mission_tools.css', v=config.STATIC_ASSET_VERSION, rev='tail-tools-feedback-191') }}">
 {% endif %}

@@ -21,6 +21,7 @@ from app.models.staffing_timecard import (
     StaffingTimecardSegment as Segment, StaffingTimecardEdit as Edit,
 )
 from app.services.neostaffing_assignments import FT_COMBO, sort_of
+from app.services.form_feedback import FormFieldError
 from app.services.neostaffing_attendance_authority import attendance_authority
 
 
@@ -209,6 +210,20 @@ def clock_value(value):
     return text
 
 
+class TimecardFieldError(FormFieldError):
+    def __init__(self, row_id, segment, field, message):
+        super().__init__(field, message)
+        self.row_id = row_id
+        self.segment = segment
+
+
+def _timecard_timestamp(row_id, index, field, value, zone):
+    try:
+        return parse_timestamp(value, zone)
+    except ValueError as error:
+        raise TimecardFieldError(row_id, index, field, str(error)) from error
+
+
 def save_segments(user, commands, *, as_of, node_workspace=None, node_area=None, saved_rows=None):
     """Atomic bulk edit; expected versions cover attendance changes too."""
     if not isinstance(commands, list) or not 1 <= len(commands) <= 100:
@@ -243,7 +258,7 @@ def save_segments(user, commands, *, as_of, node_workspace=None, node_area=None,
             raise ValueError("Use at most 24 segments per Sort slice.")
         zone = json.loads(row.context_json)["timezone"]
         parsed = []
-        for part in segments:
+        for index, part in enumerate(segments):
             if not isinstance(part, dict):
                 raise ValueError("Invalid segment.")
             start_value, end_value = part.get("start"), part.get("end")
@@ -251,21 +266,21 @@ def save_segments(user, commands, *, as_of, node_workspace=None, node_area=None,
             clock = r"\d{2}:\d{2}(?::\d{2})?"
             if start_value and re.fullmatch(clock, str(start_value)):
                 start_value = f"{row.workday_date}T{start_value}"
-            start = parse_timestamp(start_value, zone)
+            start = _timecard_timestamp(row.id, index, "start", start_value, zone)
             if end_value and re.fullmatch(clock, str(end_value)):
                 end_day = start.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(zone)).date() if start else row.workday_date
                 end_value = f"{end_day}T{end_value}"
-                end = parse_timestamp(end_value, zone)
+                end = _timecard_timestamp(row.id, index, "end", end_value, zone)
                 if start and end < start:
                     end_value = f"{end_day + timedelta(days=1)}T{end_value.split('T')[1]}"
-            parsed.append((start, parse_timestamp(end_value, zone)))
-        parsed = [(start, end) for start, end in parsed if start or end]
-        for start, end in parsed:
+            end = _timecard_timestamp(row.id, index, "end", end_value, zone)
             if start and end and end <= start:
-                raise ValueError("Segment end must follow start; include the overnight date.")
-            for value in (start, end):
+                raise TimecardFieldError(row.id, index, "end", "Segment end must follow start; include the overnight date.")
+            for field, value in (("start", start), ("end", end)):
                 if value and abs((value.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(zone)).date() - row.workday_date).days) > 2:
-                    raise ValueError("Segment timestamps must belong to this Sort workday.")
+                    raise TimecardFieldError(row.id, index, field, "Segment timestamps must belong to this Sort workday.")
+            if start or end:
+                parsed.append((start, end))
         staged.append((row, parsed))
     old = {}
     for part in Segment.query.filter(Segment.slice_id.in_(ids)).order_by(Segment.id).all():

@@ -56,7 +56,7 @@ class AccountsWorkspaceBrowserTest(TestCase):
                     try:
                         for width in (1280, 390):
                             with self.subTest(engine=engine, width=width):
-                                context = browser.new_context(viewport={"width": width, "height": 900 if width == 1280 else 844})
+                                context = browser.new_context(service_workers="block", viewport={"width": width, "height": 900 if width == 1280 else 844})
                                 page = context.new_page()
                                 errors = []
                                 page.on("pageerror", lambda error: errors.append(str(error)))
@@ -74,11 +74,37 @@ class AccountsWorkspaceBrowserTest(TestCase):
                                     self.assertEqual(page.locator('.mobile-topbar:visible').count(),0)
                                     self.assertEqual(page.locator('.aa-platform-header').count(),1)
                                 page.screenshot(path=str(evidence/f"registration-{prefix}.png"), full_page=True)
+                                page.locator('[name=confirm_password]').fill(PASSWORD + "Mismatch")
+                                page.get_by_role("button", name="Create account & request access").click()
+                                expect(page.locator('[name=confirm_password] + .form-feedback')).to_have_css("color", "rgb(255, 176, 184)")
+                                expect(page.locator('[name=confirm_password]')).to_be_focused()
+                                page.locator('[name=confirm_password]').evaluate("(input) => input.setCustomValidity('')")
+                                with page.expect_navigation(wait_until="domcontentloaded"):
+                                    page.get_by_role("button", name="Create account & request access").click()
+                                invalid = page.locator('[name=confirm_password] + .form-feedback')
+                                expect(invalid).to_be_visible()
+                                expect(invalid).to_have_css("color", "rgb(255, 176, 184)")
+                                expect(page.locator('[name=confirm_password]')).to_be_focused()
+                                expect(page.locator('[name=password]')).to_have_value("")
+                                expect(page.locator('[name=confirm_password]')).to_have_value("")
+                                expect(page.locator('[name=work_area]')).to_have_value("Ramp")
+                                expect(page.locator('[name=app_codes][value=neostaffing]')).to_be_checked()
+                                page.locator('[name=password]').fill(PASSWORD)
+                                page.locator('[name=confirm_password]').fill(PASSWORD)
                                 page.get_by_role("button", name="Create account & request access").click()
                                 expect(page.get_by_role("heading", name="Verify Your Email", exact=True)).to_be_visible()
                                 self.assertEqual(page.goto(origin+"/verify-email/"+verification[email]).status, 200)
                                 with app.app_context():
                                     target = User.query.filter_by(email=email).one().id
+                                page.goto(origin+"/login")
+                                page.locator('[name=email]').fill(email)
+                                page.locator('[name=password]').fill('IncorrectFixturePassword!')
+                                with page.expect_navigation(wait_until="domcontentloaded") as rejected:
+                                    page.locator('form.command-login-form button[type=submit]').click()
+                                self.assertEqual(rejected.value.status, 401)
+                                expect(page.locator('form.command-login-form .form-feedback')).to_have_css("color", "rgb(255, 176, 184)")
+                                expect(page.locator('[name=email]')).to_have_value(email)
+                                expect(page.locator('[name=password]')).to_have_value("")
                                 self.login(page, origin, "browser-owner@example.test")
                                 page.goto(origin+"/accounts/requests")
                                 expect(page.locator('.aa-request', has_text=email).first).to_be_visible()
@@ -138,6 +164,16 @@ class AccountsWorkspaceBrowserTest(TestCase):
                                 with page.expect_navigation(wait_until="domcontentloaded"):
                                     grant.get_by_role("button",name="Change role").click()
                                 expect(grant.locator('[name="role"]')).to_have_value("operator")
+                                expect(grant.locator('.form-feedback[data-feedback-state=success]')).to_have_css("color", "rgb(162, 242, 196)")
+                                grant.locator('[name="role"]').select_option("simulator")
+                                grant.locator('[name="reason"]').fill("x")
+                                page.once("dialog", lambda dialog: dialog.accept())
+                                with page.expect_response(lambda response: response.request.method == "POST" and response.status == 400):
+                                    grant.get_by_role("button", name="Revoke").click()
+                                expect(grant.locator('[name=reason] + .form-feedback')).to_have_css("color", "rgb(255, 176, 184)")
+                                expect(grant.locator('[name=reason]')).to_be_focused()
+                                expect(grant.locator('[name=reason]')).to_have_value("x")
+                                expect(grant.locator('[name=role]')).to_have_value("simulator")
                                 grant.locator('[name="reason"]').fill("Staffing duties ended")
                                 page.once("dialog",lambda dialog: dialog.dismiss())
                                 grant.get_by_role("button",name="Revoke").click()
@@ -152,10 +188,25 @@ class AccountsWorkspaceBrowserTest(TestCase):
                                     form = page.locator("[data-account-approval]")
                                     expect(form.locator('[name="app_codes"], select[name^="role"]')).to_have_count(0)
                                     form.locator('[name="account_type"]').select_option(kind)
-                                    form.locator('[name="identity_confirmed"]').check()
+                                    if kind == "fuel_driver":
+                                        form.locator('[name="employee_id"]').fill("9876543")
+                                        form.locator('[name="reason"]').fill("Synthetic identity review")
+                                        with page.expect_navigation(wait_until="domcontentloaded") as rejected:
+                                            form.get_by_role("button", name="Save account type & identity").click()
+                                        self.assertEqual(rejected.value.status, 400)
+                                        confirm = form.locator('[name="identity_confirmed"]')
+                                        expect(confirm).to_be_focused()
+                                        expect(form.locator('[name="identity_confirmed"] + .form-feedback-field')).to_have_css(
+                                            "color", "rgb(255, 176, 184)")
+                                        expect(form.locator('[name="employee_id"]')).to_have_value("9876543")
+                                        expect(form.locator('[name="reason"]')).to_have_value("Synthetic identity review")
+                                        expect(form.locator('[name="account_type"]')).to_have_value(kind)
+                                        form.locator('[name="employee_id"]').fill(employee_id)
+                                        confirm.check()
                                     with page.expect_navigation(wait_until="domcontentloaded"):
                                         form.get_by_role("button", name="Save account type & identity").click()
-                                    expect(page.get_by_text("Account decision saved.",exact=False).first).to_be_visible()
+                                    message = "Full account type saved." if kind == "full" else "Account decision saved."
+                                    expect(form.get_by_text(message, exact=False)).to_have_css("color", "rgb(162, 242, 196)")
                                 with app.app_context():
                                     self.assertIsNone(db.session.get(User,target).scorpion_vendor)
                                     self.assertEqual(db.session.get(User,target).email,email)

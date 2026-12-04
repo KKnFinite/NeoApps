@@ -1,24 +1,46 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import feedback, invalid_field, receipts %}
 
 {% block title %}Load Planner Lineup | NeoRain{% endblock %}
 
+{% macro lineup_field_error(id, field, rejected, attrs=false) -%}
+    {% if rejected and feedback_field == field %}
+        {% if attrs %}{{ invalid_field(id ~ '-error') }}{% else %}{{ feedback(feedback_error, 'error', id ~ '-error', field=true) }}{% endif %}
+    {% endif %}
+{%- endmacro %}
+
+{% macro lineup_status(scope, id, rejected) -%}
+    {% if rejected and not feedback_field %}{{ feedback(feedback_error, 'error') }}{% endif %}
+    {{ receipts('load-planner:' ~ scope ~ ':' ~ id) }}
+{%- endmacro %}
+
+{% macro planner_picker(row, field_id, rejected) -%}
+    {% set selected = draft.get('planner_person_id', '') if rejected else (row.planner.id|string if row.planner else '') %}
+    <select id="{{ field_id }}" name="planner_person_id" aria-label="Load Planner name for {{ row.departure.flight_number }}" {{ lineup_field_error(field_id, 'planner_person_id', rejected, attrs=true) }}>
+        <option value="" {% if not selected %}selected{% endif %}>UNASSIGNED</option>
+        {% if rejected and selected and selected not in eligible_load_planners|map(attribute='id')|map('string')|list %}
+        <option value="{{ selected }}" selected>Unavailable selection</option>
+        {% endif %}
+        {% for person in eligible_load_planners %}
+        <option value="{{ person.id }}" {% if person.id|string == selected %}selected{% endif %}>{{ person.full_name }}</option>
+        {% endfor %}
+    </select>
+    {{ lineup_field_error(field_id, 'planner_person_id', rejected) }}
+{%- endmacro %}
+
 {% macro planner_cell(row, scope) -%}
     {% if can_edit %}
-    <form method="post" class="neorain-load-planner-form">
+    {% set rejected = feedback_scope == scope and feedback_id == row.departure.id %}
+    <form id="planner-desktop-{{ scope }}-{{ row.departure.id }}" method="post" class="neorain-load-planner-form" data-field-validation>
         <input type="hidden" name="assignment_scope" value="{{ scope }}">
         <input type="hidden" name="departure_id" value="{{ row.departure.id }}">
-        <input type="hidden" name="expected_version" value="{{ row.version }}">
-        <label class="sr-only" for="load-planner-{{ scope }}-{{ row.departure.id }}">Load Planner for {{ row.departure.flight_number }}</label>
-        <select id="load-planner-{{ scope }}-{{ row.departure.id }}" name="planner_person_id">
-            <option value="" {% if not row.planner %}selected{% endif %}>UNASSIGNED</option>
-            {% for person in eligible_load_planners %}
-            <option value="{{ person.id }}" {% if row.planner and row.planner.id == person.id %}selected{% endif %}>{{ person.full_name }}</option>
-            {% endfor %}
-        </select>
+        <input type="hidden" name="expected_version" value="{{ draft.get('expected_version', '') if rejected else row.version }}">
+        <div class="lineup-picker">{{ planner_picker(row, 'load-planner-' ~ scope ~ '-' ~ row.departure.id, rejected) }}</div>
         <button type="submit">SAVE</button>
         {% if row.planner and (row.planner_contact.extension or row.planner_contact.radio_channel) %}
         <small class="neorain-load-planner-contact-summary">{{ row.planner_contact.extension or '—' }} · {{ row.planner_contact.radio_channel or '—' }}</small>
         {% endif %}
+        {{ lineup_status(scope, row.departure.id, rejected) }}
     </form>
     {% else %}
     <span class="neorain-load-planner-readonly">
@@ -39,20 +61,18 @@
         <div><span>EXT</span><strong>{{ (row.planner_contact.extension if row.planner else '') or '—' }}</strong></div>
     </div>
     {% if can_edit %}
-    <form method="post" class="neorain-mobile-lineup-form">
+    {% set rejected = feedback_scope == scope and feedback_id == row.departure.id %}
+    <form id="planner-mobile-{{ scope }}-{{ row.departure.id }}" method="post" class="neorain-mobile-lineup-form" data-field-validation>
         <input type="hidden" name="assignment_scope" value="{{ scope }}">
         <input type="hidden" name="departure_id" value="{{ row.departure.id }}">
-        <input type="hidden" name="expected_version" value="{{ row.version }}">
+        <input type="hidden" name="expected_version" value="{{ draft.get('expected_version', '') if rejected else row.version }}">
+        <input type="hidden" name="return_view" value="mobile">
         <label for="mobile-load-planner-{{ scope }}-{{ row.departure.id }}">
             <span>NAME</span>
-            <select id="mobile-load-planner-{{ scope }}-{{ row.departure.id }}" name="planner_person_id" aria-label="Load Planner name for {{ row.departure.flight_number }}">
-                <option value="" {% if not row.planner %}selected{% endif %}>UNASSIGNED</option>
-                {% for person in eligible_load_planners %}
-                <option value="{{ person.id }}" {% if row.planner and row.planner.id == person.id %}selected{% endif %}>{{ person.full_name }}</option>
-                {% endfor %}
-            </select>
+            {{ planner_picker(row, 'mobile-load-planner-' ~ scope ~ '-' ~ row.departure.id, rejected) }}
         </label>
         <button type="submit">SAVE</button>
+        {{ lineup_status(scope, row.departure.id, rejected) }}
     </form>
     {% else %}
     <div class="neorain-mobile-lineup-readonly"><span>NAME</span><strong>{{ row.planner.full_name if row.planner else 'UNASSIGNED' }}</strong></div>
@@ -60,8 +80,22 @@
 </article>
 {%- endmacro %}
 
+{% macro contact_input(row, field, mobile, rejected) -%}
+    {% set id = ('mobile-' if mobile else '') ~ 'load-planner-' ~ ('extension' if field == 'extension' else 'radio') ~ '-' ~ row.planner.id %}
+    <input id="{{ id }}" name="{{ field }}" type="text" maxlength="64"
+           {% if not mobile %}form="planner-desktop-contact-{{ row.planner.id }}" aria-label="{{ 'Extension' if field == 'extension' else 'Radio Channel' }} for {{ row.planner.full_name }}"{% endif %}
+           value="{{ draft.get(field, '') if rejected else row.contact_values[field] }}" {{ lineup_field_error(id, field, rejected, attrs=true) }}>
+    {{ lineup_field_error(id, field, rejected) }}
+{%- endmacro %}
+
+{% macro contact_tokens(row, rejected) -%}
+    <input type="hidden" name="action" value="save_planner_contact">
+    <input type="hidden" name="planner_person_id" value="{{ row.planner.id }}">
+    <input type="hidden" name="expected_version" value="{{ draft.get('expected_version', '') if rejected else row.version }}">
+{%- endmacro %}
+
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/neorain_csp_load_planner_lineup.css', v='20261031-csp-v1') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/neorain_csp_load_planner_lineup.css', v='feedback-191') }}">
 <section class="neorain-outbound-shell neorain-load-planner-page" aria-labelledby="neorain-load-planner-title">
     <header class="neorain-outbound-head mobile-shell-duplicate-title">
         <div>
@@ -70,6 +104,7 @@
         </div>
         <strong>{{ gateway.code }} · {{ operation.sort_name|upper if operation else 'NIGHT MASTER' }}</strong>
     </header>
+    {{ feedback(general_error, 'error') }}
 
     <section class="neorain-load-planner-contacts neorain-mobile-contacts-area" aria-labelledby="neorain-load-planner-contacts-title">
         <header>
@@ -81,12 +116,17 @@
                 <thead><tr><th>Load Planner</th><th>Extension</th><th>Radio Channel</th>{% if can_edit %}<th>Action</th>{% endif %}</tr></thead>
                 <tbody>
                     {% for row in planner_contacts %}
+                    {% set rejected = feedback_scope == 'contact' and feedback_id == row.planner.id %}
                     <tr>
                         {% if can_edit %}
                         <td data-label="Load Planner">{{ row.planner.full_name }}</td>
-                        <td data-label="Extension"><input aria-label="Extension for {{ row.planner.full_name }}" form="load-planner-contact-{{ row.planner.id }}" id="load-planner-extension-{{ row.planner.id }}" type="text" name="extension" value="{{ row.contact_values.extension }}" maxlength="64"></td>
-                        <td data-label="Radio Channel"><input aria-label="Radio Channel for {{ row.planner.full_name }}" form="load-planner-contact-{{ row.planner.id }}" id="load-planner-radio-{{ row.planner.id }}" type="text" name="radio_channel" value="{{ row.contact_values.radio_channel }}" maxlength="64"></td>
-                        <td data-label="Action"><form id="load-planner-contact-{{ row.planner.id }}" method="post" class="neorain-load-planner-contact-form"><input type="hidden" name="action" value="save_planner_contact"><input type="hidden" name="planner_person_id" value="{{ row.planner.id }}"><input type="hidden" name="expected_version" value="{{ row.version }}"><button type="submit">SAVE</button></form></td>
+                        <td data-label="Extension">{{ contact_input(row, 'extension', false, rejected) }}</td>
+                        <td data-label="Radio Channel">{{ contact_input(row, 'radio_channel', false, rejected) }}</td>
+                        <td data-label="Action"><form id="planner-desktop-contact-{{ row.planner.id }}" method="post" class="neorain-load-planner-contact-form" data-field-validation>
+                            {{ contact_tokens(row, rejected) }}
+                            <button type="submit">SAVE</button>
+                            {{ lineup_status('contact', row.planner.id, rejected) }}
+                        </form></td>
                         {% else %}
                         <td data-label="Load Planner">{{ row.planner.full_name }}</td>
                         <td data-label="Extension">{{ row.contact_values.extension or '—' }}</td>
@@ -99,26 +139,27 @@
                 </tbody>
             </table>
         </div>
-        <details class="neorain-mobile-contact-details">
+        <details class="neorain-mobile-contact-details"{% if feedback_scope == 'contact' or request.args.get('open_contacts') == '1' %} open{% endif %}>
             <summary>LOAD PLANNER CONTACTS</summary>
             <div class="neorain-mobile-contact-cards">
                 {% for row in planner_contacts %}
+                {% set rejected = feedback_scope == 'contact' and feedback_id == row.planner.id %}
                 <article class="neorain-mobile-contact-card">
                     <strong>{{ row.planner.full_name }}</strong>
                     {% if can_edit %}
-                    <form method="post">
-                        <input type="hidden" name="action" value="save_planner_contact">
-                        <input type="hidden" name="planner_person_id" value="{{ row.planner.id }}">
-                        <input type="hidden" name="expected_version" value="{{ row.version }}">
+                    <form id="planner-mobile-contact-{{ row.planner.id }}" method="post" data-field-validation>
+                        {{ contact_tokens(row, rejected) }}
+                        <input type="hidden" name="return_view" value="mobile">
                         <label for="mobile-load-planner-extension-{{ row.planner.id }}">
                             <span>EXTENSION</span>
-                            <input id="mobile-load-planner-extension-{{ row.planner.id }}" name="extension" type="text" maxlength="64" value="{{ row.contact_values.extension }}">
+                            {{ contact_input(row, 'extension', true, rejected) }}
                         </label>
                         <label for="mobile-load-planner-radio-{{ row.planner.id }}">
                             <span>RADIO CHANNEL</span>
-                            <input id="mobile-load-planner-radio-{{ row.planner.id }}" name="radio_channel" type="text" maxlength="64" value="{{ row.contact_values.radio_channel }}">
+                            {{ contact_input(row, 'radio_channel', true, rejected) }}
                         </label>
                         <button type="submit">SAVE</button>
+                        {{ lineup_status('contact', row.planner.id, rejected) }}
                     </form>
                     {% else %}
                     <p>EXT {{ row.contact_values.extension or '—' }} · RADIO {{ row.contact_values.radio_channel or '—' }}</p>

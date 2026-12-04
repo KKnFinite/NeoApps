@@ -346,7 +346,7 @@
                     const actions = canEditRequests && requestId ? `
                         <details class="neoermac-uld-request-edit" data-uld-request-edit>
                             <summary class="neoermac-uld-request-edit-button">EDIT</summary>
-                            <form method="post" class="neoermac-uld-request-edit-form">
+                            <form method="post" class="neoermac-uld-request-edit-form" data-field-validation>
                                 <input type="hidden" name="active_door" value="${escapeHtml(selectedDoor)}">
                                 <input type="hidden" name="request_door" value="${escapeHtml(requestDoor)}">
                                 <input type="hidden" name="action" value="edit_uld_request">
@@ -391,6 +391,7 @@
             body += '<p class="neoermac-door-empty">No relevant active ULD requests.</p>';
         }
         panel.innerHTML = body;
+        panel.querySelectorAll('form[data-field-validation]').forEach(window.NeoFormFeedback.bindNative);
     };
 
     const applyState = (state) => {
@@ -595,13 +596,15 @@
         card.querySelectorAll("[data-no-pull-toggle]")
     ).find((toggle) => toggle.dataset.pullKey === pullKey);
 
+    let pullFields;
+    const fieldFeedback = () => (pullFields ||= window.NeoFormFeedback.attach(pullForm));
+
     const setCardError = (card, message) => {
         const error = card.querySelector("[data-pull-autosave-error]");
         if (!error) {
             return;
         }
-        error.textContent = message || "";
-        error.hidden = !message;
+        window.NeoFormFeedback.status(error, message, "error");
         card.classList.toggle("has-pull-save-error", Boolean(message));
         if (message) {
             card.classList.remove("is-pulls-collapsed");
@@ -613,9 +616,8 @@
         if (!status) {
             return;
         }
-        status.textContent = message || "";
         status.dataset.state = state || "";
-        status.hidden = !message;
+        window.NeoFormFeedback.status(status, message, state === "saved" ? "success" : "");
     };
 
     const updatePullFormCompleteState = () => {
@@ -698,7 +700,7 @@
             return;
         }
         if (!toggle.checked && value && !hhmmPattern.test(value)) {
-            setCardError(card, "Use HH:MM.");
+            fieldFeedback().mark(input, "Use HH:MM.");
             setCardStatus(card, "", "");
             return;
         }
@@ -734,6 +736,7 @@
             return window.neoErmacEndPullSave(ticket);
         };
         card.classList.add("is-pull-saving");
+        fieldFeedback().clear(input);
         setCardError(card, "");
         setCardStatus(card, "SAVING", "saving");
         let payload;
@@ -757,7 +760,9 @@
             finish();
             fieldWrite.queued = false; // Never replay a rejected write.
             if (sequences[pullKey] === sequence) {
-                setCardError(card, error.message || "Pull save failed.");
+                if (payload?.field === 'actual_pull' && input.value.trim() === submitted.value) {
+                    fieldFeedback().mark(input, error.message);
+                } else setCardError(card, error.message || "Pull save failed.");
                 setCardStatus(card, "", "");
             }
             return;
@@ -819,6 +824,7 @@
             if (input.dataset.pullBound) return;
             input.dataset.pullBound = 'true';
             input.addEventListener("input", () => {
+                fieldFeedback().clear(input);
                 input.dataset.localDirty = "true";
                 const card = input.closest("[data-door-destination-card]");
                 if (card) setCardError(card, "");
@@ -830,7 +836,7 @@
                 } else {
                     const card = input.closest("[data-door-destination-card]");
                     if (card) {
-                        setCardError(card, "Use HH:MM.");
+                        fieldFeedback().mark(input, "Use HH:MM.");
                         setCardStatus(card, "", "");
                     }
                 }

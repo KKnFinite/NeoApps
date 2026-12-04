@@ -18,6 +18,7 @@ from app.services import frost_local_backfill as backfill
 from app.services import frost_research
 from app.services import frost_auto
 from app.services import frost_departures
+from app.services.form_feedback import FormFieldError, flash_form_feedback
 
 
 @bp.before_app_request
@@ -68,11 +69,13 @@ def frost_intelligence_settings():
         message = str(error) if isinstance(error, ValueError) else 'Concurrent FROST settings change. Reload current values.'
         if request.is_json:
             return jsonify(ok=False, error=message), 409
-        flash(message, 'error')
-        return redirect(url_for('neosubzero.settings'))
+        from app.neonodes.neosubzero.routes import settings_response
+        return settings_response(gateway, user_can('neosubzero.settings.edit'),
+            frost_draft=values, frost_expected=data.get('expected_revision'),
+            frost_confirm=confirm, frost_error=message, frost_field=getattr(error, 'field', None)), 409
     if request.is_json:
         return jsonify(ok=True, settings=result)
-    flash('FROST INTELLIGENCE SETTINGS SAVED.', 'success')
+    flash_form_feedback('subzero-frost-intelligence', 'FROST INTELLIGENCE SETTINGS SAVED.')
     return redirect(url_for('neosubzero.settings'))
 
 
@@ -87,7 +90,7 @@ def frost_vault():
     if request.method=='POST':
         try:
             upload=request.files.get('document')
-            if upload is None: raise ValueError('Choose an original CSV export.')
+            if upload is None: raise FormFieldError('document', 'Choose an original CSV export.')
             raw=upload.stream.read(MAX_DOCUMENT_BYTES+1)
             document,created=documents.stage(gateway,current_user,upload.filename,raw)
             db.session.commit()
@@ -97,7 +100,7 @@ def frost_vault():
         except (ValueError,IntegrityError) as exc:
             db.session.rollback();error=str(exc) if isinstance(exc,ValueError) else 'This document was imported by another request. Reload the catalog; no duplicate was created.'
             status=400 if isinstance(exc,ValueError) else 409
-            if request.headers.get('X-Requested-With')=='XMLHttpRequest': return jsonify(ok=False,error=error),status
+            if request.headers.get('X-Requested-With')=='XMLHttpRequest': return jsonify(ok=False,error=error,field=getattr(exc,'field',None)),status
     before=request.args.get('before',type=int)
     query=catalog(gateway)
     if before: query=query.filter(FrostDocument.id<before)

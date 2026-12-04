@@ -160,6 +160,28 @@ class FuelReviewBrowserTest(unittest.TestCase):
                         button.click()
                     self.assertEqual(result.value.status,200)
                     expect(button).to_have_attribute("aria-pressed","true")
+                    expect(button.locator("..").locator("[data-planner-ack-feedback]")).to_have_css(
+                        "color", "rgb(162, 242, 196)")
+                    native_context = browser.new_context(storage_state=context.storage_state(),
+                        viewport={"width": width, "height": 900}, java_script_enabled=False)
+                    native = native_context.new_page()
+                    native.goto(F.origin + "/neorain/load-planner")
+                    native_button = native.get_by_role("button", name="Fuel ACK for UPS123")
+                    expect(native_button).to_have_attribute("aria-pressed", "true")
+                    native_form = native_button.locator("..")
+                    old_version = native_form.locator("[name=fuel_revision]").input_value()
+                    self.assertEqual(submit(token(), False).status, 200)
+                    with native.expect_navigation(wait_until="load") as stale:
+                        native_button.click()
+                    self.assertEqual(stale.value.status, 409)
+                    expect(native_form.locator("[data-feedback-state=error]")).to_have_css(
+                        "color", "rgb(255, 176, 184)")
+                    expect(native_form.locator("[name=fuel_revision]")).to_have_value(old_version)
+                    native.goto(F.origin + "/neorain/load-planner")
+                    with native.expect_navigation(wait_until="load"):
+                        native_button.click()
+                    expect(native_form.get_by_text("Fuel review acknowledged.")).to_have_css("color", "rgb(162, 242, 196)")
+                    native_context.close()
                     planner.screenshot(path=F.evidence / f'planner-{engine}.png')
                     with page.expect_response(lambda r:'/outbound/revision' in r.url):
                         page.clock.fast_forward(16000)

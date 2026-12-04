@@ -305,12 +305,16 @@ def save_building_lineup(gateway, form_data):
             if field not in form_data:
                 continue
             value = str(form_data.get(field) or "").strip()
-            original = _original_value(gateway, field, form_data.get(f"original_{field}"))
-            if value == original:
-                continue
-            if slot_flight_value(row, field_name) != original:
-                raise LineupConflict("This lineup slot changed since it was displayed. Refresh before saving.")
-            _set_slot_flight(row, field_name, value, masters)
+            try:
+                original = _original_value(gateway, field, form_data.get(f"original_{field}"))
+                if value == original:
+                    continue
+                if slot_flight_value(row, field_name) != original:
+                    raise LineupConflict("This lineup slot changed since it was displayed. Refresh before saving.")
+                _set_slot_flight(row, field_name, value, masters)
+            except ValueError as exc:
+                exc.field = field
+                raise
     db.session.flush()
     _recompute_current_sort_door_pull_aggregates(gateway, rows)
     db.session.flush()

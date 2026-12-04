@@ -9,6 +9,7 @@ from app.models import User,StaffingPerson,StaffingUnit,SortDateOperation
 from app.models.staffing_timecard import StaffingTimecardSlice as Slice,StaffingTimecardSegment as Segment
 from app.services import neostaffing as staffing
 from app.services import neostaffing_timecards as tc
+from app.services.staffing_identity import synchronize
 from tests.browser import test_mobile_drawer as existing
 
 
@@ -18,13 +19,14 @@ class RetainedTimecardsBrowserTest(unittest.TestCase):
         try:
             F.app.config['CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE']=datetime(2026,9,12,23)
             with F.app.app_context():
-                actor=User.query.filter_by(username='drawer-admin').one();actor.employee_id='W4-SUP'
+                actor=User.query.filter_by(username='drawer-admin').one();actor.employee_id='1911000'
                 night=StaffingUnit(name='Night',unit_type='sort');ramp=StaffingUnit(name='Ramp',unit_type='operation',parent=night)
                 shift=StaffingUnit(name='Shift',unit_type='department',parent=ramp)
                 east=StaffingUnit(name='East Ballmat',unit_type='work_area',parent=shift);west=StaffingUnit(name='West Ballmat',unit_type='work_area',parent=shift)
                 db.session.add_all([night,ramp,shift,east,west]);db.session.flush()
-                manager=staffing.create_person(dict(employee_id=actor.employee_id,first_name='Authorized',last_name='Manager',classification='full_time_supervisor',seniority_date='2020-01-01'))
+                manager=staffing.create_person(dict(employee_id=actor.employee_id,first_name=actor.first_name,last_name=actor.last_name,classification='full_time_supervisor',seniority_date='2020-01-01'))
                 staffing.create_leadership_assignment(manager,shift)
+                synchronize(db.session, user_ids=[actor.id])
                 current=SortDateOperation(gateway_code='RFD',sort_date=date(2026,9,12),sort_name='night',generated_by_user_id=actor.id)
                 prior=SortDateOperation(gateway_code='RFD',sort_date=date(2026,9,3),sort_name='night',generated_by_user_id=actor.id)
                 db.session.add_all([current,prior]);db.session.flush();cases=[]
@@ -42,10 +44,16 @@ class RetainedTimecardsBrowserTest(unittest.TestCase):
                         page=context.new_page();page.on('pageerror',lambda error:errors.append(str(error)));helper=F();helper.login(page)
                         path='/neosektor/manage-employees?area=ebm&mode=times&period=week&date=2026-09-03'
                         helper.ready(page,path);row=page.locator(f'[data-timecard-id="{rid}"]');expect(row).to_be_visible()
-                        row.locator('[data-add-segment]').click();row.locator('[data-start]').fill('2200');row.locator('[data-start]').press('Tab')
+                        row.locator('[data-add-segment]').click()
+                        start = row.locator('[data-start]')
+                        start.fill('2500');start.press('Tab')
+                        expect(start.locator('xpath=following-sibling::*[1]')).to_have_css('color', 'rgb(255, 176, 184)')
+                        expect(start).to_have_value('2500')
+                        start.fill('2200');start.press('Tab')
                         with page.expect_response(lambda r:r.request.method=='POST' and '/timecards/save' in r.url) as saved:
                             row.locator('[data-end]').fill('0200');row.locator('[data-end]').press('Tab')
                         self.assertEqual(saved.value.status,200);expect(row.locator('[data-row-status]')).to_contain_text('Saved')
+                        expect(row.locator('[data-row-status]')).to_have_css('color', 'rgb(162, 242, 196)')
                         expect(row.locator('[data-row-hours]')).to_have_text('4.00 hrs')
                         page.screenshot(path=str(evidence/f'{engine}-before-transfer.png'),full_page=True)
                         helper.ready(page,f'/neostaffing/people?person_id={pid}')

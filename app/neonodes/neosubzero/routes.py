@@ -2,6 +2,7 @@ import hashlib
 
 from flask import flash, jsonify, redirect, render_template, request, session, url_for
 from flask_login import current_user
+from app.services.form_feedback import flash_form_feedback
 from markupsafe import Markup
 from sqlalchemy.exc import IntegrityError
 
@@ -697,7 +698,8 @@ def spray_gallons_mutate():
     except (ValueError,IntegrityError) as exc:
         db.session.rollback()
         message=str(exc) if isinstance(exc,ValueError) else 'Gallons conflicted. Reload current values.'
-        if request.headers.get('X-Requested-With')=='XMLHttpRequest': return jsonify(ok=False,error=message),409
+        if request.endpoint == 'neosubzero.operations_mutate' or request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return jsonify(ok=False, error=message, field=getattr(exc, "field", None)), 409
         flash(message,'error')
     if request.form.get('return_to')=='log': return redirect(url_for('neosubzero.deice_log'))
     return redirect(_subzero_return_url(board,request.form))
@@ -956,6 +958,8 @@ def callouts():
     if request.method == "POST":
         if not access["can_edit"] or (tab == "permanent" and not attendance_areas):
             return "Access denied.", 403
+        person_id = request.form.get("person_id", type=int)
+        feedback_key = f"subzero-callout-{person_id}" if person_id else "subzero-callout"
         try:
             if operation is None:
                 raise NeoSubZeroStaffingError("No current Night sort is available.")
@@ -986,14 +990,14 @@ def callouts():
                 operation, person, action == "add", user_id=current_user.id, assignment=assignment,
             )
             db.session.commit()
-            flash("CALLOUT ADDED." if action == "add" else "CALLOUT REMOVED.", "success")
+            flash_form_feedback(feedback_key, "CALLOUT ADDED." if action == "add" else "CALLOUT REMOVED.")
         except (ValueError, IntegrityError) as exc:
             db.session.rollback()
             error = safe_mutation_error(exc, "save Deice staffing")
             if tab == "permanent":
                 return jsonify(ok=False, error=error, row=getattr(exc, "row", None)), 409
-            flash(error, "error")
-        return redirect(url_for("neosubzero.callouts", tab=tab))
+            flash_form_feedback(feedback_key, error, "error")
+        return redirect(url_for("neosubzero.callouts", tab=tab, search=request.args.get("search") or None))
 
     search = str(request.args.get("search") or "").strip()
     context = neosubzero_callout_context(operation) if tab != "eligibility" else {"operation": operation}
@@ -1046,6 +1050,8 @@ def _save_deice_qualification(access):
     if not access["can_edit"]:
         return "Access denied.", 403
     search = str(request.form.get("search") or "").strip()
+    person_id = request.form.get("person_id", type=int)
+    feedback_key = f"subzero-qualification-{person_id}" if person_id else "subzero-qualification"
     try:
         person = db.session.get(StaffingPerson, request.form.get("person_id", type=int)) if request.form.get("person_id", type=int) else None
         action = request.form.get("action")
@@ -1057,10 +1063,10 @@ def _save_deice_qualification(access):
             expected_version=request.form.get("expected_version") or "",
         )
         db.session.commit()
-        flash("DEICE QUALIFICATION GRANTED." if qualified else "DEICE QUALIFICATION REMOVED.", "success")
+        flash_form_feedback(feedback_key, "DEICE QUALIFICATION GRANTED." if qualified else "DEICE QUALIFICATION REMOVED.")
     except (ValueError, IntegrityError) as exc:
         db.session.rollback()
-        flash(safe_mutation_error(exc, "save Deice qualification"), "error")
+        flash_form_feedback(feedback_key, safe_mutation_error(exc, "save Deice qualification"), "error")
     return redirect(url_for("neosubzero.callouts", tab="eligibility", search=search))
 
 
@@ -1120,6 +1126,9 @@ def departure_deice_mutate():
     except (ValueError, IntegrityError) as exc:
         acknowledged_version = None
         db.session.rollback()
+        if request.endpoint == "neosubzero.operations_mutate":
+            return jsonify(ok=False, error=str(exc) if isinstance(exc, ValueError) else "Unable to save departure deice.",
+                           field=getattr(exc, "field", None)), 409
         flash(
             str(exc)
             if isinstance(exc, ValueError)
@@ -1182,7 +1191,7 @@ def pretreat_mutate():
         if action == 'save_participant':
             state, participant = state
         db.session.flush()
-        result = dict(ok=True, version=entity_version(state))
+        result = dict(ok=True, message="PRETREAT SAVED.", version=entity_version(state))
         if participant is not None:
             result.update(record_id=participant.id, record_version=entity_version(participant))
         db.session.commit()
@@ -1200,6 +1209,8 @@ def pretreat_mutate():
             if isinstance(exc, ValueError)
             else "Unable to save Pretreat."
         )
+        if request.endpoint == "neosubzero.operations_mutate":
+            return jsonify(ok=False, error=message, field=getattr(exc, "field", None)), 409
         flash(message, "error")
     return redirect(
         url_for("neosubzero.pretreat", mission=mission.id if mission else None)
@@ -1209,7 +1220,6 @@ def pretreat_mutate():
 @bp.route("/settings", methods=["GET", "POST"])
 @gateway_node_required("subzero")
 def settings():
-    from app.services import frost_intelligence
     access = permission_access("neosubzero.settings.view", "neosubzero.settings.edit")
     if not access["can_view"]:
         flash("Access denied.", "error")
@@ -1236,23 +1246,26 @@ def settings():
                 db.session.commit()
             else:
                 db.session.rollback()
-            flash(message, "success")
+            flash_form_feedback("subzero-fluids", message)
+            return redirect(url_for("neosubzero.settings"))
         except (ValueError, NeoSubZeroDepartureDeiceError, IntegrityError) as exc:
             db.session.rollback()
-            flash(
-                "Unable to save NeoSub-Zero settings."
-                if isinstance(exc, IntegrityError)
-                else str(exc),
-                "error",
-            )
-        return redirect(url_for("neosubzero.settings"))
+            error = "Unable to save NeoSub-Zero settings." if isinstance(exc, IntegrityError) else str(exc)
+            return settings_response(gateway, access["can_edit"], fluid_draft=request.form,
+                                     fluid_error=error, fluid_field=getattr(exc, "field", None)), 400
+    return settings_response(gateway, access["can_edit"])
+
+
+def settings_response(gateway, can_edit, **feedback):
+    from app.services import frost_intelligence
     return render_template(
         "neonodes/neosubzero/settings.html",
-        can_edit=access["can_edit"],
+        can_edit=can_edit,
         fluid_settings=neosubzero_fluid_settings(gateway),
         frost_intelligence=frost_intelligence.read(gateway.id),
         frost_intelligence_fields=zip(frost_intelligence.KEYS, frost_intelligence.LABELS),
         can_edit_frost_intelligence=frost_intelligence.can_edit(current_user),
+        **feedback,
     )
 
 
@@ -1270,23 +1283,32 @@ def truck_management():
     gateway = get_current_gateway()
     session[LAST_PAGE_KEY] = "neosubzero.truck_management"
     search = request.args.get("q", "").strip()[:32]
+    draft = error = field = None
     if request.method == "POST":
         try:
-            truck = manage_truck(gateway, request.form.get("action"), request.form, actor_id=current_user.id)
+            action = request.form.get("action")
+            truck = manage_truck(gateway, action, request.form, actor_id=current_user.id)
             db.session.commit()
-            flash(f"TRUCK {truck.number} {'ARCHIVED' if truck.archived_at_utc else 'SAVED'}.", "success")
+            key = "subzero-truck-add" if action == "add_truck" else "subzero-truck-edit" if action == "edit_truck" else "subzero-truck-state"
+            if truck.archived_at_utc or (action != "add_truck" and search.casefold() not in truck.number.casefold()):
+                key = "subzero-truck-search"
+            elif action != "add_truck":
+                key = f"{key}-{truck.id}"
+            flash_form_feedback(key, f"TRUCK {truck.number} {'ARCHIVED' if truck.archived_at_utc else 'SAVED'}.")
+            return redirect(url_for("neosubzero.truck_management", q=search or None))
         except (ValueError, IntegrityError) as exc:
             db.session.rollback()
-            flash("Truck registry changed. Reload before retrying." if isinstance(exc, IntegrityError) else str(exc), "error")
-        return redirect(url_for("neosubzero.truck_management", q=search or None))
+            draft = request.form
+            error = "Truck registry changed. Reload before retrying." if isinstance(exc, IntegrityError) else str(exc)
+            field = getattr(exc, "field", None)
     fleet = registered_trucks(gateway)
     in_service = sum(truck.active for truck in fleet)
     return render_template(
         "neonodes/neosubzero/truck_management.html", can_edit=access["can_edit"],
         trucks=[truck for truck in fleet if search.casefold() in truck.number.casefold()],
         search=search, in_service=in_service, out_of_service=len(fleet) - in_service,
-        entity_version=entity_version,
-    )
+        entity_version=entity_version, truck_draft=draft or {}, truck_error=error, truck_field=field,
+    ), 400 if draft is not None else 200
 
 
 def _can_edit_position(board, operation, ramp, position, *, allow_ucc=False):

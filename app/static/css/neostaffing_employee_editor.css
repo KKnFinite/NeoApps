@@ -10,6 +10,11 @@
 .employee-editor-actions { grid-column:1/-1; display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; }
 .employee-assignment-summary { grid-column:1/-1; font-size:.8rem; overflow-wrap:anywhere; }
 .employee-assignment-summary ul { margin:6px 0; padding-left:18px; }
+.employee-classification-change { grid-column:1/-1; padding:10px; border:1px solid #b89560; border-radius:4px; }
+.employee-classification-change p { margin:0 0 8px; }
+.employee-classification-change label { flex-direction:row; align-items:center; gap:8px; }
+.employee-classification-change input { width:auto; min-height:0; }
+.employee-shift-fields[hidden] { display:none; }
 .employee-editor .employee-delete { background:#61252b; border-color:#d25d68; color:#ffe8eb; }
 .employee-editor-actions .employee-delete { margin-left:auto; }
 .employee-editor [data-employee-error] { grid-column:1/-1; color:#ffb7bf; }

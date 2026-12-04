@@ -1,22 +1,39 @@
 {% if can_decide_account_type %}
+{% from "_form_feedback.html" import feedback, invalid_field, receipts %}
 {% set requested = driver_identity and driver_identity.requested_driver %}
-<section class="aa-section aa-account-type">
+{% set draft = account_type_feedback.get('draft', {}) %}
+{% set selected_type = draft.get('account_type', selected_account_type) %}
+{% set rejected_field = account_type_feedback.get('field') %}
+{% set account_type_receipt = get_flashed_messages(category_filter=['form:account-type:success']) %}
+<section class="aa-section aa-account-type" id="account-type">
 <h3>Account type &amp; identity</h3>
 <p>{{ account_type_labels[current_account_type] }}{% if requested %} · Requested: {{ account_type_labels[selected_account_type] }}{% endif %}{% if current_account_type != 'full' or requested %} · {{ 'ID verified' if ups_verified else 'ID unverified' }}{% endif %}</p>
-<details{% if requested or error %} open{% endif %}><summary>{{ 'Review account type' if requested else 'Edit account type or identity' }}</summary>
-<form class="aa-form" method="post" action="{{ url_for('auth.account_type_decision',user_id=target_user.id,tab='access') }}" data-account-approval data-current-type="{{ current_account_type }}">
-{{ csrf_field() }}<input type="hidden" name="review_token" value="{{ review }}">
+<details{% if requested or error or account_type_feedback or account_type_receipt %} open{% endif %}><summary>{{ 'Review account type' if requested else 'Edit account type or identity' }}</summary>
+<form class="aa-form" method="post" action="{{ url_for('auth.account_type_decision',user_id=target_user.id,tab='access') }}" data-account-approval data-current-type="{{ current_account_type }}" data-field-validation>
+{{ csrf_field() }}<input type="hidden" name="review_token" value="{{ draft.get('review_token', review) }}">
 <div class="aa-grid">
-<label><span>Account type</span><select name="account_type">{% for code,label in account_type_labels.items() %}<option value="{{ code }}" {% if code==selected_account_type %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-<label><span>Employee / UPS ID</span><input name="employee_id" value="{{ target_user.employee_id or '' }}" data-original="{{ target_user.employee_id or '' }}" inputmode="numeric" maxlength="80"></label>
+<label><span>Account type</span>
+<select name="account_type" required{% if rejected_field == 'account_type' %} {{ invalid_field('account-type-error') }}{% endif %}>
+{% if selected_type not in account_type_labels %}<option value="" selected>{{ selected_type or 'Choose an account type' }}</option>{% endif %}
+{% for code,label in account_type_labels.items() %}<option value="{{ code }}" {% if code==selected_type %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+{% if rejected_field == 'account_type' %}{{ feedback(account_type_feedback.message, 'error', 'account-type-error', field=true) }}{% endif %}</label>
+<label><span>Employee / UPS ID</span><input name="employee_id" value="{{ draft.get('employee_id', target_user.employee_id or '') }}" data-original="{{ target_user.employee_id or '' }}" inputmode="numeric" maxlength="80"{% if rejected_field == 'employee_id' %} {{ invalid_field('account-employee-id-error') }}{% endif %}>
+{% if rejected_field == 'employee_id' %}{{ feedback(account_type_feedback.message, 'error', 'account-employee-id-error', field=true) }}{% endif %}</label>
 </div>
 <p data-conversion-notice hidden>Converting to a restricted account removes staff application and node access.</p>
 <noscript><p>Converting to a restricted account removes staff application and node access.</p></noscript>
-<label class="aa-check" data-restricted-verification{% if selected_account_type == 'full' %} hidden{% endif %}><input name="identity_confirmed" type="checkbox" value="yes"><span>I verified this employee’s identity and Employee / UPS ID.</span></label>
+<div data-restricted-verification{% if selected_type == 'full' %} hidden{% endif %}>
+<label class="aa-check aa-identity-confirmation"><input name="identity_confirmed" type="checkbox" value="yes"{% if draft.get('identity_confirmed') == 'yes' %} checked{% endif %}{% if rejected_field == 'identity_confirmed' %} {{ invalid_field('account-identity-error') }}{% endif %}>
+{% if rejected_field == 'identity_confirmed' %}{{ feedback(account_type_feedback.message, 'error', 'account-identity-error', field=true) }}{% endif %}
+<span>I verified this employee’s identity and Employee / UPS ID.</span></label>
+</div>
 <div class="aa-grid">
-<label><span>Decision reason (optional)</span><input name="reason" maxlength="2000"></label>
+<label><span>Decision reason (optional)</span><input name="reason" maxlength="2000" value="{{ draft.get('reason', '') }}"{% if rejected_field == 'reason' %} {{ invalid_field('account-decision-reason-error') }}{% endif %}>
+{% if rejected_field == 'reason' %}{{ feedback(account_type_feedback.message, 'error', 'account-decision-reason-error', field=true) }}{% endif %}</label>
 </div>
 <div class="aa-actions"><button class="aa-button" name="outcome" value="approved" type="submit">{{ 'Approve account type' if requested else 'Save account type & identity' }}</button>
 {% if requested and app_access_rows|selectattr('app.code','equalto','neogateway')|selectattr('pending')|list %}<button class="aa-button secondary" name="outcome" value="denied" type="submit" formnovalidate>Deny account request</button>{% endif %}</div>
+{% if account_type_feedback and not rejected_field %}{{ feedback(account_type_feedback.message, 'error') }}{% endif %}
+{{ receipts('account-type') }}
 </form>{% if not requested %}<p class="aa-muted">Approve each requested application in Application access.</p>{% endif %}</details></section>
 {% endif %}

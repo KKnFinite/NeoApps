@@ -222,7 +222,7 @@ def operations_mutate():
     finally:
         if previous_messages:
             session['_flashes'] = previous_messages
-    if target == url_for('neosubzero.pretreat_mutate') and response.is_json:
+    if response.is_json:
         return response
     if response.status_code >= 400:
         db.session.rollback()

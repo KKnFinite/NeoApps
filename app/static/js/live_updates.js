@@ -632,6 +632,7 @@
         const row = input?.closest("[data-live-row]");
         if (row) {
             if (input.form) {
+                actionFields.get(input.form)?.clear(input);
                 delete input.form.dataset.liveSaveConfirmed;
                 if (input.form.dataset.liveSubmitting === "true") input.form.dataset.liveEditedDuringSave = "true";
             }
@@ -694,17 +695,43 @@
             actions.appendChild(overwrite);
         }
         panel.appendChild(actions);
-        (row || form).appendChild(panel);
+        form.appendChild(panel);
     };
 
-    const showActionError = (form, message) => {
+    const actionFields = new WeakMap();
+    const showActionError = (form, message, field) => {
         const row = form.closest("[data-live-row]");
-        const panel = document.createElement("div");
-        panel.className = "live-conflict-panel is-error";
-        panel.dataset.liveConflictPanel = "true";
-        panel.textContent = message || "The action could not be completed.";
+        const feedback = window.NeoFormFeedback;
+        const control = field && form.elements.namedItem(field);
         row?.querySelector("[data-live-conflict-panel]")?.remove();
-        (row || form).appendChild(panel);
+        if (feedback && control instanceof HTMLElement && control.type !== "hidden" && control.getClientRects().length) {
+            if (!actionFields.has(form)) actionFields.set(form, feedback.attach(form));
+            actionFields.get(form).mark(control, message);
+            feedback.focus(control);
+            return;
+        }
+        const panel = document.createElement("div");
+        panel.className = "live-conflict-panel is-error form-feedback";
+        panel.dataset.liveConflictPanel = "true";
+        const detail = message || "Save could not be confirmed. Check the current mission before retrying.";
+        if (feedback) feedback.status(panel, detail, "error");
+        else panel.textContent = detail;
+        form.appendChild(panel);
+    };
+
+    const showActionSuccess = (form, container, id, section, message) => {
+        const feedback = window.NeoFormFeedback;
+        if (!feedback || !message) return;
+        const row = id && container?.querySelector(`[data-live-id="${CSS.escape(id)}"]`);
+        const actions = row?.matches("tr") ? row.lastElementChild : row || (form.isConnected ? form : null);
+        const output = actions ? document.createElement("output") : section?.querySelector("[data-planning-action-status]");
+        if (actions) {
+            actions.querySelector("[data-planning-action-receipt]")?.remove();
+            output.className = "form-feedback";
+            output.dataset.planningActionReceipt = "";
+            actions.appendChild(output);
+        }
+        feedback.status(output, message, "success");
     };
 
     const submitLiveForm = async (form, refresh) => {
@@ -712,6 +739,12 @@
             return;
         }
         form.dataset.liveSubmitting = "true";
+        actionFields.get(form)?.clearAll();
+        const originalRow = form.closest("[data-live-row]");
+        const receiptContainer = originalRow?.parentElement;
+        const receiptSection = receiptContainer?.closest("section");
+        originalRow?.querySelector("[data-planning-action-receipt]")?.remove();
+        window.NeoFormFeedback?.status(receiptSection?.querySelector("[data-planning-action-status]"), "");
         delete form.dataset.liveEditedDuringSave;
         delete form.dataset.liveSaveConfirmed;
         const interaction = window.NeoInteraction?.begin(form);
@@ -737,7 +770,7 @@
                 interaction?.failed();
                 const reason = !response.redirected && payload?.ok === false && (payload.error || payload.message);
                 showActionError(form, reason ||
-                    "Save could not be confirmed. Check your session and the latest mission before retrying.");
+                    "Save could not be confirmed. Check your session and the latest mission before retrying.", reason && payload.field);
                 return;
             }
             const row = form.closest("[data-live-row]");
@@ -748,11 +781,13 @@
             }
             clearConflict(row);
             interaction?.confirmed();
+            let confirmed = payload.message || "Saved.";
             try {
                 await refresh();
             } catch (_refreshError) {
-                showActionError(form, "Saved. Refresh the page to see the latest mission.");
+                confirmed += " Refresh the page to see the latest mission.";
             }
+            showActionSuccess(form, receiptContainer, originalRow?.dataset.liveId, receiptSection, confirmed);
         } catch (_error) {
             interaction?.failed();
             showActionError(form);

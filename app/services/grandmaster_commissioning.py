@@ -15,7 +15,9 @@ from app.services.user_tokens import revoke_unused_email_verification_tokens, re
 
 
 class CommissioningDenied(ValueError):
-    pass
+    def __init__(self, message, field=None):
+        super().__init__(message)
+        self.field = field
 
 
 class CommissioningConflict(ValueError):
@@ -115,9 +117,12 @@ def commission_grandmaster(target_id, *, review_token, current_password, confirm
                 or review.get("grants") != scoped_grant_fingerprint(target.id)):
             raise CommissioningConflict("Account or permission state changed. Review and confirm the current account again.")
         if str(confirmed_target_id).strip() != str(target.id) or confirm_platform_authority != "yes":
-            raise CommissioningDenied(f"Type {target.id} to confirm this NeoApps account and check the platform-wide authority box.")
+            raise CommissioningDenied(
+                f"Type {target.id} to confirm this NeoApps account and check the platform-wide authority box.",
+                "confirmed_target_id" if str(confirmed_target_id).strip() != str(target.id) else "confirm_platform_authority",
+            )
         if not isinstance(reason, str) or not 10 <= len(reason.strip()) <= 1000:
-            raise CommissioningDenied("A commissioning reason of 10–1000 characters is required.")
+            raise CommissioningDenied("A commissioning reason of 10–1000 characters is required.", "reason")
         if not isinstance(current_password, str) or len(current_password) > 1024 or not actor.check_password(current_password):
             raise ReauthenticationFailed("Current password could not be verified. No change was made.")
         before = {"role": target.role, "session_version": target.auth_session_version}

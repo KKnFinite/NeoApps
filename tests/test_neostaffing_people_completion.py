@@ -1,4 +1,5 @@
 """Single-person creation and canonical management scope regression coverage."""
+from datetime import date
 import re
 import unittest
 from urllib.parse import urlparse, parse_qs
@@ -7,6 +8,24 @@ from app.extensions import db
 from app.models import StaffingPerson, StaffingLeadershipAssignment, StaffingTwentyCAffiliation, StaffingReportingRelationship, StaffingUnit
 from app.services import neostaffing as service
 from tests import test_neostaffing_routes as fixtures
+
+
+class SeniorityDateTest(unittest.TestCase):
+    def test_short_year_is_most_recent_matching_calendar_year(self):
+        for entered, expected in (
+            ("08/15/97", date(1997, 8, 15)), ("08/15/04", date(2004, 8, 15)),
+            ("12/31/26", date(2026, 12, 31)), ("01/01/27", date(1927, 1, 1)),
+            ("02/29/00", date(2000, 2, 29)), ("02/29/04", date(2004, 2, 29)),
+            ("02/29/2000", date(2000, 2, 29)), ("1904-02-29", date(1904, 2, 29)),
+        ):
+            with self.subTest(entered=entered):
+                self.assertEqual(service.parse_seniority_date(entered, current_year=2026), expected)
+
+    def test_invalid_dates_are_not_repaired(self):
+        for entered in ("08/15/7", "08/15/997", "08/15/01997", "02/29/25",
+                        "02/29/1900", "04/31/04", "97-08-15", "08/15/0000", "08151997"):
+            with self.subTest(entered=entered), self.assertRaises(ValueError):
+                service.parse_seniority_date(entered, current_year=2026)
 
 
 class PeopleCompletionTest(unittest.TestCase):
@@ -42,6 +61,55 @@ class PeopleCompletionTest(unittest.TestCase):
 
     def new_person(self):
         return StaffingPerson.query.filter_by(employee_id='NEW').one()
+
+    def test_inline_errors_identify_fields_and_leave_no_partial_employee(self):
+        for field, value in (("employee_id", "PRIMARY"), ("first_name", " "),
+                             ("seniority_date", "02/29/1900"), ("phone_number", "555"),
+                             ("twenty_c_secondary", f"{self.sort.id}:{self.primary.id}"),
+                             ("initial_assignment_unit_ids", "999999")):
+            with self.subTest(field=field):
+                response = self.post(inline_create="1", **{field: value})
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(field, response.json["field_errors"])
+                self.assertIsNone(StaffingPerson.query.filter_by(employee_id="NEW").first())
+
+    def test_bulk_inline_dates_share_validation_and_rollback(self):
+        valid = "BULK1\tTest\tOne\t08/15/04\t\tpart_time\tactive"
+        invalid = "BULK2\tTest\tTwo\t04/31/97\t\tpart_time\tactive"
+        url = "/neostaffing/app-management/people/bulk-create"
+        data = dict(inline_create="1", initial_work_area_unit_id=str(self.area.id),
+                    employee_rows=valid + "\n" + invalid)
+        response = self.client.post(url, data=data)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("employee_rows", response.json["field_errors"])
+        self.assertIsNone(StaffingPerson.query.filter_by(employee_id="BULK1").first())
+        data["employee_rows"] = data["employee_rows"].replace("04/31/97", "04/30/97")
+        self.assertTrue(self.client.post(url, data=data).json["ok"])
+        self.assertEqual(StaffingPerson.query.filter_by(employee_id="BULK1").one().seniority_date, date(2004, 8, 15))
+        self.assertEqual(StaffingPerson.query.filter_by(employee_id="BULK2").one().seniority_date, date(1997, 4, 30))
+
+    def test_creation_return_keeps_department_and_roster_filters(self):
+        for flow in ("employee", "management", "bulk"):
+            with self.subTest(flow=flow):
+                filters = dict(people_filter_department_id=str(self.department.id), people_filter_search="Roster",
+                               people_filter_classification="part_time", people_filter_work_area_id="")
+                if flow == "bulk":
+                    response = self.client.post("/neostaffing/app-management/people/bulk-create", data=dict(
+                        **filters, initial_work_area_unit_id=self.area.id, inline_create="1",
+                        employee_rows="BULK3\tTest\tThree\t08/15/04\t\tpart_time\tactive"))
+                else:
+                    response = self.post(
+                        **filters, employee_id="NEW-" + flow, inline_create="1", creation_flow=flow,
+                        initial_work_area_unit_id=str(self.area.id),
+                        classification="part_time" if flow == "employee" else "twenty_c_full_time_supervisor",
+                    )
+                self.assertTrue(response.json["ok"], response.json)
+                parsed = parse_qs(urlparse(response.json["redirect_url"]).query)
+                self.assertEqual(parsed["department_id"], [str(self.department.id)])
+                self.assertEqual(parsed["search"], ["Roster"])
+                self.assertEqual(parsed["classification"], ["part_time"])
+                self.assertNotIn("work_area_id", parsed)
+                self.assertNotIn("person_id", parsed)
 
     def test_twenty_c_requires_primary_and_rejects_invalid_secondary_atomically(self):
         day = service.create_unit({'unit_type':'sort', 'name':'Day'})

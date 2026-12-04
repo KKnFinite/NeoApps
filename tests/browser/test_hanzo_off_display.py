@@ -1,10 +1,12 @@
 """Focused Hanzo OFF display and real revision-refresh regression."""
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from playwright.sync_api import expect
 from tests.browser import test_mobile_drawer as fixtures
+from tests.test_neorain_sort_refresh import configure_sort_window
 from app.extensions import db
 from app.models import (User, SortDateOperation, SortDateMission,
                         NeoScorpionFuelAssignment, NeoScorpionFuelWorkState,
@@ -24,6 +26,9 @@ class HanzoOffDisplayBrowserTest(unittest.TestCase):
                 operation = SortDateOperation(generated_by_user_id=user.id,
                     gateway_id=gateway.id, gateway_code=gateway.code,
                     sort_date=date(2026, 8, 17), sort_name='night', window_minutes=60)
+                _, opening = configure_sort_window(gateway, operation.sort_date)
+                inside = opening.replace(tzinfo=ZoneInfo('America/Chicago')) + timedelta(minutes=15)
+                fixture.app.config['CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE'] = inside
                 db.session.add(operation)
                 db.session.flush()
                 mission = SortDateMission(sort_date_operation_id=operation.id,
@@ -54,6 +59,7 @@ class HanzoOffDisplayBrowserTest(unittest.TestCase):
                 try:
                     page = browser.new_page(viewport=dict(width=1440, height=1000))
                     fixture().login(page)
+                    page.clock.install(time=inside)
                     fixture().ready(page, '/neoscorpion/hanzo')
                     expect(page.locator('[data-hanzo-est-off]')).to_have_text('02:45')
                     expect(page.locator('[data-hanzo-actual-off]')).to_have_text('-')

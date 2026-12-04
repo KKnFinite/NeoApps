@@ -40,6 +40,13 @@
 .mb-missions .planning-mission-actions .table-row-button,
 .mb-missions .planning-mission-actions > a { font: 650 .71rem/1.2 system-ui, sans-serif; min-height: 29px; }
 .mb-missions .planning-tail-swap-form { display: inline-flex; align-items: center; gap: 4px; }
+.mb-missions .planning-tail-swap-form:has(> .form-feedback) { flex-wrap: wrap; }
+.mb-missions .planning-tail-swap-form > .form-feedback { flex-basis: 100%; }
+.mb-missions :is(.planning-swap-field,.planning-review-table) .form-feedback-field {
+    white-space: normal;
+}
+.mb-missions .planning-swap-field { max-width: 11rem; }
+.mb-missions [data-planning-action-receipt] { grid-column: 1 / -1; white-space: normal; }
 .mb-missions .planning-tail-swap-form input.planning-tail-swap-input {
     min-width: 0;
     width: 5.5rem;
