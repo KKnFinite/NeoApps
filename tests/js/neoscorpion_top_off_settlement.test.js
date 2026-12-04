@@ -10,6 +10,7 @@ function harness(action='mark_topping_off') {
     const button={disabled:false};
     const context={AbortController, pendingFuelDataRefresh:false,criticalRefreshKey:'old',stateGeneration:0,
         initialControlValues:new WeakMap(),controlValue:c=>c.value,syncDirtyState:()=>{},
+        showActionFieldError:()=>false,
         window:{setTimeout:fn=>{expire=fn;return 1;},clearTimeout:()=>{}},
         FormData:class {constructor(){this.values=new Map([['action',action],['current_gallons',input.value]]);}get(k){return this.values.get(k);}},
         dispatchFeedback:(_el,msg,state)=>{messages.push(msg); states.push(state);},poll:async()=>{polls++;return false;},

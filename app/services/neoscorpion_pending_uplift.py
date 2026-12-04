@@ -4,6 +4,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from sqlalchemy.orm import joinedload
 from app.extensions import db
+from app.services.form_feedback import FormFieldError
 from app.models import (NeoScorpionPendingUplift,NeoScorpionFuelAssignment,NeoScorpionFuelWorkState,
     NeoScorpionFuelingEvent,NeoScorpionSortTruck,NeoScorpionFuelTruck,NeoScorpionSettings)
 
@@ -201,7 +202,7 @@ def review_handoff(gateway,user,form,*,now_utc=None):
     if not p or p.plan_kind not in CONTINUATIONS or str(p.version)!=str(form.get('expected_version')):
         raise PendingUpliftConflict('Handoff review changed; refresh.')
     reason=(form.get('reason') or '').strip()
-    if not reason:raise ValueError('Enter the physical evidence/review reason.')
+    if not reason:raise FormFieldError('reason', 'Enter the physical evidence/review reason.')
     source=db.session.get(NeoScorpionFuelWorkState,p.parent_work_state_id)
     child=db.session.get(NeoScorpionFuelWorkState,p.promoted_work_state_id)
     now=now_utc or datetime.utcnow()

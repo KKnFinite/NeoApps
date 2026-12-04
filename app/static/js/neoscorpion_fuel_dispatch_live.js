@@ -255,7 +255,9 @@
             const error = preferenceMessage.startsWith("NOT SAVED");
             status.textContent = error ? "NOT SAVED · select again" : preferenceMessage;
             status.title = preferenceMessage;
-            status.classList.toggle("is-error", error);
+            status.classList.add("form-feedback");
+            status.dataset.feedbackState = error ? "error" : preferenceMessage === "SAVED" ? "success" : "";
+            status.setAttribute("role", error ? "alert" : "status");
         });
     }
 
@@ -819,6 +821,31 @@
     };
     const assignmentFeedback = new WeakMap();
     const assignmentFeedbackControl = control => control.closest(".neoscorpion-dispatch-combobox")?.trigger || control;
+    const showActionFieldError = (form, scope, submitted, payload) => {
+        const field = form.elements.namedItem(payload.field || "");
+        if (!field?.willValidate || !scope.contains(field)) return false;
+        const unchanged = field.type === "checkbox"
+            ? submitted.has(field.name) === field.checked
+            : submitted.get(field.name) === field.value;
+        if (!unchanged) return false;
+        if (!assignmentFeedback.has(form)) assignmentFeedback.set(form, window.NeoFormFeedback.attach(form));
+        const control = assignmentFeedbackControl(field);
+        assignmentFeedback.get(form).mark(control, payload.error);
+        window.NeoFormFeedback.focus(control);
+        return true;
+    };
+    root.addEventListener("invalid", event => {
+        const {target: field} = event;
+        const form = field.form;
+        if (!form || !form.matches("[data-dispatch-lifecycle-form], [data-dispatch-truck-card-form]")
+                && !form.closest("[data-assets-workspace]")) return;
+        event.preventDefault();
+        if (!assignmentFeedback.has(form)) assignmentFeedback.set(form, window.NeoFormFeedback.attach(form));
+        const control = assignmentFeedbackControl(field);
+        assignmentFeedback.get(form).mark(control, field.validationMessage);
+        const first = Array.from(form.elements).find(input => input.willValidate && !input.validity.valid);
+        if (field === first) window.NeoFormFeedback.focus(control);
+    }, true);
     for (const eventName of ["input", "change"]) {
         root.addEventListener(eventName, ({target}) => {
             if (target.form) assignmentFeedback.get(target.form)?.clear(assignmentFeedbackControl(target));
@@ -1871,7 +1898,7 @@
         }
     };
 
-    const submitLifecycleAction = async (form, button) => {
+    const submitLifecycleAction = async (form, button, actionScope = form) => {
         if (lifecycleSaving) return;
         if (form.matches("[data-pending-uplift-form]") && button?.value === "retry"
                 && protectedControls().some(control => control.form === form && initialControlValues.get(control) !== controlValue(control))) {
@@ -1879,16 +1906,19 @@
             return;
         }
         const pendingControls = [];
-        let status = form.querySelector("[data-lifecycle-status]");
+        let status = actionScope.querySelector("[data-lifecycle-status]");
         const assetsWorkspace=form.closest('[data-assets-workspace]');
         const accountRow = form.closest(accountRowSelector);
-        if(assetsWorkspace && !status) {
+        const detailId = actionScope.closest('[data-neoscorpion-dispatch-detail-row]')?.id;
+        const receipt = () => detailId && document.getElementById(detailId)?.querySelector('[data-dispatch-action-receipt]');
+        if(!status) {
             status=document.createElement('small');
             status.setAttribute('data-lifecycle-status','');
             status.setAttribute('role','status');
-            form.appendChild(status);
+            actionScope.appendChild(status);
         }
         if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) return;
+        dispatchFeedback(receipt(), "");
         lifecycleSaving = true;
         if (button) button.disabled = true;
         dispatchFeedback(status, "Saving...");
@@ -1908,19 +1938,25 @@
                 });
             }
 
-            const response = await fetch(form.getAttribute("action"), {
+            const response = await fetch(button?.getAttribute("formaction") || form.getAttribute("action"), {
                 method: "POST", body, cache: "no-store", credentials: "same-origin",
                 headers: {"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
             });
             const payload = await response.json().catch(() => ({}));
-            if (!response.ok || payload.ok !== true) throw new Error(payload.error || "Action failed.");
+            if (!response.ok || payload.ok !== true) {
+                if (showActionFieldError(form, actionScope, body, payload)) {
+                    dispatchFeedback(status, "");
+                    return;
+                }
+                throw new Error(payload.error || "Action failed.");
+            }
             confirmed = true;
             lifecycleSaving = false;
             // Accept only the values actually submitted in this action, not
             // newer typing or drafts elsewhere. Resolved review forms can then
             // disappear promptly rather than masquerading as unsaved work.
             Array.from(form.elements).forEach(control=>{
-                if (!control.name || control.type==='hidden' || control.tagName==='BUTTON') return;
+                if (!control.name || control.type==='hidden' || control.tagName==='BUTTON' || !actionScope.contains(control)) return;
                 const submitted=(control.type==='checkbox' || control.type==='radio')
                     ? (body.getAll(control.name).includes(control.value) ? '1':'0') : body.get(control.name);
                 if (submitted===controlValue(control)) initialControlValues.set(control,controlValue(control));
@@ -1931,8 +1967,9 @@
                     .forEach(control => initialControlValues.set(control, controlValue(control)));
             }
             const accountConfirmation = accountRow && accountConfirmations[body.get('action')];
-            dispatchFeedback(status, payload.message || accountConfirmation || (payload.changed ? "Saved" : "No change"),
-                payload.changed === false ? "" : "success");
+            const confirmation = payload.message || accountConfirmation || (payload.changed ? "Saved" : "No change");
+            const feedbackState = payload.changed === false ? "" : "success";
+            dispatchFeedback(status, confirmation, feedbackState);
             if (accountRow && payload.account_html && String(payload.operation_id ?? '') === assetsWorkspace.dataset.assetsOperationId) {
                 const template = document.createElement('template');
                 template.innerHTML = payload.account_html.trim();
@@ -1946,11 +1983,13 @@
             }
             // The existing panel refresh preserves row/details/scroll and defers
             // while another field or the shared Fueler Data modal is in use.
+            if (payload.refresh === false) return;
             pendingFuelDataRefresh = true;
             if (payload.operation_id != null) {
                 observeLiveState(String(payload.operation_id ?? 'none'),Number(payload.revision || 0),String(payload.tail_revision || ''));
                 await handleChangedFingerprint(String(payload.operation_id ?? 'none'),Number(payload.revision || 0),String(payload.tail_revision || ''));
             } else await reloadPage();
+            if (!status?.isConnected || status.closest('[hidden]')) dispatchFeedback(receipt(), confirmation, feedbackState);
         } catch (error) {
             dispatchFeedback(status, confirmed
                 ? "Action confirmed. Live status is unavailable; check it before taking another action."
@@ -1994,6 +2033,10 @@
             const payload = await response.json().catch(() => ({}));
             acknowledged = payload.ok === true || payload.ok === false;
             if (!response.ok || payload.ok !== true) {
+                if (showActionFieldError(form, form, submitted, payload)) {
+                    dispatchFeedback(status, "");
+                    return;
+                }
                 throw new Error(payload.error || "Truck update failed.");
             }
             // A committed mutation is successful even when a draft/dialog defers
@@ -2081,6 +2124,13 @@
         if(topOffForm) {
             event.preventDefault();
             submitTruckCardAction(topOffForm,event.submitter || topOffForm.querySelector('button'));
+            return;
+        }
+        const externalAction = event.submitter?.closest("[data-dispatch-external-action]");
+        if (externalAction) {
+            event.preventDefault();
+            submitLifecycleAction(event.target, externalAction,
+                externalAction.closest("[data-dispatch-action-scope]") || externalAction.parentElement);
             return;
         }
         const lifecycleForm = event.target.closest("[data-dispatch-lifecycle-form]")
