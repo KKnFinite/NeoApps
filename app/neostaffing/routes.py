@@ -2244,15 +2244,24 @@ def _render_org_chart():
     management = staffing_service.management_org_chart_context(
         request.args.get("person_id", "").strip(), selected_unit_id)
     units = management["units"]
+    units_by_id = {unit.id: unit for unit in units}
     selected = management["selected_unit"]
     structure_view = request.args.get("view") == "structure" or request.endpoint == "neostaffing.hierarchy"
+    can_edit_structure = user_can(ORG_CHART_EDIT_STRUCTURE_PERMISSION)
+    if structure_view:
+        while selected and not (selected.active or can_edit_structure):
+            selected = units_by_id.get(selected.parent_id)
+        if not selected and selected_unit_id:
+            roots = [unit for unit in units if unit.unit_type == "sort" and (unit.active or can_edit_structure)]
+            selected = scope["sort"] if scope["sort"] in roots else next(iter(roots), None)
+        management["selected_unit"] = selected
     return _workspace_view(
         "neostaffing/org_chart.html",
         app_role=app_role,
         management=management,
         can_direct_edit=bool(user_can(MANAGEMENT_ASSIGN_PERMISSION) and
             staffing_service.can_user_directly_edit_reporting_relationship(current_user, app_role)),
-        can_edit_structure=user_can(ORG_CHART_EDIT_STRUCTURE_PERMISSION),
+        can_edit_structure=can_edit_structure,
         sorts=[unit for unit in units if unit.unit_type == "sort"],
         operations=[unit for unit in units if unit.unit_type == "operation"],
         work_area_parents=[unit for unit in units if unit.unit_type in {"department", "operation"}],
@@ -2261,9 +2270,9 @@ def _render_org_chart():
         employee_status_labels=staffing_service.EMPLOYEE_STATUS_LABELS,
         unit_path=staffing_service.unit_path,
         structure_view=structure_view,
-        structure_sort=staffing_service.assignment_service.sort_of(selected) if selected else scope["sort"],
+        structure_sort=staffing_service.assignment_service.sort_of(selected, units_by_id) if selected else scope["sort"],
         can_edit_planned_staffing=user_can(PLANNED_STAFFING_EDIT_PERMISSION),
-        selected_unit_version=staffing_service.entity_version(management["selected_unit"]),
+        selected_unit_version=staffing_service.entity_version(selected),
     )
 
 
@@ -2382,12 +2391,12 @@ def toggle_unit_active(unit_id):
 @neostaffing_app_required(permission_key=ORG_CHART_EDIT_STRUCTURE_PERMISSION)
 def delete_unit(unit_id):
     unit = _get_unit(unit_id)
-    parent_id = unit.parent_id
     return _mutate(
         lambda: staffing_service.delete_unit(unit),
         "Staffing unit deleted.",
         "neostaffing.org_chart",
-        _org_chart_return_values(parent_id),
+        {"view": "structure", "unit_id": unit.parent_id or 0},
+        failure_values={"view": "structure", "unit_id": unit.id},
     )
 
 
@@ -2920,7 +2929,7 @@ def _management_review_decisions():
     return decisions
 
 
-def _mutate(callback, success_message, redirect_endpoint, redirect_values=None):
+def _mutate(callback, success_message, redirect_endpoint, redirect_values=None, *, failure_values=None):
     try:
         callback()
         db.session.commit()
@@ -2928,6 +2937,8 @@ def _mutate(callback, success_message, redirect_endpoint, redirect_values=None):
         db.session.rollback()
         message = safe_mutation_error(error, "save Staffing changes")
         flash(message, "error")
+        if failure_values is not None:
+            redirect_values = failure_values
     else:
         flash(success_message, "success")
     return redirect(url_for(redirect_endpoint, **(redirect_values or {})))

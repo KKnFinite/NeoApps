@@ -2375,7 +2375,7 @@ def delete_unit(unit):
     parent = unit.parent
     db.session.delete(unit)
     db.session.flush()
-    if parent in db.session:
+    if parent is not None and parent in db.session:
         db.session.expire(parent, ["children"])
 
 
