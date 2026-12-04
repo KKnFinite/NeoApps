@@ -1,11 +1,12 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import receipts %}
 {% from "neomotherbrain/_planning_macros.html" import planning_parking_cell %}
 
 {% block title %}{{ planning_title }} | NeoApps{% endblock %}
 
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/motherbrain_planning.css', v=config.STATIC_ASSET_VERSION) }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/motherbrain_mission_planning.css', v=config.STATIC_ASSET_VERSION) }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/motherbrain_mission_planning.css', v=config.STATIC_ASSET_VERSION, rev='feedback-191') }}">
 {% set can_import = user_can("neomotherbrain." ~ mission_type ~ "_planning.run") %}
 <section
     class="mb-planning mb-missions panel centered-command-page manage-sort-sidebar-page planning-page planning-page-{{ mission_type }}"
@@ -34,6 +35,7 @@
                 </div>
                 {% include "neonodes/_live_update_status.html" %}
             </header>
+            {{ receipts('planning') }}
             <div class="mb-mission-tools">
                 {% if can_edit %}
                 <a class="action-button" href="{{ url_for('neomotherbrain.new_mission', operation_id=operation.id, mission_type=mission_type) }}">{{ "ADD ARRIVAL" if mission_type == "arrival" else "ADD DEPARTURE" }}</a>
@@ -67,6 +69,7 @@
 
             <section class="mb-section planning-mission-section" aria-labelledby="planning-mission-title">
                 <h2 id="planning-mission-title">CURRENT {{ label|upper }} MISSIONS</h2>
+                <output class="form-feedback" data-planning-action-status hidden></output>
                 <div class="table-wrap">
                     <table class="data-table planning-mission-table">
                         <thead>
@@ -285,6 +288,7 @@
 
             <section class="mb-section planning-review-section" aria-labelledby="planning-review-title">
                 <h2 id="planning-review-title">{{ label|upper }} PLANNING REVIEW</h2>
+                <output class="form-feedback" data-planning-action-status hidden></output>
                 <p class="muted">Unmatched ALP and Flight API records for this Sort.</p>
                 <div class="table-wrap">
                     <table class="data-table planning-review-table">

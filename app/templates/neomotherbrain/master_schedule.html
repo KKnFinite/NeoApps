@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import receipts %}
 {% from "neomotherbrain/_time_inputs.html" import military_time_script %}
 {% from "neomotherbrain/_master_board_rows.html" import arrival_row, departure_row with context %}
 
@@ -83,6 +84,7 @@
                     <a href="#master-departures">Departures <b>{{ departure_schedules|length }}</b></a>
                 </nav>
             </header>
+            {{ receipts('master-schedule') }}
             {% if user_can('neomotherbrain.master_schedule.edit') %}
             <div class="master-save-controls">
                 <button class="action-button" type="button" data-master-save disabled>SAVE CHANGES</button>

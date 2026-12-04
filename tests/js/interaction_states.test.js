@@ -21,15 +21,19 @@ function harness() {
         querySelectorAll() { return []; }
     }
     class Form extends Element {
-        constructor() { super(); this.elements = []; this.method = "POST"; this.action = "/existing-action"; }
+        constructor() { super(); this.elements = []; this.method = "POST"; this.action = "/existing-action"; this.isConnected = true; }
         matches(selector) { return selector === "form[data-interaction-form]" || selector === "[data-live-action]"; }
     }
     const document = {
         addEventListener(type, fn, capture = false) { (listeners[`${type}:${capture}`] ??= []).push(fn); },
         createElement() { return new Element(); },
     };
-    const window = {addEventListener(type, fn) { listeners[type] = [fn]; }};
-    const context = {window, document, HTMLFormElement: Form, FormData: class {},
+    const window = {addEventListener(type, fn) { listeners[type] = [fn]; }, NeoFormFeedback: {
+        status(node, text, state) {
+            if (node) { node.textContent = text; node.dataset.feedbackState = state; }
+        },
+    }};
+    const context = {window, document, HTMLElement: Element, HTMLFormElement: Form, FormData: class {},
         sessionStorage: {getItem: () => null}, fetch: () => { throw Error("unexpected request"); }};
     vm.createContext(context);
     vm.runInContext(script("interaction_states.js"), context);
@@ -106,7 +110,10 @@ for (const outcome of ["success", "rejected", "conflict", "network", "html", "re
         await settle();
         assert.equal(h.form.dataset.interactionState, saved ? "confirmed" : "failed");
         assert.equal(refreshes, saved ? 1 : 0);
-        if (outcome === "refresh-error") assert.match(h.form.children.at(-1).textContent, /^Saved\./);
+        if (outcome === "refresh-error") {
+            assert.match(h.form.children.at(-1).textContent, /^Saved\./);
+            assert.equal(h.form.children.at(-1).dataset.feedbackState, "success");
+        }
         assert.equal(h.form.dataset.liveSubmitting, "false");
         assert.equal(h.submit.getAttribute("aria-disabled"), null);
         assert.equal(requests, 1);

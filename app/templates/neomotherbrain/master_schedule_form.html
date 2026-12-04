@@ -1,11 +1,23 @@
 {% extends "base.html" %}
 {% from "neomotherbrain/_time_inputs.html" import military_time_script, military_time_select %}
+{% from "_form_feedback.html" import feedback, invalid_field %}
 
 {% set is_bulk_edit = mode == "bulk_edit" %}
 {% set is_single_entry = not is_bulk_edit %}
 {% set page_title = "EDIT MASTER FLIGHTS" if is_bulk_edit else ("EDIT MASTER FLIGHT" if mode == "edit" else "ADD MASTER FLIGHT") %}
 
 {% block title %}{{ page_title }} | NeoApps{% endblock %}
+
+{% macro row_invalid(row, field) -%}
+{% if row.field_error and row.field_error.field == field %} {{ invalid_field('row-' ~ row.index ~ '-' ~ field ~ '-error') }}{% endif %}
+{%- endmacro %}
+{% macro row_error(row, field) -%}
+{% if row.field_error and row.field_error.field == field %}{{ feedback(row.field_error|string, 'error', 'row-' ~ row.index ~ '-' ~ field ~ '-error', field=true) }}{% endif %}
+{%- endmacro %}
+{% macro row_time(row, field, required=false) -%}
+{{ military_time_select('row_' ~ row.index ~ '_' ~ field, row[field], required, submitted,
+    row.field_error|string if row.field_error and row.field_error.field == field else '') }}
+{%- endmacro %}
 
 {% macro active_days_field(row, prefix="row_") %}
 <div class="day-chip-grid">
@@ -28,8 +40,10 @@
     maxlength="3"
     pattern="[A-Za-z]{3}"
     autocomplete="off"
+    {{ row_invalid(row, field_name) }}
     {% if is_locked_gateway_airport %}readonly aria-readonly="true" title="{{ label or field_name|title }} is fixed to the current gateway"{% endif %}
 >
+{{ row_error(row, field_name) }}
 {% endmacro %}
 
 {% macro hidden_airport(row, field_name) %}
@@ -37,7 +51,7 @@
 {% endmacro %}
 
 {% macro aircraft_type_field(row) %}
-<select name="row_{{ row.index }}_aircraft_type">
+<select name="row_{{ row.index }}_aircraft_type"{{ row_invalid(row, 'aircraft_type') }}>
     <option value="" {% if not row.aircraft_type %}selected{% endif %}>AC Type</option>
     {% for aircraft_type in aircraft_type_options %}
         {% if aircraft_type %}
@@ -45,15 +59,17 @@
         {% endif %}
     {% endfor %}
 </select>
+{{ row_error(row, 'aircraft_type') }}
 {% endmacro %}
 
 {% macro wave_field(row) %}
 {% set selected_wave = row.wave|wave_label %}
-<select name="row_{{ row.index }}_wave">
+<select name="row_{{ row.index }}_wave"{{ row_invalid(row, 'wave') }}>
     {% for wave_value, wave_label in wave_options %}
     <option value="{{ wave_value }}" {% if selected_wave == wave_value %}selected{% endif %}>{{ wave_label }}</option>
     {% endfor %}
 </select>
+{{ row_error(row, 'wave') }}
 {% endmacro %}
 
 {% macro schedule_row(row) %}
@@ -68,21 +84,24 @@
         </label>
     </td>
     <td>
-        <select name="row_{{ row.index }}_sort_name">
+        <select name="row_{{ row.index }}_sort_name"{{ row_invalid(row, 'sort_name') }}>
             {% for sort_value, sort_label in sort_name_options %}
             <option value="{{ sort_value }}" {% if row.sort_name == sort_value %}selected{% endif %}>{{ sort_label }}</option>
             {% endfor %}
         </select>
+        {{ row_error(row, 'sort_name') }}
     </td>
     <td>
-        <select name="row_{{ row.index }}_mission_type">
+        <select name="row_{{ row.index }}_mission_type"{{ row_invalid(row, 'mission_type') }}>
             {% for mission_value, mission_label in mission_type_options %}
             <option value="{{ mission_value }}" {% if row.mission_type == mission_value %}selected{% endif %}>{{ mission_label }}</option>
             {% endfor %}
         </select>
+        {{ row_error(row, 'mission_type') }}
     </td>
     <td>
-        <input type="text" name="row_{{ row.index }}_flight_number" value="{{ row.flight_number }}" maxlength="8" autocomplete="off">
+        <input type="text" name="row_{{ row.index }}_flight_number" value="{{ row.flight_number }}" maxlength="8" autocomplete="off" {{ row_invalid(row, 'flight_number') }}>
+        {{ row_error(row, 'flight_number') }}
     </td>
     <td>{{ aircraft_type_field(row) }}</td>
     <td>
@@ -92,10 +111,10 @@
         {{ airport_input(row, "destination", "Destination") }}
     </td>
     <td>{{ active_days_field(row) }}</td>
-    <td>{{ military_time_select("row_" ~ row.index ~ "_planned_time_local", row.planned_time_local) }}</td>
+    <td>{{ row_time(row, 'planned_time_local') }}</td>
     <td>{{ wave_field(row) }}</td>
-    <td>{{ military_time_select("row_" ~ row.index ~ "_pure_pull_time_local", row.pure_pull_time_local) }}</td>
-    <td>{{ military_time_select("row_" ~ row.index ~ "_mix_pull_time_local", row.mix_pull_time_local) }}</td>
+    <td>{{ row_time(row, 'pure_pull_time_local') }}</td>
+    <td>{{ row_time(row, 'mix_pull_time_local') }}</td>
     <td>
         <button class="table-row-button table-row-delete-button" type="button" data-remove-schedule-row aria-label="Remove row">&times;</button>
     </td>
@@ -127,11 +146,12 @@
     {% else %}
     <label class="master-field-sort">
         <span>SORT</span>
-        <select name="row_{{ row.index }}_sort_name">
+        <select name="row_{{ row.index }}_sort_name"{{ row_invalid(row, 'sort_name') }}>
             {% for sort_value, sort_label in sort_name_options %}
             <option value="{{ sort_value }}" {% if row.sort_name == sort_value %}selected{% endif %}>{{ sort_label }}</option>
             {% endfor %}
         </select>
+        {{ row_error(row, 'sort_name') }}
     </label>
     {% endif %}
     <label class="master-active-days-field">
@@ -140,7 +160,8 @@
     </label>
     <label class="master-field-flight">
         <span>FLIGHT NUMBER</span>
-        <input type="text" name="row_{{ row.index }}_flight_number" value="{{ row.flight_number }}" maxlength="8" autocomplete="off">
+        <input type="text" name="row_{{ row.index }}_flight_number" value="{{ row.flight_number }}" maxlength="8" autocomplete="off" {{ row_invalid(row, 'flight_number') }}>
+        {{ row_error(row, 'flight_number') }}
     </label>
     <label class="master-field-ac-type">
         <span>AC Type</span>
@@ -161,7 +182,7 @@
     {% endif %}
     <label class="master-time-field">
         <span data-master-scheduled-label>{{ "STA" if row.mission_type == "arrival" else "STD" }}</span>
-        {{ military_time_select("row_" ~ row.index ~ "_planned_time_local", row.planned_time_local, True) }}
+        {{ row_time(row, 'planned_time_local', true) }}
     </label>
     <label class="master-field-wave">
         <span>WAVE</span>
@@ -170,11 +191,11 @@
     {% if row.mission_type == "departure" %}
     <label class="master-pull-field" data-departure-only>
         <span>PURE PULL</span>
-        {{ military_time_select("row_" ~ row.index ~ "_pure_pull_time_local", row.pure_pull_time_local) }}
+        {{ row_time(row, 'pure_pull_time_local') }}
     </label>
     <label class="master-pull-field" data-departure-only>
         <span>MIX PULL</span>
-        {{ military_time_select("row_" ~ row.index ~ "_mix_pull_time_local", row.mix_pull_time_local) }}
+        {{ row_time(row, 'mix_pull_time_local') }}
     </label>
     {% endif %}
 </div>
@@ -186,11 +207,12 @@
     <header class="mb-heading"><div><p>{{ gateway.code }} · Master Schedule</p><h1>{{ page_title|title }}</h1></div></header>
     {% if is_bulk_edit %}<p class="muted">Save changes to recurring flights together.</p>{% endif %}
 
-    <form class="{{ 'master-schedule-single-form' if is_single_entry else 'master-schedule-bulk-form' }}" method="post" data-next-row-index="{{ rows|length }}" data-current-gateway-code="{{ gateway.code }}">
+    <form class="{{ 'master-schedule-single-form' if is_single_entry else 'master-schedule-bulk-form' }}" method="post" data-field-validation data-next-row-index="{{ next_index }}" data-current-gateway-code="{{ gateway.code }}">
         {% set view_only = not user_can('neomotherbrain.master_schedule.edit') %}
         {% if view_only %}<fieldset class="mb-fields mb-readonly" disabled><legend>View only</legend>{% endif %}
         {% if is_single_entry %}
         {{ single_entry_form(rows[0]) }}
+        {{ feedback(form_error, 'error') }}
         <div class="action-row">
             <button class="action-button" type="submit" data-master-save-button>{{ "SAVE ARRIVAL" if rows[0].mission_type == "arrival" else "SAVE DEPARTURE" }}</button>
             <a class="action-button action-button-secondary" href="{{ url_for('neomotherbrain.master_schedule') }}">BACK TO MASTER SCHEDULE</a>
@@ -227,6 +249,7 @@
             {{ schedule_row(blank_row) }}
         </template>
 
+        {{ feedback(form_error, 'error') }}
         <div class="action-row">
             <button class="action-button" type="button" data-add-schedule-row>ADD ANOTHER ROW</button>
             <button class="action-button" type="submit">SAVE ROWS</button>
