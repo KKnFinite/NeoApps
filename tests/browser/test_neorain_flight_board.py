@@ -231,6 +231,32 @@ class FlightBoardBrowserTest(unittest.TestCase):
             page.clock.fast_forward(60000)
             self.assertEqual(api, [])
 
+            page.clock.set_system_time(start)
+            fixture().ready(page, "/neorain/outbound")
+            tools = board.locator("#rain-tail-tools")
+            tools.locator("summary").click()
+            spare = tools.locator("form:has([value=add_spare])")
+            tail = spare.locator("[name=tail_number]")
+            tail.fill("N989UP")
+            with page.expect_navigation(wait_until="load"):
+                spare.get_by_role("button", name="Add Spare").click()
+            saved_tail = tools.locator("form").filter(has_text="N989UP")
+            expect(saved_tail.get_by_text("Tail state saved.")).to_have_css("color", "rgb(162, 242, 196)")
+            tail.fill("N989UP")
+            spare.locator("[name=aircraft_type]").select_option("767")
+            spare.locator("[name=parking_position]").fill("A02")
+            spare.get_by_role("button", name="Add Spare").click()
+            expect(spare.locator("[name=tail_number] + .form-feedback-field")).to_have_css(
+                "color", "rgb(255, 176, 184)")
+            expect(tail).to_be_focused()
+            expect(tail).to_have_value("N989UP")
+            expect(spare.locator("[name=aircraft_type]")).to_have_value("767")
+            expect(spare.locator("[name=parking_position]")).to_have_value("A02")
+            with page.expect_navigation(wait_until="load"):
+                saved_tail.get_by_role("button", name="Clear Spare").click()
+            expect(saved_tail.get_by_text("Tail state saved.")).to_have_css("color", "rgb(162, 242, 196)")
+            expect(saved_tail.get_by_role("button", name="Mark Spare")).to_be_visible()
+
             fixture().ready(page, "/neorain/flights")
             expect(selector.locator("[aria-current=page]")).to_have_text("Departures")
             if mobile:

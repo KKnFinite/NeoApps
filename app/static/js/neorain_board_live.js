@@ -130,6 +130,53 @@
         });
         root.addEventListener("input", () => { notice.hidden = true; });
     }
+    function bindBoardForms(root) {
+        const fieldsByForm = new WeakMap();
+        if (location.hash === "#rain-tail-tools") root.querySelector("#rain-tail-tools")?.setAttribute("open", "");
+        root.addEventListener("input", event => fieldsByForm.get(event.target.form)?.clear(event.target));
+        root.addEventListener("submit", async event => {
+            const form = event.target;
+            const output = form.querySelector("[data-rain-form-feedback]");
+            const feedback = window.NeoFormFeedback;
+            if (!output || !feedback) return;
+            event.preventDefault();
+            if (form.dataset.rainFormSaving) return;
+            const fields = fieldsByForm.get(form) || feedback.attach(form);
+            fieldsByForm.set(form, fields);
+            fields.clearAll();
+            form.closest("[data-neorain-crew-collapse]")?.setAttribute("data-neorain-crew-dirty", "true");
+            form.closest(".neorain-mission-tools")?.setAttribute("data-tools-edited", "");
+            form.dataset.rainFormSaving = "true";
+            const draft = new FormData(form);
+            const submit = event.submitter;
+            if (submit?.name) draft.append(submit.name, submit.value);
+            if (submit) submit.disabled = true;
+            feedback.status(output, "Saving…");
+            try {
+                const response = await fetch(form.getAttribute("action"), {method: "POST", body: draft,
+                    credentials: "same-origin", headers: {Accept: "application/json"}});
+                const result = await response.json();
+                if (response.ok && result.ok) {
+                    history.replaceState(history.state, "", result.location);
+                    location.reload();
+                    return;
+                }
+                const control = result.field && form.querySelector('[name="' + CSS.escape(result.field) + '"]');
+                if (control) {
+                    fields.mark(control, result.error);
+                    feedback.focus(control);
+                    feedback.status(output, "");
+                } else {
+                    feedback.status(output, result.error || "Unable to save.", "error");
+                }
+            } catch (_) {
+                feedback.status(output, "The save could not be confirmed. Check the current values before retrying.", "error");
+            } finally {
+                delete form.dataset.rainFormSaving;
+                if (submit) submit.disabled = false;
+            }
+        });
+    }
     function applyArrivalValues(row, data) {
         row.dataset.rainArrivalTone = data.variance_color || "";
         row.classList.toggle("neorain-inbound-row--blocked-in", Boolean(data.block_in));
@@ -184,6 +231,7 @@
     }
     function start(root, initial) {
         bindDirectionSwitch(root);
+        bindBoardForms(root);
         const board = root.dataset.neorainBoardPage;
         root.addEventListener("neorain:late-summary", ({detail}) => {
             if (!detail?.flightData) return;
