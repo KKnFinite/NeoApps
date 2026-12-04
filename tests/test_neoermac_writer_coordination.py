@@ -169,7 +169,7 @@ class CoordinatedWriters(unittest.TestCase):
                                        .values(sort_window_end_local=OPEN.time().replace(tzinfo=None)))
                     db.session.commit()
                 checkouts.clear()
-                for url in urls:
+                for url in [*urls, state_path("view-outbound")]:
                     packet = client.get(url).get_json()
                     self.assertEqual(set(packet), {"ok", "changed", "refresh"})
                     self.assertFalse(packet["refresh"]["auto_refresh_enabled"])

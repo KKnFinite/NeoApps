@@ -77,7 +77,8 @@
             throw new Error(payload.error || "Upcoming Pulls live refresh failed.");
         }
 
-        if (payload.refresh?.reason === "outside_sort_window" && payload.refresh.auto_refresh_enabled === false) {
+        if (payload.refresh?.auto_refresh_enabled === false &&
+            ["outside_sort_window", "unknown_sort_scope"].includes(payload.refresh.reason)) {
             applyRefreshStatus(payload.refresh);
             return;
         }

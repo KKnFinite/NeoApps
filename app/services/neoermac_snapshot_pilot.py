@@ -522,6 +522,7 @@ def refresh_for_lifecycle(refresh, state):
     label = {
         "finalized": "Finalized · reload to check for operational changes",
         "outside_sort_window": "Live updates off - outside physical Sort hours",
+        "unknown_sort_scope": "Reload this screen to verify the current Sort",
         "archived": "Sort archived",
     }.get(state, refresh.get("message", "Live updates off"))
     return {**refresh, "auto_refresh_enabled": False, "resume_at_ms": None,
@@ -571,14 +572,15 @@ def stop_closed_browser_request():
     The signed session scope can only stop a read. Serving any operational
     content still requires the regular session, gateway and node authorization.
     """
-    if (not coordinated()
-            or request.method != "GET" or request.endpoint not in STATE_ENDPOINTS
-            or "snapshot_operation" not in request.args):
+    if not coordinated() or request.method != "GET" or request.endpoint not in STATE_ENDPOINTS:
+        return None
+    if "snapshot_operation" not in request.args and not current_app.config.get("NEOERMAC_COORDINATED_PILOT"):
+        # Legacy unscoped calls are exercised by the isolated prototype only.
         return None
     operation = request.args.get("snapshot_operation", type=int)
     scope = browser_session.get("ermac_screen_scopes", {}).get(str(operation))
     if not scope or scope[0] != browser_session.get("_user_id"):
-        return _private(ok=True, changed=False, refresh=refresh_for_lifecycle({}, "outside_sort_window"))
+        return _private(ok=True, changed=False, refresh=refresh_for_lifecycle({}, "unknown_sort_scope"))
     window, _ = local_window(scope[1], operation)
     if not window or not window[0] <= clock(None) < window[1]:
         return _private(ok=True, changed=False, refresh=refresh_for_lifecycle({}, "outside_sort_window"))
