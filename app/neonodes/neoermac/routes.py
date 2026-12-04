@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from app.auth.decorators import gateway_node_required
 from app.neonodes.landing import node_landing
 from app.extensions import db
+from app.services.form_feedback import flash_form_feedback
 from app.services.operator_errors import safe_mutation_error
 from app.neonodes.neoermac import bp
 from app.services.access_control import (
@@ -277,7 +278,7 @@ def upcoming_pulls_actual():
         return jsonify(ok=True, filled=filled)
     except ValueError as exc:
         db.session.rollback()
-        return jsonify(ok=False, error=str(exc)), 409 if isinstance(exc, DoorPullConflict) else 400
+        return jsonify(ok=False, error=str(exc), field=getattr(exc, "field", None)), 409 if isinstance(exc, DoorPullConflict) else 400
     except Exception:
         db.session.rollback()
         current_app.logger.exception("Upcoming Pulls actual save failed")
@@ -301,13 +302,16 @@ def building_lineup():
 
         try:
             save_building_lineup(gateway, request.form)
-        except ValueError as exc:
+            db.session.commit()
+        except (ValueError, IntegrityError) as exc:
             db.session.rollback()
-            flash(str(exc), "error")
-            return _building_lineup_response(gateway, access, status_code=409 if isinstance(exc, LineupConflict) else 400)
+            return _building_lineup_response(
+                gateway, access, status_code=409 if isinstance(exc, LineupConflict) else 400,
+                lineup_draft=request.form, lineup_error=safe_mutation_error(exc, "save Building Lineup"),
+                lineup_error_field=getattr(exc, "field", None),
+            )
 
-        db.session.commit()
-        flash("BUILDING LINEUP SAVED.", "success")
+        flash_form_feedback("ermac-lineup", "BUILDING LINEUP SAVED.")
         return redirect(url_for("neoermac.building_lineup"))
 
     if not access["can_view"]:
@@ -499,6 +503,7 @@ def door_view():
             return response
 
         action = request.form.get("action")
+        request_id = request.form.get("request_id", type=int)
         try:
             if action == "save_pulls":
                 save_door_pulls(
@@ -508,7 +513,7 @@ def door_view():
                     supervised_doors=_current_user_supervised_doors(gateway),
                     apply_to_both=_apply_pulls_to_both(request.form.get("apply_to_both")),
                 )
-                flash("DOOR PULLS SAVED.", "success")
+                receipt, message = "ermac-door-pulls", "DOOR PULLS SAVED."
             elif action == "save_uld_request":
                 request_door = request.form.get("request_door", selected_door)
                 save_uld_request(
@@ -517,29 +522,36 @@ def door_view():
                     request.form,
                     requested_by_user_id=current_user.id,
                 )
-                flash("ULD REQUEST UPDATED.", "success")
+                receipt, message = "ermac-uld-new", "ULD REQUEST UPDATED."
             elif action == "edit_uld_request":
                 request_door = request.form.get("request_door", selected_door)
                 edit_door_uld_request(gateway, request_door, request.form)
-                flash("ULD REQUEST EDITED.", "success")
+                receipt, message = "ermac-uld-requests", "ULD REQUEST EDITED."
             elif action == "delete_uld_request":
                 request_door = request.form.get("request_door", selected_door)
                 delete_door_uld_request(gateway, request_door, request.form)
-                flash("ULD REQUEST CANCELLED.", "success")
+                receipt, message = "ermac-uld-requests", "ULD REQUEST CANCELLED."
             else:
                 raise ValueError("Unknown Door View action.")
-        except ValueError as exc:
+            db.session.commit()
+        except (ValueError, IntegrityError) as exc:
             db.session.rollback()
-            flash(str(exc), "error")
+            pull_indices = {}
+            if action == "save_pulls":
+                pull_indices = {request.form.get(name): name.removeprefix("mission_id_")
+                                for name in request.form if name.startswith("mission_id_")}
             response, _changed = _door_view_response(
                 gateway,
                 access,
                 selected_door,
                 status_code=409 if isinstance(exc, DoorPullConflict) else 400,
+                door_draft=request.form, door_error=safe_mutation_error(exc, "save Door View"),
+                door_error_field=getattr(exc, "field", None), door_request_id=request_id,
+                pull_draft_indices=pull_indices,
             )
             return response
 
-        db.session.commit()
+        flash_form_feedback(receipt, message)
         if selected_door:
             return redirect(url_for("neoermac.door_view", door=selected_door))
         return redirect(url_for("neoermac.door_view"))
@@ -646,12 +658,17 @@ def door_view_supervision():
             get_outbound_door_options(),
             active_door=request.form.get("active_door", ""),
         )
-    except ValueError as exc:
+    except (ValueError, IntegrityError) as exc:
         db.session.rollback()
-        flash(str(exc), "error")
-        return redirect(url_for("neoermac.door_view"))
+        response, _ = _door_view_response(
+            gateway, access, request.form.get("active_door", ""), status_code=400,
+            supervision_draft=request.form.getlist("doors"),
+            supervision_error=safe_mutation_error(exc, "save supervised doors"),
+        )
+        return response
 
     db.session.commit()
+    flash_form_feedback("ermac-door-supervision", "SUPERVISED DOORS SAVED.")
     active_door = supervision["active_door"]
     if active_door:
         return redirect(url_for("neoermac.door_view", door=active_door))
@@ -851,7 +868,7 @@ def _placeholder_page(title):
     )
 
 
-def _building_lineup_response(gateway, access, rows=None, status_code=200):
+def _building_lineup_response(gateway, access, rows=None, status_code=200, **feedback):
     if rows is None:
         rows = get_building_lineup_rows(gateway, initialize=False)
     destination_choices, pull_time_lookup = lineup_flight_options(gateway)
@@ -873,11 +890,12 @@ def _building_lineup_response(gateway, access, rows=None, status_code=200):
             gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY
         ),
         building_lineup_revision=upcoming_pulls_revision(gateway, include_lineup_choices=True),
+        **feedback,
     )
     return response, status_code
 
 
-def _door_view_response(gateway, access, selected_door, status_code=200):
+def _door_view_response(gateway, access, selected_door, status_code=200, **feedback):
     canonical_door_options = get_outbound_door_options()
     operation = current_door_view_operation(gateway)
     supervision = door_supervision_for_user(
@@ -961,6 +979,7 @@ def _door_view_response(gateway, access, selected_door, status_code=200):
             canonical_door_options=canonical_door_options,
             supervised_doors=supervision["selected_doors"],
             **context,
+            **feedback,
         ),
         status_code,
     )

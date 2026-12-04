@@ -9,6 +9,7 @@ from itsdangerous import BadSignature, URLSafeSerializer
 from sqlalchemy import func, literal, or_, select, text, union_all
 
 from app.services.departure_labels import departure_occurrences, destination_label
+from app.services.form_feedback import FormFieldError
 from app.extensions import db
 from app.models import (
     Gateway,
@@ -480,13 +481,11 @@ def save_door_pulls(
             ):
                 continue
             no_pull = form_data.get(f"{field['no_field']}_{index}") == "on"
-            actual_value = (
-                None
-                if no_pull
-                else _parse_optional_time(
-                    form_data.get(f"{field['actual_field']}_{index}")
-                )
-            )
+            actual_name = f"{field['actual_field']}_{index}"
+            try:
+                actual_value = None if no_pull else _parse_optional_time(form_data.get(actual_name))
+            except ValueError as exc:
+                raise FormFieldError(actual_name, str(exc)) from exc
             mission, originals = _validate_pull_edit(
                 bundle, selected_door, destination, field,
                 form_data.get(f"operation_id_{index}"),
@@ -727,9 +726,9 @@ def save_uld_request(
 ):
     selected_door = normalize_door(selected_door)
     if not selected_door:
-        raise ValueError("Select a door.")
+        raise FormFieldError("request_door", "Select a door.")
     if selected_door not in get_door_options(gateway):
-        raise ValueError(f"{selected_door} is not available.")
+        raise FormFieldError("request_door", f"{selected_door} is not available.")
 
     return update_uld_request_from_form(
         gateway,

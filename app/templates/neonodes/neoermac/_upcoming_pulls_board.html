@@ -35,7 +35,7 @@
                                 aria-label="{{ pull.destination }} {{ pull.pull_type }} actual time"
                                 title="Fill missing {{ pull.pull_type }} times across all assigned doors, East and West">
                         </label>
-                        <span data-upcoming-save-status role="status" aria-live="polite"></span>
+                        <span class="form-feedback" data-upcoming-save-status role="status" hidden></span>
                     </form>
                     {% endif %}
                 </li>
