@@ -59,5 +59,31 @@
         }
     };
 
-    window.NeoSektorLive = { poll, renderStatus, insideSort };
+    function editFeedback(root) {
+        const receipts = new WeakMap();
+        let fields;
+        const fieldErrors = () => (fields ||= window.NeoFormFeedback.attach(root));
+        const clear = control => {
+            receipts.get(control)?.remove();
+            fields?.clear(control);
+        };
+        for (const type of ["input", "change"]) {
+            root.addEventListener(type, event => clear(event.target), true);
+        }
+        return (control, message, state) => {
+            if (!control) return;
+            clear(control);
+            if (state === "error" && control.matches('input, select, textarea')) {
+                fieldErrors().mark(control, message);
+                return;
+            }
+            const receipt = receipts.get(control) || document.createElement("span");
+            receipt.className = "form-feedback form-feedback-field";
+            control.after(receipt);
+            receipts.set(control, receipt);
+            window.NeoFormFeedback.status(receipt, message, state);
+        };
+    }
+
+    window.NeoSektorLive = { poll, renderStatus, insideSort, editFeedback };
 })();

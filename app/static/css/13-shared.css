@@ -411,10 +411,10 @@ body.blueprint-neosektor.neosektor-fixed-header .nav a {
 .blueprint-neosektor .wave-metrics span,
 .blueprint-neosektor .counter-card > span,
 .blueprint-neosektor .bay-heading span,
-.blueprint-neosektor .tunnel-metric span,
+.blueprint-neosektor .tunnel-metric span:not(.form-feedback),
 .blueprint-neosektor .tunnel-readonly-card span,
-.blueprint-neosektor .tunnel-bay-card span,
-.blueprint-neosektor .tunnel-setting-card span,
+.blueprint-neosektor .tunnel-bay-card span:not(.form-feedback),
+.blueprint-neosektor .tunnel-setting-card span:not(.form-feedback),
 .blueprint-neosektor .view-bay-card span {
     color: rgba(238, 246, 255, 0.66);
     font-size: 0.62rem;
@@ -470,6 +470,14 @@ body.blueprint-neosektor.neosektor-fixed-header .nav a {
     align-items: center;
     gap: 4px;
     margin-top: 4px;
+}
+
+.blueprint-neosektor .counter-control:has(> .form-feedback) > button:last-of-type {
+    grid-area: 1 / -2;
+}
+
+.blueprint-neosektor .counter-control > .form-feedback {
+    grid-column: 1 / -1;
 }
 
 .blueprint-neosektor .counter-control button,
@@ -2785,11 +2793,11 @@ body.blueprint-neosektor.neosektor-live-counts-page .neosektor-live-shell > .cou
 
 .blueprint-neosektor .neosektor-discharge-queue-head span,
 .blueprint-neosektor .neosektor-discharge-detail-head span,
-.blueprint-neosektor .neosektor-discharge-send-panel span,
+.blueprint-neosektor .neosektor-discharge-send-panel span:not(.form-feedback),
 .blueprint-neosektor .neosektor-discharge-events h2,
 .neosektor-discharge-queue-head span,
 .neosektor-discharge-detail-head span,
-.neosektor-discharge-send-panel span,
+.neosektor-discharge-send-panel span:not(.form-feedback),
 .neosektor-discharge-events h2 {
     margin: 0;
     color: rgba(238, 246, 255, 0.68);

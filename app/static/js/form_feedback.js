@@ -19,7 +19,8 @@
 
   function attach(form) {
     const errors = new Map();
-    for (const control of form.elements) {
+    const controls = form.elements || form.querySelectorAll('input, select, textarea');
+    for (const control of controls) {
       if (control.getAttribute('aria-invalid') !== 'true') continue;
       const error = control.nextElementSibling;
       if (error?.matches('.form-feedback-field')) errors.set(control, error);

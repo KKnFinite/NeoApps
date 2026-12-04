@@ -72,7 +72,7 @@ function harness(name) {
     let finish, fail;
     const context = {
         URL, window: {location: {href: 'https://neo.test/neosektor/'}},
-        stateUrl: '/state?side=east', currentRevision: 'r1', mutationEpoch: 0,
+        stateUrl: '/state?side=east', currentRevision: 'r1', mutationEpoch: 0, leaving: false,
         fetch(url, options) {
             calls.push({url, options});
             return new Promise((resolve, reject) => { finish = resolve; fail = reject; });
