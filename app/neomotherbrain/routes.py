@@ -23,7 +23,7 @@ from app.auth.decorators import gateway_node_required
 from app.auth.permissions import can_manage_system
 from app.extensions import db
 from app.services.operator_errors import safe_mutation_error
-from app.services.form_feedback import flash_form_feedback
+from app.services.form_feedback import FormFieldError, flash_form_feedback
 from app.models import (
     FlightApiReviewItem,
     MasterFlightSchedule,
@@ -3398,21 +3398,24 @@ def new_mission(operation_id):
             db.session.flush()
             _sync_tail_state_and_crew_slots(mission)
             if parking:
-                _assign_new_departure_parking(gateway, mission, parking)
+                try:
+                    _assign_new_departure_parking(gateway, mission, parking)
+                except ParkingPlanError as error:
+                    raise FormFieldError("parking_position", str(error)) from error
             db.session.commit()
         except ValueError as error:
             db.session.rollback()
-            flash(str(error), "error")
-            return _render_mission_form(operation, form, "new"), 400
+            return _render_mission_form(operation, form, "new", error=error), 400
         except IntegrityError:
             db.session.rollback()
-            flash("The flight, tail, or parking position changed during the save. Review and try again.", "error")
-            return _render_mission_form(operation, form, "new"), 409
+            return _render_mission_form(operation, form, "new", error=(
+                "The flight, tail, or parking position changed during the save. Review and try again."
+            )), 409
 
         message = "Manual mission created."
         if parking:
             message += f" {mission.assigned_tail_number} parked at {parking}."
-        flash(message, "info")
+        flash_form_feedback("mission", message)
         return_endpoint = _new_mission_return_endpoint(operation, mission.mission_type)
         if return_endpoint:
             return redirect(url_for(return_endpoint))
@@ -3493,19 +3496,22 @@ def edit_mission(operation_id, mission_id):
         try:
             _apply_mission_form(mission, operation, form)
             _raise_for_duplicate_operation_flight_number(operation, mission)
+            db.session.flush()
+            _sync_tail_state_and_crew_slots(
+                mission,
+                old_tail_number=old_tail_number,
+                old_aircraft_type=old_aircraft_type,
+            )
+            db.session.commit()
         except ValueError as error:
             db.session.rollback()
-            flash(str(error), "error")
-            return _render_mission_form(operation, form, "edit", mission), 400
-
-        db.session.flush()
-        _sync_tail_state_and_crew_slots(
-            mission,
-            old_tail_number=old_tail_number,
-            old_aircraft_type=old_aircraft_type,
-        )
-        db.session.commit()
-        flash("Mission updated.", "info")
+            return _render_mission_form(operation, form, "edit", mission, error=error), 400
+        except IntegrityError:
+            db.session.rollback()
+            return _render_mission_form(operation, form, "edit", mission, error=(
+                "The mission changed during the save. Review the current flight and try again."
+            )), 409
+        flash_form_feedback("mission", "Mission updated.")
         return redirect(
             url_for(
                 "neomotherbrain.mission_detail",
@@ -5618,22 +5624,26 @@ def _active_days_value(active_days):
     return ",".join(day for day, _label in ACTIVE_DAY_OPTIONS if day in selected_days)
 
 
-def _parse_time(value, label):
+def _validation_error(message, field):
+    return FormFieldError(field, message) if field else ValueError(message)
+
+
+def _parse_time(value, label, *, field=None):
     value = (value or "").strip()
     if not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", value):
-        raise ValueError(f"{label} must use HH:MM military format.")
+        raise _validation_error(f"{label} must use HH:MM military format.", field)
     try:
         return datetime.strptime(value, "%H:%M").time()
     except (TypeError, ValueError):
-        raise ValueError(f"{label} must use HH:MM military format.") from None
+        raise _validation_error(f"{label} must use HH:MM military format.", field) from None
 
 
-def _parse_optional_time(value, label):
+def _parse_optional_time(value, label, *, field=None):
     value = (value or "").strip()
     if not value:
         return None
 
-    return _parse_time(value, label)
+    return _parse_time(value, label, field=field)
 
 
 def _time_value_from_form(source, name):
@@ -5725,9 +5735,9 @@ def _normalize_airport_code(value, label):
     return code
 
 
-def _render_mission_form(operation, form, mode, mission=None, conflict=None):
+def _render_mission_form(operation, form, mode, mission=None, conflict=None, *, error=None):
     current_values = _mission_form_from_model(mission) if mission else {}
-    original_values = request.form.get("original_values") if conflict else None
+    original_values = request.form.get("original_values")
     if not original_values:
         original_values = json.dumps(
             {
@@ -5755,9 +5765,12 @@ def _render_mission_form(operation, form, mode, mission=None, conflict=None):
         operation=operation,
         wave_options=WAVE_OPTIONS,
         conflict=conflict,
+        field_error=error.field if isinstance(error, FormFieldError) else None,
+        error_message=str(error) if error else "",
+        submitted=request.form if request.method == "POST" else {},
         expected_version=(
             request.form.get("expected_version", "")
-            if conflict
+            if request.method == "POST"
             else entity_version(mission) if mission else ""
         ),
         original_values=original_values,
@@ -5864,14 +5877,19 @@ def _apply_mission_form(mission, operation, form):
     assigned_tail_number = form["assigned_tail_number"].strip().upper() or None
 
     if mission_type not in MISSION_TYPES:
-        raise ValueError("Mission type must be arrival or departure.")
+        raise FormFieldError("mission_type", "Mission type must be arrival or departure.")
     if wave not in WAVES:
-        raise ValueError("Wave must be 1 or 2.")
+        raise FormFieldError("wave", "Wave must be 1 or 2.")
 
-    if not all((flight_number, origin, destination)):
-        raise ValueError("Flight number, origin, and destination are required.")
+    for field, label, value in (
+        ("flight_number", "Flight number", flight_number),
+        ("origin", "Origin", origin),
+        ("destination", "Destination", destination),
+    ):
+        if not value:
+            raise FormFieldError(field, f"{label} is required.")
 
-    planned_time_local = _parse_time(form["planned_time_local"], "Planned time")
+    planned_time_local = _parse_time(form["planned_time_local"], "Planned time", field="planned_time_local")
     planned_datetime_local = sort_datetime_for_local_time(
         operation.sort_date,
         operation.sort_name,
@@ -5902,11 +5920,13 @@ def _apply_mission_form(mission, operation, form):
     mission.eta_datetime_utc = _parse_optional_datetime(
         form["eta_datetime_utc"],
         "ETA UTC",
+        field="eta_datetime_utc",
     )
     mission.eta_source = "manual" if mission.eta_datetime_utc else "unknown"
     mission.actual_block_in_datetime_utc = _parse_optional_datetime(
         form["actual_block_in_datetime_utc"],
         "Actual block in UTC",
+        field="actual_block_in_datetime_utc",
     )
     mission.actual_block_in_source = (
         "manual" if mission.actual_block_in_datetime_utc else "unknown"
@@ -5914,18 +5934,20 @@ def _apply_mission_form(mission, operation, form):
     mission.actual_block_out_datetime_utc = _parse_optional_datetime(
         form["actual_block_out_datetime_utc"],
         "Actual block out UTC",
+        field="actual_block_out_datetime_utc",
     )
     mission.actual_block_out_source = (
         "manual" if mission.actual_block_out_datetime_utc else "unknown"
     )
     # Do not overwrite Scorpion's authoritative fuel load on a mission edit.
-    mission.fuel_status = _choice_or_none(form["fuel_status"], FUEL_STATUSES, "Fuel status")
+    mission.fuel_status = _choice_or_none(form["fuel_status"], FUEL_STATUSES, "Fuel status", field="fuel_status")
 
     if mission_type == "arrival":
         mission.arrival_status = _choice_or_none(
             form["arrival_status"],
             ARRIVAL_STATUSES,
             "Arrival status",
+            field="arrival_status",
         ) or "scheduled"
         mission.pure_pull_time_local = None
         mission.mix_pull_time_local = None
@@ -5938,14 +5960,17 @@ def _apply_mission_form(mission, operation, form):
         form["departure_status"],
         DEPARTURE_STATUSES,
         "Departure status",
+        field="departure_status",
     ) or "scheduled"
     mission.pure_pull_time_local = _parse_optional_time(
         form["pure_pull_time_local"],
         "Pure pull time",
+        field="pure_pull_time_local",
     )
     mission.mix_pull_time_local = _parse_optional_time(
         form["mix_pull_time_local"],
         "Mix pull time",
+        field="mix_pull_time_local",
     )
     if any(
         (
@@ -5970,10 +5995,10 @@ def _raise_for_duplicate_operation_flight_number(
 def _assign_new_departure_parking(gateway, mission, position):
     tail = mission.assigned_tail_number
     if not tail:
-        raise ParkingPlanError("Enter an assigned tail number before selecting parking.")
+        raise FormFieldError("assigned_tail_number", "Enter an assigned tail number before selecting parking.")
     ramp = next((code for _name, code, positions in PARKING_RAMP_GROUPS if position in positions), None)
     if ramp is None:
-        raise ParkingPlanError("Select a valid parking position.")
+        raise FormFieldError("parking_position", "Select a valid parking position.")
 
     operation = mission.sort_date_operation
     source, target = validate_parking_move_snapshot(
@@ -6071,12 +6096,12 @@ def _aircraft_type_from_tail_state_or_number(tail_state, tail_number):
     return derive_aircraft_type_from_tail_number(tail_number)
 
 
-def _choice_or_none(value, allowed_values, label):
+def _choice_or_none(value, allowed_values, label, *, field=None):
     value = (value or "").strip()
     if not value:
         return None
     if value not in allowed_values:
-        raise ValueError(f"{label} is invalid.")
+        raise _validation_error(f"{label} is invalid.", field)
     return value
 
 
@@ -6090,16 +6115,16 @@ def _parse_optional_int(value, label):
         raise ValueError(f"{label} must be a whole number.") from None
 
 
-def _parse_optional_datetime(value, label):
+def _parse_optional_datetime(value, label, *, field=None):
     value = (value or "").strip()
     if not value:
         return None
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2} ([01][0-9]|2[0-3]):[0-5][0-9]", value):
-        raise ValueError(f"{label} must use YYYY-MM-DD HH:MM military format.")
+        raise _validation_error(f"{label} must use YYYY-MM-DD HH:MM military format.", field)
     try:
         return datetime.strptime(value, "%Y-%m-%d %H:%M")
     except ValueError:
-        raise ValueError(f"{label} must use YYYY-MM-DD HH:MM military format.") from None
+        raise _validation_error(f"{label} must use YYYY-MM-DD HH:MM military format.", field) from None
 
 
 def _format_datetime_local(value):

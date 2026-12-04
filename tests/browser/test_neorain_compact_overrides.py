@@ -220,7 +220,7 @@ class CompactRainBrowserTest(unittest.TestCase):
                             self.assertEqual(cleared.value.status,200)
                             self.assertTrue(cleared.value.json()['cleared'])
                             expect(self.cell(page,field)).not_to_have_attribute('data-rain-override-dirty','true')
-                            page.wait_for_function('!window.rainClearDocument',timeout=20000)
+                            self.assertTrue(page.evaluate('window.rainClearDocument'))
                             self.reveal(page,field)
                             expect(self.input(page,field)).to_have_value('')
                             # Existing live polling receives a genuine new upstream fact,
@@ -229,6 +229,7 @@ class CompactRainBrowserTest(unittest.TestCase):
                             with page.expect_response(lambda r:revision_url in r.url) as poll:
                                 self.upstream(kind,field,datetime(2026,10,16,8,10))
                             self.assertEqual(poll.value.status,200)
+                            self.assertTrue(page.evaluate('window.rainClearDocument'))
                             # Shielding an import need not change visible board facts
                             # or force a reload. Check the next ordinary poll and reload.
                             page.reload()

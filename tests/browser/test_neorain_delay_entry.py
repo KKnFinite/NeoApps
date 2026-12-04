@@ -190,7 +190,13 @@ class RainDelayEntryBrowserTest(unittest.TestCase):
                     with page.expect_response(lambda r:'/delay-info' in r.url and r.request.method == 'POST') as rejected:
                         form.locator('button').click()
                     self.assertEqual(rejected.value.status, 400)
-                    expect(panel.locator('[data-neorain-delay-feedback]')).to_contain_text('positive whole number')
+                    minutes = form.locator('[name="minutes"]')
+                    error = form.locator('[name="minutes"] + .form-feedback-field')
+                    expect(error).to_contain_text('positive whole number')
+                    expect(error).to_have_css('color', 'rgb(255, 176, 184)')
+                    expect(minutes).to_be_focused()
+                    self.assertGreaterEqual(error.bounding_box()['y'],
+                                            minutes.bounding_box()['y'] + minutes.bounding_box()['height'])
                     expect(form.locator('[name="notes"]')).to_have_value('Retained after rejected save')
                     expect(form.locator('button')).to_be_enabled()
                     form.locator('[name="minutes"]').fill('10')
@@ -201,7 +207,9 @@ class RainDelayEntryBrowserTest(unittest.TestCase):
                         with page.expect_response(lambda r:'/delay-info' in r.url and r.request.method == 'POST') as denied:
                             form.locator('button').click()
                         self.assertEqual(denied.value.status, 403)
-                        expect(panel.locator('[data-neorain-delay-feedback]')).to_contain_text('does not permit')
+                        error = form.locator('[data-neorain-delay-feedback]')
+                        expect(error).to_contain_text('does not permit')
+                        expect(error).to_have_css('color', 'rgb(255, 176, 184)')
                         expect(form.locator('[name="notes"]')).to_have_value('Retained after rejected save')
                     finally:
                         with self.fixture.app.app_context():
@@ -210,6 +218,8 @@ class RainDelayEntryBrowserTest(unittest.TestCase):
                     with page.expect_response(lambda r:'/delay-info' in r.url and r.request.method == 'POST') as saved:
                         form.locator('button').click()
                     self.assertEqual(saved.value.status, 200)
-                    expect(panel.locator('[data-neorain-delay-feedback]')).to_have_text('DELAY INFO SAVED.')
+                    receipt = panel.locator('[data-feedback-state="success"]')
+                    expect(receipt).to_have_text('DELAY INFO SAVED.')
+                    expect(receipt).to_have_css('color', 'rgb(162, 242, 196)')
             finally:
                 browser.close()

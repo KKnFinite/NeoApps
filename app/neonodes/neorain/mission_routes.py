@@ -9,6 +9,7 @@ from app.neonodes.neorain import bp
 from app.neonodes.neorain.services import current_neorain_outbound_operation
 from app.services.access_control import get_current_gateway
 from app.services.live_collaboration import entity_version, version_conflict
+from app.services.form_feedback import FormFieldError, flash_form_feedback
 from app.services.mission_identity import reject_duplicate_flight
 from app.services.permission_rules import user_can
 from app.services.parking_plan import (ParkingPlanError, assign_tail_to_lane,
@@ -68,7 +69,8 @@ def mission_form(board, mission_id=None):
     if request.method == 'POST':
         if mission and (not request.form.get('expected_version') or version_conflict(mission, request.form.get('expected_version'))):
             db.session.rollback()
-            return 'Mission changed. Reload before editing.', 409
+            return _render_mission_form(operation, form, 'edit', mission,
+                conflict={'message': 'Mission changed. Open the latest version before editing.'}), 409
         old_tail = mission.assigned_tail_number if mission else None
         old_type = _aircraft_type_for_tail(operation, old_tail) if old_tail else 'unknown'
         candidate = mission or SortDateMission(sort_date_operation=operation)
@@ -81,15 +83,18 @@ def mission_form(board, mission_id=None):
             parking = request.form.get('parking_position', '').strip().upper()
             if parking:
                 if not candidate.assigned_tail_number:
-                    raise ValueError('Choose a tail before assigning parking.')
-                assign_tail_to_lane(operation, candidate.assigned_tail_number,
-                    parking[0], parking, 1, user=current_user)
+                    raise FormFieldError('assigned_tail_number', 'Choose a tail before assigning parking.')
+                try:
+                    assign_tail_to_lane(operation, candidate.assigned_tail_number,
+                        parking[0], parking, 1, user=current_user)
+                except ParkingPlanError as exc:
+                    raise FormFieldError('parking_position', str(exc)) from exc
             db.session.commit()
         except (ValueError, ParkingPlanError, IntegrityError) as exc:
             db.session.rollback()
-            flash(str(exc) if not isinstance(exc, IntegrityError) else 'Flight or tail identity conflict. Reload and try again.', 'error')
-            return _render_mission_form(operation, form, 'edit' if mission else 'new', mission), 400
-        flash('One-off flight saved.', 'success')
+            error = 'Flight or tail identity conflict. Reload and try again.' if isinstance(exc, IntegrityError) else exc
+            return _render_mission_form(operation, form, 'edit' if mission else 'new', mission, error=error), 400
+        flash_form_feedback("mission", "One-off flight saved.")
         return redirect(url_for(f'neorain.{board}'))
     return _render_mission_form(operation, form, 'edit' if mission else 'new', mission)
 

@@ -8,6 +8,12 @@
         const selector = '.neorain-delay-line-form, .neorain-delay-delete-form';
         const lineSelector = '.neorain-delay-line-form';
         const fields = ['minutes', 'code', 'notes'];
+        const feedback = window.NeoFormFeedback;
+        const editors = new WeakMap();
+        const fieldFeedback = form => {
+            if (!editors.has(form)) editors.set(form, feedback.attach(form));
+            return editors.get(form);
+        };
         const busy = new Set();
         const value = (form, name) => form.elements.namedItem(name)?.value || '';
         const editorCopies = missionId => {
@@ -19,17 +25,19 @@
             Array.from(scope.querySelectorAll(lineSelector)).filter(candidate =>
                 value(candidate, 'delay_id') === value(form, 'delay_id') &&
                 value(candidate, 'expected_version') === value(form, 'expected_version')));
-        const message = (scope, text, error = false) => {
+        const message = (scope, text, state) => {
             let output = scope.querySelector(':scope > [data-neorain-delay-feedback]');
+            if (!text) {
+                output?.remove();
+                return;
+            }
             if (!output) {
                 output = document.createElement('output');
-                output.className = 'neorain-delay-feedback';
+                output.className = 'form-feedback neorain-delay-feedback';
                 output.dataset.neorainDelayFeedback = '';
-                output.setAttribute('aria-live', 'polite');
                 scope.append(output);
             }
-            output.textContent = text;
-            output.dataset.error = String(error);
+            feedback.status(output, text, state);
         };
         root.addEventListener('input', event => {
             const form = event.target.closest(selector);
@@ -39,9 +47,11 @@
             // same record version. A stale form must still surface a conflict.
             const name = event.target.name;
             if (!fields.includes(name)) return;
+            fieldFeedback(form).clear(event.target);
             for (const copy of matchingForms(form, editorCopies(value(form, 'mission_id')))) {
                 if (copy === form) continue;
                 copy.elements.namedItem(name).value = event.target.value;
+                fieldFeedback(copy).clear(copy.elements.namedItem(name));
                 copy.dataset.neorainDelayDirty = 'true';
             }
         });
@@ -63,13 +73,16 @@
             const controls = Array.from(containers).flatMap(container =>
                 Array.from(container.querySelectorAll('input:not([type="hidden"]), textarea, button')));
             const disabled = controls.map(control => control.disabled);
+            fieldFeedback(form).clearAll();
+            for (const target of scopes) message(target, '');
             busy.add(missionId);
             form.dataset.neorainDelaySaving = 'true';
             form.dataset.neorainDelayDirty = 'true';
             controls.forEach(control => { control.disabled = true; });
-            for (const target of scopes) message(target, 'SAVING…');
+            message(form, 'SAVING…', 'pending');
             const controller = new AbortController();
             const timeout = window.setTimeout(() => controller.abort(), 20000);
+            let invalidControl;
             try {
                 // The hidden input named "action" shadows HTMLFormElement.action.
                 const response = await fetch(form.getAttribute('action'), {
@@ -79,7 +92,9 @@
                 });
                 const result = await response.json().catch(() => null);
                 if (!response.ok || !result?.ok) {
-                    throw new Error(result?.error || 'Save was not confirmed. Check your session and current delays before retrying. Your entry is kept.');
+                    const error = new Error(result?.error || 'Save was not confirmed. Check your session and current delays before retrying. Your entry is kept.');
+                    error.field = result?.field;
+                    throw error;
                 }
                 // Reconcile only the affected entry, never another unsaved delay.
                 for (const target of scopes) {
@@ -127,17 +142,26 @@
                 }
                 const mobile = root.querySelector(`#mobile-flight-${missionId} [data-neorain-mobile-delay] > summary`);
                 if (mobile) mobile.textContent = `DELAY INFO (${result.count})`;
-                for (const target of scopes) message(target, 'DELAY INFO SAVED.');
+                message(form, '');
+                for (const target of scopes) message(target, 'DELAY INFO SAVED.', 'success');
             } catch (error) {
                 // No automatic retry: a lost response can follow a committed ADD.
-                for (const target of scopes) message(target, error.name === 'AbortError'
+                const detail = error.name === 'AbortError'
                     ? 'Save timed out. Your entry is kept. Check current delays in a new tab before retrying.'
-                    : (error.message || 'Unable to save. Your entry is kept.'), true);
+                    : (error.message || 'Unable to save. Your entry is kept.');
+                if (fields.includes(error.field)) invalidControl = form.elements.namedItem(error.field);
+                if (invalidControl) {
+                    message(form, '');
+                    fieldFeedback(form).mark(invalidControl, detail);
+                } else {
+                    message(form, detail, 'error');
+                }
             } finally {
                 window.clearTimeout(timeout);
                 busy.delete(missionId);
                 form.removeAttribute('data-neorain-delay-saving');
                 controls.forEach((control, index) => { control.disabled = disabled[index]; });
+                if (invalidControl) feedback.focus(invalidControl);
             }
         });
     };

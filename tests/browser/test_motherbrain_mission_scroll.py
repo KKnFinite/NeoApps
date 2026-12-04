@@ -10,6 +10,67 @@ from tests.browser import test_neoscorpion_fuel_entry_postgres as pg
 
 @skipUnless(pg.URI, "Requires disposable loopback PostgreSQL")
 class MotherBrainMissionScrollTest(TestCase):
+    def test_contextual_feedback_on_canonical_and_rain_mission_forms(self):
+        case = pg.FuelEntryBrowserTest()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        for engine, width, url, flight, success in (
+            (case.fixture.pw.chromium, 1440,
+             f"/motherbrain/operations/{case.operation_id}/missions/new", "UPS8571", "Manual mission created."),
+            (case.fixture.pw.webkit, 390, "/neorain/outbound/missions/new", "UPS8572", "One-off flight saved."),
+        ):
+            with self.subTest(engine=engine.name), engine.launch() as browser:
+                page = browser.new_page(viewport={"width": width, "height": 900}, has_touch=width < 500)
+                page.clock.install(time=case.inside)
+                case.fixture.login(page)
+                page.goto(case.fixture.origin + url)
+                form = page.locator(".operation-form")
+                for name, value in {
+                    "flight_number": flight, "origin": "RFD", "destination": "SDF",
+                    "assigned_tail_number": "N491UP", "planned_time_local_hour": "01",
+                    "planned_time_local_minute": "20", "pure_pull_time_local_hour": "01",
+                }.items():
+                    form.locator(f'[name="{name}"]').fill(value)
+                save = form.get_by_role("button", name="CREATE", exact=True)
+                with page.expect_navigation() as validation:
+                    save.click()
+                self.assertEqual(validation.value.status, 400)
+                hour = form.locator('[name="pure_pull_time_local_hour"]')
+                minute = form.locator('[name="pure_pull_time_local_minute"]')
+                error = form.locator("#pure_pull_time_local-error")
+                expect(error).to_contain_text("Pure pull time")
+                expect(error).to_have_css("color", "rgb(255, 176, 184)")
+                expect(minute).to_be_focused()
+                expect(hour).to_have_value("01")
+                expect(form.locator('[name="flight_number"]')).to_have_value(flight)
+                expect(form.locator('[name="assigned_tail_number"]')).to_have_value("N491UP")
+                self.assertGreaterEqual(error.bounding_box()["y"], minute.bounding_box()["y"] + minute.bounding_box()["height"])
+                minute.fill("25")
+                with page.expect_navigation():
+                    save.click()
+                expect(page.get_by_text(success, exact=True)).to_have_css("color", "rgb(162, 242, 196)")
+                with case.app.app_context():
+                    mission = SortDateMission.query.filter_by(
+                        sort_date_operation_id=case.operation_id, flight_number=flight).one()
+                    self.assertEqual(mission.pure_pull_time_local.strftime("%H:%M"), "01:25")
+                    mission_id = mission.id
+                if engine.name == "webkit":
+                    page.goto(case.fixture.origin + f"/neorain/outbound/missions/{mission_id}/edit")
+                    draft = form.locator('[name="destination"]')
+                    draft.fill("BNA")
+                    with case.app.app_context():
+                        mission = db.session.get(SortDateMission, mission_id)
+                        mission.destination = "EWR"
+                        db.session.commit()
+                    with page.expect_navigation() as stale:
+                        form.get_by_role("button", name="SAVE", exact=True).click()
+                    self.assertEqual(stale.value.status, 409)
+                    expect(form.get_by_role("alert")).to_contain_text("Mission changed")
+                    expect(draft).to_have_value("BNA")
+                    expect(form.get_by_role("button", name="OVERWRITE WITH MINE")).to_have_count(0)
+                    with case.app.app_context():
+                        self.assertEqual(db.session.get(SortDateMission, mission_id).destination, "EWR")
+
     def test_create_and_edit_both_directions_on_mobile(self):
         case = pg.FuelEntryBrowserTest()
         case.setUp()
