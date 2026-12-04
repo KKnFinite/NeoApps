@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_form_feedback.html" import receipts %}
+{% from "_form_feedback.html" import feedback, invalid_field, receipts %}
 {% from "neomotherbrain/_planning_macros.html" import planning_parking_cell %}
 
 {% block title %}{{ planning_title }} | NeoApps{% endblock %}
@@ -112,13 +112,16 @@
                     <span>Planning review rows remain visible below.</span>
                 </div>
 
-                <details class="mb-disclosure alp-desktop-only" id="alp-import"{% if preview or paste_text %} open{% endif %}>
+                {% set has_alp_receipt = get_flashed_messages(category_filter=['form:alp-import:success']) %}
+                <details class="mb-disclosure alp-desktop-only" id="alp-import"{% if preview or paste_text or alp_feedback or has_alp_receipt %} open{% endif %}>
                     <summary>ALP import</summary>
                     {% if can_import %}
-                    <form class="operation-form" method="post" action="#alp-import">
+                    {% set has_invalid_rows = preview and preview.invalid_rows and alp_feedback_state != 'error' %}
+                    <form class="operation-form" method="post" action="#alp-import" data-field-validation>
                         <label>
                             <span>PASTE ALP {{ label|upper }} ROWS</span>
-                            <textarea name="paste_text" rows="4" spellcheck="false" placeholder="Date&#9;Flight&#9;Airport&#9;Tail&#9;Parking&#9;Status&#9;Time">{{ paste_text }}</textarea>
+                            <textarea name="paste_text" rows="4" spellcheck="false" placeholder="Date&#9;Flight&#9;Airport&#9;Tail&#9;Parking&#9;Status&#9;Time"{% if has_invalid_rows %} {{ invalid_field('alp-paste-error') }}{% endif %}>{{ paste_text }}</textarea>
+                            {% if has_invalid_rows %}{{ feedback('Some pasted rows are invalid. See the row details below.', 'error', 'alp-paste-error', field=true) }}{% endif %}
                         </label>
                         <p class="muted">
                             Columns: Date, Flight, Airport, Tail, Parking, Status, Time. Parking and Status are ignored. ALP times are treated as Zulu and previewed in RFD local time.
@@ -131,6 +134,8 @@
                             <button class="action-button action-button-secondary" type="submit" name="alp_action" value="cancel">CANCEL PREVIEW</button>
                             {% endif %}
                         </div>
+                        {{ feedback(alp_feedback, alp_feedback_state) }}
+                        {{ receipts('alp-import') }}
                     </form>
                     {% endif %}
 

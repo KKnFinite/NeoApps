@@ -8,6 +8,7 @@ from playwright.sync_api import expect
 
 from app.extensions import db
 from app.models import Gateway, SortDateMission, SortDateOperation
+from app.services.google_rain_integration_mode import RainIntegrationWindowError
 from app.services.live_screen_registry import registered_live_screen_keys
 from tests.browser import test_mobile_drawer as fixture
 from tests.test_google_motherbrain_sheets import FIXTURE_PATH, reader_config
@@ -127,6 +128,23 @@ class AdminWorkspaceTest(unittest.TestCase):
                              {"google_primary", "neo_primary_google_mirror", "neo_only"})
             expect(form.locator("input:checked")).to_have_value("google_primary")
             form.locator("xpath=parent::details").locator("summary").click()
+
+        rain_mode = page.locator("[data-neorain-mode-form]")
+        rain_mode.locator("xpath=parent::details").locator("summary").click()
+        rain_mode.locator('[value="neo_only"]').check()
+        with patch("app.neomotherbrain.routes.change_rain_integration_mode",
+                   side_effect=RainIntegrationWindowError("The Sort is active.")):
+            with page.expect_navigation(wait_until="load"):
+                rain_mode.get_by_role("button", name="Save NeoRain mode").click()
+        expect(rain_mode.locator(".form-feedback")).to_have_text("The Sort is active.")
+        expect(rain_mode.locator(".form-feedback")).to_have_css("color", "rgb(255, 176, 184)")
+        expect(rain_mode.locator("input:checked")).to_have_value("neo_only")
+        expect(page.locator("[data-neorain-mode]")).to_have_attribute("data-neorain-mode", "google_primary")
+
+        fuel = page.locator("#integration-set_neorain_fuel_data_source")
+        with page.expect_navigation(wait_until="load"):
+            fuel.get_by_role("button", name="Save Rain Fuel Source").click()
+        expect(fuel.locator(".form-feedback")).to_have_css("color", "rgb(162, 242, 196)")
 
     def check_comparison(self, page, width):
         for key, expected in (("inbound-unmatched", "UPS1487"), ("outbound-missing", "UPS724"),

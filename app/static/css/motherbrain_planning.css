@@ -164,7 +164,7 @@
     border-top: 1px solid var(--mb-line);
 }
 .mb-planning .mb-disclosure summary { cursor: pointer; font: 600 .9rem/1.45 system-ui, sans-serif; }
-.mb-planning .mb-disclosure p { margin: 8px 0 0; color: var(--mb-muted); font: 400 .86rem/1.5 system-ui, sans-serif; }
+.mb-planning .mb-disclosure p:not(.form-feedback) { margin: 8px 0 0; color: var(--mb-muted); font: 400 .86rem/1.5 system-ui, sans-serif; }
 
 @media (min-width: 761px) {
     .mb-planning .master-board-table { display: table; width: 100%; table-layout: auto; }

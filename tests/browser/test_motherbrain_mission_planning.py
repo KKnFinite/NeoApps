@@ -84,10 +84,14 @@ class MissionPlanningBrowserTest(unittest.TestCase):
                             if direction == "arrival":
                                 paste = "25-JUN-2026\tUPS610\tEWR\tN610UP\tA01\tScheduled\t03:00 (S)"
                                 unmatched = paste.replace("UPS610", "UPS999").replace("N610UP", "N999UP")
-                                page.locator("[name=paste_text]").fill("\n".join((paste, paste, unmatched, "BROKEN ROW")))
+                                draft = "\n".join((paste, paste, unmatched, "BROKEN ROW"))
+                                page.locator("[name=paste_text]").fill(draft)
                                 with page.expect_navigation():
                                     page.get_by_role("button", name="PREVIEW", exact=True).click()
                                 expect(page.get_by_text("Expected 7 ALP columns.")).to_be_visible()
+                                expect(page.locator("[name=paste_text]")).to_have_value(draft)
+                                expect(page.locator("[name=paste_text] + .form-feedback-field")).to_have_css(
+                                    "color", "rgb(255, 176, 184)")
                                 expect(page.get_by_role("button", name="APPLY PREVIEW")).to_be_visible()
                                 expect(page.locator(".mb-review-flag")).to_be_visible()
                                 expect(page.locator("[data-live-rows=review]")).to_contain_text("UPS0999")
@@ -97,6 +101,8 @@ class MissionPlanningBrowserTest(unittest.TestCase):
                                 with page.expect_navigation():
                                     page.get_by_role("button", name="CLEAR PREVIEW").click()
                                 expect(page.get_by_role("button", name="APPLY PREVIEW")).to_have_count(0)
+                                expect(page.locator("#alp-import").get_by_text("ALP preview cleared.")).to_have_css(
+                                    "color", "rgb(162, 242, 196)")
                 finally:
                     browser.close()
         # Exercise a real poll response after an independent synthetic mission change.

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import feedback, invalid_field %}
 
 {% block title %}Generate Operation | NeoApps{% endblock %}
 
@@ -8,23 +9,27 @@
     <header class="mb-heading"><div><p>{{ form.gateway_code }}</p><h1>Generate Operation</h1></div></header>
     <p class="muted">Uses active master flights scheduled for the selected Sort date.</p>
 
-    <form class="operation-form" method="post">
+    <form class="operation-form" method="post" data-field-validation>
         {% set view_only = not user_can('neomotherbrain.manage_sort.edit') %}
         {% if view_only %}<fieldset class="mb-fields mb-readonly" disabled><legend>View only</legend>{% endif %}
         <label>
             <span>SORT DATE</span>
-            <input type="date" name="sort_date" value="{{ form.sort_date }}" required>
+            <input type="date" name="sort_date" value="{{ form.sort_date }}" required{% if field_error == 'sort_date' %} {{ invalid_field('generate-date-error') }}{% endif %}>
+            {% if field_error == 'sort_date' %}{{ feedback(error_message, 'error', 'generate-date-error', field=true) }}{% endif %}
         </label>
         <input type="hidden" name="gateway_code" value="{{ form.gateway_code }}">
         <label>
             <span>SORT NAME</span>
-            <select name="sort_name" required>
+            <select name="sort_name" required{% if field_error == 'sort_name' %} {{ invalid_field('generate-sort-error') }}{% endif %}>
+                {% if field_error == 'sort_name' %}<option value="" selected disabled>Choose a Sort</option>{% endif %}
                 {% for sort_value, sort_label in sort_name_options %}
                 <option value="{{ sort_value }}" {% if form.sort_name == sort_value %}selected{% endif %}>{{ sort_label }}</option>
                 {% endfor %}
             </select>
+            {% if field_error == 'sort_name' %}{{ feedback(error_message, 'error', 'generate-sort-error', field=true) }}{% endif %}
         </label>
 
+        {% if error_message and not field_error %}{{ feedback(error_message, 'error') }}{% endif %}
         <div class="action-row">
             <button class="action-button" type="submit">GENERATE</button>
             <a class="action-button action-button-secondary" href="{{ url_for('neomotherbrain.operations') }}">NIGHTLY OPERATIONS</a>

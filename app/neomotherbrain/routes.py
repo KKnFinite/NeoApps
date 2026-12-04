@@ -569,7 +569,6 @@ def integration_settings():
 
 
 def _handle_integration_settings(gateway, can_edit):
-
     if request.method == "POST":
         if not can_edit:
             db.session.rollback()
@@ -583,10 +582,7 @@ def _handle_integration_settings(gateway, can_edit):
                     gateway,
                     request.form.get("integration_mode"),
                 )
-                flash(
-                    f"NeoSektor integration mode is now {status['mode_label']}.",
-                    "success",
-                )
+                message = f"NeoSektor integration mode is now {status['mode_label']}."
             elif action == "set_neorain_mode":
                 status = change_rain_integration_mode(
                     gateway,
@@ -594,10 +590,7 @@ def _handle_integration_settings(gateway, can_edit):
                     request.form.get("integration_mode"),
                     actor=current_user,
                 )
-                flash(
-                    f"NeoRain integration mode is now {status['mode_label']}.",
-                    "success",
-                )
+                message = f"NeoRain integration mode is now {status['mode_label']}."
             elif action == "set_neorain_google_mirror_writes":
                 from app.services.account_security import platform_grandmaster
                 if not platform_grandmaster(current_user):
@@ -610,21 +603,18 @@ def _handle_integration_settings(gateway, can_edit):
                 except PermissionError:
                     db.session.rollback()
                     abort(403)
-                flash(f"NeoRain Google mirror writes are {'ON' if value == '1' else 'OFF'}.", "success")
+                message = f"NeoRain Google mirror writes are {'ON' if value == '1' else 'OFF'}."
             elif action == "set_neorain_fuel_data_source":
                 setting = set_rain_fuel_data_source(
                     gateway, "night", request.form.get("fuel_data_source")
                 )
                 db.session.commit()
-                flash(
-                    f"NeoRain Fuel Data Source is now {setting.rain_fuel_data_source.upper()}.",
-                    "success",
-                )
+                message = f"NeoRain Fuel Data Source is now {setting.rain_fuel_data_source.upper()}."
             elif action == "set_ramp_staffing_reads":
                 from app.services.google_ramp_staffing import set_reads
                 set_reads(gateway, request.form.get("enabled"), current_user.id)
                 db.session.commit()
-                flash("Google Load/Unload Staffing read preference saved.", "success")
+                message = "Google Load/Unload Staffing read preference saved."
             elif action in {"enable_google_live_polling", "disable_google_live_polling"}:
                 enabled = action == "enable_google_live_polling"
                 set_google_motherbrain_live_polling_enabled(
@@ -633,38 +623,39 @@ def _handle_integration_settings(gateway, can_edit):
                     enabled,
                 )
                 db.session.commit()
-                flash(
-                    f"Live Google Polling is now {'ON' if enabled else 'OFF'}.",
-                    "success",
-                )
+                message = f"Live Google Polling is now {'ON' if enabled else 'OFF'}."
             elif action == "retry_neosektor_google_mirror":
                 retry_neosektor_google_mirror(gateway)
-                flash("NeoSektor Google mirror is current.", "success")
+                message = "NeoSektor Google mirror is current."
             elif action == "set_neosektor_google_mirror_writes":
                 enabled = str(request.form.get("enabled") or "").strip() == "1"
                 set_neosektor_google_mirror_writes(gateway, enabled)
-                flash(
-                    f"NeoSektor Google Mirror Writes are now {'ON' if enabled else 'OFF'}.",
-                    "success",
-                )
+                message = f"NeoSektor Google Mirror Writes are now {'ON' if enabled else 'OFF'}."
             else:
-                raise ValueError("Choose a valid System Settings action.")
+                flash("Choose a valid System Settings action.", "error")
+                return _render_integration_settings(gateway, can_edit=True), 400
         except RainIntegrationTransitionError as error:
             db.session.rollback()
-            flash(
-                str(error) if isinstance(error, RainIntegrationWindowError)
-                else "NeoRain authority change failed; the previous mode remains active.",
-                "error",
-            )
-            return _render_integration_settings(gateway, can_edit=True, suppress_live_poll=True), 400
+            message = (str(error) if isinstance(error, RainIntegrationWindowError)
+                       else "NeoRain authority change failed; the previous mode remains active.")
+            return _render_integration_settings(
+                gateway, can_edit=True, suppress_live_poll=True,
+                feedback_action=action, feedback_error=message,
+            ), 400
         except (NeoSektorGoogleError, ValueError) as error:
             db.session.rollback()
-            flash(str(error), "error")
-            return _render_integration_settings(gateway, can_edit=True), 400
+            return _render_integration_settings(
+                gateway, can_edit=True, feedback_action=action, feedback_error=str(error),
+            ), 400
 
-        return redirect(url_for("neomotherbrain.integration_settings"))
+        feedback_action = "google_live_polling" if action in {
+            "enable_google_live_polling", "disable_google_live_polling",
+        } else action
+        flash_form_feedback("integration:" + feedback_action, message)
+        return redirect(url_for("neomotherbrain.integration_settings", _anchor="integration-" + feedback_action))
 
-def _render_integration_settings(gateway, can_edit, *, suppress_live_poll=False):
+def _render_integration_settings(gateway, can_edit, *, suppress_live_poll=False,
+                                 feedback_action=None, feedback_error=""):
     from app.services.account_security import platform_grandmaster
     neosektor_shared_authority = neosektor_shared_authority_status(gateway)
     live_poll_context = {"uses_google_live_poll_heartbeat": False} if suppress_live_poll else {}
@@ -682,6 +673,9 @@ def _render_integration_settings(gateway, can_edit, *, suppress_live_poll=False)
             "night",
         ),
         google_live_poll_health=google_motherbrain_live_poll_health(gateway),
+        feedback_action=feedback_action,
+        feedback_error=feedback_error,
+        integration_draft=request.form if feedback_action is not None else {},
         **live_poll_context,
     )
 
@@ -1443,7 +1437,7 @@ def parking_rules():
         if "save_building_lineup_belt_preferences" in request.form:
             save_belt_pair_preferences_from_form(gateway, request.form)
             db.session.commit()
-            flash("Building Lineup belt parking preferences saved.", "info")
+            flash_form_feedback("parking-rules-belts", "Building Lineup belt parking preferences saved.")
             return redirect(
                 _parking_rules_redirect(
                     operation,
@@ -1452,8 +1446,18 @@ def parking_rules():
             )
         save_parking_rules_from_form(gateway, request.form)
         db.session.commit()
-        flash("Parking rules saved.", "info")
-        return redirect(_parking_rules_redirect(operation, anchor=return_to))
+        category, _, row = request.form.get("save_row", "").partition(":")
+        if row == "new" and re.fullmatch(r"[a-z0-9_]+", category):
+            target = f"parking-rule-new-{category}"
+        elif row.isascii() and row.isdigit() and len(row) < 12:
+            if request.form.get(f"delete_rule_{row}") == "1" and re.fullmatch(r"[a-z0-9_]+", category):
+                target = f"parking-rule-section-{category}"
+            else:
+                target = f"parking-rule-{row}"
+        else:
+            target = "parking-rules-other-rules"
+        flash_form_feedback("parking-rules:" + target, "Parking rules saved.")
+        return redirect(_parking_rules_redirect(operation, anchor=return_to or target))
 
     context = parking_rules_context(gateway, operation=operation)
     return render_template(
@@ -2501,13 +2505,11 @@ def new_operation():
         try:
             sort_date = date.fromisoformat(form["sort_date"])
         except ValueError:
-            flash("Enter a valid sort date.", "error")
-            return _render_new_operation_form(form), 400
+            return _render_new_operation_form(form, FormFieldError("sort_date", "Enter a valid Sort date.")), 400
 
         sort_name = form["sort_name"].strip().lower()
         if sort_name not in SORT_NAMES:
-            flash("Sort name must be Night, Twilight, Day, or Sunrise.", "error")
-            return _render_new_operation_form(form), 400
+            return _render_new_operation_form(form, FormFieldError("sort_name", "Choose a valid Sort.")), 400
 
         try:
             operation = generate_sort_date_operation_from_master(
@@ -2523,7 +2525,7 @@ def new_operation():
                 sort_name=sort_name,
             ).first()
             if existing_operation:
-                flash("That nightly operation already exists.", "info")
+                flash_form_feedback("operation-summary", "That nightly operation already exists.", "info")
                 return redirect(
                     url_for(
                         "neomotherbrain.operation_detail",
@@ -2531,10 +2533,9 @@ def new_operation():
                     )
                 )
 
-            flash(str(error), "error")
-            return _render_new_operation_form(form), 400
+            return _render_new_operation_form(form, error), 400
 
-        flash("Nightly operation generated.", "info")
+        flash_form_feedback("operation-summary", "Nightly operation generated.")
         return redirect(
             url_for("neomotherbrain.operation_detail", operation_id=operation.id)
         )
@@ -2545,12 +2546,16 @@ def new_operation():
 @bp.route("/motherbrain/operations/<int:operation_id>")
 @gateway_node_required("motherbrain")
 def operation_detail(operation_id):
-    from app.services.account_security import platform_grandmaster
     gateway = get_current_gateway()
     denied = _permission_guard(MANAGE_SORT_VIEW_PERMISSION)
     if denied:
         return denied
     operation = _operation_or_404(operation_id)
+    return _render_operation_detail(gateway, operation)
+
+
+def _render_operation_detail(gateway, operation, **form_feedback):
+    from app.services.account_security import platform_grandmaster
     arrival_count = _mission_count(operation, "arrival")
     departure_count = _mission_count(operation, "departure")
     return render_template(
@@ -2561,6 +2566,7 @@ def operation_detail(operation_id):
         mission_count=arrival_count + departure_count,
         can_archive_test_sort=platform_grandmaster(current_user) and user_can(MANAGE_SORT_EDIT_PERMISSION),
         google_reader_status=google_motherbrain_reader_status(),
+        **form_feedback,
         **_flight_api_auto_poll_timer_context(gateway, operation=operation),
     )
 
@@ -2581,9 +2587,13 @@ def archive_manual_test_sort(operation_id):
         abort(403)
     except ValueError as error:
         db.session.rollback()
-        flash(str(error), "error")
-        return redirect(url_for("neomotherbrain.operation_detail", operation_id=operation_id))
-    flash("Test Sort archived. Its missions and recorded history are preserved.", "success")
+        gateway = get_current_gateway()
+        return _render_operation_detail(
+            gateway, _operation_or_404(operation_id),
+            archive_error=str(error), archive_reason=request.form.get("reason", ""),
+            archive_field_error=isinstance(error, FormFieldError),
+        ), 400
+    flash_form_feedback("operation-summary", "Test Sort archived. Its missions and recorded history are preserved.")
     return redirect(url_for("neomotherbrain.operation_detail", operation_id=operation_id))
 
 
@@ -2795,6 +2805,8 @@ def alp_import(operation_id, mission_type):
     preview_state = get_alp_preview_state(operation, mission_type, current_user)
     paste_text = preview_state.paste_text if preview_state else ""
     preview = None
+    alp_feedback = ""
+    alp_feedback_state = ""
     preview_is_active = preview_state is not None
     if request.method == "POST":
         denied = _permission_guard(_planning_run_permission(mission_type))
@@ -2805,12 +2817,13 @@ def alp_import(operation_id, mission_type):
             clear_alp_preview_state(operation, mission_type, current_user)
             _clear_pending_alp_planning_rows(operation, mission_type)
             db.session.commit()
-            flash("ALP preview cleared.", "info")
             if action == "cancel":
+                flash_form_feedback("operation-planning", "ALP preview cleared.")
                 return redirect(
                     url_for("neomotherbrain.operation_detail", operation_id=operation.id)
                 )
-            return redirect(_planning_url(operation.id, mission_type))
+            flash_form_feedback("alp-import", "ALP preview cleared.")
+            return redirect(_planning_url(operation.id, mission_type) + "#alp-import")
 
         submitted_paste = request.form.get("paste_text")
         if action == "apply" and not str(submitted_paste or "").strip() and preview_state:
@@ -2825,10 +2838,8 @@ def alp_import(operation_id, mission_type):
                     paste_text,
                     user=current_user,
                 )
-                flash(
-                    f"Applied {preview['applied_count']} ALP {preview['label'].lower()} rows.",
-                    "info",
-                )
+                alp_feedback = f"Applied {preview['applied_count']} ALP {preview['label'].lower()} rows."
+                alp_feedback_state = "success" if preview["applied_count"] else "info"
                 clear_alp_preview_state(operation, mission_type, current_user)
                 preview_is_active = False
             else:
@@ -2840,15 +2851,18 @@ def alp_import(operation_id, mission_type):
                     current_user,
                 )
                 preview_is_active = True
+                if not preview["invalid_rows"]:
+                    alp_feedback = "ALP preview prepared."
+                    alp_feedback_state = "success"
             _persist_alp_unmatched_rows(operation, mission_type, preview)
             db.session.commit()
         except ValueError as exc:
             db.session.rollback()
-            flash(str(exc), "error")
+            alp_feedback = str(exc)
+            alp_feedback_state = "error"
             preview_state = get_alp_preview_state(operation, mission_type, current_user)
             if preview_state:
-                paste_text = preview_state.paste_text
-                preview = preview_alp_paste(operation, mission_type, paste_text)
+                preview = preview_alp_paste(operation, mission_type, preview_state.paste_text)
                 preview_is_active = True
     settings = ensure_sort_timeline_settings(gateway)
     collections = _planning_live_collections(
@@ -2873,6 +2887,8 @@ def alp_import(operation_id, mission_type):
         label="Arrival" if mission_type == "arrival" else "Departure",
         planning_title=_planning_title(mission_type),
         paste_text=paste_text,
+        alp_feedback=alp_feedback,
+        alp_feedback_state=alp_feedback_state,
         preview=preview,
         preview_is_active=preview_is_active,
         planning_rows=planning_rows,
@@ -3355,25 +3371,24 @@ def update_operation_window(operation_id):
         return denied
     operation = _operation_or_404(operation_id)
 
-    try:
-        operation.window_minutes = normalize_optional_window_minutes(
-            request.form.get("window_minutes", "")
-        )
-        if "first_wave_window_minutes" in request.form:
-            operation.first_wave_window_minutes = normalize_optional_window_minutes(
-                request.form.get("first_wave_window_minutes", "")
-            )
-        if "second_wave_window_minutes" in request.form:
-            operation.second_wave_window_minutes = normalize_optional_window_minutes(
-                request.form.get("second_wave_window_minutes", "")
-            )
-    except (TypeError, ValueError):
-        flash("Window minutes must be 0 or higher.", "error")
-        return redirect(url_for("neomotherbrain.operation_detail", operation_id=operation.id))
+    fields = ("window_minutes", "first_wave_window_minutes", "second_wave_window_minutes")
+    draft = {field: request.form.get(field, "") for field in fields if field in request.form or field == "window_minutes"}
+    normalized = {}
+    for field, value in draft.items():
+        try:
+            normalized[field] = normalize_optional_window_minutes(value)
+        except (TypeError, ValueError):
+            db.session.rollback()
+            return _render_operation_detail(
+                get_current_gateway(), operation, window_draft=draft,
+                window_error_field=field, window_error="Window minutes must be 0 or higher.",
+            ), 400
+    for field, value in normalized.items():
+        setattr(operation, field, value)
 
     db.session.commit()
-    flash("Operation window updated.", "info")
-    return redirect(url_for("neomotherbrain.operation_detail", operation_id=operation.id))
+    flash_form_feedback("operation-window", "Operation window updated.")
+    return redirect(url_for("neomotherbrain.operation_detail", operation_id=operation.id, _anchor="operation-window"))
 
 
 @bp.route("/motherbrain/operations/<int:operation_id>/missions/new", methods=["GET", "POST"])
@@ -3768,11 +3783,13 @@ def _operation_or_404(operation_id):
     return operation
 
 
-def _render_new_operation_form(form):
+def _render_new_operation_form(form, error=None):
     return render_template(
         "neomotherbrain/new_operation.html",
         form=form,
         sort_name_options=SORT_NAME_OPTIONS,
+        field_error=error.field if isinstance(error, FormFieldError) else None,
+        error_message=str(error) if error else "",
     )
 
 
