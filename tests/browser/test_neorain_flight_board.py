@@ -11,7 +11,13 @@ from tests.browser import test_neorain_compact_overrides as rain_fixture
 
 
 class FlightBoardBrowserTest(unittest.TestCase):
+    def test_desktop_crew_admin_and_watcher_workflows(self):
+        self.exercise_crew_admin_and_watcher("chromium", 1440)
+
     def test_phone_crew_admin_and_watcher_workflows(self):
+        self.exercise_crew_admin_and_watcher("webkit", 320)
+
+    def exercise_crew_admin_and_watcher(self, engine, width):
         Host = rain_fixture.CompactRainBrowserTest
         Host.setUpClass()
         self.addCleanup(Host.tearDownClass)
@@ -35,14 +41,16 @@ class FlightBoardBrowserTest(unittest.TestCase):
             with client.session_transaction() as session:
                 session.update(_user_id=user_id, _fresh=True, auth_session_version=version)
             cookie = client.get_cookie(fixture.app.config["SESSION_COOKIE_NAME"])
-            context = browser.new_context(viewport={"width": 320, "height": 840}, is_mobile=True,
-                                          has_touch=True, device_scale_factor=2, service_workers="block")
+            mobile = engine == "webkit"
+            context = browser.new_context(viewport={"width": width, "height": 840}, is_mobile=mobile,
+                                          has_touch=mobile, device_scale_factor=2 if mobile else 1,
+                                          service_workers="block")
             context.add_cookies([{"name": cookie.key, "value": cookie.value, "url": fixture.origin}])
             page = context.new_page()
             page.clock.install(time=Host.sort_time.replace(tzinfo=ZoneInfo("America/Chicago")))
             return page
 
-        with fixture.pw.webkit.launch() as browser:
+        with getattr(fixture.pw, engine).launch() as browser:
             editor = authenticated_page(browser, "drawer-admin")
             fixture().ready(editor, "/neorain/inbound")
             board = editor.locator("[data-neorain-board-page]")
@@ -53,22 +61,37 @@ class FlightBoardBrowserTest(unittest.TestCase):
             create.get_by_label("Printer #").fill("PR-42")
             create.get_by_label("Van #").fill("VAN-6")
             self.assert_flow_fits(editor, board)
+            printer = create.get_by_label("Printer #")
+            printer.fill("P" * 65)
+            with editor.expect_response(lambda reply: reply.request.method == "POST" and reply.url.endswith("/crew-admin")) as rejected:
+                create.get_by_role("button", name="ADD CREW ADMIN").click()
+            self.assertEqual(rejected.value.status, 400)
+            error = create.locator("[name=printer_number] + .form-feedback-field")
+            expect(error).to_have_text("Printer must be 64 characters or fewer.")
+            expect(error).to_have_css("color", "rgb(255, 176, 184)")
+            expect(printer).to_be_focused()
+            expect(printer).to_have_value("P" * 65)
+            expect(create.get_by_label("Van #")).to_have_value("VAN-6")
+            expect(create.get_by_label("Alpha")).to_be_checked()
+            printer.fill("PR-42")
             with editor.expect_response(lambda reply: reply.request.method == "POST" and reply.url.endswith("/crew-admin")) as saved:
                 create.get_by_role("button", name="ADD CREW ADMIN").click()
-            self.assertEqual(saved.value.status, 302)
+            self.assertEqual(saved.value.status, 200)
             assigned = crew.locator(".neorain-crew-admin-card:not(.neorain-crew-admin-card--add)")
             expect(assigned.get_by_label("Printer #")).to_have_value("PR-42")
+            expect(assigned.get_by_text("Crew Admin saved.")).to_have_css("color", "rgb(162, 242, 196)")
             assigned.get_by_label("Van #").fill("VAN-7")
             with editor.expect_response(lambda reply: reply.request.method == "POST" and reply.url.endswith("/crew-admin")) as saved:
                 assigned.get_by_role("button", name="SAVE", exact=True).click()
-            self.assertEqual(saved.value.status, 302)
+            self.assertEqual(saved.value.status, 200)
             expect(assigned.get_by_label("Van #")).to_have_value("VAN-7")
 
             watcher = authenticated_page(browser, "drawer-watcher")
             for direction in ("inbound", "outbound"):
                 fixture().ready(watcher, "/neorain/" + direction)
                 watch_board = watcher.locator("[data-neorain-board-page]")
-                watch_board.locator("[data-neorain-mobile-row-open]").click()
+                if engine == "webkit":
+                    watch_board.locator("[data-neorain-mobile-row-open]").click()
                 self.assertEqual(watch_board.locator("input:enabled:visible, textarea:enabled:visible, select:enabled:visible").count(), 0)
                 self.assertEqual(watch_board.locator(".neorain-mission-tools").count(), 0)
                 if direction == "inbound":
@@ -79,8 +102,9 @@ class FlightBoardBrowserTest(unittest.TestCase):
 
             with editor.expect_response(lambda reply: reply.request.method == "POST" and reply.url.endswith("/crew-admin")) as removed:
                 assigned.get_by_role("button", name="REMOVE", exact=True).click()
-            self.assertEqual(removed.value.status, 302)
+            self.assertEqual(removed.value.status, 200)
             expect(crew.locator("summary")).to_contain_text("0 assigned")
+            expect(crew.get_by_text("Crew Admin removed.")).to_have_css("color", "rgb(162, 242, 196)")
 
     def test_desktop_direction_drafts_and_refresh(self):
         self.exercise_direction("chromium", 1440)
@@ -161,6 +185,12 @@ class FlightBoardBrowserTest(unittest.TestCase):
 
             if mobile:
                 board.locator("[data-neorain-mobile-row-open]:visible").click()
+            toggle = board.locator("[data-neorain-late-inclusion-toggle]:visible")
+            with page.expect_response(lambda r: "/neorain/inbound/late-inclusion" in r.url and r.request.method == "POST") as inclusion:
+                toggle.click()
+            self.assertEqual(inclusion.value.status, 200)
+            expect(board.locator("[data-neorain-late-inclusion-message]:visible")).to_have_css(
+                "color", "rgb(162, 242, 196)")
             sta = board.locator("[data-rain-override-field='sta'] input:visible")
             sta.fill("12")
             selector.get_by_role("link", name="Departures").click()
@@ -180,6 +210,18 @@ class FlightBoardBrowserTest(unittest.TestCase):
             notes.click()
             expect(board.locator(".rain-saved-delays:visible")).to_have_count(0)
             expect(board.locator("[data-neorain-mobile-board='inbound']")).to_have_count(0)
+            if mobile:
+                board.locator("[data-neorain-mobile-row-open]:visible").click()
+            no_return = board.locator("[data-rain-override-field='no_return'] input:visible")
+            with page.expect_response(lambda r: "/neorain/override" in r.url and r.request.method == "POST") as rejected_no_return:
+                no_return.click()
+            self.assertEqual(rejected_no_return.value.status, 400)
+            expect(no_return).not_to_be_checked()
+            expect(no_return).to_have_attribute("aria-invalid", "true")
+            expect(no_return.locator("..").locator("input + .form-feedback")).to_have_css("color", "rgb(255, 176, 184)")
+            include = board.locator("[data-rain-override-field='included'] input:visible")
+            include.click()
+            expect(include.locator("..").locator("input + .form-feedback")).to_have_css("color", "rgb(162, 242, 196)")
             api.clear()
             with page.expect_response(lambda r: "/neorain/outbound/revision" in r.url, timeout=20000):
                 page.clock.fast_forward(16000)

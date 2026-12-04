@@ -39,7 +39,7 @@
             if (node.nodeValue !== next.nodeValue) node.nodeValue = next.nodeValue;
             return;
         }
-        if (hold(node) || node.matches("[data-rain-reset-tools]")) return;
+        if (hold(node) || node.matches("[data-rain-reset-tools], [data-neorain-late-inclusion-message]")) return;
         const expanded = node.classList.contains("is-expanded");
         for (const name of new Set([...node.getAttributeNames(), ...next.getAttributeNames()])) {
             if (localAttribute(node, name)) continue;

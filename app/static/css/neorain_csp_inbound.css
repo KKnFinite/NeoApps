@@ -40,7 +40,7 @@
     margin: 0;
 }
 
-.neorain-crew-admin-field > span,
+.neorain-crew-admin-field > span:not(.form-feedback),
 .neorain-crew-admin-field > legend,
 .neorain-crew-admin-readonly span {
     display: block;
@@ -110,6 +110,10 @@
     grid-column: 1 / -1;
     justify-content: flex-end;
     gap: 7px;
+}
+
+.neorain-crew-admin-form > .form-feedback {
+    grid-column: 1 / -1;
 }
 
 .neorain-crew-admin button {

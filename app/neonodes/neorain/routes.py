@@ -557,16 +557,17 @@ def inbound_crew_admin():
         return "Access denied.", 403
     gateway = get_current_gateway()
     operation = current_neorain_outbound_operation(gateway)
-    if operation is None:
-        flash("No current sort.", "error")
-        return redirect(url_for("neorain.inbound"))
     action = request.form.get("action")
+    assignment_id = request.form.get("assignment_id", type=int)
+    accepts_feedback = request.accept_mimetypes.best == "application/json"
     try:
+        if operation is None:
+            raise NeoRainCrewAdminError("There is no current Sort.")
         if action == "add":
             person = db.session.get(StaffingPerson, request.form.get("person_id", type=int))
-            add_neorain_crew_admin_assignment(operation, person, request.form.getlist("ramps"), request.form.get("printer_number"), request.form.get("van_number"))
+            row = add_neorain_crew_admin_assignment(operation, person, request.form.getlist("ramps"), request.form.get("printer_number"), request.form.get("van_number"))
         else:
-            row = db.session.execute(db.select(NeoRainCrewAdminAssignment).where(NeoRainCrewAdminAssignment.id == request.form.get("assignment_id", type=int), NeoRainCrewAdminAssignment.sort_date_operation_id == operation.id).with_for_update()).scalar_one_or_none()
+            row = db.session.execute(db.select(NeoRainCrewAdminAssignment).where(NeoRainCrewAdminAssignment.id == assignment_id, NeoRainCrewAdminAssignment.sort_date_operation_id == operation.id).with_for_update()).scalar_one_or_none()
             if row is None:
                 raise NeoRainCrewAdminError("Crew Admin assignment was not found.")
             if request.form.get("expected_version") != entity_version(row):
@@ -578,10 +579,21 @@ def inbound_crew_admin():
                 update_neorain_crew_admin_assignment(row, person, request.form.getlist("ramps"), request.form.get("printer_number"), request.form.get("van_number"))
             else:
                 raise NeoRainCrewAdminError("Choose a valid Crew Admin action.")
-        db.session.commit(); flash("CREW ADMIN SAVED.", "success")
-    except (NeoRainCrewAdminError, IntegrityError) as exc:
-        db.session.rollback(); flash(str(exc) if isinstance(exc, NeoRainCrewAdminError) else "Unable to save Crew Admin.", "error")
-    return redirect(url_for("neorain.inbound"))
+        if action != "remove":
+            db.session.flush()
+            assignment_id = row.id
+        db.session.commit()
+    except (NeoRainCrewAdminError, FormFieldError, IntegrityError) as exc:
+        db.session.rollback()
+        message = "Unable to save Crew Admin." if isinstance(exc, IntegrityError) else str(exc)
+        if accepts_feedback:
+            return jsonify(ok=False, error=message, field=getattr(exc, "field", None)), 400
+        flash_form_feedback("crew-admin", message, "error")
+    else:
+        key = "crew-admin" if action == "remove" else f"crew-admin:{assignment_id}"
+        flash_form_feedback(key, "Crew Admin removed." if action == "remove" else "Crew Admin saved.")
+    target = url_for("neorain.inbound", _anchor="crew-admin-title")
+    return jsonify(ok=True, location=target) if accepts_feedback else redirect(target)
 
 
 @bp.route("/delay-info", methods=["POST"])

@@ -8,7 +8,7 @@
     {% if can_edit %}
     <button type="button" class="neorain-late-inclusion-control" data-neorain-late-inclusion-toggle data-neorain-included="{{ 'true' if row.late_metrics_included else 'false' }}" {% if row.status == 'CANCELLED' %}disabled{% endif %}>{{ 'INCLUDED' if row.late_metrics_included else 'EXCLUDED' }}</button>
     <button type="button" class="neorain-no-return-control" data-neorain-inbound-edit {% if row.status != 'CANCELLED' %}hidden{% endif %}>EDIT</button>
-    <output class="neorain-late-inclusion-message" data-neorain-late-inclusion-message aria-live="polite" hidden></output>
+    <output class="form-feedback neorain-late-inclusion-message" data-neorain-late-inclusion-message role="status" hidden></output>
     {% else %}
     <span data-neorain-display="late_metrics_included">{{ 'INCLUDED' if row.late_metrics_included else 'EXCLUDED' }}</span>
     {% endif %}
