@@ -98,11 +98,21 @@ class AdminWorkspaceTest(unittest.TestCase):
         button = row.get_by_role("button", name="Save Arrival Planning interval")
         if width >= 820:
             self.assertLess(abs(button.bounding_box()["y"] - interval.bounding_box()["y"]), 5)
+        interval.evaluate("select => select.add(new Option('31 seconds', '31', true, true))")
+        with page.expect_navigation(wait_until="load") as rejected:
+            button.click()
+        self.assertEqual(rejected.value.status, 400)
+        error = row.locator('select + .form-feedback-field')
+        expect(error).to_contain_text("Select OFF")
+        expect(error).to_have_css("color", "rgb(255, 176, 184)")
+        expect(interval).to_be_focused()
+        expect(interval.locator('option:checked')).to_have_text("Rejected: 31")
+        self.assertGreaterEqual(error.bounding_box()["y"], interval.bounding_box()["y"] + interval.bounding_box()["height"])
         for value in ("15", "default"):
             interval.select_option(value)
             with page.expect_navigation(wait_until="load"):
                 button.click()
-            expect(page.get_by_text("Node refresh timing saved.", exact=True)).to_be_visible()
+            expect(row.get_by_text("Node refresh timing saved.", exact=True)).to_have_css("color", "rgb(162, 242, 196)")
             expect(interval).to_have_value(value)
 
     def check_authority_controls(self, page):

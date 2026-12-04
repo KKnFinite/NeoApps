@@ -48,6 +48,8 @@
     gap: 6px 14px; align-items: center; border-top: 1px solid var(--mb-line); padding: 7px 0;
 }
 .mb-admin .admin-timing-list { margin-top: 6px; }
+.mb-admin .admin-interval-field { min-width: 0; }
+.mb-admin .admin-interval-field select { width: 100%; }
 .mb-admin .admin-screen { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .mb-admin .admin-screen strong { font-size: .92rem; }
 .mb-admin .admin-intervals { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; margin: 0; }
