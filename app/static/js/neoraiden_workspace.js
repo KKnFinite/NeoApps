@@ -4,6 +4,7 @@
     if (!root) return;
     const one = selector => root.querySelector(selector);
     const all = selector => Array.from(root.querySelectorAll(selector));
+    const board = one("[data-board]");
     const pref = key => {
         try { return localStorage.getItem("neoapps.raiden." + key); } catch (_) { return null; }
     };
@@ -16,6 +17,10 @@
     let tv = false, nativeFullscreen = false, entering = false, leaving = false;
     let normalTheme = pref("theme") || "dark";
     let search = "", mobileView = "arrivals", remembered = null, priorScroll = 0, resizeFrame = 0;
+    let touching = false;
+    for (const type of ["touchstart", "touchend", "touchcancel"]) {
+        document.addEventListener(type, event => { touching = event.touches.length > 0; }, {passive:true});
+    }
     function applyTheme(theme) {
         root.dataset.theme = theme;
         const button = one("[data-theme-toggle]");
@@ -69,6 +74,81 @@
         if (state.searchFocus && input) {
             input.focus({preventScroll:true});
             input.setSelectionRange(state.caret, state.caret);
+        }
+    }
+    function syncRows(body, incoming) {
+        // Each table is a separate projection of canonical mission IDs.
+        const key = row => row.dataset.mission ?? row.dataset.pairedMission;
+        const rows = new Map(Array.from(body.rows, row => [key(row), row]));
+        const keys = new Set(Array.from(incoming.rows, key));
+        for (const [id, row] of rows) if (!keys.has(id)) row.remove();
+        let cursor = body.firstElementChild;
+        for (const next of incoming.rows) {
+            const row = rows.get(key(next));
+            if (!row) {
+                body.insertBefore(next.cloneNode(true), cursor);
+                continue;
+            }
+            if (row !== cursor) {
+                if (body.moveBefore) body.moveBefore(row, cursor);
+                else body.insertBefore(row, cursor);
+            }
+            syncNode(row, next);
+            cursor = row.nextElementSibling;
+        }
+    }
+    function syncNode(node, next) {
+        if (node.isEqualNode(next)) return;
+        if (node.nodeType !== Node.ELEMENT_NODE) {
+            node.nodeValue = next.nodeValue;
+            return;
+        }
+        for (const name of node.getAttributeNames()) {
+            if (!next.hasAttribute(name)) node.removeAttribute(name);
+        }
+        for (const {name, value} of next.attributes) {
+            if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+        }
+        if (node.matches(".rd-missions > tbody")) {
+            syncRows(node, next);
+            return;
+        }
+        syncChildren(node, next);
+    }
+    function syncChildren(node, next) {
+        // Non-mission cells and summaries are read-only server-rendered markup.
+        for (const [index, child] of next.childNodes.entries()) {
+            const current = node.childNodes[index];
+            if (!current) node.append(child.cloneNode(true));
+            else if (current.nodeName === child.nodeName) syncNode(current, child);
+            else current.replaceWith(child.cloneNode(true));
+        }
+        while (node.childNodes.length > next.childNodes.length) node.lastChild.remove();
+    }
+    function updateMobileBoard(html) {
+        const template = document.createElement("template");
+        template.innerHTML = html;
+        const incoming = template.content;
+        const groups = incoming.querySelector(".rd-mission-groups");
+        if (groups) groups.dataset.mobileView = mobileView;
+        const anchors = [];
+        if (!touching && window.scrollY > 0) {
+            const top = window.visualViewport?.offsetTop || 0;
+            const bottom = top + (window.visualViewport?.height || window.innerHeight);
+            for (const row of board.querySelectorAll(".rd-mission")) {
+                const rect = row.getBoundingClientRect();
+                if (rect.height && rect.bottom > top && rect.top < bottom) anchors.push([row, rect.top]);
+            }
+        }
+        syncChildren(board, incoming);
+        normalView();
+        // A reorder or a changed summary can move the viewport's first flight.
+        // Skip removed flights and never reposition an active touch gesture.
+        const anchor = anchors.find(([row]) => row.isConnected && row.getClientRects().length);
+        if (anchor) {
+            const [row, top] = anchor;
+            const delta = row.getBoundingClientRect().top - top;
+            if (Math.abs(delta) > 1) window.scrollBy(0, delta);
         }
     }
     function notice(message) {
@@ -192,6 +272,7 @@
     });
     window.addEventListener("neo-tv:leaving", () => { leaving = true; });
     window.addEventListener("pageshow", event => {
+        touching = false;
         if (event.persisted && leaving && root.isConnected) {
             leaving = false;
             nativeFullscreen = document.fullscreenElement === fullscreenTarget;
@@ -201,11 +282,16 @@
     const observer = new ResizeObserver(scheduleFit);
     observer.observe(root);
     observer.observe(one("[data-stale]"));
-    root.addEventListener("raiden:before-update", () => { if (!tv) remembered = capture(); });
-    root.addEventListener("raiden:updated", () => {
+    root.addEventListener("raiden:updated", event => {
+        const mobileBoard = !tv && one(".rd-mobile-views")?.getClientRects().length;
+        if (typeof event.detail === "string") {
+            if (mobileBoard) updateMobileBoard(event.detail);
+            else board.innerHTML = event.detail;
+        }
         updateContext();
         document.dispatchEvent(new Event("weather:updated"));
-        if (tv) fitTV(); else restore(remembered);
+        if (tv) fitTV();
+        else if (!mobileBoard) normalView();
     });
     applyTheme(normalTheme);
     updateContext();
