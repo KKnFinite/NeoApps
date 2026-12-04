@@ -77,6 +77,17 @@ class MissionPlanningBrowserTest(unittest.TestCase):
                                 self.assertTrue(last.evaluate("""r => r.querySelector('select')
                                     .getBoundingClientRect().bottom <= r.getBoundingClientRect().bottom + 1"""))
                             page.get_by_role("link", name="Spares", exact=True).click()
+                            candidate = page.locator(".planning-spare-candidates-table tr").filter(has_text="N610UP")
+                            with page.expect_navigation(wait_until="load"):
+                                candidate.get_by_role("button", name="Mark Spare").click()
+                            section = page.locator("#planning-spares")
+                            expect(section.get_by_text("N610UP marked SPARE.", exact=True)).to_have_css(
+                                "color", "rgb(162, 242, 196)")
+                            new_spare = section.locator(".planning-spares-table tr").filter(has_text="N610UP")
+                            with page.expect_navigation(wait_until="load"):
+                                new_spare.get_by_role("button", name="Clear Spare").click()
+                            expect(section.get_by_text("N610UP cleared from SPARE.", exact=True)).to_have_css(
+                                "color", "rgb(162, 242, 196)")
                             spare = page.locator(".planning-spare-create-form")
                             tail = spare.locator("[name=tail_number]")
                             tail.fill("N612UP")

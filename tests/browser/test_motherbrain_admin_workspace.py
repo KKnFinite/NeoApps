@@ -9,6 +9,8 @@ from playwright.sync_api import expect
 from app.extensions import db
 from app.models import Gateway, SortDateMission, SortDateOperation
 from app.services.google_rain_integration_mode import RainIntegrationWindowError
+from app.services.google_motherbrain_sheets import GoogleMotherBrainReaderError
+from app.services.operation_lifecycle import ManualSortCreationError
 from app.services.live_screen_registry import registered_live_screen_keys
 from tests.browser import test_mobile_drawer as fixture
 from tests.test_google_motherbrain_sheets import FIXTURE_PATH, reader_config
@@ -87,6 +89,29 @@ class AdminWorkspaceTest(unittest.TestCase):
                             page.get_by_role("button", name="READ GOOGLE AGAIN").click()
                         expect(page.locator("[data-google-current-sort-preview]")).to_be_visible()
                         self.assertEqual(reader.call_count, start + 2)
+                        expect(page.get_by_text("Google preview refreshed.")).to_have_css("color", "rgb(162, 242, 196)")
+                        with patch("app.neomotherbrain.routes.read_google_motherbrain_envelope",
+                                   side_effect=GoogleMotherBrainReaderError("unavailable", "The reader is unavailable.")):
+                            with page.expect_navigation(wait_until="load"):
+                                page.get_by_role("button", name="READ GOOGLE AGAIN").click()
+                        reader_error = page.locator("#google-current-sort-reader [data-feedback-state=error]")
+                        expect(reader_error).to_have_text("The reader is unavailable.")
+                        expect(reader_error).to_have_css("color", "rgb(255, 176, 184)")
+                        env.app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = datetime(
+                            2026, 8, {1440: 10, 390: 11, 820: 12}[width], 12)
+                        page.goto(f"{env.origin}/motherbrain/manage-sort")
+                        create = page.get_by_role("button", name="Create tonight's Sort")
+                        with patch("app.neomotherbrain.routes.create_manual_current_sort_operation",
+                                   side_effect=ManualSortCreationError("Sort creation is temporarily unavailable.")):
+                            with page.expect_navigation(wait_until="load"):
+                                create.click()
+                        creation = page.locator("#sort-creation")
+                        expect(creation.get_by_text("Sort creation is temporarily unavailable.")).to_have_css(
+                            "color", "rgb(255, 176, 184)")
+                        with page.expect_navigation(wait_until="load"):
+                            create.click()
+                        expect(creation.get_by_text("Tonight's sort operation created.")).to_have_css(
+                            "color", "rgb(162, 242, 196)")
                     finally:
                         browser.close()
 

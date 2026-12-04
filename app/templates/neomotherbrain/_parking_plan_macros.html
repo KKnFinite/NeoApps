@@ -1,3 +1,4 @@
+{% from "_form_feedback.html" import feedback, receipts %}
 {% macro tail_badges(row) %}
     {% if row.operational_status_label %}
     <span class="parking-badge parking-badge-{{ row.operational_status }}">{{ row.operational_status_label }}</span>
@@ -81,13 +82,16 @@
     {% endif %}
     {% if row.assigned_position and can_edit_parking_plan %}
     <div class="parking-tail-status-edit" data-tail-action>
+        {% set rejected = parking_feedback is defined and parking_feedback.action == 'tail-status' and parking_feedback.tail == row.tail %}
         <button class="parking-tail-status-button" type="button" data-tail-status-open="TAIL-STATUS-{{ row.tail }}">EDIT</button>
-        <dialog class="parking-tail-status-modal" id="TAIL-STATUS-{{ row.tail }}" data-tail-status-modal>
+        {{ receipts('parking-tail:' ~ row.tail) }}
+        <dialog class="parking-tail-status-modal" id="TAIL-STATUS-{{ row.tail }}" data-tail-status-modal{% if rejected %} open{% endif %}>
             <form
                 class="parking-tail-status-form"
                 method="post"
                 action="{{ url_for('neomotherbrain.update_parking_plan_tail_status', operation_id=operation.id) }}"
             >
+                {{ csrf_field() }}
                 <input type="hidden" name="operation_id" value="{{ operation.id }}">
                 <input type="hidden" name="tail_number" value="{{ row.tail }}">
                 <h3>EDIT {{ row.tail }}</h3>
@@ -103,10 +107,15 @@
                     <button type="submit" name="operational_status" value="qt">QT</button>
                     {% endif %}
                 </div>
+                {% if rejected %}{{ feedback(parking_feedback.error, 'error') }}{% endif %}
             </form>
             <button class="parking-tail-status-close" type="button" data-tail-status-close>CANCEL</button>
         </dialog>
     </div>
+    {% elif parking_feedback is defined and parking_feedback.action == 'tail-status' and parking_feedback.tail == row.tail %}
+        {{ feedback(parking_feedback.error, 'error') }}
+    {% else %}
+        {{ receipts('parking-tail:' ~ row.tail) }}
     {% endif %}
 </article>
 {% endmacro %}
