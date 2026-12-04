@@ -956,12 +956,11 @@
             }
             if (!autosave || autosaveValues(form) === sentValues) delete form.dataset.dirty;
             saveDraft();
-            if (planned) notify('');
             if (inline) {
                 if (!autosave && form.contains(document.activeElement)) document.activeElement.blur();
-                if (!planned && (!quiet || event.submitter)) inlineMessage(inline, payload.message, false, 'success');
+                inlineMessage(inline, payload.message, false, 'success');
             }
-            else if (!quiet || event.submitter) notify(payload.message, false, 'success');
+            else notify(payload.message, false, 'success');
             if (!reasonSave) unlock();
             if (!isPretreat && !media.matches && root.dataset.layout === 'visual' && row &&
                 ['initial_contact','move_to_planned'].includes(body.get('action'))) {

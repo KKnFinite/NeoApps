@@ -604,7 +604,8 @@ class OperationsBrowserTest(unittest.TestCase):
                     self.assertEqual(pending.value.status, status, pending.value.text())
                     expect(row).not_to_have_attribute('aria-busy', 'true')
                     if status == 200:
-                        expect(feedback).to_be_hidden()
+                        expect(feedback).to_have_text('PRETREAT SAVED.')
+                        expect(feedback).to_have_css('color', 'rgb(162, 242, 196)')
 
                 def edit(field, value):
                     def blur():
