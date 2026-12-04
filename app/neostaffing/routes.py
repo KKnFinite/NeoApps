@@ -3,6 +3,7 @@ from functools import wraps
 from flask import (
     current_app,
     flash,
+    g,
     jsonify,
     redirect,
     render_template,
@@ -12,7 +13,9 @@ from flask import (
 )
 from flask_login import current_user, login_required
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from app.services.form_feedback import flash_form_feedback
+from app.services.form_feedback import (
+    contextual_form_error, flash_form_error, flash_form_feedback, register_contextual_posts,
+)
 
 from app.extensions import db
 from app.services.operator_errors import safe_mutation_error
@@ -284,7 +287,7 @@ def save_board_placement(person_id):
         db.session.rollback()
         status = 409 if isinstance(error, (transfers.TransferConflict, SQLAlchemyError)) else 400
         return jsonify(ok=False, error=safe_mutation_error(error, "move employee")), status
-    flash("Work Area assignment updated." if changed else "Employee is already in that Work Area.", "success")
+    flash_form_feedback("staffing-board", "Work Area assignment updated." if changed else "Employee is already in that Work Area.")
     return jsonify(ok=True)
 
 
@@ -344,7 +347,11 @@ def timecards_save():
         db.session.commit()
     except (ValueError, TypeError, KeyError, IntegrityError) as error:
         db.session.rollback()
-        return jsonify(error=safe_mutation_error(error, "save times; reload before trying again")), 409
+        return jsonify(error=safe_mutation_error(error, "save times; reload before trying again"),
+                       field=getattr(error, "field", None), row_id=getattr(error, "row_id", None),
+                       segment=getattr(error, "segment", None)), 409
+    if not payload.get("node_workspace"):
+        flash_form_feedback("staffing-timecards", "Timecards saved.")
     return jsonify(saved=True, rows=saved_rows)
 
 
@@ -420,7 +427,8 @@ def accountability_employee(person_id):
             db.session.commit()
         except (ValueError, KeyError, TypeError, IntegrityError) as error:
             db.session.rollback()
-            return safe_mutation_error(error, "save accountability; reload before trying again"), 409
+            return contextual_form_error(error, safe_mutation_error(error, "save accountability; reload before trying again"), 409)
+        flash("Accountability updated.", "success")
         return redirect(url_for("neostaffing.accountability_employee", person_id=person_id))
     try:
         person, hierarchy, assignments, combo = discipline.lock_authorized_employee(
@@ -452,7 +460,8 @@ def accountability_setting(unit_id):
         db.session.commit()
     except (ValueError, TypeError, IntegrityError) as error:
         db.session.rollback()
-        return safe_mutation_error(error, "save tracker configuration; reload before trying again"), 409
+        return contextual_form_error(error, safe_mutation_error(error, "save tracker configuration; reload before trying again"), 409)
+    flash("Accountability settings saved.", "success")
     return redirect(url_for("neostaffing.accountability"))
 
 
@@ -649,7 +658,7 @@ def staffing_groups():
             db.session.commit()
         except (ValueError, IntegrityError) as error:
             db.session.rollback()
-            flash(safe_mutation_error(error, "save Staffing groups"), "error")
+            flash_form_error(error, safe_mutation_error(error, "save Staffing groups"))
         else:
             flash(success_message, "success")
         return redirect(url_for("neostaffing.staffing_groups"))
@@ -765,7 +774,7 @@ def save_shift_flow(person_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "save shift flow"), "error")
+        flash_form_error(error, safe_mutation_error(error, "save shift flow"))
     else:
         flash("Shift Flow plan saved.", "success")
     return redirect(url_for("neostaffing.shift_flow", phase=phase, person_id=person_id))
@@ -952,6 +961,8 @@ def bulk_change():
     workspace = bulk_change_service.new_workspace(current_user)
     staging_bundle = None
     token_valid = True
+    bulk_error = bulk_message = None
+    bulk_field = None
     if request.method == "POST":
         try:
             workspace = bulk_change_service.decode_workspace(
@@ -959,13 +970,13 @@ def bulk_change():
                 current_user,
             )
         except ValueError as error:
-            flash(str(error), "error")
+            bulk_error = str(error)
             workspace = bulk_change_service.new_workspace(current_user)
             token_valid = False
 
         action = request.form.get("action", "").strip() if token_valid else ""
         if action == "cancel":
-            flash("Bulk Change workspace discarded.", "success")
+            flash_form_feedback("staffing-bulk-change", "Bulk Change workspace discarded.")
             return redirect(url_for("neostaffing.bulk_change"))
         if action == "apply":
             try:
@@ -973,12 +984,12 @@ def bulk_change():
                 db.session.commit()
             except (ValueError, IntegrityError) as error:
                 db.session.rollback()
-                flash(safe_mutation_error(error, "bulk change"), "error")
+                bulk_error = safe_mutation_error(error, "apply Bulk Change")
             else:
-                flash(
+                flash_form_feedback(
+                    "staffing-bulk-change",
                     "Applied the complete Bulk Change package in one transaction "
                     f"({result['people']} people updated).",
-                    "success",
                 )
                 return redirect(url_for("neostaffing.bulk_change"))
         elif action == "submit":
@@ -988,13 +999,10 @@ def bulk_change():
                     db.session.commit()
             except (ValueError, IntegrityError) as error:
                 db.session.rollback()
-                flash(safe_mutation_error(error, "bulk change"), "error")
+                bulk_error = safe_mutation_error(error, "submit Bulk Change")
             else:
                 if result["requests"]:
-                    flash(
-                        f"Submitted {len(result['requests'])} employee request(s) for approval.",
-                        "success",
-                    )
+                    bulk_message = f"Submitted {len(result['requests'])} employee request(s) for approval."
                 for blocked in result["blocked"]:
                     flash(blocked["reason"], "warning")
                 if result["unsupported"]:
@@ -1013,9 +1021,10 @@ def bulk_change():
                     bundle=staging_bundle,
                 )
             except ValueError as error:
-                flash(str(error), "error")
+                bulk_error = str(error)
+                bulk_field = getattr(error, "field", None)
             else:
-                flash("Bulk Change workspace updated. Nothing is live yet.", "success")
+                bulk_message = "Bulk Change workspace updated. Nothing is live yet."
 
     # Staging is read-only: render from the same snapshot, not a second full load.
     context = bulk_change_service.bulk_change_context(workspace, current_user, bundle=staging_bundle)
@@ -1024,6 +1033,7 @@ def bulk_change():
         app_role=get_user_app_role(current_user, "neostaffing"),
         bulk_change=context,
         workspace_token=bulk_change_service.encode_workspace(workspace),
+        bulk_error=bulk_error, bulk_message=bulk_message, bulk_field=bulk_field,
     )
 
 
@@ -1039,7 +1049,7 @@ def submit_change_request():
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "submit change request"), "error")
+        flash_form_error(error, safe_mutation_error(error, "submit change request"))
     else:
         if change_request.status == "completed":
             flash("Employee changes applied and recorded.", "success")
@@ -1063,7 +1073,7 @@ def decide_change_request_item(item_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "decide change request item"), "error")
+        flash_form_error(error, safe_mutation_error(error, "decide change request item"))
     else:
         status = rows[0].status if rows else "updated"
         flash(f"Request field {status}.", "success")
@@ -1084,7 +1094,7 @@ def decide_change_request_remaining(request_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "decide change request remaining"), "error")
+        flash_form_error(error, safe_mutation_error(error, "decide change request remaining"))
     else:
         flash(f"Updated {len(rows)} Pending request fields.", "success")
     return redirect(_change_requests_return_url())
@@ -1104,7 +1114,7 @@ def withdraw_change_request_item(item_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "withdraw change request item"), "error")
+        flash_form_error(error, safe_mutation_error(error, "withdraw change request item"))
     else:
         flash("Request field withdrawn.", "success")
     return redirect(_change_requests_return_url())
@@ -1123,7 +1133,7 @@ def withdraw_change_request_remaining(request_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "withdraw change request remaining"), "error")
+        flash_form_error(error, safe_mutation_error(error, "withdraw change request remaining"))
     else:
         flash(f"Withdrew {count} remaining request fields.", "success")
     return redirect(_change_requests_return_url())
@@ -1143,7 +1153,7 @@ def reverse_change_request_item(item_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "reverse change request item"), "error")
+        flash_form_error(error, safe_mutation_error(error, "reverse change request item"))
     else:
         flash("Request decision reversed to Pending.", "success")
     return redirect(_change_requests_return_url())
@@ -1380,7 +1390,7 @@ def vacation_management_capacity():
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation management capacity"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation management capacity"))
     else:
         flash("Management vacation capacity updated.", "success")
     return redirect(
@@ -1406,7 +1416,7 @@ def vacation_management_initialize():
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation management initialize"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation management initialize"))
     else:
         flash(
             f"Carried forward {len(created)} Management capacity setting(s).",
@@ -1432,7 +1442,7 @@ def vacation_management_reduced_capacity():
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation management reduced capacity"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation management reduced capacity"))
     else:
         flash("Weekly reduced-capacity setting updated.", "success")
     return redirect(
@@ -1461,7 +1471,7 @@ def vacation_management_select():
         db.session.commit()
     except (TypeError, ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation management select"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation management select"))
     else:
         flash(f"Added {len(saved)} Management vacation week(s).", "success")
     return redirect(
@@ -1484,7 +1494,7 @@ def vacation_management_change_request():
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation management change request"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation management change request"))
     else:
         flash("Management vacation change request submitted.", "success")
     return redirect(url_for("neostaffing.vacation_management", year=vacation_year,
@@ -1502,7 +1512,7 @@ def vacation_management_change_request_cancel(request_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation management change request cancel"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation management change request cancel"))
     else:
         flash("Management vacation change request cancelled.", "success")
     return redirect(url_for("neostaffing.vacation_management", year=vacation_year,
@@ -1523,7 +1533,7 @@ def vacation_management_change_request_review(request_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation management change request review"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation management change request review"))
     else:
         flash("Management vacation change request resolved.", "success")
     return redirect(url_for("neostaffing.vacation_management", year=vacation_year,
@@ -1544,7 +1554,7 @@ def vacation_management_selection_move(selection_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation management selection move"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation management selection move"))
     else:
         flash("Management vacation week moved.", "success")
     return redirect(url_for("neostaffing.vacation_management", year=vacation_year,
@@ -1564,7 +1574,7 @@ def vacation_management_selection_cancel(selection_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation management selection cancel"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation management selection cancel"))
     else:
         flash("Management vacation week removed and bank restored.", "success")
     return redirect(url_for("neostaffing.vacation_management", year=vacation_year,
@@ -1585,7 +1595,7 @@ def vacation_management_split():
         db.session.commit()
     except (TypeError, ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation management split"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation management split"))
     else:
         flash("Management vacation week split into five days.", "success")
     return redirect(url_for("neostaffing.vacation_management", year=vacation_year))
@@ -1610,7 +1620,7 @@ def vacation_management_pass():
         db.session.commit()
     except (TypeError, ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation management pass"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation management pass"))
     else:
         flash("Management vacation turn advanced.", "success")
     return redirect(
@@ -1651,7 +1661,7 @@ def vacation_union_calendar_carry_forward(calendar_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation union calendar carry forward"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation union calendar carry forward"))
         return redirect(url_for("neostaffing.vacation_union_calendars"))
     flash(f"Created {created.name} for {created.vacation_year}.", "success")
     return redirect(
@@ -1696,7 +1706,7 @@ def vacation_union_select(calendar_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation union select"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation union select"))
     else:
         flash("Union vacation week reserved.", "success")
     return redirect(url_for("neostaffing.vacation_union_calendars", year=vacation_year))
@@ -1717,7 +1727,7 @@ def vacation_union_split(calendar_id):
         db.session.commit()
     except (TypeError, ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation union split"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation union split"))
     else:
         flash("Optional Week split into five vacation days.", "success")
     return redirect(url_for("neostaffing.vacation_union_calendars", year=vacation_year))
@@ -1738,7 +1748,7 @@ def vacation_split_day_schedule():
         db.session.commit()
     except (TypeError, ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation split day schedule"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation split day schedule"))
     else:
         flash("Split vacation day scheduled.", "success")
     return redirect(_vacation_program_url(program, vacation_year))
@@ -1754,7 +1764,7 @@ def vacation_split_day_cancel(day_id):
         db.session.commit()
     except (TypeError, ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation split day cancel"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation split day cancel"))
     else:
         flash("Split vacation day removed.", "success")
     return redirect(_vacation_program_url(program, vacation_year))
@@ -1778,7 +1788,7 @@ def vacation_day_schedule():
         db.session.commit()
     except (TypeError, ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation day schedule"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation day schedule"))
     else:
         flash("Vacation day scheduled.", "success")
     return redirect(_vacation_program_url(program, vacation_year))
@@ -1794,7 +1804,7 @@ def vacation_day_cancel(day_id):
         db.session.commit()
     except (TypeError, ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation day cancel"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation day cancel"))
     else:
         flash("Vacation day removed; entitlement restored.", "success")
     return redirect(_vacation_program_url(program, vacation_year))
@@ -1814,7 +1824,7 @@ def vacation_management_availability():
         db.session.commit()
     except (TypeError, ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation management availability"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation management availability"))
     else:
         flash("Management availability updated.", "success")
     return redirect(url_for("neostaffing.vacation_management", year=vacation_year,
@@ -1830,7 +1840,7 @@ def vacation_management_availability_remove(day_id):
         db.session.commit()
     except (TypeError, ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation management availability remove"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation management availability remove"))
     else:
         flash("Management availability entry removed.", "success")
     return redirect(url_for("neostaffing.vacation_management", year=vacation_year,
@@ -1847,7 +1857,7 @@ def vacation_split_week_recombine(conversion_id):
         db.session.commit()
     except (TypeError, ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation split week recombine"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation split week recombine"))
     else:
         flash("Five split days recombined into one unused vacation week.", "success")
     return redirect(_vacation_program_url(program, vacation_year))
@@ -1870,7 +1880,7 @@ def vacation_union_selection_review(selection_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation union selection review"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation union selection review"))
     else:
         flash("Union vacation selection reviewed.", "success")
     return redirect(url_for("neostaffing.vacation_union_calendars", year=vacation_year))
@@ -1889,7 +1899,7 @@ def vacation_union_selection_cancel(selection_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation union selection cancel"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation union selection cancel"))
     else:
         flash("Union vacation selection cancelled.", "success")
     return redirect(url_for("neostaffing.vacation_union_calendars", year=vacation_year))
@@ -1909,7 +1919,7 @@ def vacation_union_selection_move(selection_id):
         db.session.commit()
     except (TypeError, ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation union selection move"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation union selection move"))
     else:
         flash("Union vacation week moved.", "success")
     return redirect(
@@ -1931,7 +1941,10 @@ def vacation_union_calendar_new():
             db.session.commit()
         except (ValueError, IntegrityError) as error:
             db.session.rollback()
-            flash(safe_mutation_error(error, "update vacation union calendar new"), "error")
+            message = safe_mutation_error(error, "create Union vacation calendar")
+            if g.get("contextual_form_key"):
+                return contextual_form_error(error, message, 400)
+            return _render_vacation_union_editor(None, vacation_year, form_error=message)
         else:
             flash("Union vacation calendar created.", "success")
             return redirect(
@@ -1963,7 +1976,10 @@ def vacation_union_calendar_edit(calendar_id):
             db.session.commit()
         except (ValueError, IntegrityError) as error:
             db.session.rollback()
-            flash(safe_mutation_error(error, "update vacation union calendar edit"), "error")
+            message = safe_mutation_error(error, "edit Union vacation calendar")
+            if g.get("contextual_form_key"):
+                return contextual_form_error(error, message, 400)
+            return _render_vacation_union_editor(calendar, calendar.vacation_year, form_error=message)
         else:
             flash("Union vacation calendar updated.", "success")
             return redirect(
@@ -1984,7 +2000,7 @@ def vacation_union_calendar_delete(calendar_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation union calendar delete"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation union calendar delete"))
     else:
         flash("Union vacation calendar deleted; employee selections were preserved.", "success")
     return redirect(
@@ -2005,7 +2021,7 @@ def vacation_union_calendar_shares(calendar_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation union calendar shares"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation union calendar shares"))
     else:
         flash("View Only calendar sharing updated.", "success")
     return redirect(
@@ -2047,7 +2063,7 @@ def vacation_union_calendar_copy(calendar_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation union calendar copy"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation union calendar copy"))
     else:
         flash("Independent View Only calendar created from shared scope.", "success")
         return redirect(
@@ -2090,7 +2106,7 @@ def vacation_union_calendar_reset(calendar_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation union calendar reset"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation union calendar reset"))
     else:
         flash("Official Union calendar reset to its fresh-year state.", "success")
     return redirect(url_for("neostaffing.vacation_union_calendar_admin"))
@@ -2109,7 +2125,7 @@ def vacation_management_reset():
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update vacation management reset"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update vacation management reset"))
     else:
         flash("Management calendar reset to its fresh-year state.", "success")
     return redirect(
@@ -2152,7 +2168,7 @@ def save_floating_holiday_setting():
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "save floating holiday settings"), "error")
+        flash_form_error(error, safe_mutation_error(error, "save floating holiday settings"))
     else:
         flash("Floating Holiday rule saved.", "success")
     return redirect(url_for("neostaffing.settings"))
@@ -2166,7 +2182,7 @@ def delete_floating_holiday_setting(holiday_id):
         db.session.commit()
     except ValueError as error:
         db.session.rollback()
-        flash(str(error), "error")
+        flash_form_error(error, str(error))
     else:
         flash("Floating Holiday rule removed; existing earned awards were preserved.", "success")
     return redirect(url_for("neostaffing.settings"))
@@ -2240,7 +2256,7 @@ def people_bulk_work_area():
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update work area assignments"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update work area assignments"))
     else:
         flash(f"Bulk work-area action updated {result['updated']} people.", "success")
         if result["skipped"]:
@@ -2259,12 +2275,14 @@ def hierarchy():
     return _render_org_chart()
 
 
-def _render_org_chart():
+def _render_org_chart(*, rejected_unit_id=None, unit_error=None, unit_field=None):
     app_role = get_user_app_role(current_user, "neostaffing")
     selected_unit_id = next((request.args.get(key, "").strip() for key in
         ("unit_id", "work_area_id", "department_id", "operation_id", "sort_id")
         if request.args.get(key, "").strip()), "")
     scope = workspace.workspace_scope(current_user)
+    if rejected_unit_id is not None:
+        selected_unit_id = str(rejected_unit_id)
     if not selected_unit_id and scope["selected"]:
         selected_unit_id = str(scope["selected"].id)
     management = staffing_service.management_org_chart_context(
@@ -2272,7 +2290,7 @@ def _render_org_chart():
     units = management["units"]
     units_by_id = {unit.id: unit for unit in units}
     selected = management["selected_unit"]
-    structure_view = request.args.get("view") == "structure" or request.endpoint == "neostaffing.hierarchy"
+    structure_view = rejected_unit_id is not None or request.args.get("view") == "structure" or request.endpoint == "neostaffing.hierarchy"
     can_edit_structure = user_can(ORG_CHART_EDIT_STRUCTURE_PERMISSION)
     if structure_view:
         while selected and not (selected.active or can_edit_structure):
@@ -2300,6 +2318,9 @@ def _render_org_chart():
         structure_sort=staffing_service.assignment_service.sort_of(selected, units_by_id) if selected else scope["sort"],
         can_edit_planned_staffing=user_can(PLANNED_STAFFING_EDIT_PERMISSION),
         selected_unit_version=staffing_service.entity_version(selected),
+        unit_draft=request.form if unit_error and selected and selected.id == rejected_unit_id else None,
+        unit_error=unit_error,
+        unit_field=unit_field,
     )
 
 
@@ -2335,7 +2356,7 @@ def update_reporting_relationship(person_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update reporting relationship"), "error")
+        flash_form_error(error, safe_mutation_error(error, "update reporting relationship"))
     else:
         flash("Reports To updated.", "success")
     return redirect(
@@ -2390,9 +2411,11 @@ def update_unit(unit_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "update Staffing unit"), "error")
+        return _render_org_chart(rejected_unit_id=unit_id,
+            unit_error=safe_mutation_error(error, "update Staffing unit"),
+            unit_field=getattr(error, "field", None)), 409
     else:
-        flash("Staffing unit updated.", "success")
+        flash_form_feedback("staffing-structure", "Staffing unit updated.")
     return redirect(
         url_for("neostaffing.org_chart", **_org_chart_return_values(unit_id))
     )
@@ -2455,7 +2478,7 @@ def update_planned_staffing(unit_id):
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
         message = safe_mutation_error(error, "update planned staffing")
-        flash(message, "error")
+        flash_form_error(error, message)
     else:
         flash("Planned staffing updated.", "success")
 
@@ -2796,7 +2819,7 @@ def create_management_assignment():
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "create management assignment"), "error")
+        flash_form_error(error, safe_mutation_error(error, "create management assignment"))
     else:
         flash("Management assignment added.", "success")
     return redirect(url_for(redirect_endpoint, **(redirect_values or {})))
@@ -2815,7 +2838,7 @@ def delete_management_assignment(assignment_id):
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "delete management assignment"), "error")
+        flash_form_error(error, safe_mutation_error(error, "delete management assignment"))
     else:
         flash("Management assignment deactivated.", "success")
     return redirect(url_for(redirect_endpoint, **(redirect_values or {})))
@@ -2847,7 +2870,7 @@ def apply_management_relationship_review():
         db.session.commit()
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "apply management relationship review"), "error")
+        flash_form_error(error, safe_mutation_error(error, "apply management relationship review"))
     else:
         flash("Operational assignment and Reports To review applied.", "success")
     return redirect(url_for(redirect_endpoint, **(redirect_values or {})))
@@ -2993,7 +3016,7 @@ def _mutate(callback, success_message, redirect_endpoint, redirect_values=None, 
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
         message = safe_mutation_error(error, "save Staffing changes")
-        flash(message, "error")
+        flash_form_error(error, message)
         if failure_values is not None:
             redirect_values = failure_values
     else:
@@ -3033,7 +3056,7 @@ def _mutate_to_people(callback, success_message, person_id=None):
     except (ValueError, IntegrityError) as error:
         db.session.rollback()
         message = safe_mutation_error(error, "save people changes")
-        flash(message, "error")
+        flash_form_error(error, message)
     else:
         flash(success_message, "success")
     return redirect(_people_return_url(person_id))
@@ -3209,8 +3232,13 @@ def _vacation_year_options(selected_year):
     )
 
 
-def _render_vacation_union_editor(calendar, vacation_year):
-    year = vacation_service.normalize_vacation_year(vacation_year)
+def _render_vacation_union_editor(calendar, vacation_year, *, form_error=None):
+    try:
+        year = vacation_service.normalize_vacation_year(vacation_year)
+    except ValueError:
+        if not form_error:
+            raise
+        year = calendar.vacation_year if calendar else vacation_service.default_vacation_year()
     hierarchy = vacation_service.vacation_hierarchy()
     actor = vacation_service.vacation_actor(current_user, hierarchy)
     calendar_type = str(
@@ -3299,6 +3327,7 @@ def _render_vacation_union_editor(calendar, vacation_year):
         selected_operation_id=selected_operation_id,
         selected_scope_ids=selected_scope_ids,
         calendar_type=calendar_type,
+        form_error=form_error,
         share_recipients=(
             [share.recipient for share in calendar.shares]
             if calendar and calendar_type == "view_only"
@@ -3310,3 +3339,61 @@ def _render_vacation_union_editor(calendar, vacation_year):
             else ""
         ),
     )
+
+register_contextual_posts(bp, {
+    "accountability_employee",
+    "accountability_setting",
+    "apply_management_relationship_review",
+    "create_management_assignment",
+    "create_unit",
+    "decide_change_request_item",
+    "decide_change_request_remaining",
+    "delete_floating_holiday_setting",
+    "delete_management_assignment",
+    "delete_unit",
+    "employee_record_detail",
+    "employee_record_person",
+    "employee_records",
+    "people_bulk_work_area",
+    "reverse_change_request_item",
+    "save_floating_holiday_setting",
+    "save_shift_flow",
+    "staffing_groups",
+    "submit_change_request",
+    "toggle_unit_active",
+    "update_planned_staffing",
+    "update_reporting_relationship",
+    "vacation_day_cancel",
+    "vacation_day_schedule",
+    "vacation_management_availability",
+    "vacation_management_availability_remove",
+    "vacation_management_capacity",
+    "vacation_management_change_request",
+    "vacation_management_change_request_cancel",
+    "vacation_management_change_request_review",
+    "vacation_management_initialize",
+    "vacation_management_pass",
+    "vacation_management_reduced_capacity",
+    "vacation_management_reset",
+    "vacation_management_select",
+    "vacation_management_selection_cancel",
+    "vacation_management_selection_move",
+    "vacation_management_split",
+    "vacation_split_day_cancel",
+    "vacation_split_day_schedule",
+    "vacation_split_week_recombine",
+    "vacation_union_calendar_carry_forward",
+    "vacation_union_calendar_copy",
+    "vacation_union_calendar_delete",
+    "vacation_union_calendar_edit",
+    "vacation_union_calendar_new",
+    "vacation_union_calendar_reset",
+    "vacation_union_calendar_shares",
+    "vacation_union_select",
+    "vacation_union_selection_cancel",
+    "vacation_union_selection_move",
+    "vacation_union_selection_review",
+    "vacation_union_split",
+    "withdraw_change_request_item",
+    "withdraw_change_request_remaining",
+})

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import receipts %}
 
 {% block title %}NeoStaffing Settings{% endblock %}
 
@@ -10,6 +11,7 @@
             <div><h1 id="neostaffing-settings-title">SETTINGS</h1><span>NEOSTAFFING OPERATIONAL CONFIGURATION</span></div>
             <strong>{{ app_role|role_label }}</strong>
         </header>
+{{ receipts("staffing-configuration") }}
 
         <section class="neostaffing-settings-panel" aria-labelledby="floating-holidays-title">
             <header>
@@ -18,7 +20,7 @@
             </header>
 
             {% if can_edit_settings %}
-            <form class="neostaffing-settings-add" method="post" action="{{ url_for('neostaffing.save_floating_holiday_setting') }}">
+            <form data-contextual-post="staffing-configuration" data-field-validation class="neostaffing-settings-add" method="post" action="{{ url_for('neostaffing.save_floating_holiday_setting') }}">
                 <label><span>Holiday</span><input type="text" name="name" maxlength="80" required placeholder="Holiday name"></label>
                 <label><span>Rule</span><select name="rule_type" required><option value="fixed_date">Fixed date</option><option value="nth_weekday">Nth weekday</option><option value="last_weekday">Last weekday</option></select></label>
                 <label><span>Month</span><select name="month" required>{% for value, label in holiday_month_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
@@ -32,7 +34,7 @@
             <div class="neostaffing-settings-holidays" role="list" aria-label="Configured recurring Floating Holiday rules">
                 {% for holiday in holidays %}
                 <article role="listitem">
-                    <form method="post" action="{{ url_for('neostaffing.save_floating_holiday_setting') }}">
+                    <form data-contextual-post="staffing-configuration" data-field-validation method="post" action="{{ url_for('neostaffing.save_floating_holiday_setting') }}">
                         <input type="hidden" name="holiday_id" value="{{ holiday.id }}">
                         <label><span>Holiday</span><input type="text" name="name" maxlength="80" value="{{ holiday.name }}" required {% if not can_edit_settings %}disabled{% endif %}></label>
                         <label><span>Rule</span><select name="rule_type" required {% if not can_edit_settings %}disabled{% endif %}>{% for value, label in [('fixed_date', 'Fixed date'), ('nth_weekday', 'Nth weekday'), ('last_weekday', 'Last weekday')] %}<option value="{{ value }}" {% if holiday.rule_type == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
@@ -43,7 +45,7 @@
                         <output>{{ holiday_rule_label(holiday) }}</output>
                         {% if can_edit_settings %}<button type="submit">SAVE</button>{% endif %}
                     </form>
-                    {% if can_edit_settings %}<form method="post" action="{{ url_for('neostaffing.delete_floating_holiday_setting', holiday_id=holiday.id) }}"><button class="is-danger" type="submit">REMOVE</button></form>{% endif %}
+                    {% if can_edit_settings %}<form data-contextual-post="staffing-configuration" data-field-validation method="post" action="{{ url_for('neostaffing.delete_floating_holiday_setting', holiday_id=holiday.id) }}"><button class="is-danger" type="submit">REMOVE</button></form>{% endif %}
                 </article>
                 {% else %}
                 <p class="neostaffing-settings-empty">No recurring Floating Holiday rules are configured.</p>

@@ -1,4 +1,5 @@
 {% extends "neostaffing/v11_shell.html" %}
+{% from "_form_feedback.html" import receipts %}
 {% block title %}NeoStaffing Shift Flow{% endblock %}
 {% block workspace_content %}
 <section class="neostaffing-shift-flow theme-staffing" aria-labelledby="shift-flow-title">
@@ -7,6 +8,7 @@
       <div><h1 id="shift-flow-title">SHIFT FLOW</h1><p>Ramp / Shift · Final Door rosters</p></div>
       <strong><span data-roster-planned-count>{{ shift_flow.flow_map.door_roster.count }}</span> planned · <span data-roster-header-ballmat-count>{{ shift_flow.flow_map.door_roster.ballmat_count }}</span> Ballmat start</strong>
     </header>
+{{ receipts("staffing-shift-flow") }}
     {% if sheet_sync %}<p role="status">HOURS LOG sync: {{ 'PENDING' if sheet_sync.pending else 'VERIFIED' }}{% if sheet_sync.error %} · {{ sheet_sync.error }}{% endif %} · <a href="https://docs.google.com/spreadsheets/d/1j_A1oeGCv92EiylwyOcj_1By_mc1Nakmb_rVdw6QrCY/edit#gid=0" target="_blank" rel="noopener">Shift Staffing TEST</a></p>{% endif %}
     {% include "neostaffing/_shift_flow_map.html" %}
   </main>
@@ -19,7 +21,7 @@
     </aside>
   {% endif %}
 </section>
-<script src="{{ url_for('static', filename='js/neostaffing_shift_roster.js', v='20261012-setup-colors-v1') }}"></script>
+<script src="{{ url_for('static', filename='js/neostaffing_shift_roster.js', v='staffing-feedback-191') }}"></script>
 {% endblock %}
 
 {% block page_overlay %}{% if can_edit_shift_flow %}{% include 'neostaffing/_employee_editor_mount.html' %}{% endif %}{% endblock %}

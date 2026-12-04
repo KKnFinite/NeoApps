@@ -8,6 +8,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import joinedload
 
 from app.services.staffing_identity import Identity, linked_person
+from app.services.form_feedback import FormFieldError, parse_form_field
 from app.extensions import db
 from app.services.live_collaboration import entity_version, version_conflict
 from app.services import neostaffing_assignments as assignment_service
@@ -2379,22 +2380,24 @@ def validated_unit_update_values(unit, values, is_new=False):
         unit_type = unit.unit_type
         if "unit_type" in values and values.get("unit_type") != unit_type:
             raise ValueError("An existing unit's type cannot be changed.")
-    name = _required_text(values.get("name"), "Unit name")
-    parent = _resolve_parent(values.get("parent_id"), unit_type)
-    display_order = _parse_int(values.get("display_order"), default=0)
+    name = parse_form_field(values, "name", _required_text, "Unit name")
+    parent = parse_form_field(values, "parent_id", _resolve_parent, unit_type)
+    try:
+        display_order = _parse_int(values.get("display_order"), default=0)
+    except ValueError as error:
+        raise FormFieldError("display_order", str(error)) from error
     active = _parse_bool(values.get("active"), default=True)
     required_headcount = None
     if unit_type == "work_area":
-        required_headcount = _parse_optional_int(
-            values.get("required_headcount"),
-            minimum=0,
-            label="Planned staffing",
-        )
+        try:
+            required_headcount = _parse_optional_int(values.get("required_headcount"), minimum=0, label="Planned staffing")
+        except ValueError as error:
+            raise FormFieldError("required_headcount", str(error)) from error
 
     if not is_new and parent and parent.id == unit.id:
-        raise ValueError("A unit cannot be its own parent.")
+        raise FormFieldError("parent_id", "A unit cannot be its own parent.")
     if not is_new and parent and _unit_is_descendant(parent, unit):
-        raise ValueError("A unit cannot move under one of its descendants.")
+        raise FormFieldError("parent_id", "A unit cannot move under one of its descendants.")
 
     return {
         "unit_type": unit_type,

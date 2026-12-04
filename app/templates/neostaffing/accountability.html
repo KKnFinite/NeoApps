@@ -1,8 +1,10 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import receipts %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/neostaffing_accountability.css', v='1') }}">
 <section class="staffing-accountability">
   <header><h1>ACCOUNTABILITY</h1></header>
+{{ receipts("staffing-accountability") }}
   <div class="accountability-summary">
     {% for action, label in [('Warning Letter', 'Warning Letters Pending'), ('Suspension', 'Suspensions Pending'), ('Termination', 'Terminations Pending')] %}
     <div><strong>{{ summary|selectattr('0', 'equalto', 'ACTION REQUIRED')|selectattr('1', 'equalto', action)|map(attribute='2')|sum }}</strong><span>{{ label }}</span></div>
@@ -39,7 +41,7 @@
   {% if master %}<details><summary>TRACKER / OPERATION POLICY</summary>
     {% for unit in settings_units %}
     {% set setting = settings.get(unit.id) %}{% set parent_setting = settings.get(unit.parent_id) %}{% set inherited = unit.unit_type == 'department' and parent_setting and parent_setting.enabled %}
-    <form method="post" action="{{ url_for('neostaffing.accountability_setting', unit_id=unit.id) }}">
+    <form data-contextual-post="staffing-accountability" data-field-validation method="post" action="{{ url_for('neostaffing.accountability_setting', unit_id=unit.id) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="version" value="{{ setting.version if setting else 0 }}">
       <h3>{{ unit.name }}</h3><label><input type="checkbox" name="enabled" {% if inherited or (setting and setting.enabled) %}checked{% endif %} {% if inherited %}disabled{% endif %}>{{ 'ON BY OPERATION' if inherited else 'Discipline Tracker' }}</label>
       {% if unit.unit_type == 'operation' %}<label>Custom policy (threshold/action pairs; blank uses default)<textarea name="policy" rows="3">{{ setting.policy_json if setting and setting.policy_json else '' }}</textarea></label><p>Default: {% for threshold, action in default_policy %}{{ threshold }} {{ action }}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}

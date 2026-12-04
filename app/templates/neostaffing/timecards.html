@@ -1,7 +1,8 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import receipts %}
 {% block title %}Timecards{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/neostaffing_timecards.css') }}?v=1">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/neostaffing_timecards.css', v='staffing-feedback-191') }}">
 <section class="theme-staffing timecards" data-timecards>
 <h1>TIMECARDS</h1>
 <form data-staffing-filter method="get">
@@ -16,6 +17,8 @@
   {% include 'neostaffing/_timecard_bulk.html' %}
   {% include 'neostaffing/_timecard_rows.html' %}
   <button type="button" data-save-times>SAVE CHANGED TIMES</button>
+  {{ receipts('staffing-timecards') }}
+  <p class="form-feedback" role="status" data-timecard-status hidden></p>
 {% else %}
 <div class="timecard-table"><table><thead><tr>{% for heading in headings %}<th>{{ heading }}</th>{% endfor %}</tr></thead><tbody>
 {% for record in report %}<tr>{% for value in record %}<td>{{ value if value is not none else '—' }}</td>{% endfor %}</tr>{% else %}<tr><td>No records for this selection.</td></tr>{% endfor %}
@@ -28,9 +31,9 @@
 <button type="button" data-archive-download="scoped">DOWNLOAD SCOPED REPORT</button>
 {% if master %}<button type="button" data-archive-download="complete">COMPLETE WEEK ARCHIVE</button>{% endif %}
 {% if receipt %}<p>Week version {{ receipt.version }}. {% if receipt.purged_at %}Detailed data purged.{% elif receipt.purge_after %}Purge scheduled {{ receipt.purge_after }} UTC.{% elif receipt.archive_version is not none %}Archive stale — complete re-download required.{% else %}No complete archive download recorded.{% endif %}</p>{% endif %}
+<p class="form-feedback" role="status" data-timecard-archive-status hidden></p>
 </section>
-<p role="status" data-timecard-status></p>
 </section>
-<script src="{{ url_for('static', filename='js/neostaffing_timecards.js') }}?v=20260925-numeric-entry" defer></script>
-<script src="{{ url_for('static', filename='js/neostaffing_timecard_archive.js') }}?v=1" defer></script>
+<script src="{{ url_for('static', filename='js/neostaffing_timecards.js', v='staffing-feedback-191') }}" defer></script>
+<script src="{{ url_for('static', filename='js/neostaffing_timecard_archive.js', v='staffing-feedback-191') }}" defer></script>
 {% endblock %}

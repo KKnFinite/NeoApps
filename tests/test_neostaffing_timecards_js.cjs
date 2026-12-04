@@ -1,6 +1,11 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const NeoFormFeedback = {
+  attach: () => ({clear() {}, clearAll() {}, mark(input, error) { input.error = error; }}),
+  status(target, textContent, state) { Object.assign(target, {textContent, state}); },
+  focus() {},
+};
 
 async function mutation(clock = '22:00', original = '', expected = clock) {
   const events = {}, status = {}, controls = [{disabled:false}];
@@ -10,7 +15,7 @@ async function mutation(clock = '22:00', original = '', expected = clock) {
     querySelector:()=>status,querySelectorAll:()=>controls};
   let resolve, calls = 0, reloads = 0;
   const context = {document:{querySelector:key=>key === '[data-timecards]' ? root : {content:'csrf'}},
-    window:{location:{reload:()=>reloads++}}, fetch:(_url, options)=>{
+    window:{location:{reload:()=>reloads++}, NeoFormFeedback}, fetch:(_url, options)=>{
       calls++; const body = JSON.parse(options.body);
       assert.equal(body.node_workspace,'sektor'); assert.equal(body.node_area,'ebm');
       assert.deepEqual(body.commands,[{id:3,version:7,segments:[{start:expected,end:'02:10'}]}]);
@@ -26,6 +31,7 @@ async function mutation(clock = '22:00', original = '', expected = clock) {
   await events.click(event); assert.equal(calls,1);
   resolve({ok:false,json:async()=>({error:'stale; reload'})}); await pending;
   assert.equal(reloads,0); assert.equal(status.textContent,'stale; reload');
+  assert.equal(status.state,'error');
   assert.equal(calls,1); assert.equal(controls[0].disabled,false);
   const valid = events.click(event);
   resolve({ok:true,json:async()=>({saved:true})}); await valid;
@@ -38,6 +44,7 @@ async function archive(complete = true, interrupted = false) {
   const root = {addEventListener:(_name, fn)=>click=fn,querySelector:key=>key === '[data-archive-week]' ? {value:'2026-09-06'} : status};
   const context = {document:{querySelector:key=>key === '[data-timecards]' ? root : {content:'csrf'},
       createElement:()=>({click:()=>downloads++})},
+    window:{NeoFormFeedback},
     URL:{createObjectURL:()=> 'blob:fixture',revokeObjectURL:()=>{}},setTimeout:()=>{},
     fetch:async(_url, options)=>{
       calls++;
@@ -65,13 +72,13 @@ function bulkClock(typed, expected) {
   const root = {dataset:{}, addEventListener:(name, fn)=>events[name]=fn,
     querySelector:key=>key === '[data-bulk-start]' ? start : key === '[data-bulk-end]' ? end : status,
     querySelectorAll:()=>[row]};
-  const context = {document:{querySelector:()=>root,addEventListener(){}},window:{}};
+  const context = {document:{querySelector:()=>root,addEventListener(){}},window:{NeoFormFeedback}};
   vm.runInNewContext(fs.readFileSync('app/static/js/clock_time.js','utf8'), context);
   vm.runInNewContext(fs.readFileSync('app/static/js/neostaffing_timecards.js','utf8'), context);
   events.click({target:{closest:key=>key === '[data-bulk-times]' ? {} : null}});
   assert.equal(startRow.value, expected);
   if (expected !== undefined) { assert.equal(endRow.value,'00:30'); assert.equal(start.value,expected); }
-  else assert.match(status.textContent,/Use HHMM/);
+  else assert.match(start.error,/Use HHMM/);
 }
 bulkClock('2315', '23:15'); bulkClock('0712', '07:12'); bulkClock('2401'); bulkClock('1267');
 bulkClock('930', '09:30');

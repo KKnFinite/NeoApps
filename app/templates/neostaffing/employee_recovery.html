@@ -13,11 +13,11 @@
     <form method="post" action="{{ url_for('neostaffing.restore_employee', recovery_id=backup.id) }}" data-employee-restore>
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit">RESTORE EMPLOYEE</button>
-      <span role="status" data-restore-status></span>
+      <span class="form-feedback" role="status" data-restore-status hidden></span>
     </form>
   </article>
   {% else %}<p>No deleted employees are available for recovery.</p>{% endfor %}
   <nav>{% if page>1 %}<a href="{{ url_for('neostaffing.employee_recovery',page=page-1) }}">PREVIOUS</a>{% endif %} {% if has_next %}<a href="{{ url_for('neostaffing.employee_recovery',page=page+1) }}">NEXT</a>{% endif %}</nav>
 </section>
-<script src="{{ url_for('static', filename='js/neostaffing_employee_recovery.js', v='20261022-recovery-v1') }}"></script>
+<script src="{{ url_for('static', filename='js/neostaffing_employee_recovery.js', v='staffing-feedback-191') }}"></script>
 {% endblock %}
