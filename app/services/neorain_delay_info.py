@@ -6,7 +6,9 @@ from app.services.live_collaboration import entity_version
 
 
 class NeoRainDelayInfoError(ValueError):
-    pass
+    def __init__(self, message, *, field=None):
+        super().__init__(message)
+        self.field = field
 
 
 def mission_delay_entries(mission):
@@ -84,7 +86,7 @@ def _apply(row, minutes, code, notes):
     if minutes is None and code is None and not (notes and notes.strip()):
         raise NeoRainDelayInfoError("Enter minutes, a code or a note.")
     if notes and "\x00" in notes:
-        raise NeoRainDelayInfoError("Remove invalid characters from the note.")
+        raise NeoRainDelayInfoError("Remove invalid characters from the note.", field="notes")
     row.minutes, row.code = minutes, code
     row.notes = notes or ("" if isinstance(row, NeoRainMissionNote) else None)
 
@@ -104,13 +106,13 @@ def _positive_minutes(value):
     if value is None or str(value).strip() == "":
         return None
     if isinstance(value, bool):
-        raise NeoRainDelayInfoError("Delay minutes must be a positive whole number.")
+        raise NeoRainDelayInfoError("Delay minutes must be a positive whole number.", field="minutes")
     try:
         parsed = int(value)
     except (TypeError, ValueError):
-        raise NeoRainDelayInfoError("Delay minutes must be a positive whole number.") from None
+        raise NeoRainDelayInfoError("Delay minutes must be a positive whole number.", field="minutes") from None
     if str(value).strip() != str(parsed) or not 0 < parsed <= 2_147_483_647:
-        raise NeoRainDelayInfoError("Delay minutes must be a positive whole number.")
+        raise NeoRainDelayInfoError("Delay minutes must be a positive whole number.", field="minutes")
     return parsed
 
 
@@ -119,5 +121,5 @@ def _delay_code(value):
     if not code:
         return None
     if len(code) != 2 or "\x00" in code:
-        raise NeoRainDelayInfoError("Delay code must be exactly 2 characters.")
+        raise NeoRainDelayInfoError("Delay code must be exactly 2 characters.", field="code")
     return code

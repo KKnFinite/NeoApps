@@ -19,9 +19,9 @@
         <input type="hidden" name="action" value="add">
         {% if mobile %}<input type="hidden" name="return_view" value="mobile">{% endif %}
         <input type="hidden" name="mission_id" value="{{ mission_id }}">
-        <input name="minutes" inputmode="numeric" placeholder="Minutes" aria-label="Minutes">
-        <input name="code" maxlength="2" placeholder="Code" aria-label="Code">
-        <textarea name="notes" placeholder="Notes" aria-label="Notes" rows="1"></textarea>
+        <div class="neorain-delay-field"><input name="minutes" inputmode="numeric" placeholder="Minutes" aria-label="Minutes"></div>
+        <div class="neorain-delay-field"><input name="code" maxlength="2" placeholder="Code" aria-label="Code"></div>
+        <div class="neorain-delay-field"><textarea name="notes" placeholder="Notes" aria-label="Notes" rows="1"></textarea></div>
         <button type="submit">ADD</button>
     </form>
     {% endif %}

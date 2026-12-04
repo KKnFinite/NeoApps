@@ -7,10 +7,10 @@
         <input type="hidden" name="mission_id" value="{{ mission_id }}">
         <input type="hidden" name="delay_id" value="{{ delay.id }}">
         <input type="hidden" name="expected_version" value="{{ delay.version }}">
-        <input name="minutes" inputmode="numeric" value="{{ delay.minutes if delay.minutes is not none else '' }}" aria-label="Minutes">
-        <input name="code" maxlength="2" value="{{ delay.code or '' }}" aria-label="Code">
-        <textarea name="notes" rows="1" aria-label="Notes">
-{{ delay.notes }}</textarea>
+        <div class="neorain-delay-field"><input name="minutes" inputmode="numeric" value="{{ delay.minutes if delay.minutes is not none else '' }}" aria-label="Minutes"></div>
+        <div class="neorain-delay-field"><input name="code" maxlength="2" value="{{ delay.code or '' }}" aria-label="Code"></div>
+        <div class="neorain-delay-field"><textarea name="notes" rows="1" aria-label="Notes">
+{{ delay.notes }}</textarea></div>
         <button type="submit">SAVE</button>
     </form>
     <form class="neorain-delay-delete-form" method="post" action="{{ url_for('neorain.delay_info') }}">

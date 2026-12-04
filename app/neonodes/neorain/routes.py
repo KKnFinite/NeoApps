@@ -590,9 +590,12 @@ def delay_info():
     """One bounded form mutation shared by the two current-sort Rain boards."""
     wants_json = request.headers.get("X-Requested-With") == "XMLHttpRequest"
 
-    def failure(message, status=400):
+    def failure(message, status=400, *, field=None):
         if wants_json:
-            return jsonify(ok=False, error=message), status
+            payload = {"ok": False, "error": message}
+            if field is not None:
+                payload["field"] = field
+            return jsonify(payload), status
         flash(message, "error")
         return redirect(url_for(endpoint))
 
@@ -652,7 +655,9 @@ def delay_info():
         flash("DELAY INFO SAVED.", "success")
     except (NeoRainDelayInfoError, IntegrityError) as exc:
         db.session.rollback()
-        return failure(str(exc) if isinstance(exc, NeoRainDelayInfoError) else "Unable to save Delay Info. Check the current records before retrying.")
+        if isinstance(exc, NeoRainDelayInfoError):
+            return failure(str(exc), field=exc.field)
+        return failure("Unable to save Delay Info. Check the current records before retrying.")
     anchor = f"mobile-flight-{mission_id}" if request.form.get("return_view") == "mobile" else f"delay-info-{mission_id}"
     return redirect(f"{url_for(endpoint)}#{anchor}")
 

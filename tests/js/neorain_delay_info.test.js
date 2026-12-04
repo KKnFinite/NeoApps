@@ -10,11 +10,11 @@ function fixture() {
     const fields = Object.fromEntries(Object.entries({mission_id:'12', action:'add', minutes:'10', code:'RS', notes:'Keep this draft'})
         .map(([name,value]) => [name,{value}]));
     const button = {disabled:false};
-    const output = {dataset:{},textContent:'',setAttribute(){}};
+    const output = {dataset:{},textContent:'',remove(){},setAttribute(){}};
     const list = {append(){}};
     const scope = {querySelector:selector=>selector === '.neorain-delay-existing-list' ? list : output,
         querySelectorAll:()=>[],closest:()=>null};
-    const form = {dataset:{},action:{value:'add'},getAttribute:()=>'/neorain/delay-info',
+    const form = {dataset:{},action:{value:'add'},getAttribute:()=>'/neorain/delay-info', querySelector:()=>output,
         elements:{namedItem:name=>fields[name]},
         reportValidity:()=>true,
         parentElement:{closest:()=>scope},
@@ -24,7 +24,10 @@ function fixture() {
         querySelectorAll:()=>[],querySelector:()=>null};
     vm.runInNewContext(source, {
         document:{readyState:'complete',querySelector:()=>root,createElement:()=>({content:{}})},
-        window:{setTimeout:()=>1,clearTimeout(){}}, AbortController,
+        window:{setTimeout:()=>1,clearTimeout(){},NeoFormFeedback:{
+            attach:()=>({clear(){},clearAll(){}}),
+            status(node,text,state){node.textContent=text;node.dataset.feedbackState=state;},
+        }}, AbortController,
         FormData:class {constructor(){}},
         fetch:(_url, options)=>new Promise((resolve,reject)=>pending.push({options,resolve,reject})),
     });
@@ -52,7 +55,7 @@ test('permission rejection is visible and retains the complete draft for recover
     f.pending[0].resolve({ok:false,json:async()=>({ok:false,error:'Gateway role does not permit editing'})});
     await saved;
     assert.match(f.output.textContent,/role does not permit/);
-    assert.equal(f.output.dataset.error,'true'); assert.equal(f.fields.notes.value,'Keep this draft');
+    assert.equal(f.output.dataset.feedbackState,'error'); assert.equal(f.fields.notes.value,'Keep this draft');
     assert.equal(f.form.dataset.neorainDelayDirty,'true'); assert.equal(f.button.disabled,false);
 });
 
@@ -64,6 +67,6 @@ test('network and timeout failures never retry or leave SAVING stuck',async()=>{
         assert.equal(f.pending.length,1); assert.equal(f.fields.minutes.value,'10');
         assert.equal(f.fields.notes.value,'Keep this draft'); assert.equal(f.button.disabled,false);
         assert.equal(f.form.dataset.neorainDelaySaving,undefined);
-        assert.equal(f.output.dataset.error,'true'); assert.doesNotMatch(f.output.textContent,/SAVING/);
+        assert.equal(f.output.dataset.feedbackState,'error'); assert.doesNotMatch(f.output.textContent,/SAVING/);
     }
 });
