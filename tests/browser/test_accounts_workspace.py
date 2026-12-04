@@ -152,10 +152,25 @@ class AccountsWorkspaceBrowserTest(TestCase):
                                     form = page.locator("[data-account-approval]")
                                     expect(form.locator('[name="app_codes"], select[name^="role"]')).to_have_count(0)
                                     form.locator('[name="account_type"]').select_option(kind)
-                                    form.locator('[name="identity_confirmed"]').check()
+                                    if kind == "fuel_driver":
+                                        form.locator('[name="employee_id"]').fill("9876543")
+                                        form.locator('[name="reason"]').fill("Synthetic identity review")
+                                        with page.expect_navigation(wait_until="domcontentloaded") as rejected:
+                                            form.get_by_role("button", name="Save account type & identity").click()
+                                        self.assertEqual(rejected.value.status, 400)
+                                        confirm = form.locator('[name="identity_confirmed"]')
+                                        expect(confirm).to_be_focused()
+                                        expect(form.locator('[name="identity_confirmed"] + .form-feedback-field')).to_have_css(
+                                            "color", "rgb(255, 176, 184)")
+                                        expect(form.locator('[name="employee_id"]')).to_have_value("9876543")
+                                        expect(form.locator('[name="reason"]')).to_have_value("Synthetic identity review")
+                                        expect(form.locator('[name="account_type"]')).to_have_value(kind)
+                                        form.locator('[name="employee_id"]').fill(employee_id)
+                                        confirm.check()
                                     with page.expect_navigation(wait_until="domcontentloaded"):
                                         form.get_by_role("button", name="Save account type & identity").click()
-                                    expect(page.get_by_text("Account decision saved.",exact=False).first).to_be_visible()
+                                    message = "Full account type saved." if kind == "full" else "Account decision saved."
+                                    expect(form.get_by_text(message, exact=False)).to_have_css("color", "rgb(162, 242, 196)")
                                 with app.app_context():
                                     self.assertIsNone(db.session.get(User,target).scorpion_vendor)
                                     self.assertEqual(db.session.get(User,target).email,email)
