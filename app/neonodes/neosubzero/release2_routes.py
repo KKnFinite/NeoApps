@@ -39,12 +39,9 @@ def require_version(entity, token, label):
         raise NeoSubZeroEvidenceError(label+' changed. Your draft is kept; reload current values.')
 
 
-def _result(message, *, error=False):
-    if request.path.endswith('/operations/mutate'):
-        flash(message,'error' if error else 'success')
-        return redirect(url_for('neosubzero.operations'))
-    if request.is_json or request.headers.get('X-Requested-With')=='XMLHttpRequest' or 'application/json' in request.headers.get('Accept',''):
-        return jsonify(ok=not error,**({'error':message} if error else {'message':message})),409 if error else 200
+def _result(message, *, error=False, field=None):
+    if request.endpoint == 'neosubzero.operations_mutate' or request.is_json or request.headers.get('X-Requested-With')=='XMLHttpRequest' or 'application/json' in request.headers.get('Accept',''):
+        return jsonify(ok=not error,**({'error':message,'field':field} if error else {'message':message})),409 if error else 200
     flash(message,'error' if error else 'success')
     if request.form.get('return_to')=='log': return redirect(url_for('neosubzero.deice_log'))
     return redirect(url_for('neosubzero.operations',mode=request.form.get('mode','outbound'),mission=request.form.get('mission_id')))
@@ -63,7 +60,7 @@ def frost_inspection_mutate():
         return _result('INSPECTION SAVED. Physical evidence recorded; treatment, FIN and CLEAR unchanged.')
     except (ValueError,IntegrityError) as exc:
         db.session.rollback()
-        return _result(str(exc) if isinstance(exc,ValueError) else 'Inspection conflicted. Keep your draft and reload current values.',error=True)
+        return _result(str(exc) if isinstance(exc,ValueError) else 'Inspection conflicted. Keep your draft and reload current values.',error=True,field=getattr(exc,'field',None))
 
 
 @bp.route('/frost-treatment-observation', methods=['POST'])
@@ -73,6 +70,7 @@ def frost_treatment_observation_mutate():
         return 'Access denied.',403
     from app.services.frost_treatment_observation import save
     error = False
+    field = None
     try:
         operation = locked_operation(legacy.get_current_gateway())
         mission = locked_mission(operation)
@@ -83,9 +81,10 @@ def frost_treatment_observation_mutate():
     except (ValueError,IntegrityError) as exc:
         db.session.rollback()
         error = True
+        field = getattr(exc, 'field', None)
         message = str(exc) if isinstance(exc,ValueError) else 'Observation conflicted. Reload current values before saving.'
-    if request.is_json or request.headers.get('X-Requested-With') == 'XMLHttpRequest' or 'application/json' in request.headers.get('Accept',''):
-        return _result(message,error=error)
+    if request.endpoint == 'neosubzero.operations_mutate' or request.is_json or request.headers.get('X-Requested-With') == 'XMLHttpRequest' or 'application/json' in request.headers.get('Accept',''):
+        return _result(message,error=error,field=field)
     flash(message,'error' if error else 'success')
     return redirect(legacy._subzero_return_url(request.form.get('board'),request.form))
 
@@ -127,7 +126,7 @@ def participation_mutate():
             legacy.neosubzero_fluid_settings(gateway),actor_id=current_user.id)
         db.session.commit();return _result('PARTICIPATION SAVED. Applied fuel evidence and FIN/CLEAR were preserved.')
     except (ValueError,IntegrityError) as exc:
-        db.session.rollback();return _result(str(exc) if isinstance(exc,ValueError) else 'Participation conflicted. Reload current values; your draft is kept.',error=True)
+        db.session.rollback();return _result(str(exc) if isinstance(exc,ValueError) else 'Participation conflicted. Reload current values; your draft is kept.',error=True,field=getattr(exc,'field',None))
 
 
 @bp.route('/team',methods=['POST'])
@@ -153,12 +152,12 @@ def team_mutate():
         action=request.form.get('action')
         if action=='change_truck':
             number=str(request.form.get('truck_number') or '').strip()
-            if not number: raise NeoSubZeroEvidenceError('Enter the replacement truck number.')
+            if not number: raise NeoSubZeroEvidenceError('Enter the replacement truck number.', field='truck_number')
             validate_ucc_truck_unique(operation,number,truck)
             set_neosubzero_ucc_truck(operation,ramp,slot,number,user_id=current_user.id,assignment=truck)
         elif action=='change_deicers':
             selected={role:request.form.get(role+'_person_id',type=int) for role in ('driver','flyer')}
-            if selected['driver'] and selected['driver']==selected['flyer']: raise NeoSubZeroEvidenceError('Driver and Flyer must be different people.')
+            if selected['driver'] and selected['driver']==selected['flyer']: raise NeoSubZeroEvidenceError('Driver and Flyer must be different people.', field='flyer_person_id')
             for role in ('driver','flyer'):
                 person=db.session.get(StaffingPerson,selected[role]) if selected[role] else None
                 if selected[role] and person is None: raise NeoSubZeroEvidenceError('Choose an existing qualified '+role+'.')
@@ -170,4 +169,4 @@ def team_mutate():
             after=dict(truck=evidence_values(truck),people=[evidence_values(p) for p in NeoSubZeroUccAssignment.query.filter_by(sort_date_operation_id=operation.id).all()]))
         db.session.commit();return _result('DUCC TEAM SAVED. Existing aircraft spray and historical snapshots were not changed.')
     except (ValueError,IntegrityError) as exc:
-        db.session.rollback();return _result(str(exc) if isinstance(exc,ValueError) else 'Shared team changed. Reload current DUCC values.',error=True)
+        db.session.rollback();return _result(str(exc) if isinstance(exc,ValueError) else 'Shared team changed. Reload current DUCC values.',error=True,field=getattr(exc,'field',None))

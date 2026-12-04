@@ -1,7 +1,10 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import feedback, invalid_field, receipts %}
 {% block title %}Truck Management | NeoSub-Zero{% endblock %}
 {% block content %}
 <section class="neosubzero-shell">
+    {% set action = truck_draft.get('action') %}
+    {% set edited = truck_draft.get('truck_id') %}
     <header class="neosubzero-head">
         <div><p>NEOSUB-ZERO</p><h1>TRUCK MANAGEMENT</h1></div>
         <div class="subzero-fleet-counts"><span>{{ in_service }} IN SERVICE</span><span>{{ out_of_service }} OUT OF SERVICE</span></div>
@@ -13,39 +16,56 @@
                 <label>Find truck<input type="search" name="q" value="{{ search }}" maxlength="32"></label>
                 <button type="submit">SEARCH</button>
                 {% if search %}<a href="{{ url_for('neosubzero.truck_management') }}">CLEAR</a>{% endif %}
+                {{ receipts('subzero-truck-search') }}
+                {% if truck_error and action != 'add_truck' and edited not in trucks|map(attribute='id')|map('string')|list %}
+                    {{ feedback(truck_error, 'error') }}
+                    {% if truck_draft.get('truck_number') %}<p>Unsubmitted identifier: {{ truck_draft.get('truck_number') }}</p>{% endif %}
+                {% endif %}
             </form>
             {% if can_edit %}
-            <form method="post">
+            <form method="post" data-field-validation>
                 {{ csrf_field() }}
                 <input type="hidden" name="action" value="add_truck">
-                <label>Truck number<input name="truck_number" maxlength="32" required></label>
+                <label>Truck number<input name="truck_number" maxlength="32" required value="{{ truck_draft.get('truck_number', '') if action == 'add_truck' else '' }}"{% if action == 'add_truck' and truck_field %} {{ invalid_field('new-truck-error') }}{% endif %}>
+                    {% if action == 'add_truck' and truck_field %}{{ feedback(truck_error, 'error', 'new-truck-error', field=true) }}{% endif %}
+                </label>
                 <button type="submit">ADD TRUCK</button>
+                {% if action == 'add_truck' and not truck_field %}{{ feedback(truck_error, 'error') }}{% endif %}
+                {{ receipts('subzero-truck-add') }}
             </form>
             {% endif %}
         </div>
         <ul class="subzero-truck-registry">
         {% for truck in trucks %}
+            {% set rejected_edit = edited == truck.id|string and action == 'edit_truck' %}
+            {% set rejected_state = edited == truck.id|string and action != 'edit_truck' %}
             <li>
                 <div class="subzero-fleet-identity"><strong>{{ truck.number }}</strong><span class="{{ 'is-in-service' if truck.active else 'is-out-of-service' }}">{{ 'IN SERVICE' if truck.active else 'OUT OF SERVICE' }}</span></div>
                 {% if can_edit %}
-                    <details class="subzero-fleet-edit">
+                    <details class="subzero-fleet-edit"{% if rejected_edit or get_flashed_messages(category_filter=['form:subzero-truck-edit-' ~ truck.id ~ ':success']) %} open{% endif %}>
                         <summary aria-label="Edit truck {{ truck.number }}">EDIT</summary>
-                        <form method="post">
+                        <form method="post" data-field-validation>
                             {{ csrf_field() }}
                             <input type="hidden" name="action" value="edit_truck">
                             <input type="hidden" name="truck_id" value="{{ truck.id }}">
-                            <input type="hidden" name="expected_version" value="{{ entity_version(truck) }}">
-                            <label>Truck number<input name="truck_number" value="{{ truck.number }}" maxlength="32" required></label>
+                            <input type="hidden" name="expected_version" value="{{ truck_draft.get('expected_version', '') if rejected_edit else entity_version(truck) }}">
+                            <label>Truck number<input name="truck_number" value="{{ truck_draft.get('truck_number', '') if rejected_edit else truck.number }}" maxlength="32" required{% if rejected_edit and truck_field %} {{ invalid_field('edit-truck-' ~ truck.id ~ '-error') }}{% endif %}>
+                                {% if rejected_edit and truck_field %}{{ feedback(truck_error, 'error', 'edit-truck-' ~ truck.id ~ '-error', field=true) }}{% endif %}
+                            </label>
                             <button type="submit">SAVE</button>
+                            {% if rejected_edit and not truck_field %}{{ feedback(truck_error, 'error') }}{% endif %}
+                            {{ receipts('subzero-truck-edit-' ~ truck.id) }}
                         </form>
                     </details>
                     <form method="post">
                         {{ csrf_field() }}
                         <input type="hidden" name="truck_id" value="{{ truck.id }}">
-                        <input type="hidden" name="expected_version" value="{{ entity_version(truck) }}">
+                        <input type="hidden" name="expected_version" value="{{ truck_draft.get('expected_version', '') if rejected_state else entity_version(truck) }}">
                         <input type="hidden" name="confirm" value="yes">
                         <button type="submit" name="action" value="{{ 'deactivate_truck' if truck.active else 'activate_truck' }}">{{ 'SET OUT OF SERVICE' if truck.active else 'SET IN SERVICE' }}</button>
                         <button class="subzero-fleet-delete" type="submit" name="action" value="delete_truck" data-confirm-message="Archive truck {{ truck.number }}? Existing assignments and historical records will be retained.">DELETE</button>
+                        {% if rejected_state %}{{ feedback(truck_error, 'error') }}{% endif %}
+                        {{ receipts('subzero-truck-state-' ~ truck.id) }}
                     </form>
                 {% endif %}
             </li>

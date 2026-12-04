@@ -12,6 +12,24 @@
     const needsReload = message => /changed|conflict|stale|session|current sort|identity|network|timed out|could not be confirmed|expired|restored.*draft|another.*(?:inspection|coordinator|saved|user)/i.test(message);
     const accordion = row => row.querySelector('[data-ops-accordion]');
     const dirtyForm = 'form[data-dirty="true"]';
+    const formFeedback = new WeakMap();
+    const feedbackFor = form => {
+        if (!formFeedback.has(form)) formFeedback.set(form, window.NeoFormFeedback.attach(form));
+        return formFeedback.get(form);
+    };
+    for (const type of ['input', 'change']) {
+        root.addEventListener(type, ({target}) => {
+            if (target.form) formFeedback.get(target.form)?.clear(target);
+        });
+    }
+    root.addEventListener('invalid', event => {
+        const field = event.target, form = field.form;
+        if (!form?.closest('[data-ops-inline]')) return;
+        event.preventDefault();
+        feedbackFor(form).mark(field, field.validationMessage);
+        const first = Array.from(form.elements).find(control => control.willValidate && !control.validity.valid);
+        if (first === field) window.NeoFormFeedback.focus(field);
+    }, true);
     let epoch = 0, busy = false, preferenceBusy = false;
     let controller = null;
     const navigationAbort = new AbortController();
@@ -890,15 +908,17 @@
         if (!autosave) controls.forEach(control => { control.disabled = true; });
         const unlock = () => { if (!autosave) controls.forEach(control => { control.disabled = false; }); };
         if (toggleError) toggleError.hidden = true;
+        formFeedback.get(form)?.clearAll();
         if (quiet) { if (inline) inlineMessage(inline, ''); else notify(''); }
         else if (inline && !planned) inlineMessage(inline, 'SAVING…');
         else if (!planned) notify('SAVING…');
-        let saved = false, correctionRequired = false;
+        let saved = false, correctionRequired = false, rejectedField;
         try {
             const response = await fetch(root.dataset.mutateUrl,{method:'POST',body,signal:abort.signal});
             let payload; try { payload=await response.json(); } catch (_) { throw new Error(`Save could not be confirmed (${response.status}). Your entries are kept. Check current state before retrying.`); }
             if (!response.ok || !payload.ok) {
                 correctionRequired = payload.correction_required === true;
+                rejectedField = Array.from(form.elements).find(field => field.name === payload.field && field.type !== 'hidden');
                 throw new Error(payload.error || 'Save rejected. Your entries are kept.');
             }
             saved = true;
@@ -936,12 +956,11 @@
             }
             if (!autosave || autosaveValues(form) === sentValues) delete form.dataset.dirty;
             saveDraft();
-            if (planned) notify('');
             if (inline) {
                 if (!autosave && form.contains(document.activeElement)) document.activeElement.blur();
-                if (!planned && (!quiet || event.submitter)) inlineMessage(inline, payload.message, false, 'success');
+                inlineMessage(inline, payload.message, false, 'success');
             }
-            else if (!quiet || event.submitter) notify(payload.message, false, 'success');
+            else notify(payload.message, false, 'success');
             if (!reasonSave) unlock();
             if (!isPretreat && !media.matches && root.dataset.layout === 'visual' && row &&
                 ['initial_contact','move_to_planned'].includes(body.get('action'))) {
@@ -960,6 +979,11 @@
                 : error instanceof TypeError ? 'Network error while saving. Your draft is kept. Check current state before retrying; no automatic retry was sent.'
                 : error.message;
             if (autosave && !saved && !correctionRequired) form.dataset.autosaveRetry = '';
+            if (rejectedField && rejectedField.value === body.get(rejectedField.name)) {
+                unlock();
+                feedbackFor(form).mark(rejectedField, message);
+                if (!autosave) window.NeoFormFeedback.focus(rejectedField);
+            }
             if (toggle && !saved) toggle.checked = !toggle.checked;
             if (toggleError) {
                 toggleError.textContent = 'Save error';

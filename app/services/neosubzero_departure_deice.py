@@ -67,6 +67,10 @@ DEFAULT_TYPE_IV_FLUID = "Type IV"
 class NeoSubZeroDepartureDeiceError(ValueError):
     """Safe operator-facing departure-deice validation error."""
 
+    def __init__(self, message, *, field=None):
+        super().__init__(message)
+        self.field = field
+
 
 @dataclass(frozen=True)
 class NeoSubZeroFluidSettings:
@@ -96,17 +100,24 @@ def set_neosubzero_fluid_settings(
     type_i_concentration_percent,
     type_iv_fluid_name,
 ):
-    type_i_name = _required_short_text(type_i_fluid_name, "Type I fluid name")
-    type_iv_name = _required_short_text(type_iv_fluid_name, "Type IV fluid name")
+    names = {}
+    for field, value, label in (
+        ("type_i_fluid_name", type_i_fluid_name, "Type I fluid name"),
+        ("type_iv_fluid_name", type_iv_fluid_name, "Type IV fluid name"),
+    ):
+        try:
+            names[field] = _required_short_text(value, label)
+        except NeoSubZeroDepartureDeiceError as error:
+            raise NeoSubZeroDepartureDeiceError(str(error), field=field) from error
     try:
         concentration = int(str(type_i_concentration_percent).strip())
     except (TypeError, ValueError) as exc:
         raise NeoSubZeroDepartureDeiceError(
-            "Type I concentration must be a whole percentage."
+            "Type I concentration must be a whole percentage.", field="type_i_concentration_percent"
         ) from exc
     if concentration < 1 or concentration > 100:
         raise NeoSubZeroDepartureDeiceError(
-            "Type I concentration must be between 1 and 100 percent."
+            "Type I concentration must be between 1 and 100 percent.", field="type_i_concentration_percent"
         )
     locked_gateway = Gateway.query.filter_by(id=gateway.id).with_for_update().one_or_none()
     if locked_gateway is None:
@@ -119,9 +130,9 @@ def set_neosubzero_fluid_settings(
     if row is None:
         row = NeoSubZeroSetting(gateway_id=locked_gateway.id)
         db.session.add(row)
-    row.type_i_fluid_name = type_i_name
+    row.type_i_fluid_name = names["type_i_fluid_name"]
     row.type_i_concentration_percent = concentration
-    row.type_iv_fluid_name = type_iv_name
+    row.type_iv_fluid_name = names["type_iv_fluid_name"]
     return row
 
 
@@ -804,24 +815,24 @@ def _save_treatment(operation, mission, event, values):
     plan = str(values.get("treatment_plan") or "").strip().lower()
     pass_types = PLAN_PASS_TYPES.get(plan)
     if not pass_types:
-        raise NeoSubZeroDepartureDeiceError("Choose a valid treatment plan.")
+        raise NeoSubZeroDepartureDeiceError("Choose a valid treatment plan.", field="treatment_plan")
     event.treatment_plan = plan
     event.pass1_surface_area = _surface(values.get("pass1_surface_area"), "Pass 1")
     event.pass1_started_at_utc = _departure_hhmm(
-        values.get("pass1_start"), operation, mission
+        values.get("pass1_start"), operation, mission, field="pass1_start"
     )
     event.pass1_ended_at_utc = _departure_hhmm(
-        values.get("pass1_end"), operation, mission
+        values.get("pass1_end"), operation, mission, field="pass1_end"
     )
     if len(pass_types) == 2:
         event.pass2_surface_area = _surface(
             values.get("pass2_surface_area"), "Pass 2"
         )
         event.pass2_started_at_utc = _departure_hhmm(
-            values.get("pass2_start"), operation, mission
+            values.get("pass2_start"), operation, mission, field="pass2_start"
         )
         event.pass2_ended_at_utc = _departure_hhmm(
-            values.get("pass2_end"), operation, mission
+            values.get("pass2_end"), operation, mission, field="pass2_end"
         )
     else:
         event.pass2_surface_area = None
@@ -843,17 +854,18 @@ def _derive_active_status(event):
 
 
 def _validate_chronology(event, pass_count):
+    fields = ("pass1_start", "pass1_end", "pass2_start", "pass2_end")
     values = [event.pass1_started_at_utc, event.pass1_ended_at_utc]
     if pass_count == 2:
         values.extend([event.pass2_started_at_utc, event.pass2_ended_at_utc])
     for index in range(1, len(values)):
         if values[index] is not None and values[index - 1] is None:
             raise NeoSubZeroDepartureDeiceError(
-                "Complete departure treatment milestones in pass order."
+                "Complete departure treatment milestones in pass order.", field=fields[index]
             )
         if values[index] is not None and values[index] < values[index - 1]:
             raise NeoSubZeroDepartureDeiceError(
-                "Departure treatment times must remain chronological."
+                "Departure treatment times must remain chronological.", field=fields[index]
             )
 
 
@@ -1003,7 +1015,8 @@ def _validate_mission(operation, mission):
 def _surface(value, label):
     normalized = str(value or "").strip().lower()
     if normalized not in SURFACE_LABELS:
-        raise NeoSubZeroDepartureDeiceError(f"Choose a valid {label} Surface Area.")
+        raise NeoSubZeroDepartureDeiceError(f"Choose a valid {label} Surface Area.",
+                                          field="pass1_surface_area" if label == "Pass 1" else "pass2_surface_area")
     return normalized
 
 
@@ -1082,11 +1095,11 @@ def _required_short_text(value, label):
     return normalized
 
 
-def _departure_hhmm(value, operation, mission):
+def _departure_hhmm(value, operation, mission, *, field=None):
     try:
         return _parse_hhmm(value, operation, mission)
     except NeoSubZeroPretreatError as exc:
-        raise NeoSubZeroDepartureDeiceError(str(exc)) from exc
+        raise NeoSubZeroDepartureDeiceError(str(exc), field=field) from exc
 
 
 def revision_aggregate(source, model, timestamp, *criteria):

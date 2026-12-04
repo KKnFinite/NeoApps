@@ -447,9 +447,8 @@ body.neosubzero-ucc-tv-mode .neosubzero-ucc .ucc-team-readonly { display:grid; }
             & .ucc-team-controls:popover-open .ucc-management-save:empty { display:none; }
         }
         & [data-ucc-weather-toggle]:focus-visible { outline:2px solid #b6e1f9; outline-offset:1px; }
-        & .ucc-management-save { display:block; min-width:0; color:#9bd9bc; font-size:.6rem; line-height:1.15; }
+        & .ucc-management-save { display:block; min-width:0; font-size:.6rem; line-height:1.15; }
         & .ucc-management-save[data-state="saving"] { color:#a4cfe7; }
-        & .ucc-management-save[data-state="error"] { color:#ffd0d0; }
 
         & .ucc-plane { gap:2px; padding:4px 2px; background:#0c1e2c; border-color:#345063; overflow-wrap:anywhere; }
         & .ucc-plane > strong { order:-1; color:#ecf5fb; font:700 .83rem/1.2 NeoFontPlain,"Segoe UI",sans-serif; }
