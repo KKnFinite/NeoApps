@@ -241,23 +241,27 @@ def create_shift_flow_plan(person, values, selected_work_area):
         return None
     options = shift_flow_area_options(selected_work_area)
     if not options:
-        raise ValueError("Shift Flow is available only for Night / Ramp / Shift Work Areas.")
+        raise PersonFieldError("initial_work_area_unit_id", "Shift Flow is available only for Night / Ramp / Shift Work Areas.")
     allowed = {unit.id: unit for unit in options}
-    setup = _shift_flow_area(values.get("shift_flow_setup_work_area_id"), allowed, "Setup Assignment", optional=True)
+    setup_field = "shift_flow_setup_work_area_id"
+    start_field = "shift_flow_sort_start_work_area_id"
+    final_field = "shift_flow_final_door_work_area_id"
+    setup = person_field(setup_field, _shift_flow_area, values.get(setup_field), allowed, "Setup Assignment", optional=True)
     home = assignment_service.shift_home(person)
     if not home:
         raise ValueError("Shift Flow requires a Night / Ramp / Shift Home assignment.")
-    start = _shift_flow_area(values.get("shift_flow_sort_start_work_area_id") or home.work_area_unit_id, allowed, "Home / Sort Start")
-    final = _shift_flow_area(values.get("shift_flow_final_door_work_area_id"), allowed, "Final Door", optional=True)
+    start = person_field(start_field, _shift_flow_area, values.get(start_field) or home.work_area_unit_id, allowed, "Home / Sort Start")
+    final = person_field(final_field, _shift_flow_area, values.get(final_field), allowed, "Final Door", optional=True)
     if final is None and shift_work_area_type(start) == SHIFT_FLOW_DOOR:
         final = start
     if setup and shift_work_area_type(setup) not in {SHIFT_FLOW_DOOR, SHIFT_FLOW_BALLMAT}:
-        raise ValueError("Setup Assignment must be a Shift Door or Ballmat.")
+        raise PersonFieldError(setup_field, "Setup Assignment must be a Shift Door or Ballmat.")
     if shift_work_area_type(start) not in {SHIFT_FLOW_DOOR, SHIFT_FLOW_BALLMAT, SHIFT_FLOW_DISCHARGE}:
-        raise ValueError("Sort Start Work Area must be a Shift Door, Ballmat, or Discharge.")
+        raise PersonFieldError(start_field, "Sort Start Work Area must be a Shift Door, Ballmat, or Discharge.")
     if final and shift_work_area_type(final) != SHIFT_FLOW_DOOR:
-        raise ValueError("Final Door must be a Shift Door.")
-    transition = _optional_flow_transition(start, values.get("shift_flow_ballmat_transition"))
+        raise PersonFieldError(final_field, "Final Door must be a Shift Door.")
+    transition_field = "shift_flow_ballmat_transition"
+    transition = person_field(transition_field, _optional_flow_transition, start, values.get(transition_field))
     plan = StaffingShiftFlowPlan(
         person=person, setup_work_area=setup, sort_start_work_area=start,
         ballmat_transition=transition, final_door_work_area=final,
@@ -2153,6 +2157,21 @@ def leadership_level_choices():
     return [(value, LEADERSHIP_LEVEL_LABELS[value]) for value in STAFFING_LEADERSHIP_LEVELS]
 
 
+class PersonFieldError(ValueError):
+    def __init__(self, field, message):
+        super().__init__(message)
+        self.field = field
+
+
+def person_field(field, validate, *args, **kwargs):
+    try:
+        return validate(*args, **kwargs)
+    except PersonFieldError:
+        raise
+    except ValueError as error:
+        raise PersonFieldError(field, str(error)) from error
+
+
 def create_person(values):
     person_values = _person_values(values)
     person = StaffingPerson()
@@ -2162,7 +2181,7 @@ def create_person(values):
             employee_id=person_values["employee_id"]
         ).first()
         if existing:
-            raise ValueError("Employee ID already exists.")
+            raise PersonFieldError("employee_id", "Employee ID already exists.")
     db.session.add(person)
     db.session.flush()
     return person
@@ -2175,7 +2194,7 @@ def update_person(person, values, is_new=False):
             employee_id=person_values["employee_id"]
         ).first()
         if existing and existing.id != getattr(person, "id", None):
-            raise ValueError("Employee ID already exists.")
+            raise PersonFieldError("employee_id", "Employee ID already exists.")
 
     old_classification = None if is_new else person.classification
     old_active = None if is_new else person.active
@@ -2244,23 +2263,25 @@ def create_people_batch(rows, work_area):
 
 
 def _person_values(values):
-    employee_id = validate_employee_id(values.get("employee_id"))
-    first_name = _normalize_person_name(values.get("first_name"), "First name")
-    last_name = _normalize_person_name(values.get("last_name"), "Last name")
-    classification = _normalize_choice(
+    employee_id = person_field("employee_id", validate_employee_id, values.get("employee_id"))
+    first_name = person_field("first_name", _normalize_person_name, values.get("first_name"), "First name")
+    last_name = person_field("last_name", _normalize_person_name, values.get("last_name"), "Last name")
+    classification = person_field(
+        "classification", _normalize_choice,
         values.get("classification"),
         STAFFING_CLASSIFICATIONS,
         "classification",
     )
     seniority_date = (None if classification == SEASONAL_CLASSIFICATION
                       and not str(values.get("seniority_date") or '').strip()
-                      else _parse_date(values.get("seniority_date"), "Seniority date"))
-    employee_status = _normalize_choice(
+                      else person_field("seniority_date", parse_seniority_date, values.get("seniority_date")))
+    employee_status = person_field(
+        "employee_status", _normalize_choice,
         values.get("employee_status") or "active",
         STAFFING_EMPLOYEE_STATUSES,
         "Employee Status",
     )
-    phone_number = _normalize_phone_number(values.get("phone_number"))
+    phone_number = person_field("phone_number", _normalize_phone_number, values.get("phone_number"))
     active = _parse_bool(values.get("active"), default=True)
 
     return {
@@ -2603,7 +2624,7 @@ def delete_leadership_assignment(assignment):
 def create_initial_twenty_c_affiliations(person, primary_value, secondary_value=""):
     """Validate Add Management's two supervisors before creating canonical links."""
     if not primary_value:
-        raise ValueError("Primary FT Supervisor is required for 20C.")
+        raise PersonFieldError("twenty_c_primary", "Primary FT Supervisor is required for 20C.")
     selections = []
     for role, value in (("primary", primary_value), ("secondary", secondary_value)):
         if not value:
@@ -2611,13 +2632,13 @@ def create_initial_twenty_c_affiliations(person, primary_value, secondary_value=
         try:
             sort_id, person_id = (int(part) for part in value.split(":", 1))
         except (TypeError, ValueError):
-            raise ValueError(f"Select a valid {role.title()} FT Supervisor.")
+            raise PersonFieldError(f"twenty_c_{role}", f"Select a valid {role.title()} FT Supervisor.")
         selections.append((role, sort_id, person_id))
     if len(selections) == 2:
         if selections[0][2] == selections[1][2]:
-            raise ValueError("Primary and Secondary must be different FT Supervisors.")
+            raise PersonFieldError("twenty_c_secondary", "Primary and Secondary must be different FT Supervisors.")
         if selections[0][1] != selections[1][1]:
-            raise ValueError("Secondary FT Supervisor must be in the same Sort as Primary.")
+            raise PersonFieldError("twenty_c_secondary", "Secondary FT Supervisor must be in the same Sort as Primary.")
     units = {unit.id: unit for unit in StaffingUnit.query.filter_by(active=True).all()}
     supervisors = {row.id: row for row in StaffingPerson.query.filter(
         StaffingPerson.id.in_([selection[2] for selection in selections]),
@@ -2637,7 +2658,7 @@ def create_initial_twenty_c_affiliations(person, primary_value, secondary_value=
             valid_scopes.add((sort_unit.id, assignment.person_id))
     for role, sort_id, supervisor_id in selections:
         if (sort_id, supervisor_id) not in valid_scopes:
-            raise ValueError(f"Select an active {role.title()} FT Supervisor assigned to that Sort.")
+            raise PersonFieldError(f"twenty_c_{role}", f"Select an active {role.title()} FT Supervisor assigned to that Sort.")
     for role, sort_id, supervisor_id in selections:
         create_twenty_c_affiliation(person, supervisors[supervisor_id], units[sort_id], role)
     update_reporting_relationship(person.id, selections[0][2], "none")
@@ -6781,6 +6802,19 @@ def _normalize_choice(value, allowed, label):
     if normalized not in allowed:
         raise ValueError(f"Unsupported {label}.")
     return normalized
+
+
+def parse_seniority_date(value, *, current_year=None):
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    text = str(value or "").strip()
+    if re.fullmatch(r"[0-9]{2}/[0-9]{2}/[0-9]{2}", text):
+        # Use the most recent year ending in those digits, in the server's UTC calendar year.
+        if current_year is None:
+            current_year = datetime.utcnow().year
+        year = current_year - (current_year - int(text[-2:])) % 100
+        text = f"{text[:6]}{year:04d}"
+    return _parse_date(text, "Seniority date")
 
 
 def _parse_date(value, label):

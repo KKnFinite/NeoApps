@@ -55,7 +55,11 @@ class EmployeeEditorBrowserTest(unittest.TestCase):
             # A personal validation error must also roll back valid flow edits.
             form.locator('[name="seniority_date"]').fill('99/99/2020')
             form.locator('button[type="submit"]').click()
-            expect(form.locator('[data-employee-error]')).to_be_visible(); expect(dialog).to_be_visible()
+            invalid = form.locator('[name="seniority_date"]')
+            expect(invalid).to_be_focused()
+            expect(invalid).to_have_attribute('aria-invalid', 'true')
+            expect(form.locator('#' + invalid.get_attribute('aria-describedby'))).to_contain_text('valid seniority date')
+            expect(dialog).to_be_visible()
             with self.fixture.app.app_context():
                 person=db.session.get(StaffingPerson,pid)
                 self.assertEqual(person.first_name,'Shared'); self.assertIsNone(person.shift_flow_plan)
