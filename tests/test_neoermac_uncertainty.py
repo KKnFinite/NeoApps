@@ -7,7 +7,7 @@ from threading import Thread
 import unittest
 from unittest.mock import Mock, patch
 
-from flask import has_request_context
+from flask import has_request_context, request
 from sqlalchemy import event, func, select, update
 from werkzeug.serving import make_server
 
@@ -228,6 +228,12 @@ class UncertainFinalization(unittest.TestCase):
                 yield commit
             peer.stage_schedule.side_effect = stage
             checkouts = []
+            refused = []
+            @app.after_request
+            def record_refusal(response):
+                if response.headers.get("X-Neo-Ermac-Physical-End") == "0":
+                    refused.append((request.endpoint, response.get_json()))
+                return response
             def checkout(*_):
                 if has_request_context():
                     checkouts.append(1)
@@ -287,17 +293,18 @@ class UncertainFinalization(unittest.TestCase):
                                     change_close(OPEN)
                                     self.assertEqual(peer.window_status.return_value, (None, True))
                                     checkouts.clear()
+                                    refused.clear()
                                     stopped = []
                                     page.on("response", lambda r: stopped.append(r) if is_state(r) or is_heartbeat(r) or is_renewal(r) else None)
                                     # Each existing automatic transport can be the first to learn of closure.
                                     if screen == "building-lineup":
                                         page.evaluate("""() => { void window.fetch(
                                             document.querySelector('[data-google-live-poll-heartbeat]').dataset.endpoint,
-                                            {method: 'POST', headers: {'X-Neo-Google-Live-Poll-Client':'2'}}); }""")
+                                            {method: 'POST', headers: {'X-Neo-Google-Live-Poll-Client':'2'}}).then(r => r.json()); }""")
                                     elif screen == "view-outbound":
                                         page.evaluate("""() => { void window.fetch(window.NeoErmacScheduled.renewalUrl(
                                             document.querySelector('meta[name=csrf-token]').dataset.renewUrl),
-                                            {headers: {'X-CSRF-Renewal':'1'}}); }""")
+                                            {headers: {'X-CSRF-Renewal':'1'}}).then(r => r.json()); }""")
                                     # A pull edit may overlap the cutoff response. It must protect
                                     # the draft, but cannot suppress the instruction to stop.
                                     if screen == "door-view":
@@ -314,10 +321,12 @@ class UncertainFinalization(unittest.TestCase):
                                     page.wait_for_timeout(150)
                                     self.assertLessEqual(len(wire), 1, wire)
                                     self.assertEqual(len(stopped), len(wire))
+                                    self.assertEqual(len(refused), len(wire))
+                                    if screen in {"building-lineup", "view-outbound"}:
+                                        self.assertEqual(len(refused), 1)
                                     self.assertEqual(checkouts, [])
-                                    for response in stopped:
-                                        packet = response.json()
-                                        if is_heartbeat(response) or is_renewal(response):
+                                    for endpoint, packet in refused:
+                                        if endpoint in {"neomotherbrain.execute_google_live_poll", "auth.renew_csrf"}:
                                             self.assertEqual(packet, {"continue_heartbeat": False, "status": "outside_sort_window"})
                                             continue
                                         self.assertFalse(packet["changed"])

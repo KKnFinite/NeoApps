@@ -10,6 +10,7 @@
     const margin = Math.min(300, ttl * 0.2) * 1000;
     let refreshAt = Number(meta.content.split('.')[0]) * 1000 + ttl * 1000 - margin;
     let renewing = null, timer = null, retryAt = 0, lastError = null, blocked = false;
+    let scopedRenewal = false;
     let retryDelay = 60000;
     const token = () => meta.content || '';
     const sameOrigin = value => {
@@ -54,11 +55,12 @@
     const ensureFresh = async (scheduled = false) => {
         if (!token()) return '';
         if (renewing) {
-            const value = await renewing;
-            return value || scheduled ? value : ensureFresh();
+            if (scopedRenewal && !scheduled) return renewing.then(value => value || ensureFresh());
+            return renewing;
         }
         if (Date.now() < refreshAt) return token();
         if (blocked || Date.now() < retryAt) throw lastError;
+        scopedRenewal = Boolean(scheduled && window.NeoErmacScheduled);
         renewing = Promise.resolve().then(async () => {
             const controller = new AbortController();
             const timeout = setTimeout(() => controller.abort(), 10000);
@@ -92,7 +94,7 @@
                 retryDelay = Math.min(300000, retryDelay * 2);
                 throw lastError;
             } finally {
-                clearTimeout(timeout); renewing = null; schedule();
+                clearTimeout(timeout); renewing = null; scopedRenewal = false; schedule();
             }
         });
         return renewing;
