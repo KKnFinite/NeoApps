@@ -38,7 +38,8 @@ class MasterQueueBrowserTest(TestCase):
             db.session.commit()
         browser = getattr(env.pw, engine).launch()
         self.addCleanup(browser.close)
-        page = browser.new_page(viewport={'width':1440 if engine=='chromium' else 390,'height':900})
+        page = browser.new_page(viewport={'width':1440 if engine=='chromium' else 390,'height':900},
+                                is_mobile=engine=='webkit', has_touch=engine=='webkit')
         other = browser.new_page()
         for tab, name in ((page,'drawer-admin'),(other,'second-admin')):
             env().login(tab, name); env().ready(tab, PATH)
@@ -108,6 +109,7 @@ class MasterQueueBrowserTest(TestCase):
         save.click()
         expect(status).to_have_text('Save failed')
         expect(dep.get_by_role('checkbox',name='Saturday')).to_be_checked()
+        expect(page.locator('#master-departures form [data-master-error]')).to_have_css("color", "rgb(255, 176, 184)")
         dismissed=[]
         def stay(dialog):
             dismissed.append(dialog.type);dialog.dismiss()
@@ -117,6 +119,7 @@ class MasterQueueBrowserTest(TestCase):
         self.assertEqual(dismissed,['beforeunload'])
         save.click()
         expect(status).to_have_text('Saved')
+        expect(status).to_have_css("color", "rgb(162, 242, 196)")
         page.clock.fast_forward(5100)
         self.assertEqual(page.evaluate('saves.sizes'),[60,1,1,1])
 
@@ -124,7 +127,17 @@ class MasterQueueBrowserTest(TestCase):
         page.get_by_role('button',name='ADD ARRIVAL ROW').click()
         new=page.locator('#master-arrivals .master-board-add-row')
         new.get_by_role('textbox',name='Flight number').fill('UPS9000')
-        new.get_by_role('textbox',name='Origin').fill('SDF')
+        origin = new.get_by_role('textbox',name='Origin')
+        origin.fill('SD')
+        new.get_by_role('button',name='Save new arrival row').click()
+        error = new.locator('.master-cell-origin .form-feedback-field')
+        expect(error).to_have_text('Enter a three-letter airport code.')
+        expect(error).to_have_css("color", "rgb(255, 176, 184)")
+        expect(origin).to_be_focused()
+        expect(origin).to_have_value('SD')
+        expect(new.get_by_role('textbox',name='Flight number')).to_have_value('UPS9000')
+        self.assertGreaterEqual(error.bounding_box()["y"], origin.bounding_box()["y"] + origin.bounding_box()["height"])
+        origin.fill('SDF')
         new.get_by_role('textbox',name='Hour',exact=True).fill('03')
         new.get_by_role('textbox',name='Minute',exact=True).fill('10')
         page.clock.fast_forward(6000)

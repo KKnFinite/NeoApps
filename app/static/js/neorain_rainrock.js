@@ -55,16 +55,30 @@
   };
   notesToggle?.addEventListener('change',updateNotes);
   const status=root.querySelector('[data-report-save-status]');
+  const formError=form.querySelector('[data-report-form-error]');
+  const feedback=window.NeoFormFeedback;
   const copyStatus=root.querySelector('[data-rainrock-copy-status]');
   let editable=form.dataset.canEdit==='true';
   const dirty=input=>input.value!==input.dataset.savedValue;
   const timers=new Map(),pending=new Set(),errors=new Map();
+  const confirmed=new Set();
   let activeSave=null,generation=0,polling=false,capturing=false;
   const showStatus=()=>{
-    status.textContent=!editable?'Read-only':errors.size?'Save failed — check marked inputs.':activeSave?'Saving…':inputs.some(dirty)?'Unsaved changes':'Auto-saves';
-    status.classList.toggle('is-error',!!errors.size);
+    feedback.status(status,!editable?'Read-only':errors.size?'Save failed — review Sort Inputs.':activeSave?'Saving…':inputs.some(dirty)?'Unsaved changes':'Auto-saves');
+    const general=[...errors.values()].find(error=>error.general)?.general;
+    feedback.status(formError,general||'','error');
     inputs.forEach(input=>{
-      root.querySelector(`[data-field-status="${input.name}"]`).textContent=errors.get(input)||'';
+      const slot=root.querySelector(`[data-field-status="${input.name}"]`);
+      const fieldError=errors.get(input)?.field;
+      if(fieldError){
+        input.setAttribute('aria-invalid','true');
+        input.setAttribute('aria-describedby',slot.id);
+      }else{
+        input.removeAttribute('aria-invalid');
+        input.removeAttribute('aria-describedby');
+      }
+      const saved=confirmed.has(input)&&!dirty(input);
+      feedback.status(slot,fieldError||(saved?'Saved':''),fieldError?'error':saved?'success':'');
       root.querySelector(`[data-report-use-saved="${input.name}"]`).hidden=!errors.has(input);
     });
   };
@@ -114,10 +128,30 @@
           const response=await fetch(form.action,{method:'POST',credentials:'same-origin',keepalive:true,
             headers:{'Content-Type':'application/json'},body:JSON.stringify({values:sent,versions})});
           const payload=await response.json().catch(()=>({}));
-          if(!response.ok||!payload.ok)throw new Error(payload.error||'Unable to save. Your draft is retained.');
+          if(!response.ok||payload.ok!==true||String(payload.operation_id)!==root.dataset.operation){
+            const rejection=new Error(payload.error||'The save could not be confirmed. Your draft is retained.');
+            rejection.fields=payload.field_errors;
+            rejection.validation=response.status===400;
+            throw rejection;
+          }
           apply(payload,sent);
-          changed.forEach(i=>{errors.delete(i);if(dirty(i)&&!timers.has(i))pending.add(i);});
-        }catch(error){changed.forEach(i=>{errors.set(i,error.message);pending.delete(i);});}
+          changed.forEach(i=>{errors.delete(i);confirmed.add(i);if(dirty(i)&&!timers.has(i))pending.add(i);});
+        }catch(error){
+          const invalid=changed.find(input=>error.fields?.[input.name]&&input.value===sent[input.name]);
+          const general=invalid
+            ? (changed.length>1?'The other inputs in this save are still unsaved. Review them after fixing the marked field.':'')
+            : (error.fields?'The attempted save was rejected. Review the current draft.':error.message);
+          changed.forEach(i=>{
+            confirmed.delete(i);
+            errors.set(i,{field:i===invalid?error.fields[i.name]:'',general,
+              validationSource:error.validation?invalid:null});
+            pending.delete(i);
+          });
+          showStatus();
+          if(invalid&&(form.contains(document.activeElement)||document.activeElement===document.body)){
+            feedback.focus(invalid);
+          }
+        }
       }
     })().finally(()=>{activeSave=null;generation++;showStatus();});
     showStatus();return activeSave;
@@ -126,7 +160,14 @@
   const enqueue=input=>{cancel(input);if(editable&&!input.readOnly&&dirty(input)&&!errors.has(input)){pending.add(input);return drain();}};
   form.addEventListener('input',event=>{
     const input=event.target;if(!inputs.includes(input)||!editable)return;
-    errors.delete(input);cancel(input);
+    if(errors.get(input)?.validationSource===input){
+      for(const [other,error] of errors){
+        if(other===input||error.validationSource!==input)continue;
+        errors.delete(other);
+        if(dirty(other))pending.add(other);
+      }
+    }
+    errors.delete(input);confirmed.delete(input);cancel(input);
     if(dirty(input))timers.set(input,setTimeout(()=>enqueue(input),650));showStatus();
   });
   form.addEventListener('focusout',event=>{if(inputs.includes(event.target))enqueue(event.target);});
@@ -153,7 +194,7 @@
       input.value=field.input_value??'';
       input.dataset.savedValue=input.value;input.dataset.version=field.version;
       errors.delete(input);input.focus({preventScroll:true});
-    }catch(error){errors.set(input,error.message);}
+    }catch(error){errors.set(input,{general:error.message});}
     finally{button.disabled=false;generation++;showStatus();}
   });
   let sortEndMs = Number(root.dataset.sortEndMs);

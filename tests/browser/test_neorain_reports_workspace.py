@@ -7,18 +7,24 @@ from playwright.sync_api import expect
 from app.extensions import db
 from app.models import NeoRainReportEntry
 from tests.browser import test_neorain_compact_overrides as fixtures
+from tests.browser import test_mobile_drawer
+from tests import test_motherbrain_block_out_authority_postgres as pg
 
 
 class ReportsWorkspaceBrowserTest(unittest.TestCase):
     def test_shared_editor_tabs_conflicts_and_exports(self):
         host = fixtures.CompactRainBrowserTest
-        host.setUpClass()
+        if pg.URI:
+            pg.postgres_setup(self, test_mobile_drawer, host.setUpClass)
+        else:
+            host.setUpClass()
         self.addCleanup(host.tearDownClass)
         evidence = Path("instance/browser-evidence/issue74")
         evidence.mkdir(parents=True, exist_ok=True)
         for engine, width in (("chromium", 1440), ("webkit", 390)):
             with self.subTest(engine=engine), getattr(host.fixture.pw, engine).launch() as browser:
                 page = browser.new_page(viewport={"width": width, "height": 900},
+                                        is_mobile=engine == "webkit", has_touch=engine == "webkit",
                                         accept_downloads=True, service_workers="block")
                 host().login_for_sort(page)
                 host.fixture().ready(page, f"/neorain/reports?operation_id={host.operation_id}")
@@ -31,12 +37,25 @@ class ReportsWorkspaceBrowserTest(unittest.TestCase):
                 self.assertEqual(len(names), 21)
                 self.assertEqual(len(names), len(set(names)))
                 volume = page.locator("[data-report-field][name=actual_volume]")
+                feedback = page.locator("[data-field-status=actual_volume]")
+                volume.fill("invalid")
+                with page.expect_response(lambda r: "/reports/inputs" in r.url) as rejected:
+                    volume.blur()
+                self.assertEqual(rejected.value.status, 400)
+                expect(volume).to_be_focused()
+                expect(volume).to_have_value("invalid")
+                expect(volume).to_have_attribute("aria-invalid", "true")
+                expect(feedback).to_contain_text("Enter a valid number")
+                expect(feedback).to_have_css("color", "rgb(255, 176, 184)")
+                self.assertGreaterEqual(feedback.bounding_box()["y"], volume.bounding_box()["y"] + volume.bounding_box()["height"])
                 value = "12345" if engine == "chromium" else "12346"
                 volume.fill(value)
                 briefing = page.get_by_role("tab", name="Daily Briefing")
                 with page.expect_response(lambda r: "/reports/inputs" in r.url) as response:
                     briefing.click()
                 self.assertEqual(response.value.status, 200)
+                expect(feedback).to_have_text("Saved")
+                expect(feedback).to_have_css("color", "rgb(162, 242, 196)")
                 expect(page.locator("#briefing-text")).to_contain_text(f"Volume Actual: {int(value):,}")
                 expect(page.locator("[data-rainrock-value=actual_volume]")).to_have_text(f"{int(value):,}")
                 expect(page.locator("[name=operation_id]")).to_have_value(str(host.operation_id))

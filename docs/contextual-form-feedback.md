@@ -6,16 +6,16 @@ Keep rejected values and the original concurrency evidence. In workflows with a 
 
 ## Inventory
 
-| Workspace | Changes in this release | Forms still to verify or convert |
+| Workspace | Covered forms | Forms still to verify or convert |
 | --- | --- | --- |
 | NeoStaffing | People Union and Management creation, bulk creation, shared editor, attendance edits shared with Sektor and Ermac | People management-area assignment and other roster actions, Org Chart, Staffing Board workflows outside the shared editor, Shift Flow settings, timecards, leave and vacation editors, recovery, accountability and configuration |
-| NeoMotherBrain | Gateway Matrix receipt and retained checkboxes on failure | Sort Timeline, Master Schedule, mission CRUD, Planning, parking, import and review actions, Integrations, refresh settings and operation management |
+| NeoMotherBrain | Gateway Matrix, Sort Timeline’s interactive editor, Master Schedule board validation, receipts and conflicts | Standalone Master Schedule forms, mission CRUD, Planning, parking, import and review actions, Integrations, refresh settings and operation management |
 | NeoScorpion | Main Settings field validation, Settings and SPEAR receipts, Truck Manager, rejected admin drafts | Full server-side field mapping for planning, APU, SPEAR and truck settings. Dispatch, Fueler, Fuel Truck Driver, vendor actions, Quick Fuel, Hanzo and fuel reports |
-| NeoRain | Planned FPH and ground-time threshold settings | Inbound and Outbound operational edits, Mission Notes and delay dialogs, report inputs and Load Planner |
+| NeoRain | Planned FPH and ground-time threshold settings, shared Rainrock and Daily Briefing report inputs, Inbound and Outbound clock editors and override receipts | Remaining board controls, Mission Notes and delay dialogs, Load Planner |
 | NeoErmac | Building Lineup slot autosave and employee attendance | Building Lineup explicit bulk save, Door View, Upcoming Pulls, Outbound edits and settings |
 | NeoSektor | Employee attendance edits | Tunnel Conductor, Driver Routing, Ballmat, Live Counts, Discharge and operational settings edits |
 | NeoSubZero | Shared status styling for Deice Dispatch aircraft actions and bulk planning receipts | Field-specific placement for deicing forms, standalone Deicer and DUCC forms, truck and fluid settings, callouts and FROST research controls |
-| NeoGateway and Accounts & Access | Preferences success receipt | Account and app access administration, access requests, scoped permissions, recovery and other authentication forms |
+| NeoGateway and Accounts & Access | Preferences success receipt, password change and password reset validation, reset receipt at sign-in | Account and app access administration, access requests, scoped permissions, sign-in errors, other recovery and authentication forms |
 | NeoRaiden | Read-only operational boards, with navigation and display controls | No operational write form found on the boards |
 | NeoReptile | Placeholder route | No write form found |
 

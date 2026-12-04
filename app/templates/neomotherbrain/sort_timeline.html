@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import receipts %}
 
 {% block title %}Sort Timeline | NeoApps{% endblock %}
 
@@ -63,7 +64,7 @@
 
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/motherbrain_planning.css', v=config.STATIC_ASSET_VERSION) }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/motherbrain_schedule.css', v=config.STATIC_ASSET_VERSION) }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/motherbrain_schedule.css', v=config.STATIC_ASSET_VERSION, rev='feedback-191') }}">
 {% set can_edit = user_can("neomotherbrain.sort_timeline.edit") %}
 <section class="panel mb-planning mb-schedule manage-sort-sidebar-page sort-timeline-page" aria-labelledby="sort-timeline-title">
     {% if selected_operation %}
@@ -82,6 +83,7 @@
         </nav>
     </header>
     <form class="operation-form sort-timeline-form" method="post" {% if can_edit %}data-sort-timeline-autosave{% endif %}>
+        {{ receipts("sort-timeline") }}
         {% if can_edit %}
         <p class="sort-timeline-autosave-status" data-sort-timeline-save-status role="status">AUTO-SAVE READY</p>
         {% else %}<p class="sort-timeline-autosave-status">View only</p>{% endif %}
@@ -287,13 +289,41 @@
     const status = document.querySelector("[data-sort-timeline-save-status]");
     let saveTimer = null;
     let saveController = null;
+    let fields, lastControl, receipt, editGeneration = 0;
 
-    const setStatus = (message, state) => {
+    const validateClock = input => {
+        fields ??= window.NeoFormFeedback.attach(form);
+        const message = "INVALID TIME — USE HH:MM (00:00–23:59)";
+        if (window.NeoAppsClockTime.normalizeInput(input) !== null) {
+            fields.clear(input);
+            return true;
+        }
+        fields.mark(input, message);
+        setStatus("Unsaved changes", "pending");
+        window.NeoFormFeedback.focus(input);
+        return false;
+    };
+
+    const setStatus = (message, state, control = lastControl) => {
         if (!status) {
             return;
         }
         status.textContent = message;
         status.dataset.state = state || "";
+        if (!receipt) {
+            receipt = document.createElement("span");
+            receipt.className = "form-feedback form-feedback-field";
+        }
+        const placement = control?.isConnected && (control.closest("label") || control.closest("fieldset"));
+        if (state === "saved" || state === "error") {
+            if (placement) placement.append(receipt);
+            else status.after(receipt);
+            window.NeoFormFeedback.status(receipt, message, state === "saved" ? "success" : "error");
+            status.hidden = true;
+        } else {
+            window.NeoFormFeedback.status(receipt, "");
+            status.hidden = false;
+        }
     };
 
     const saveSettings = async () => {
@@ -305,14 +335,13 @@
             setStatus("FINISH TIME ENTRY TO SAVE", "pending");
             return;
         }
-        if (clocks.some((input) => window.NeoAppsClockTime.normalizeInput(input) === null)) {
-            setStatus("INVALID TIME — USE HH:MM", "error");
-            return;
-        }
+        if (clocks.some(input => !validateClock(input))) return;
         if (saveController) {
             saveController.abort();
         }
         saveController = new AbortController();
+        const submitted = editGeneration;
+        const submittedControl = lastControl;
         setStatus("SAVING...", "saving");
         try {
             const response = await fetch(window.location.href, {
@@ -325,18 +354,20 @@
                 signal: saveController.signal,
             });
             const payload = await response.json();
-            if (!response.ok) {
-                throw new Error(payload.error || "Auto-save failed");
+            if (!response.ok || payload.status !== "saved") {
+                throw new Error(payload.error || "The save could not be confirmed. Your entries remain here.");
             }
             updatePreviewMetrics(payload);
             markSpecialRowsSaved();
             clearDeleteMarkers();
-            setStatus("SAVED", "saved");
+            if (submitted === editGeneration) setStatus("SAVED", "saved");
         } catch (error) {
             if (error.name === "AbortError") {
                 return;
             }
-            setStatus(error.message || "SAVE FAILED", "error");
+            setStatus(error instanceof SyntaxError || error instanceof TypeError
+                ? "The save could not be confirmed. Your entries remain here."
+                : error.message, "error", submittedControl);
         }
     };
 
@@ -470,6 +501,9 @@
 
     if (form) {
         form.addEventListener("input", (event) => {
+            editGeneration++;
+            lastControl = event.target;
+            fields?.clear(event.target);
             if (event.target.matches("[data-military-time]")) {
                 event.target.setCustomValidity("");
                 event.target.removeAttribute("aria-invalid");
@@ -483,22 +517,16 @@
 
         form.addEventListener("change", (event) => {
             if (event.target.matches("input, select, textarea")) {
-                if (event.target.matches("[data-military-time]")
-                    && window.NeoAppsClockTime.normalizeInput(event.target) === null) {
-                    setStatus("INVALID TIME — USE HH:MM", "error");
-                    return;
-                }
+                editGeneration++;
+                lastControl = event.target;
+                if (event.target.matches("[data-military-time]") && !validateClock(event.target)) return;
                 queueSave(0);
             }
         });
 
         form.addEventListener("focusout", (event) => {
             if (!event.target.matches("[data-military-time]")) return;
-            if (window.NeoAppsClockTime.normalizeInput(event.target) === null) {
-                setStatus("INVALID TIME — USE HH:MM", "error");
-            } else {
-                queueSave(0);
-            }
+            if (validateClock(event.target)) queueSave(0);
         });
 
         form.addEventListener("submit", (event) => {
@@ -516,6 +544,8 @@
             }
             const row = ensureSingleBlankSpecialRow(list);
             const input = row.querySelector("input");
+            lastControl = input || button;
+            editGeneration++;
             if (input) {
                 input.focus();
             }
@@ -539,6 +569,8 @@
         if (row) {
             row.remove();
         }
+        lastControl = list.querySelector("input");
+        editGeneration++;
         ensureSingleBlankSpecialRow(list);
         queueSave(0);
     });
@@ -552,6 +584,8 @@
             const step = Number.parseInt(button.dataset.varianceStep || "0", 10);
             const current = Number.parseInt(input.value || "0", 10);
             input.value = String(current + step);
+            lastControl = input;
+            editGeneration++;
             queueSave(0);
         });
     });

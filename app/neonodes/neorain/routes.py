@@ -12,7 +12,7 @@ from flask import (
     url_for,
 )
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from app.services.form_feedback import flash_form_feedback
+from app.services.form_feedback import FormFieldError, flash_form_feedback
 from app.services.operator_errors import safe_mutation_error
 from flask_login import current_user
 
@@ -376,6 +376,8 @@ def reports_inputs():
         db.session.rollback()
         conflict = isinstance(exc, (BriefingConflict, IntegrityError))
         message = str(exc) if isinstance(exc, ValueError) else "Inputs changed. Review the saved values before retrying."
+        if isinstance(exc, (FormFieldError, BriefingConflict)) and exc.field:
+            return jsonify(ok=False, error=message, field_errors={exc.field: message}), 409 if conflict else 400
         return jsonify(ok=False, error=message), 409 if conflict else 400
     response = jsonify(ok=True, **_reports_payload(operation, current, tabs))
     response.headers["Cache-Control"] = "no-store"
