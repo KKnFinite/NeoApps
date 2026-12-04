@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_form_feedback.html" import receipts %}
+{% from "_form_feedback.html" import feedback, receipts %}
 
 {% set public_landing = true %}
 {% block title %}NeoApps{% endblock %}
@@ -20,15 +20,17 @@
             >
         </picture>
 
-        <form class="command-login-form" method="post" action="{{ url_for('auth.login') }}" data-interaction-form>
+        <form class="command-login-form" method="post" action="{{ url_for('auth.login') }}" data-interaction-form data-field-validation>
+            {{ csrf_field() }}
             {{ receipts("login") }}
             <div class="command-login-fields">
                 <label for="dashboard-email">Email</label>
-                <input id="dashboard-email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+                <input id="dashboard-email" name="email" type="email" value="{{ login_email or '' }}" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
 
                 <label for="dashboard-password">Password</label>
                 <input id="dashboard-password" name="password" type="password" autocomplete="current-password" required>
             </div>
+            {% if form_error %}{{ feedback(form_error, 'error') }}{% endif %}
 
             <button class="command-access-panel command-enter-button" type="submit">
                 <strong>ENTER</strong>

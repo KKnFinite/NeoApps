@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import feedback, receipts %}
 
 {% block title %}Node Permissions | NeoMotherBrain{% endblock %}
 
@@ -10,7 +11,8 @@
         <p class="muted">Review permitted scopes. Platform security thresholds remain protected.</p>
     </div>
 
-    <form class="operation-form permission-rules-form" method="post">
+    <form class="operation-form permission-rules-form" method="post" data-field-validation data-contextual-post="permission-rules">
+        {{ csrf_field() }}
         <div class="permission-rule-groups">
             {% for group in grouped_rules %}
             <section class="permission-rule-group" aria-labelledby="permission-group-{{ group.key }}">
@@ -52,6 +54,8 @@
 
         <div class="action-row">
             <button class="action-button" type="submit">SAVE PERMISSION RULES</button>
+            {{ receipts('permission-rules') }}
+            {% if policy_error and not policy_field %}{{ feedback(policy_error, 'error') }}{% endif %}
         </div>
     </form>
 </section>

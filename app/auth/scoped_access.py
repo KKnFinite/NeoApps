@@ -1,5 +1,5 @@
 """Application-owned policy and role screens over shared authorization services."""
-from flask import abort,flash,redirect,render_template,request,url_for
+from flask import abort,g,redirect,render_template,request,url_for
 from sqlalchemy import or_
 from flask_login import current_user,login_required
 from sqlalchemy.exc import SQLAlchemyError
@@ -16,6 +16,7 @@ from app.services.permission_thresholds import THRESHOLD_ROLES, threshold_field
 from app.services.account_security import platform_grandmaster
 from app.services.auth_rate_limits import client_ip_for_request,login_is_limited,record_login_failure
 from app.services.grandmaster_commissioning import ReauthenticationFailed,may_initiate_commissioning
+from app.services.form_feedback import contextual_form_error, flash_form_feedback
 
 
 def _resolve_scope(owner, *, application=False):
@@ -52,18 +53,26 @@ def _guard(scope):
         abort(403)
 
 
-def _error(error):
+def _error(error, retry_form=None):
     db.session.rollback()
     if isinstance(error,ReauthenticationFailed):
         try:
             record_login_failure(client_ip_for_request(request),current_user.email);db.session.commit()
         except SQLAlchemyError:
             db.session.rollback();abort(503)
+    message = str(error) if isinstance(error, ValueError) else "Nothing saved. Please retry."
+    status = 409 if isinstance(error, (AccountConflict, FoundationNotActivated)) else 400 if isinstance(error, ValueError) else 503
+    if retry_form is not None:
+        field = "current_password" if isinstance(error, ReauthenticationFailed) else getattr(error, "field", None)
+        if field:
+            return retry_form(message, field), status
+    if g.get("contextual_form_key"):
+        return contextual_form_error(error, message, status)
     from app.auth.accounts import _tabs
     return render_template('auth/accounts/conflict.html',target_user=None,
-        error=str(error) if isinstance(error,ValueError) else 'Nothing saved. Please retry.',
+        error=message,
         draft={k:v for k,v in request.form.items() if 'password' not in k.lower() and k not in {'csrf_token','review_token','policy_token'}},
-        **_tabs('')),409 if isinstance(error,(AccountConflict,FoundationNotActivated)) else 400 if isinstance(error,ValueError) else 503
+        **_tabs('')), status
 
 
 def scope_links():
@@ -104,7 +113,8 @@ def scoped_permissions(owner):
             updates=[(int(id_),request.form.get('minimum_role_'+id_)) for id_ in request.form.getlist('rule_ids')]
             management.set_policy(scope,request.form.get('policy_token',''),updates);db.session.commit()
         except (ValueError,SQLAlchemyError) as error:return _error(error)
-        flash('Scoped permission rules saved.','info');return redirect(url_for('auth.scoped_permissions',owner=owner))
+        flash_form_feedback("scoped-permissions", "Scoped permission rules saved.")
+        return redirect(url_for('auth.scoped_permissions',owner=owner))
     active = scoped_active()
     return render_template('auth/accounts/scoped_permissions.html',scoped_workspace=True,owner=owner,scope=scope,scope_links=scope_links(),
         active=active,rules=management.rules_for(scope),policy_token=management.policy_review(scope),
@@ -124,7 +134,8 @@ def scoped_roles(owner):
         try:
             management.set_role(request.form.get('user_id',type=int),scope,request.form.get('role',''),request.form.get('review_token',''),request.form.get('reason',''));db.session.commit()
         except (ValueError,SQLAlchemyError) as error:return _error(error)
-        flash('Scoped role saved; affected sessions invalidated.','info');return redirect(url_for('auth.scoped_roles',owner=owner))
+        flash_form_feedback(f"scoped-role-{request.form.get('user_id', type=int)}", "Scoped role saved; affected sessions invalidated.")
+        return redirect(url_for('auth.scoped_roles', owner=owner, q=request.args.get("q"), page=request.args.get("page")))
     rows=[];page=_subjects(scope)
     for user in page.items:
         existing=management.existing_role(user,scope);choices=[]
@@ -150,7 +161,8 @@ def scoped_application_access(owner):
         try:
             management.decide_application(request.form.get('user_id',type=int),scope,request.form.get('role',''),request.form.get('outcome',''),request.form.get('review_token',''),request.form.get('reason',''));db.session.commit()
         except (ValueError,SQLAlchemyError) as error:return _error(error)
-        flash('Application decision saved.','info');return redirect(url_for('auth.scoped_application_access',owner=owner))
+        flash_form_feedback(f"scoped-app-{request.form.get('user_id', type=int)}", "Application decision saved.")
+        return redirect(url_for('auth.scoped_application_access', owner=owner, q=request.args.get("q"), page=request.args.get("page")))
     from app.models import AccountAccessRequest
     rows=[];page=_subjects(scope)
     for user in page.items:
@@ -174,10 +186,23 @@ def scoped_cutover():
     if request.method=='POST':
         if login_is_limited(client_ip_for_request(request),current_user.email):abort(429)
         try:
-            action=rollback if request.form.get('action')=='rollback' else activate
-            action(request.form.get('review_token',''),request.form.get('current_password',''),request.form.get('confirmation',''));db.session.commit()
-        except (ValueError,SQLAlchemyError) as error:return _error(error)
-        flash('Protected authorization change committed.','info');return redirect(url_for('auth.scoped_cutover'))
+            is_rollback = request.form.get("action") == "rollback"
+            action = rollback if is_rollback else activate
+            action(request.form.get("review_token", ""), request.form.get("current_password", ""),
+                   request.form.get("confirmation", ""))
+            db.session.commit()
+        except (ValueError, SQLAlchemyError) as error:
+            def retry(message, field):
+                return render_template(
+                    "auth/accounts/scoped_cutover.html", retry_form=True, is_rollback=is_rollback,
+                    reviewed_token=request.form.get("review_token", ""),
+                    confirmation_draft=request.form.get("confirmation", ""),
+                    form_error=message, form_field=field,
+                    browser_tab_title="Scoped Authorization Cutover | NeoApps",
+                )
+            return _error(error, retry)
+        flash_form_feedback("scoped-cutover", "Protected authorization change committed.")
+        return redirect(url_for('auth.scoped_cutover'))
     return render_template('auth/accounts/scoped_cutover.html',plan=review() if state is None else None,state=state,
         rollback=rollback_review(),
         browser_tab_title='Scoped Authorization Cutover | NeoApps')
@@ -195,8 +220,16 @@ def scoped_commission(owner):
         try:
             management.commission_scope(target.id,scope,request.form.get('review_token',''),request.form.get('current_password',''),
                 request.form.get('confirmation',''),request.form.get('reason',''));db.session.commit()
-        except (ValueError,SQLAlchemyError) as error:return _error(error)
-        flash('Scoped Grandmaster commissioned; existing platform role preserved.','info')
+        except (ValueError, SQLAlchemyError) as error:
+            def retry(message, field):
+                return render_template(
+                    "auth/accounts/scoped_commission.html", scoped_workspace=True, owner=owner, scope=scope,
+                    target_user=target, active=True, scope_links=(),
+                    review=request.form.get("review_token", ""), form_error=message, form_field=field,
+                    reason_draft=request.form.get("reason", ""), confirmation_draft=request.form.get("confirmation", ""),
+                )
+            return _error(error, retry)
+        flash_form_feedback("scoped-commission", "Scoped Grandmaster commissioned; existing platform role preserved.")
         return redirect(url_for('auth.scoped_roles',owner=owner))
     return render_template('auth/accounts/scoped_commission.html',scoped_workspace=True,owner=owner,scope=scope,target_user=target,
         review=review_token(target),active=scoped_active(),scope_links=scope_links())

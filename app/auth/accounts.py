@@ -2,7 +2,7 @@
 from uuid import uuid4
 from urllib.parse import urlencode
 
-from flask import abort, flash, redirect, render_template, request, url_for
+from flask import abort, flash, g, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import exists, func, literal, or_, select, union_all
 from sqlalchemy.exc import SQLAlchemyError
@@ -16,7 +16,7 @@ from app.services.account_foundation import AccountConflict
 from app.services.account_security import guard_node_change, lock_administration, platform_grandmaster, record_security_change
 from app.services.access_control import get_current_gateway
 from app.services.auth_session_security import rotate_user_session_version
-from app.services.form_feedback import flash_form_feedback
+from app.services.form_feedback import FormFieldError, contextual_form_error, flash_form_feedback
 from app.services.accounts_workspace import (CRYOCHECK_URL, authorized_applications, available_applications,
     application_decision_reason, close_open_attempt, lock_self, new_attempt, preference, require_available_app, review_token, save_preferences, verify_review)
 from app.services.grandmaster_commissioning import may_commission
@@ -267,8 +267,11 @@ def delete_account(user_id):
     except (ValueError,SQLAlchemyError) as error:
         db.session.rollback()
         message=str(error) if isinstance(error,ValueError) else 'Account deletion failed. No changes saved.'
-        return _profile(user_id,409 if isinstance(error,AccountConflict) else 400 if isinstance(error,ValueError) else 500,error=message)
-    flash(f'Account {target.id} deleted. Login and access revoked; historical records preserved.','success')
+        status = 409 if isinstance(error, AccountConflict) else 400 if isinstance(error, ValueError) else 500
+        if g.get("contextual_form_key"):
+            return contextual_form_error(error, message, status)
+        return _profile(user_id, status, error=message)
+    flash_form_feedback("account-delete", f"Account {target.id} deleted. Login and access revoked; historical records preserved.")
     return redirect(url_for('auth.accounts_people'))
 
 
@@ -317,7 +320,7 @@ def account_action(user_id, action):
                     raise ValueError("Only an active account with approved access can change application roles.")
                 role = request.form.get("role")
                 if role not in legacy.ROLE_CHOICES:
-                    raise ValueError("Choose a valid application role.")
+                    raise FormFieldError("role", "Choose a valid application role.")
                 guard_app_role_change(target, access, role)
                 if not target.email_verified_at:
                     if not legacy._email_verification_bypass_requested():
@@ -395,12 +398,15 @@ def account_action(user_id, action):
     except (ValueError, SQLAlchemyError) as error:
         db.session.rollback()
         code = 409 if isinstance(error, AccountConflict) else 400 if isinstance(error, ValueError) else 503
+        if g.get("contextual_form_key"):
+            return contextual_form_error(error, str(error) if isinstance(error, ValueError) else "Nothing was saved. Please retry.", code)
         # Do not replace a stale review token with an actionable fresh one while retaining stale input.
         return render_template("auth/accounts/conflict.html", target_user=target,
             error=str(error) if isinstance(error, ValueError) else "Nothing was saved. Please retry.",
             draft={key: value for key, value in request.form.items() if key not in {"csrf_token", "review_token"} and "password" not in key.lower()},
             **_tabs("people")), code
-    flash("Account change saved.", "info")
+    receipt = "account-identity" if action == "identity" else f"account-app-{code}" if action == "application" else f"account-node-{node.code.lower()}"
+    flash_form_feedback(receipt, "Account change saved.")
     return redirect(url_for("auth.account_profile", user_id=target.id, tab="identity" if action == "identity" else "access"))
 
 
@@ -433,10 +439,13 @@ def my_account_request():
         db.session.commit()
     except (ValueError, SQLAlchemyError) as error:
         db.session.rollback()
+        if g.get("contextual_form_key"):
+            return contextual_form_error(error, str(error) if isinstance(error, ValueError) else "Request could not be saved. Try again.",
+                                         409 if isinstance(error, AccountConflict) else 400)
         return render_template("auth/accounts/conflict.html", target_user=None,
             error=str(error) if isinstance(error, ValueError) else "Request could not be saved. Try again.",
             draft={"reason": request.form.get("reason", "")}, **_tabs("")), 409 if isinstance(error, AccountConflict) else 400
-    flash("Application access requested. Your previous decisions remain in history.", "info")
+    flash_form_feedback(f"account-request-{request.form.get('app_code')}", "Application access requested. Your previous decisions remain in history.")
     return redirect(url_for("auth.my_account", _anchor="app-access"))
 
 
@@ -450,6 +459,10 @@ def my_account_preferences():
         db.session.commit()
     except (ValueError, SQLAlchemyError) as error:
         db.session.rollback()
-        return render_template("auth/accounts/conflict.html", target_user=None, error=str(error) if isinstance(error, ValueError) else "Preferences could not be saved.", draft={}, **_tabs("")), 409 if isinstance(error, AccountConflict) else 400
+        message = str(error) if isinstance(error, ValueError) else "Preferences could not be saved."
+        status = 409 if isinstance(error, AccountConflict) else 400
+        if g.get("contextual_form_key"):
+            return contextual_form_error(error, message, status)
+        return render_template("auth/accounts/conflict.html", target_user=None, error=message, draft={}, **_tabs("")), status
     flash_form_feedback("account-preferences", "Preferences saved.")
     return redirect(url_for("auth.my_account", _anchor="preferences"))

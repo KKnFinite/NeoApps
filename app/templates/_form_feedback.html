@@ -1,5 +1,5 @@
-{% macro feedback(text='', state='', id=none, field=false) -%}
-<p class="form-feedback{% if field %} form-feedback-field{% endif %}"{% if id %} id="{{ id }}"{% endif %} data-feedback-state="{{ state }}" role="{{ 'alert' if state == 'error' else 'status' }}"{% if not text %} hidden{% endif %}>{{ text }}</p>
+{% macro feedback(text='', state='', id=none, field=false, receipt=none) -%}
+<p class="form-feedback{% if field %} form-feedback-field{% endif %}"{% if id %} id="{{ id }}"{% endif %} data-feedback-state="{{ state }}"{% if receipt %} data-feedback-receipt="{{ receipt }}"{% endif %} role="{{ 'alert' if state == 'error' else 'status' }}"{% if not text %} hidden{% endif %}>{{ text }}</p>
 {%- endmacro %}
 
 {% macro invalid_field(id) -%}
@@ -9,7 +9,7 @@ aria-invalid="true" aria-describedby="{{ id }}"
 {% macro receipts(key) -%}
     {% for state in ('success', 'error', 'info') %}
         {% for message in get_flashed_messages(category_filter=['form:' ~ key ~ ':' ~ state]) %}
-            {{ feedback(message, state) }}
+            {{ feedback(message, state, receipt=key) }}
         {% endfor %}
     {% endfor %}
 {%- endmacro %}

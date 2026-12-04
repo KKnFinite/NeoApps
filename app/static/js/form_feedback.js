@@ -100,12 +100,13 @@
     const key = form.dataset?.contextualPost;
     if (event.defaultPrevented || !key) return;
     const button = event.submitter;
-    if ((button?.getAttribute('formmethod') || form.method).toLowerCase() !== 'post') return;
-    const url = new URL(button?.getAttribute('formaction') || form.action, location.href);
+    if ((button?.getAttribute('formmethod') || (form.getAttribute('method') || 'get')).toLowerCase() !== 'post') return;
+    const url = new URL(button?.getAttribute('formaction') || form.getAttribute('action') || location.href, location.href);
     if (url.origin !== location.origin) return;
     const lock = window.NeoInteraction?.begin(form, button);
     if (!lock) return;
     event.preventDefault();
+    document.querySelectorAll(`[data-feedback-receipt="${CSS.escape(key)}"]`).forEach(receipt => receipt.remove());
     let context = contextualPosts.get(form);
     if (!context) {
       const output = document.createElement('p');

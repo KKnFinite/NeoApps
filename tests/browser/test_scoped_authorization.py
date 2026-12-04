@@ -89,13 +89,22 @@ class ScopedAuthorizationBrowserTest(TestCase):
                     try:
                         for width in (1280,390):
                             with self.subTest(engine=engine,width=width):
-                                context=browser.new_context(viewport={'width':width,'height':900 if width==1280 else 844})
+                                context=browser.new_context(service_workers="block", viewport={'width':width,'height':900 if width==1280 else 844})
                                 page=context.new_page();page.set_default_timeout(15000);errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
                                 workspace.AccountsWorkspaceBrowserTest.login(page,origin,'scope-root@example.test')
                                 page.goto(origin+'/accounts/security/scoped-cutover')
                                 if engine=='chromium' and width==1280:
                                     expect(page.get_by_role('heading',name='Complete migration review')).to_be_visible()
                                     page.screenshot(path=str(evidence/'reviewed-cutover.png'),full_page=True)
+                                    page.locator('[name=current_password]').fill(PASSWORD)
+                                    page.locator('[name=confirmation]').fill('ACTIVATE SCOPED')
+                                    with page.expect_navigation(wait_until='domcontentloaded') as rejected:
+                                        page.get_by_role('button', name='Activate complete scoped authorization').click()
+                                    self.assertEqual(rejected.value.status, 400)
+                                    expect(page.locator('[name=confirmation] + .form-feedback')).to_have_css('color', 'rgb(255, 176, 184)')
+                                    expect(page.locator('[name=confirmation]')).to_be_focused()
+                                    expect(page.locator('[name=confirmation]')).to_have_value('ACTIVATE SCOPED')
+                                    expect(page.locator('[name=current_password]')).to_have_value('')
                                     page.locator('[name=current_password]').fill(PASSWORD)
                                     page.locator('[name=confirmation]').fill('ACTIVATE SCOPED PERMISSIONS')
                                     with page.expect_navigation(wait_until='domcontentloaded'):page.get_by_role('button',name='Activate complete scoped authorization').click()
@@ -109,8 +118,19 @@ class ScopedAuthorizationBrowserTest(TestCase):
                                 stale=form.evaluate('(f)=>Object.fromEntries(new FormData(f))')
                                 form.locator('[name=role]').select_option('simulator');form.locator('[name=reason]').fill('Synthetic delegated operational duties')
                                 with page.expect_navigation(wait_until='domcontentloaded'):form.get_by_role('button',name='Save role',exact=True).click()
+                                expect(form.locator('.form-feedback[data-feedback-state=success]')).to_have_count(0)
+                                expect(form.locator('..').locator('.form-feedback[data-feedback-state=success]')).to_have_css("color", "rgb(162, 242, 196)")
                                 stale['role']='operator';stale['reason']='Stale replay must reject'
                                 self.assertEqual(page.request.post(origin+'/neoscorpion/roles',form=stale).status,409)
+                                form.locator('[name=review_token]').evaluate("(control, token) => { control.value = token; }", stale["review_token"])
+                                form.locator('[name=role]').select_option('operator')
+                                form.locator('[name=reason]').fill('Keep my rejected edit')
+                                with page.expect_response(lambda response: response.request.method == "POST" and response.status == 409):
+                                    form.get_by_role('button', name='Save role', exact=True).click()
+                                expect(form.locator('.form-feedback[data-feedback-state=error]')).to_have_css("color", "rgb(255, 176, 184)")
+                                expect(form.locator('[name=reason]')).to_have_value('Keep my rejected edit')
+                                expect(form.locator('[name=role]')).to_have_value('operator')
+
                                 self.assertFalse(page.evaluate('document.documentElement.scrollWidth>innerWidth+1'))
                                 page.screenshot(path=str(evidence/f'node-roles-{engine}-{width}.png'),full_page=True)
                                 page.goto(origin+'/neoscorpion/permissions')

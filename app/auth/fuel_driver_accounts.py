@@ -1,5 +1,5 @@
 """Platform-owned driver identity/company controls; operational approval stays in Scorpion."""
-from flask import abort, flash, redirect, render_template, request, url_for
+from flask import abort, flash, g, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -13,6 +13,7 @@ from app.services.account_foundation import AccountConflict
 from app.services.auth_rate_limits import client_ip_for_request, login_is_limited, record_login_failure
 from app.services.fuel_driver_accounts import verify_ups_id
 from app.services.grandmaster_commissioning import ReauthenticationFailed
+from app.services.form_feedback import contextual_form_error, flash_form_feedback
 
 
 def _guard():
@@ -29,10 +30,14 @@ def _failure(error, target=None):
         except SQLAlchemyError:
             db.session.rollback()
             abort(503)
+    message = str(error) if isinstance(error, ValueError) else "Nothing was saved. Please retry."
+    status = 409 if isinstance(error, AccountConflict) else 400 if isinstance(error, ValueError) else 503
+    if g.get("contextual_form_key"):
+        return contextual_form_error(error, message, status)
     return render_template("auth/accounts/conflict.html", target_user=target,
-        error=str(error) if isinstance(error, ValueError) else "Nothing was saved. Please retry.",
+        error=message,
         draft={key:value for key,value in request.form.items() if "password" not in key and key not in {"csrf_token","review_token"}},
-        **_tabs("people")), 409 if isinstance(error, AccountConflict) else 400 if isinstance(error, ValueError) else 503
+        **_tabs("people")), status
 
 
 def _step_up_limit():
@@ -80,5 +85,11 @@ def fuel_driver_signup_invitation():
         sent = send_signup_invitation(request.form.get("email"), client_ip_for_request(request), get_current_gateway())
     except (ValueError, SQLAlchemyError) as error:
         return _failure(error)
-    flash("NeoApps signup invitation sent." if sent else "Invitation delivery could not be confirmed. No account or access was created.", "info" if sent else "error")
+    if sent:
+        flash_form_feedback("account-invitation", "NeoApps signup invitation sent.")
+    else:
+        message = "Invitation delivery could not be confirmed. No account or access was created."
+        if g.get("contextual_form_key"):
+            return contextual_form_error(ValueError(message), message, 422)
+        flash_form_feedback("account-invitation", message, "error")
     return redirect(url_for("auth.accounts_requests"))

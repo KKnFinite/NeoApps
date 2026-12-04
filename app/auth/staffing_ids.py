@@ -1,6 +1,6 @@
 """Administrator review of staffing identity, independent of account access."""
 
-from flask import abort, flash, redirect, render_template, request, url_for
+from flask import abort, g, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import contains_eager
@@ -12,6 +12,7 @@ from app.models import StaffingPerson, User
 from app.services.account_security import lock_administration, record_security_change
 from app.services.account_types import administrator
 from app.services.fuel_driver_accounts import guard_identity_unique
+from app.services.form_feedback import FormFieldError, contextual_form_error, flash_form_feedback, parse_form_field
 from app.services.staffing_identity import (
     Identity, actionable_identity_errors, active_identity_account, lock, name,
     normalized_id_column, synchronize, valid_id,
@@ -87,7 +88,7 @@ def staffing_id_resolution(user_id):
         previous = row.person_id
         changes = {}
         if action == "account":
-            value = valid_id(request.form.get("employee_id"))
+            value = parse_form_field(request.form, "employee_id", valid_id)
             guard_identity_unique(value, user.id)
             changes = dict(previous_employee_id=user.employee_id, employee_id=value)
             user.employee_id = value
@@ -106,9 +107,9 @@ def staffing_id_resolution(user_id):
             if owner and owner.user_id != user_id:
                 raise ValueError("Another account holds this staffing identity.")
             if action == "staffing":
-                value = valid_id(request.form.get("employee_id"))
+                value = parse_form_field(request.form, "employee_id", valid_id)
                 if value != user.employee_id:
-                    raise ValueError("The corrected staffing ID must match this account.")
+                    raise FormFieldError("employee_id", "The corrected staffing ID must match this account.")
                 if User.query.filter(
                     active_identity_account(), User.id != user_id,
                     normalized_id_column(User.employee_id) == person.employee_id.strip()
@@ -120,7 +121,7 @@ def staffing_id_resolution(user_id):
                     StaffingPerson.id != person.id, normalized_id_column(StaffingPerson.employee_id) == value
                 ).first()
                 if duplicate:
-                    raise ValueError("Another staffing person already has this employee ID.")
+                    raise FormFieldError("employee_id", "Another staffing person already has this employee ID.")
                 changes = dict(
                     staffing_person_id=person.id,
                     previous_employee_id=person.employee_id,
@@ -152,8 +153,11 @@ def staffing_id_resolution(user_id):
             **changes
         )
         db.session.commit()
-        flash("Staffing identity decision saved.", "success")
+        flash_form_feedback("staffing-id-resolution", "Staffing identity decision saved.")
     except (ValueError, IntegrityError) as exc:
         db.session.rollback()
-        flash(str(exc) if isinstance(exc, ValueError) else "Employee ID is already in use.", "error")
+        message = str(exc) if isinstance(exc, ValueError) else "Employee ID is already in use."
+        if g.get("contextual_form_key"):
+            return contextual_form_error(exc, message, 400)
+        flash_form_feedback("staffing-id-resolution", message, "error")
     return redirect(url_for("auth.staffing_id_errors"))

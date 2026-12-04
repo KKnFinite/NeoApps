@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import feedback, invalid_field %}
 
 {% block title %}Emergency Reset | NeoApps Portal{% endblock %}
 
@@ -8,21 +9,26 @@
         <h1>Emergency Password Reset</h1>
         <p class="muted">{{ target_user.display_name }} · {{ target_user.employee_id or target_user.email or "" }}</p>
     </div>
-    <form class="operation-form" method="post">
+    <form class="operation-form" method="post" data-field-validation>
+        {{ csrf_field() }}
         <label>
             <span>Reason</span>
-            <textarea name="reason" required></textarea>
+            <textarea name="reason" required {% if form_field == 'reason' %}{{ invalid_field('emergency-reason-error') }}{% endif %}>{{ reset_reason or '' }}</textarea>
+            {% if form_field == 'reason' %}{{ feedback(form_error, 'error', 'emergency-reason-error', true) }}{% endif %}
         </label>
         <label>
             <span>Temporary Password</span>
-            <input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+            <input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required {% if form_field == 'password' %}{{ invalid_field('emergency-password-error') }}{% endif %}>
+            {% if form_field == 'password' %}{{ feedback(form_error, 'error', 'emergency-password-error', true) }}{% endif %}
         </label>
         <label>
             <span>Confirm Temporary Password</span>
-            <input name="confirm_password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+            <input name="confirm_password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required {% if form_field == 'confirm_password' %}{{ invalid_field('emergency-confirm-error') }}{% endif %}>
+            {% if form_field == 'confirm_password' %}{{ feedback(form_error, 'error', 'emergency-confirm-error', true) }}{% endif %}
         </label>
         <p class="muted">{{ password_policy_guidance }}</p>
         <button type="submit">Set Temporary Password</button>
+        {% if form_error and not form_field %}{{ feedback(form_error, 'error') }}{% endif %}
     </form>
 </section>
 {% endblock %}

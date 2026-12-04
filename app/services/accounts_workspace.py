@@ -13,6 +13,7 @@ from flask_login import current_user
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from app.extensions import db
+from app.services.form_feedback import FormFieldError
 from app.models import AccountAccessDecision, AccountAccessRequest, AccountSecurityEvent, GatewayMembership, GatewayNodeRole, PortalAppAccess, User, FuelDriverIdentity, FuelVendorMembership, FuelVendorCompany
 from app.models.account_preference import AccountPreference
 from app.services.account_foundation import AccountConflict, atomic_account_change
@@ -110,7 +111,7 @@ def new_attempt(user, code, reason, key=None, *, registration=False):
     require_available_app(code)
     reason = str(reason or "").strip()
     if not 3 <= len(reason) <= 2000:
-        raise ValueError("Enter an access reason of 3–2000 characters.")
+        raise FormFieldError("reason", "Enter an access reason of 3–2000 characters.")
     try:
         key = str(UUID(key)) if key else str(uuid4())
     except (ValueError, TypeError, AttributeError):
@@ -148,9 +149,9 @@ def application_decision_reason(outcome, reason):
     """Approval/denial explanations are optional; revocation keeps its guard."""
     reason = str(reason or "").strip()
     if len(reason) > 2000:
-        raise ValueError("Decision reason must be at most 2000 characters.")
+        raise FormFieldError("reason", "Decision reason must be at most 2000 characters.")
     if outcome not in {"approved", "denied", "change_role"} and len(reason) < 3:
-        raise ValueError("Enter a decision reason of 3–2000 characters.")
+        raise FormFieldError("reason", "Enter a decision reason of 3–2000 characters.")
     return reason
 
 
