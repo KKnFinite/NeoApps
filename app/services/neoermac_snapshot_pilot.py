@@ -2,10 +2,8 @@
 
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
-import os
 from pathlib import Path
 import socket
-import stat
 import time
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -44,16 +42,15 @@ def configure_coordinated_pilot(app):
     if (not hasattr(socket, "SO_PEERCRED")
             or make_url(app.config["SQLALCHEMY_DATABASE_URI"]).get_backend_name() != "postgresql"):
         raise RuntimeError("Coordinated Ermac delivery requires Linux and PostgreSQL")
-    directory = Path(app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR") or Path(app.instance_path) / "ermac-pilot")
-    if not directory.is_absolute() or directory.resolve().is_relative_to(Path(app.static_folder).resolve()):
-        raise ValueError("Ermac delivery requires a private absolute directory outside static assets")
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    entry = directory.lstat()
-    if not stat.S_ISDIR(entry.st_mode) or entry.st_uid != os.getuid() or entry.st_mode & 0o077:
-        raise PermissionError("Ermac delivery requires a service-owned mode-0700 directory")
+    from app.services.neoermac_archive_connection import configure_archive_connection
+    from app.services.single_host_background import private_directory
+    directory = private_directory(app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR")
+                                  or Path(app.instance_path) / "ermac-pilot", app.static_folder)
+    configure_archive_connection(app)
     app.config.update(NEOERMAC_SNAPSHOT_PILOT_DIR=str(directory), NEOERMAC_PILOT_COORDINATED_WRITES=True,
                       NEOERMAC_PILOT_ARM_DEADLINES=True)
-    app.config.setdefault("NEOERMAC_PILOT_REBUILD_INTERVAL", 5)
+    from app.services.data_delivery_settings import DEFAULT_REBUILD_SECONDS
+    app.config.setdefault("NEOERMAC_PILOT_REBUILD_INTERVAL", DEFAULT_REBUILD_SECONDS)
 
 
 def coordinated():
@@ -99,6 +96,9 @@ def refresh_clock_inputs(session):
 def pilot_store():
     directory = current_app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR")
     if not directory or not (current_app.testing or coordinated()):
+        return None
+    if (current_app.config.get("NEOERMAC_REQUIRE_ARCHIVE_IDENTITY")
+            and "ermac_archive_engine" not in current_app.extensions):
         return None
     try:
         if (Path(directory) / ".canonical-direct").exists():
@@ -420,6 +420,10 @@ def deadline_callback(gateway_id, operation_id, row, *, expected_generation=None
             store = pilot_store()
             if store is None or (expected_generation is None and store.schedule_revision(family) != schedule_revision):
                 return
+            if archive := app.extensions.get("ermac_archive_engine"):
+                db.session.info["ermac_archive_engine"] = archive
+            elif app.config.get("NEOERMAC_REQUIRE_ARCHIVE_IDENTITY"):
+                return
             if coordinated():
                 # A schedule writer may own the database gate while waiting
                 # for our host lock. Relinquish this optional evaluation.
@@ -476,6 +480,9 @@ def arm_prepared_deadline(gateway_id, operation_id, row, *, not_before=None):
     """Reserve a peer one-shot before COMMIT; rolled-back generations cannot finalize."""
     if not (coordinated() and current_app.config.get("NEOERMAC_PILOT_ARM_DEADLINES") and pilot_store()
             and current_app.extensions.get("ermac_physical_admission")):
+        return False
+    if (current_app.config.get("NEOERMAC_REQUIRE_ARCHIVE_IDENTITY")
+            and "ermac_archive_engine" not in current_app.extensions):
         return False
     from app.services.background_deadlines import arm_bounded_deadline
     deadline = row["deadline"]
@@ -769,7 +776,9 @@ def pilot_state(gateway, operation, refresh, cohort, project, delta=None, *,
         return deadline is None or datetime.fromisoformat(deadline.rstrip("Z")) > now
 
     try:
-        min_interval = current_app.config.get("NEOERMAC_PILOT_REBUILD_INTERVAL", 0)
+        min_interval = operation.ermac_minimum_rebuild_seconds
+        if min_interval is None:
+            min_interval = current_app.config.get("NEOERMAC_PILOT_REBUILD_INTERVAL", 0)
         max_age = MAX_UNCHANGED_PROJECTION_AGE_SECONDS if min_interval else MAX_AGE_SECONDS
         entry = store.deliver(scope, publish, max_age=max_age, usable=usable,
                               family=("ermac", gateway.id), min_interval=min_interval, source_stamp=stamp)

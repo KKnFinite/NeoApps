@@ -1,8 +1,8 @@
         {% from "_form_feedback.html" import feedback, invalid_field, receipts %}
         {% set all_pulls_complete = destinations|selectattr("pulls_complete")|list|length == destinations|length %}
         <form method="post" class="neoermac-door-pull-form{% if all_pulls_complete %} is-all-pulls-complete{% endif %}" data-door-pull-form {% if not destinations %}hidden{% endif %}>
-            {{ csrf_field() }}
-            {{ receipts('ermac-door-pulls') }}
+            {% if can_edit %}{% if pilot_shared %}<!-- neoermac-csrf -->{% else %}{{ csrf_field() }}{% endif %}{% endif %}
+            {% if pull_feedback %}{{ receipts('ermac-door-pulls') }}{% endif %}
             {% if door_draft is defined and door_draft.action == 'save_pulls' and not door_error_field %}{{ feedback(door_error, 'error') }}{% endif %}
             <input type="hidden" name="door" value="{{ selected_door }}">
             <input type="hidden" name="action" value="save_pulls">

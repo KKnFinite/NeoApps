@@ -30,8 +30,8 @@ def operation_read_options(gateway_id=None):
         if gateway_id is not None and request.blueprint == "neoermac" and request.endpoint.endswith("_state"):
             from app.services.neoermac_snapshot_pilot import pilot_store
             if pilot_store() is not None:
-                from app.services.neoermac_publication_fence import stamp_option
-                return (*options, stamp_option(gateway_id))
+                from app.services.neoermac_publication_fence import delivery_options
+                return (*options, *delivery_options(gateway_id))
         return options
     return ()
 

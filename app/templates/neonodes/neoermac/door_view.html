@@ -190,7 +190,7 @@
     <section class="neoermac-door-panel" aria-label="Door pull operations" data-door-pull-content>
         <h2>OUTBOUND PULLS</h2>
 
-        {% include "neonodes/neoermac/_door_pull_content.html" %}
+        {% with pull_feedback=true %}{% include "neonodes/neoermac/_door_pull_content.html" %}{% endwith %}
     </section>
 
     <section class="neoermac-door-panel" aria-label="Tugs assigned">

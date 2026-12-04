@@ -621,7 +621,7 @@ def schedule_delivery(app, gateway_id):
     notify_archive_worker(app)
 
 
-def initialize_delivery_heartbeat(app):
+def initialize_delivery_heartbeat(app, *, startup_delay=10):
     """Wake the existing leased archive worker even with no open browser.
 
     No provider I/O on a web request/startup, no new queue/service or operational
@@ -637,7 +637,7 @@ def initialize_delivery_heartbeat(app):
     if not startup_only:
         install_commit_signals()
     app.extensions['archive_delivery_heartbeat'] = True
-    app.extensions[EXTENSION] = ArchiveDeadlines(app, threading.Timer, startup_only=startup_only)
+    app.extensions[EXTENSION] = ArchiveDeadlines(app, threading.Timer, startup_only=startup_only, startup_delay=startup_delay)
     if startup_only:
         return
     app.logger.info('Archive deadline scheduling initialized: safety_seconds=600 hourly_FROST=%s',

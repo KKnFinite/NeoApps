@@ -37,10 +37,22 @@ INTERVAL = 5
 
 
 def application():
+    directory = os.environ.get("NEO87_BENCH_DIRECTORY") or None
+    joining = os.environ.get("NEO87_BENCH_COMMISSIONING") == "1"
+    coordinated = bool(directory and os.environ.get("NEO87_BENCH_COORDINATED") == "1")
     app = fixture.make_app(os.environ["NEO87_BENCH_URL"], os.environ["NEO87_BENCH_SCHEMA"],
-                           pilot=os.environ.get("NEO87_BENCH_DIRECTORY") or None)
+                           pilot=directory, commissioned=joining and coordinated,
+                           testing=False if joining else None)
+    if joining:
+        fixture.assert_disposable(app.config["SQLALCHEMY_DATABASE_URI"])
+        app.config.update(NEOAPPS_SINGLE_HOST_BACKGROUND=True, FROST_AUTO_COLLECTION=False,
+                          NEOAPPS_SHARED_METAR_ENABLED=False,
+                          NEOAPPS_BACKGROUND_DIR=os.environ["NEO87_BACKGROUND_DIR"])
+        def no_provider_requests(*args, **kwargs):
+            raise AssertionError("External I/O is disabled in the commissioning benchmark")
+        requests.sessions.Session.request = no_provider_requests
     app.config["NEOERMAC_PILOT_REBUILD_INTERVAL"] = int(os.environ.get("NEO87_BENCH_REBUILD_INTERVAL", "0"))
-    if app.config["NEOERMAC_SNAPSHOT_PILOT_DIR"] and os.environ.get("NEO87_BENCH_COORDINATED") == "1":
+    if coordinated and not joining:
         from app.services.neoermac_deadline_handoff import start_for_archive_worker
         app.config.update(NEOERMAC_PILOT_COORDINATED_WRITES=True, NEOERMAC_PILOT_ARM_DEADLINES=True)
         start_for_archive_worker(app)
@@ -164,9 +176,10 @@ def wait_started(process, base, unit):
 def exercise(app, base, path, relay, http_relay, viewers, duration, burst, display_edit, burst_count, service_writers,
              mixed_writes):
     cookies = []
+    accounts = viewers if os.environ.get("NEO87_BENCH_COMMISSIONING") == "1" else 10
     for index in range(viewers):
         client = app.test_client()
-        fixture.set_session(app, client, index % 10)
+        fixture.set_session(app, client, index % accounts)
         name = app.config["SESSION_COOKIE_NAME"]
         cookies.append({name: client.get_cookie(name).value})
     revisions, options = ["initial"] * viewers, [{} for _ in range(viewers)]
@@ -179,7 +192,7 @@ def exercise(app, base, path, relay, http_relay, viewers, duration, burst, displ
         # loads precede the timed state-request workload in both benchmark arms.
         sessions = {}
         for index in range(viewers):
-            account = index % 10
+            account = index % accounts
             if account not in sessions:
                 with requests.Session() as tab:
                     tab.cookies.update(cookies[index])
@@ -330,29 +343,51 @@ def exercise(app, base, path, relay, http_relay, viewers, duration, burst, displ
 
 
 def verify_running_rollback(app, base, directory):
-    client = app.test_client()
-    fixture.set_session(app, client)
     name = app.config["SESSION_COOKIE_NAME"]
-    cookies = {name: client.get_cookie(name).value}
-    def sample(expect_pilot):
+    joining = os.environ.get("NEO87_BENCH_COMMISSIONING") == "1"
+    scoped_operation = ""
+    if joining:
+        from app.models import SortDateOperation
+        with app.app_context():
+            scoped_operation = "&snapshot_operation=" + str(SortDateOperation.query.one().id)
+        time.sleep(5)  # The same accounts already used these screens during the workload.
+
+    def sample(expect_pilot, first_account):
         samples = {screen: set() for screen in fixture.SCREENS}
-        def read(screen):
-            with requests.get(base + fixture.state_path(screen), cookies=cookies, timeout=10,
+        def read(job):
+            screen, account = job
+            client = app.test_client()
+            fixture.set_session(app, client, account)
+            with requests.Session() as tab:
+                tab.cookies.set(name, client.get_cookie(name).value, domain=urlsplit(base).hostname, path="/")
+                if joining:
+                    tab.get(base + "/neoermac/view-outbound", timeout=10).raise_for_status()
+                cookies = requests.utils.dict_from_cookiejar(tab.cookies)
+            with requests.get(base + fixture.state_path(screen) + scoped_operation, cookies=cookies, timeout=10,
                               headers={"X-Neo87-Identify-Worker": "1"}) as reply:
                 reply.raise_for_status()
-                if ("lifecycle" in reply.json()) != expect_pilot:
-                    raise RuntimeError("Running worker used the wrong delivery path.")
+                body = reply.json()
+                if not body.get("ok") or not body.get("refresh", body.get("state", {}).get("refresh", {})).get("auto_refresh_enabled"):
+                    raise RuntimeError(f"Rollback verification request was not admitted for {screen}.")
+                if ("lifecycle" in body) != expect_pilot:
+                    if expect_pilot and joining:
+                        # A cold cohort can legitimately use direct while another worker publishes.
+                        return screen, None
+                    raise RuntimeError(f"Running worker used the wrong delivery path for {screen}.")
                 return screen, reply.headers["X-Neo87-Worker"]
         with ThreadPoolExecutor(8) as pool:
-            for _ in range(12):
-                for screen, pid in pool.map(read, fixture.SCREENS * 3):
-                    samples[screen].add(pid)
+            for index in range(8):
+                jobs = [(screen, first_account + index * 3 + i // len(fixture.SCREENS) if joining else 0)
+                        for i, screen in enumerate(fixture.SCREENS * 3)]
+                for screen, pid in pool.map(read, jobs):
+                    if pid is not None:
+                        samples[screen].add(pid)
                 if all(len(pids) == 2 for pids in samples.values()):
                     return samples
         raise RuntimeError("Did not observe both running workers on all four screens.")
-    before = sample(True)
+    before = sample(True, 0)
     (directory / ".canonical-direct").touch()
-    if sample(False) != before:
+    if sample(False, 50) != before:
         raise RuntimeError("Worker identities changed during rollback.")
     return {"same_workers": 2, "screens_per_worker": len(before), "redeploys": 0}
 
@@ -379,9 +414,14 @@ def trial(app, schema, directory, viewers, pilot, duration, logs, rebuild_interv
     env = {**os.environ, "NEO87_BENCH_URL": proxied, "NEO87_BENCH_SCHEMA": schema,
            "NEO87_BENCH_DIRECTORY": str(directory) if pilot else "",
            "NEO87_BENCH_REBUILD_INTERVAL": str(rebuild_interval),
-           "NEO87_SERVICE_WRITERS": str(int(service_writers))}
+           "NEO87_SERVICE_WRITERS": str(int(service_writers)),
+           "NEO87_BACKGROUND_DIR": str(directory / "background")}
+    joining = os.environ.get("NEO87_BENCH_COMMISSIONING") == "1"
+    if joining and pilot:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        (directory / ".snapshot-enabled").touch()
     command = ["systemd-run", "--scope", "--quiet", "--unit", unit, "-p", "CPUQuota=50%", "-p", "MemoryMax=512M",
-               sys.executable, "-m", "gunicorn", "-c", "/dev/null",
+               sys.executable, "-m", "gunicorn", "-c", "gunicorn.conf.py" if joining else "/dev/null",
                "--workers", "2", "--threads", "2", "--bind", f"127.0.0.1:{port}",
                "scripts.benchmark_neoermac_linux:application()"]
     try:
@@ -398,7 +438,7 @@ def trial(app, schema, directory, viewers, pilot, duration, logs, rebuild_interv
                 return dict(mode=mode, viewers=viewers, rebuild_interval=rebuild_interval, snapshot_files=len(files),
                             snapshot_bytes=sum(file.stat().st_size for file in files), **result)
             finally:
-                subprocess.run(["systemctl", "stop", unit], timeout=25, check=False, capture_output=True)
+                subprocess.run(["systemctl", "stop", unit], timeout=45, check=False, capture_output=True)
                 process.wait(timeout=20)
     finally:
         http_relay.shutdown()
@@ -437,7 +477,8 @@ def main():
         parser.error("Mixed writes must run in the measured service.")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     results = []
-    with (fixture.disposable_fixture(missions=60, users=10, populated=True,
+    users = max(100, max(args.viewers)) if os.environ.get("NEO87_BENCH_COMMISSIONING") == "1" else 10
+    with (fixture.disposable_fixture(missions=60, users=users, populated=True,
                                     install_pilot=not args.baseline_only) as (app, _, root, schema),
           fixture.disposable_writer_binding(app) if args.pilot_only and os.environ.get("NEO87_BENCH_COORDINATED")=="1"
           else nullcontext()):

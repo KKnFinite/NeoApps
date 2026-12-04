@@ -134,6 +134,11 @@ class CoordinatedWriters(unittest.TestCase):
         self.spawn = multiprocessing.get_context("spawn")
 
     def test_uncommissioned_release_can_serve_all_screens_before_migration(self):
+        # These independent fixtures recycle synthetic account IDs. A preceding
+        # cutoff fixture uses a different monotonic clock in the same interpreter.
+        from app.services.live_refresh_guard import reset_live_refresh_guard_for_testing
+        reset_live_refresh_guard_for_testing()
+        self.addCleanup(reset_live_refresh_guard_for_testing)
         with disposable_fixture(install_pilot=False) as (_, _, _, schema):
             app = make_app(URI, schema, testing=False)
             client = app.test_client()

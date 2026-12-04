@@ -224,13 +224,13 @@ def perform(gateway_id, kinds):
 
 class ArchiveDeadlines:
     """One existing Timer at a time, coalesced hints, no idle connection."""
-    def __init__(self, app, timer_factory, *, startup_only=False):
+    def __init__(self, app, timer_factory, *, startup_only=False, startup_delay=10):
         self.app, self.timer_factory = app, timer_factory
         self.startup_only = startup_only
         self.lock = Lock()
         self.timer = None
         self.generation = 0
-        self.deadline = utcnow() + timedelta(seconds=0.1 if startup_only else 10)
+        self.deadline = utcnow() + timedelta(seconds=0.1 if startup_only else startup_delay)
         self.safety = self.archive_deadline = self.deadline
         self.weather_schedule = None
         self.weather_revision = None
@@ -419,6 +419,8 @@ def notify_archive_worker(app):
     worker = app.extensions.get(EXTENSION)
     if worker is not None:
         worker.notify()
+    elif send := app.extensions.get("background_peer_wakeup"):
+        send(b"archive")
 
 
 def repair_failed_timer(app):

@@ -95,5 +95,9 @@ def door_delivery(content, workspace_doors, viewer_id, scope, lifecycle, prior):
     if revision == prior:
         return revision, None
     visible = {key: [workspace[key][index][2] for index in indices] for key, indices in selected.items()}
-    return revision, {"state": {**content["state"], **visible,
-        "uld_workspace": {"operation_id": workspace["operation_id"], **visible}}}
+    state = {**content["state"], **visible, "uld_workspace": {"operation_id": workspace["operation_id"], **visible}}
+    html = state.get("pull_content_html", "")
+    if "<!-- neoermac-csrf -->" in html:
+        from app.services.csrf import csrf_field
+        state["pull_content_html"] = html.replace("<!-- neoermac-csrf -->", str(csrf_field()))
+    return revision, {"state": state}

@@ -37,7 +37,7 @@ def capture(gateway, operation, generation, now):
         "lineup": {"state": building_lineup_state_payload(gateway, operation=operation)},
         "outbound": {"snapshot": snapshot, "full": outbound_response(outbound, snapshot, None)},
         "door": {door: door_view_uld_state(gateway, door, supervised_doors=doors, operation=operation,
-            refresh_status=quiet, bundle=bundle, initialize_lineup=False, render_pull_content=True)
+            refresh_status=quiet, bundle=bundle, initialize_lineup=False, render_pull_content=True, pilot_shared=True)
             for door in doors},
         "uld": uld_workspace_state_payload(gateway, (), None, operation=operation,
             request_records=bundle.uld_requests, event_records=bundle.uld_events, _publisher_partition=True),

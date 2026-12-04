@@ -844,7 +844,7 @@ def door_view_state():
                 bundle = door_view_operational_state(pub_gateway, operation=pub_operation, initialize_lineup=False)
                 state = door_view_uld_state(pub_gateway, normalized, supervised_doors=workspace_doors,
                     operation=pub_operation, refresh_status=refresh, bundle=bundle,
-                    initialize_lineup=False, render_pull_content=True, can_edit=can_edit)
+                    initialize_lineup=False, render_pull_content=True, can_edit=can_edit, pilot_shared=True)
                 workspace = uld_workspace_state_payload(pub_gateway, (), None, operation=pub_operation,
                     request_records=bundle.uld_requests, event_records=bundle.uld_events, _publisher_partition=True)
                 return {"state": state, "workspace": workspace}

@@ -4,6 +4,7 @@ from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import with_expression
 
 from app.models import SortDateOperation
+from app.services.data_delivery_settings import rebuild_interval_expression
 from app.services.node_finalization import SCHEMA
 
 
@@ -35,6 +36,16 @@ def bind_coordinator(connection, role):
                                f"LANGUAGE sql STABLE SET search_path=pg_catalog AS {body}")
 
 
+def unbind_coordinator(connection, expected_role):
+    """Explicit database-contract rollback after all coordinated writers drain."""
+    if connection.scalar(text("SELECT ermac_writer_policy()")) != expected_role:
+        raise ValueError("Current Ermac binding differs from the reviewed rollback target")
+    schema = connection.dialect.identifier_preparer.quote_identifier(
+        connection.scalar(text("SELECT current_schema()")))
+    connection.exec_driver_sql(f"CREATE OR REPLACE FUNCTION {schema}.ermac_writer_policy() RETURNS name "
+                               "LANGUAGE sql STABLE SET search_path=pg_catalog AS 'SELECT NULL::name'")
+
+
 def seal_coordinated_write(connection):
     connection.execute(text("SELECT set_config('neoapps.ermac_commit_guard','sealed',true)")
                        .execution_options(ermac_internal=True))
@@ -45,8 +56,11 @@ def stamp_expression(gateway_id, operation_id):
     return func.ermac_publication_stamp(gateway_id, operation_id)
 
 
-def stamp_option(gateway_id):
-    return with_expression(SortDateOperation.ermac_publication_stamp, stamp_expression(gateway_id, SortDateOperation.id))
+def delivery_options(gateway_id):
+    return (
+        with_expression(SortDateOperation.ermac_publication_stamp, stamp_expression(gateway_id, SortDateOperation.id)),
+        with_expression(SortDateOperation.ermac_minimum_rebuild_seconds, rebuild_interval_expression(gateway_id)),
+    )
 
 
 def _scopes(table, rows):
@@ -164,8 +178,8 @@ def install(connection):
                             (coalesce(nullif(current_setting('neoapps.ermac_lineup_edits', true), ''), '{}')::jsonb
                              || jsonb_build_object(target.gateway::text, true))::text, true);"""
             connection.exec_driver_sql(f"""
-                CREATE OR REPLACE FUNCTION {quoted}.{name}() RETURNS trigger LANGUAGE plpgsql
-                SET search_path = pg_catalog, {quoted} AS $body$
+                CREATE OR REPLACE FUNCTION {quoted}.{name}() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+                SET search_path = pg_catalog, {quoted}, pg_temp AS $body$
                 DECLARE target record; xid bigint := txid_current(); priority integer := {priority}; writer_group name;
                         marks jsonb := coalesce(nullif(current_setting('neoapps.ermac_writes', true), ''), '{{}}')::jsonb;
                 BEGIN
@@ -187,6 +201,7 @@ def install(connection):
                     END LOOP;
                     RETURN NULL;
                 END $body$""")
+            connection.exec_driver_sql(f"REVOKE ALL ON FUNCTION {quoted}.{name}() FROM PUBLIC")
             trigger = f"ermac_publication_{action.lower()}"
             connection.exec_driver_sql(f"CREATE OR REPLACE TRIGGER {trigger} AFTER {action} ON {quoted}.{table} "
                 + (f"REFERENCING {transitions} " if relations else "")

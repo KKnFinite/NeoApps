@@ -472,7 +472,7 @@ class ErmacSnapshotTest(unittest.TestCase):
             self.assertFalse(paused["changed"])
             self.assertFalse(paused["refresh"]["auto_refresh_enabled"])
 
-    def test_shared_upcoming_fragment_contains_only_request_local_csrf(self):
+    def test_shared_pull_fragments_contain_only_request_local_csrf(self):
         import re
         from app.services.neoermac_building_lineup import DESTINATION_FIELDS
         from tests.neoermac_flight_fixture import bind, select as select_lineup
@@ -489,19 +489,21 @@ class ErmacSnapshotTest(unittest.TestCase):
                 select_lineup(gateway, "green_runout", DESTINATION_FIELDS[0], master.id)
                 db.session.commit()
 
-            def fragment(client):
-                response = client.get(state_path("upcoming-pulls"))
-                self.assertEqual(response.status_code, 200)
-                return response.get_json()["board_html"]
+            for screen in ("upcoming-pulls", "door-view"):
+                def fragment(client):
+                    response = client.get(state_path(screen))
+                    self.assertEqual(response.status_code, 200)
+                    packet = response.get_json()
+                    return packet["board_html"] if screen == "upcoming-pulls" else packet["state"]["pull_content_html"]
 
-            fields = [re.search(r'name="csrf_token" value="([^"]+)"', fragment(client)) for client in (first, second)]
-            self.assertTrue(all(fields))
-            self.assertNotEqual(fields[0].group(1), fields[1].group(1))
-            self.assertNotIn('name="csrf_token"', fragment(viewer))
-            for snapshot in Path(directory).glob("*.snapshot"):
-                data = snapshot.read_text(encoding="utf-8")
-                self.assertNotIn(fields[0].group(1), data)
-                self.assertNotIn(fields[1].group(1), data)
+                fields = [re.search(r'name="csrf_token" value="([^"]+)"', fragment(client)) for client in (first, second)]
+                self.assertTrue(all(fields), screen)
+                self.assertNotEqual(fields[0].group(1), fields[1].group(1), screen)
+                self.assertNotIn('name="csrf_token"', fragment(viewer))
+                for snapshot in Path(directory).glob("*.snapshot"):
+                    data = snapshot.read_text(encoding="utf-8")
+                    self.assertNotIn(fields[0].group(1), data)
+                    self.assertNotIn(fields[1].group(1), data)
 
     def test_outstanding_work_operation_fence_and_gateway_scope(self):
         from app.services.neoermac_snapshot_pilot import completion_blockers, open_physical_window

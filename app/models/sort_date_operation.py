@@ -19,6 +19,7 @@ class ManualTestSortArchive(db.Model):
 class SortDateOperation(db.Model):
     __tablename__ = "sort_date_operations"
     ermac_publication_stamp = query_expression()
+    ermac_minimum_rebuild_seconds = query_expression()
     __table_args__ = (
         db.Index('ix_subzero_archive_gateway_cursor', 'gateway_id', 'id'),
         db.Index('ix_subzero_archive_legacy_cursor', db.text('upper(gateway_code)'), 'id',
