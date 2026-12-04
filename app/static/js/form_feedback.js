@@ -1,6 +1,7 @@
 (() => {
   'use strict';
   let nextError = 0;
+  const attached = new WeakMap();
 
   function status(node, text, state = '') {
     if (!node) return;
@@ -18,6 +19,7 @@
   }
 
   function attach(form) {
+    if (attached.has(form)) return attached.get(form);
     const errors = new Map();
     const controls = form.elements || form.querySelectorAll('input, select, textarea');
     for (const control of controls) {
@@ -35,7 +37,7 @@
       else control.removeAttribute('aria-describedby');
       errors.delete(control);
     }
-    return {
+    const feedback = {
       clear,
       clearAll() {
         for (const control of errors.keys()) clear(control);
@@ -52,6 +54,8 @@
         errors.set(control, error);
       },
     };
+    attached.set(form, feedback);
+    return feedback;
   }
 
   // These forms use normal POST navigation. Keep native validation rules and
@@ -89,4 +93,68 @@
 
   window.NeoFormFeedback = {attach, focus, status, bindNative};
   document.querySelectorAll('form[data-field-validation]').forEach(bindNative);
+
+  const contextualPosts = new WeakMap();
+  document.addEventListener('submit', async event => {
+    const form = event.target;
+    const key = form.dataset?.contextualPost;
+    if (event.defaultPrevented || !key) return;
+    const button = event.submitter;
+    if ((button?.getAttribute('formmethod') || form.method).toLowerCase() !== 'post') return;
+    const url = new URL(button?.getAttribute('formaction') || form.action, location.href);
+    if (url.origin !== location.origin) return;
+    const lock = window.NeoInteraction?.begin(form, button);
+    if (!lock) return;
+    event.preventDefault();
+    let context = contextualPosts.get(form);
+    if (!context) {
+      const output = document.createElement('p');
+      output.className = 'form-feedback';
+      form.append(output);
+      context = {output, fields: attach(form)};
+      contextualPosts.set(form, context);
+    }
+    const {output, fields} = context;
+    fields.clearAll();
+    status(output, 'Saving…');
+    const waitingControls = Array.from(form.elements).filter(control =>
+      !control.disabled && ['INPUT', 'SELECT', 'TEXTAREA'].includes(control.tagName) &&
+      !['hidden', 'submit', 'button', 'image', 'reset'].includes(control.type));
+    const unlock = () => waitingControls.forEach(control => { control.disabled = false; });
+    try {
+      const body = new FormData(form, button || undefined);
+      waitingControls.forEach(control => { control.disabled = true; });
+      const response = await fetch(url, {method: 'POST', body, redirect: 'manual',
+        headers: {'X-NeoApps-Contextual-Form': key}});
+      const result = await response.json();
+      unlock();
+      if (response.ok && result.redirect) {
+        const destination = new URL(result.redirect, location.href);
+        if (destination.origin !== location.origin) throw new Error();
+        const page = location.pathname + location.search;
+        if (destination.pathname + destination.search === page) {
+          try {
+            sessionStorage.setItem('neoapps.same-page-scroll.v1',
+              JSON.stringify({page, y: scrollY, savedAt: Date.now()}));
+          } catch (_) { /* Scroll preservation is optional. */ }
+        }
+        lock.reset();
+        location.assign(destination);
+        return;
+      }
+      const control = form.elements.namedItem(result.field || '');
+      if (control?.willValidate && control.value === body.get(control.name)) {
+        fields.mark(control, result.error);
+        focus(control);
+        status(output, '');
+      } else {
+        status(output, result.error || 'The save could not be confirmed. Check the current values before trying again.', 'error');
+      }
+    } catch (_) {
+      status(output, 'The save could not be confirmed. Your entries are still here. Check the current values before trying again.', 'error');
+    } finally {
+      unlock();
+      lock.reset();
+    }
+  });
 })();

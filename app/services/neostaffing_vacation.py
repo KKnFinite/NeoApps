@@ -10,6 +10,7 @@ from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.services.staffing_identity import Identity, linked_person
+from app.services.form_feedback import FormFieldError, parse_form_field
 from app.extensions import db
 from app.models import (
     PortalAppAccess,
@@ -1531,12 +1532,12 @@ def save_management_capacity(vacation_year, area_id, values, user):
     if not can_edit_management_capacity(actor, area.id):
         raise ValueError("You do not have authority to configure this Management area.")
     limits = {
-        "normal_limit": _nonnegative_int(values.get("normal_limit"), "Normal limit"),
-        "one_pinned_limit": _nonnegative_int(
-            values.get("one_pinned_limit"), "One-pinned limit"
+        "normal_limit": parse_form_field(values, "normal_limit", _nonnegative_int, "Normal limit"),
+        "one_pinned_limit": parse_form_field(
+            values, "one_pinned_limit", _nonnegative_int, "One-pinned limit"
         ),
-        "two_plus_pinned_limit": _nonnegative_int(
-            values.get("two_plus_pinned_limit"), "Two-plus-pinned limit"
+        "two_plus_pinned_limit": parse_form_field(
+            values, "two_plus_pinned_limit", _nonnegative_int, "Two-plus-pinned limit"
         ),
     }
     row = StaffingVacationManagementCapacity.query.filter_by(
@@ -3166,7 +3167,7 @@ def save_qualifying_holiday(
         day_of_month = legacy_date.day
     normalized_rule = str(rule_type or "").strip().casefold()
     if normalized_rule not in HOLIDAY_RULE_TYPES:
-        raise ValueError("Choose a valid recurring holiday rule.")
+        raise FormFieldError("rule_type", "Choose a valid recurring holiday rule.")
     try:
         normalized_month = int(month)
         normalized_day = (
@@ -3187,29 +3188,29 @@ def save_qualifying_holiday(
     except (TypeError, ValueError) as error:
         raise ValueError("Complete the recurring holiday rule.") from error
     if not 1 <= normalized_month <= 12:
-        raise ValueError("Choose a valid holiday month.")
+        raise FormFieldError("month", "Choose a valid holiday month.")
     if normalized_rule == "fixed_date":
         if normalized_day is None:
-            raise ValueError("Choose a day of month.")
+            raise FormFieldError("day_of_month", "Choose a day of month.")
         try:
             date(2000, normalized_month, normalized_day)
         except ValueError as error:
-            raise ValueError("Choose a valid month and day.") from error
+            raise FormFieldError("day_of_month", "Choose a valid month and day.") from error
         normalized_weekday = normalized_occurrence = None
     else:
         if normalized_weekday is None or not 0 <= normalized_weekday <= 6:
-            raise ValueError("Choose a valid weekday.")
+            raise FormFieldError("weekday", "Choose a valid weekday.")
         normalized_day = None
         if normalized_rule == "nth_weekday":
             if normalized_occurrence is None or not 1 <= normalized_occurrence <= 5:
-                raise ValueError("Choose a valid weekday occurrence.")
+                raise FormFieldError("occurrence", "Choose a valid weekday occurrence.")
         else:
             normalized_occurrence = None
     normalized_name = str(name or "").strip()
     if not normalized_name:
-        raise ValueError("Holiday name is required.")
+        raise FormFieldError("name", "Holiday name is required.")
     if len(normalized_name) > 80:
-        raise ValueError("Holiday name must be 80 characters or fewer.")
+        raise FormFieldError("name", "Holiday name must be 80 characters or fewer.")
     holiday_id = getattr(holiday, "id", holiday)
     row = None
     old_definition = None

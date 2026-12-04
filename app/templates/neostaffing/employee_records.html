@@ -1,9 +1,11 @@
 {% extends "neostaffing/_record_shell.html" %}
+{% from "_form_feedback.html" import receipts %}
 {% block records_content %}
+{{ receipts("staffing-records") }}
 <h1>Employee Records</h1><p>By-exception documentation. No automatic discipline is created.</p>
 {% if master %}<details class="staffing-configure" data-staffing-configure><summary>CONFIGURE</summary><h2>Operation / Department configuration</h2><p>Default OFF. Turning OFF blocks new records only, not existing drafts or history.</p>
 {% for unit in units %}{% set setting=settings.get(unit.id) %}{% set inherited=unit.unit_type=='department' and settings.get(unit.parent_id) and settings[unit.parent_id].enabled %}
-<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="unit_id" value="{{ unit.id }}"><input type="hidden" name="version" value="{{ setting.version if setting else 0 }}">
+<form data-contextual-post="staffing-records" data-field-validation method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="unit_id" value="{{ unit.id }}"><input type="hidden" name="version" value="{{ setting.version if setting else 0 }}">
 <label><input type="checkbox" name="enabled" {% if inherited or setting and setting.enabled %}checked{% endif %} {% if inherited %}disabled{% endif %}>{{ unit.name }} · {{ unit.unit_type }}{% if inherited %} · ON BY OPERATION{% endif %}</label><button {% if inherited %}disabled{% endif %}>SAVE</button></form>
 {% endfor %}</details>{% endif %}
 <form data-staffing-filter method="get"><label>Employee name or ID<input name="search" value="{{ request.args.get('search','') }}" maxlength="100"></label><button>SEARCH</button></form>

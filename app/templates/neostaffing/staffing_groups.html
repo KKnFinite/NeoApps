@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import receipts %}
 
 {% block title %}NeoStaffing Staffing Groups{% endblock %}
 
@@ -16,6 +17,7 @@
                 {% if can_edit_staffing_groups %}<button type="button" class="neostaffing-groups-new" data-groups-open-create>+ NEW GROUP</button>{% else %}<span class="neostaffing-groups-view-only">VIEW ONLY</span>{% endif %}
             </div>
         </header>
+{{ receipts("staffing-groups") }}
 
         {% if not staffing_groups.ready %}
         <p class="neostaffing-groups-notice" role="status">{{ staffing_groups.message }}</p>
@@ -70,7 +72,7 @@
         <aside class="neostaffing-groups-drawer" data-groups-drawer hidden aria-label="Staffing Group editor">
             <header><div><strong data-groups-drawer-title>CREATE GROUP</strong><span data-groups-drawer-subtitle>REPORTING SCOPE</span></div><button type="button" data-groups-close-drawer aria-label="Close Staffing Group editor">CLOSE</button></header>
             <div class="neostaffing-groups-drawer-scroll">
-                <form method="post" class="neostaffing-groups-editor" data-groups-create-form>
+                <form data-contextual-post="staffing-groups" data-field-validation method="post" class="neostaffing-groups-editor" data-groups-create-form>
                     <input type="hidden" name="action" value="create">
                     <label><span>GROUP NAME</span><input name="name" maxlength="140" required></label>
                     <label><span>STATUS</span><select name="active"><option value="1" selected>Active</option><option value="0">Inactive</option></select></label>
@@ -79,7 +81,7 @@
                 </form>
 
                 {% for row in staffing_groups.groups %}
-                <form method="post" class="neostaffing-groups-editor" data-groups-edit-form="{{ row.group.id }}" hidden>
+                <form data-contextual-post="staffing-groups" data-field-validation method="post" class="neostaffing-groups-editor" data-groups-edit-form="{{ row.group.id }}" hidden>
                     <input type="hidden" name="action" value="update"><input type="hidden" name="group_id" value="{{ row.group.id }}">
                     <label><span>GROUP NAME</span><input name="name" value="{{ row.group.name }}" maxlength="140" required></label>
                     <label><span>STATUS</span><select name="active"><option value="1" {% if row.group.active %}selected{% endif %}>Active</option><option value="0" {% if not row.group.active %}selected{% endif %}>Inactive</option></select></label>

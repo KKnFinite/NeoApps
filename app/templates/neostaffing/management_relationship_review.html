@@ -22,7 +22,7 @@
             <p>Operational assignments and explicit Reports To relationships remain separate. Review each resulting relationship before applying the operational change.</p>
         </section>
 
-        <form class="neostaffing-relationship-review-form" method="post" action="{{ url_for('neostaffing.apply_management_relationship_review') }}">
+        <form data-contextual-post="staffing-structure" data-field-validation class="neostaffing-relationship-review-form" method="post" action="{{ url_for('neostaffing.apply_management_relationship_review') }}">
             <input type="hidden" name="review_revision" value="{{ review.revision }}">
             <input type="hidden" name="return_endpoint" value="{{ return_endpoint }}">
             {% for key, value in return_values.items() %}

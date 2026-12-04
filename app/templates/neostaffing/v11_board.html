@@ -17,6 +17,7 @@
 {{ heading('Sort Staffing', 'Staffing Board') }}
 <div class="v11-board-toolbar">
     {{ receipts("staffing-editor") }}
+    {{ receipts("staffing-board") }}
     <div class="v11-board-summary">
         <span>{{ summary.total_roster }} assigned</span>
         {% if workspace_scope.operation %}<span>{{ summary.status_counts.get('here', 0) }} HERE</span><span>{{ summary.unmarked }} unmarked</span>{% endif %}
@@ -71,7 +72,7 @@
                 <option value="">Select destination</option>
                 {% for area in coverage %}<option value="{{ area.unit.id }}">{{ unit_path(area.unit) }}</option>{% endfor %}
             </select>
-            <p class="v11-warning" data-board-error role="alert" hidden></p>
+            <p class="form-feedback" data-board-error role="alert" hidden></p>
             <div class="v11-board-dialog-actions">
                 <button type="button" data-board-edit>Edit Employee</button>
                 <button type="button" data-board-cancel>Cancel</button>
@@ -85,7 +86,7 @@
     </dialog>
     {% endif %}
 </div>
-<script defer src="{{ url_for('static', filename='js/neostaffing_v11_board.js', v=config.STATIC_ASSET_VERSION, rev='roster-columns') }}"></script>
+<script defer src="{{ url_for('static', filename='js/neostaffing_v11_board.js', v=config.STATIC_ASSET_VERSION, rev='staffing-feedback-191') }}"></script>
 {% endblock %}
 {% block page_overlay %}
 {% if can_edit_people %}{% include "neostaffing/_employee_editor_mount.html" %}{% endif %}
