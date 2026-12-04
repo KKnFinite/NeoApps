@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form_feedback.html" import receipts %}
 {% set neorain_heartbeat_sort_end_ms = refresh_status.sort_end_ms %}
 
 {% block title %}Outbound | NeoRain{% endblock %}
@@ -26,6 +27,7 @@
         <button type="button" class="neorain-board-collapse" data-neorain-board-collapse aria-expanded="true" aria-controls="neorain-board-support">HIDE TOP</button>
     </header>
     {% include "neonodes/neorain/_flight_directions.html" %}
+    {{ receipts('mission') }}
     <output data-neorain-refresh-status role="status" hidden></output>
     <div data-neorain-live-content>
     {% include "neonodes/neorain/_outbound_live.html" %}

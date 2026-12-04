@@ -1,8 +1,13 @@
-{% macro military_time_select(name, value="", required=False) %}
+{% from "_form_feedback.html" import feedback, invalid_field %}
+
+{% macro military_time_select(name, value="", required=False, submitted=none, error="") %}
 {% set raw_value = value or "" %}
 {% set has_value = raw_value|length == 5 and raw_value[2] == ":" %}
-{% set selected_hour = raw_value[:2] if has_value else "" %}
-{% set selected_minute = raw_value[3:] if has_value else "" %}
+{% set selected_hour = submitted.get(name ~ "_hour", "") if submitted is not none and name ~ "_hour" in submitted else (raw_value[:2] if has_value else "") %}
+{% set selected_minute = submitted.get(name ~ "_minute", "") if submitted is not none and name ~ "_minute" in submitted else (raw_value[3:] if has_value else "") %}
+{% set day = submitted.get(name ~ "_date", "") if submitted is not none and name ~ "_date" in submitted else "" %}
+{% set invalid_hour = error and (not selected_hour or not selected_hour.isdigit() or selected_hour|int > 23 or (selected_minute and selected_minute.isdigit() and selected_minute|int < 60)) %}
+{% set error_id = name ~ "-error" %}
 <div class="military-time-select" aria-label="{{ name|replace('_', ' ') }}">
     <input
         class="military-time-part military-time-hour"
@@ -18,7 +23,9 @@
         data-time-max="23"
         data-time-part="hour"
         {% if required %}required{% endif %}
+        {% if invalid_hour %}{{ invalid_field(error_id) }}{% endif %}
     >
+    {% if invalid_hour %}{{ feedback(error, 'error', error_id, field=true) }}{% endif %}
     <span class="military-time-separator">:</span>
     <input
         class="military-time-part military-time-minute"
@@ -34,17 +41,22 @@
         data-time-max="59"
         data-time-part="minute"
         {% if required %}required{% endif %}
+        {% if error and not invalid_hour %}{{ invalid_field(error_id) }}{% endif %}
     >
+    {% if error and not invalid_hour %}{{ feedback(error, 'error', error_id, field=true) }}{% endif %}
 </div>
 {% endmacro %}
 
-{% macro military_datetime_input(name, value="") %}
+{% macro military_datetime_input(name, value="", submitted=none, error="") %}
 {% set raw_value = value or "" %}
-{% set date_value = raw_value[:10] if raw_value|length >= 10 else "" %}
+{% set date_value = submitted.get(name ~ "_date", "") if submitted is not none and name ~ "_date" in submitted else (raw_value[:10] if raw_value|length >= 10 else "") %}
 {% set time_value = raw_value[11:16] if raw_value|length >= 16 else "" %}
+{% set date_error = error and not date_value %}
+{% set error_id = name ~ "-date-error" %}
 <div class="military-datetime-control">
-    <input class="military-date-input" type="date" name="{{ name }}_date" value="{{ date_value }}" autocomplete="off">
-    {{ military_time_select(name, time_value) }}
+    <input class="military-date-input" type="date" name="{{ name }}_date" value="{{ date_value }}" autocomplete="off"{% if date_error %} {{ invalid_field(error_id) }}{% endif %}>
+    {% if date_error %}{{ feedback(error, 'error', error_id, field=true) }}{% endif %}
+    {{ military_time_select(name, time_value, submitted=submitted, error=error if not date_error else "") }}
 </div>
 {% endmacro %}
 

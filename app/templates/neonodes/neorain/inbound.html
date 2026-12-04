@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "neonodes/neorain/_override_controls.html" import rain_time with context %}
+{% from "_form_feedback.html" import receipts %}
 {% block title %}Inbound | NeoRain{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/neorain_csp_inbound.css', v='20261031-csp-v1') }}">
@@ -11,6 +12,7 @@
         <button type="button" class="neorain-board-collapse" data-neorain-board-collapse aria-expanded="true" aria-controls="neorain-board-support">HIDE TOP</button>
     </header>
     {% include "neonodes/neorain/_flight_directions.html" %}
+    {{ receipts('mission') }}
     <output data-neorain-refresh-status role="status" hidden></output>
     <div data-neorain-live-content>
     {% include "neonodes/neorain/_inbound_live.html" %}

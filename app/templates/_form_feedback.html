@@ -2,6 +2,10 @@
 <p class="form-feedback{% if field %} form-feedback-field{% endif %}"{% if id %} id="{{ id }}"{% endif %} data-feedback-state="{{ state }}" role="{{ 'alert' if state == 'error' else 'status' }}"{% if not text %} hidden{% endif %}>{{ text }}</p>
 {%- endmacro %}
 
+{% macro invalid_field(id) -%}
+aria-invalid="true" aria-describedby="{{ id }}"
+{%- endmacro %}
+
 {% macro receipts(key) -%}
     {% for state in ('success', 'error', 'info') %}
         {% for message in get_flashed_messages(category_filter=['form:' ~ key ~ ':' ~ state]) %}
