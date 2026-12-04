@@ -2444,28 +2444,30 @@ def people_management():
 @bp.route("/app-management/people", methods=["POST"])
 @neostaffing_app_required(permission_key=PEOPLE_EDIT_PERMISSION)
 def create_person():
-    person = None
     creation_flow = request.form.get("creation_flow", "").strip().lower()
+    inline = request.form.get("inline_create") == "1"
+    shared = request.form.get("shared_editor") == "1"
     try:
         person = staffing_service.create_person(request.form)
-        creation_flow = request.form.get("creation_flow", "").strip().lower()
         if creation_flow == "management":
             if person.classification not in staffing_service.MANAGEMENT_CLASSIFICATIONS:
-                raise ValueError("Add Management requires a management classification.")
+                raise staffing_service.PersonFieldError("classification", "Add Management requires a management classification.")
             raw_unit_ids = request.form.getlist("initial_assignment_unit_ids")
+            assignment_field = "initial_assignment_unit_ids"
         elif creation_flow == "employee":
             if person.classification not in staffing_service.WRITABLE_NON_MANAGEMENT_CLASSIFICATIONS:
-                raise ValueError("Add Employee requires a writable employee classification.")
+                raise staffing_service.PersonFieldError("classification", "Add Employee requires a writable employee classification.")
+            assignment_field = "initial_work_area_unit_id"
             work_area_id = request.form.get("initial_work_area_unit_id", "").strip()
             if not work_area_id:
-                raise ValueError("Add Employee requires a selected Work Area.")
+                raise staffing_service.PersonFieldError(assignment_field, "Add Employee requires a selected Work Area.")
             raw_unit_ids = [work_area_id]
         else:
             raise ValueError("Select a valid People creation workflow.")
         try:
             unit_ids = list(dict.fromkeys(int(value) for value in raw_unit_ids if str(value).strip()))
         except (TypeError, ValueError):
-            raise ValueError("Select valid initial assignment units.")
+            raise staffing_service.PersonFieldError(assignment_field, "Select valid initial assignment units.")
         units = (
             StaffingUnit.query.filter(
                 StaffingUnit.id.in_(unit_ids or {-1}),
@@ -2475,15 +2477,15 @@ def create_person():
             .all()
         )
         if len(units) != len(unit_ids):
-            raise ValueError("Select active initial assignment units.")
+            raise staffing_service.PersonFieldError(assignment_field, "Select active initial assignment units.")
         if creation_flow == "employee" and (
             len(units) != 1 or units[0].unit_type != "work_area"
         ):
-            raise ValueError("Add Employee requires one active Work Area.")
+            raise staffing_service.PersonFieldError(assignment_field, "Add Employee requires one active Work Area.")
         if units and person.classification not in staffing_service.NON_MANAGEMENT_CLASSIFICATIONS:
             if not user_can(MANAGEMENT_ASSIGN_PERMISSION):
-                raise ValueError("You do not have permission to assign management.")
-        staffing_service.create_initial_person_assignments(person, units)
+                raise staffing_service.PersonFieldError(assignment_field, "You do not have permission to assign management.")
+        staffing_service.person_field(assignment_field, staffing_service.create_initial_person_assignments, person, units)
         if "deice_trained" in request.form:
             raise ValueError("DEICE TRAINED is managed in NeoSubZero Deicer Management.")
         if creation_flow == "management":
@@ -2515,11 +2517,11 @@ def create_person():
                     try:
                         reports_to_person_id = int(reports_to_value)
                     except (TypeError, ValueError):
-                        raise ValueError("Select a valid Reports To person.")
+                        raise staffing_service.PersonFieldError("reports_to_person_id", "Select a valid Reports To person.")
                     reports_to_person = db.session.get(
                         StaffingPerson, reports_to_person_id
                     )
-                    staffing_service.update_reporting_relationship(
+                    staffing_service.person_field("reports_to_person_id", staffing_service.update_reporting_relationship,
                         person.id,
                         getattr(reports_to_person, "id", None),
                         "none",
@@ -2528,22 +2530,37 @@ def create_person():
         if creation_flow == "employee":
             if request.form.get("require_shift_start") == "1":
                 options = staffing_service.shift_flow_area_options(units[0])
-                staffing_service._shift_flow_area(request.form.get("shift_flow_sort_start_work_area_id"),
-                    {unit.id: unit for unit in options}, "Shift Start Area")
+                field = "shift_flow_sort_start_work_area_id"
+                staffing_service.person_field(field, staffing_service._shift_flow_area,
+                    request.form.get(field), {unit.id: unit for unit in options}, "Shift Start Area")
             staffing_service.create_shift_flow_plan(person, request.form, units[0])
         db.session.commit()
-    except (ValueError, IntegrityError) as error:
+    except (ValueError, SQLAlchemyError) as error:
         db.session.rollback()
-        person = None
         message = safe_mutation_error(error, "create person")
-        if request.form.get("shared_editor") == "1":
-            return jsonify(ok=False, error=message), 400
+        if inline or shared:
+            return _person_validation_response(error, message)
         flash(f"Person was not created: {message}", "error")
+        return redirect(_people_return_url())
     else:
-        if request.form.get("shared_editor") == "1":
+        if shared:
             return jsonify(ok=True, person_id=person.id)
         flash("Person added.", "success")
-    return redirect(_people_return_url(creation_flow=creation_flow if person else None))
+        url = _people_return_url(creation_flow=creation_flow)
+        if inline:
+            return jsonify(ok=True, redirect_url=url)
+        return redirect(url)
+
+
+def _person_validation_response(error, message, field=None):
+    field = field or getattr(error, "field", None)
+    if not field and isinstance(error, IntegrityError) and message == "Employee ID already exists.":
+        field = "employee_id"
+    status = 400 if isinstance(error, ValueError) else 409 if isinstance(error, IntegrityError) else 503
+    if status == 503:
+        # Connection failure on commit can leave the result unknown.
+        message = "The save could not be confirmed. Check the roster before retrying. Your entries are still here."
+    return jsonify(ok=False, error=message, field_errors={field: message} if field else {}), status
 
 
 @bp.route("/app-management/people/bulk-create", methods=["POST"])
@@ -2557,11 +2574,16 @@ def create_people_bulk():
             work_area,
         )
         db.session.commit()
-    except (ValueError, IntegrityError) as error:
+    except (ValueError, SQLAlchemyError) as error:
         db.session.rollback()
-        flash(safe_mutation_error(error, "create people bulk"), "error")
+        message = safe_mutation_error(error, "create people bulk")
+        if request.form.get("inline_create") == "1":
+            return _person_validation_response(error, message, "employee_rows")
+        flash(message, "error")
     else:
         flash(f"Added {len(people)} employees.", "success")
+        if request.form.get("inline_create") == "1":
+            return jsonify(ok=True, redirect_url=_people_return_url(people[0].id if len(people) == 1 else None))
     return redirect(_people_return_url(people[0].id if len(people) == 1 else None))
 
 
@@ -2611,7 +2633,7 @@ def update_person(person_id):
             db.session.commit()
         except (ValueError, IntegrityError) as error:
             db.session.rollback()
-            return jsonify(ok=False, error=safe_mutation_error(error, "save employee")), 400
+            return _person_validation_response(error, safe_mutation_error(error, "save employee"))
         return jsonify(ok=True, person_id=person.id)
     return _mutate_to_people(
         lambda: staffing_service.update_person(person, request.form),

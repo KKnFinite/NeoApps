@@ -52,28 +52,6 @@
         phone?.addEventListener("input", () => {
             if (phone.value.replace(/\D/g, "").length === 10) classification?.focus();
         });
-        singleForm?.addEventListener("submit", () => {
-            try {
-                sessionStorage.setItem("neostaffing.people.single-add", JSON.stringify(
-                    Object.fromEntries([...new FormData(singleForm).entries()].filter(([name])=>name!=='csrf_token'))
-                ));
-            } catch (_error) {}
-        });
-        const stored = (() => { try { return JSON.parse(sessionStorage.getItem("neostaffing.people.single-add")); } catch (_error) { return null; } })();
-        if (stored && singleForm) {
-            const succeeded = document.body.textContent.includes("Person added.");
-            if (!succeeded) {
-                Object.entries(stored).forEach(([name, value]) => {
-                    if (name === 'csrf_token') return;
-                    const field = singleForm.elements.namedItem(name);
-                    if (field && "value" in field) field.value = value;
-                });
-            }
-            const drawer = document.querySelector('[data-people-add-drawer="single"]');
-            if (drawer) drawer.open = true;
-            requestAnimationFrame(() => employeeId?.focus());
-            try { sessionStorage.removeItem("neostaffing.people.single-add"); } catch (_error) {}
-        }
         const destination = document.querySelector('#people-selection-form select[name="work_area_unit_id"]');
         if (destination && !destination.dataset.peopleHierarchyPicker) {
             const root = Object.create(null);
