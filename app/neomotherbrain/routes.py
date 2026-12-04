@@ -2888,6 +2888,11 @@ def alp_import(operation_id, mission_type):
         planning_rows,
         _consume_alp_row_action_error(operation, mission_type),
     )
+    spare_feedback = session.get("planning_spare_feedback") if mission_type == "departure" else None
+    if spare_feedback and spare_feedback["operation_id"] == operation.id:
+        session.pop("planning_spare_feedback")
+    else:
+        spare_feedback = {}
     return render_template(
         "neomotherbrain/alp_import.html",
         operation=operation,
@@ -2909,6 +2914,7 @@ def alp_import(operation_id, mission_type):
         format_flight_api_time=format_flight_api_local_time,
         wave_options=WAVE_OPTIONS,
         spare_rows=collections["spare_rows"],
+        spare_feedback=spare_feedback,
         arrival_spare_candidates=collections["arrival_spare_candidates"],
         parking_positions=PARKING_RAMP_GROUPS,
         standalone_spare_aircraft_type_options=STANDALONE_SPARE_AIRCRAFT_TYPE_OPTIONS,
@@ -3286,11 +3292,11 @@ def mark_operation_spare(operation_id):
             user=current_user,
         )
         db.session.commit()
-        flash(f"{tail_state.tail_number} marked SPARE.", "info")
+        flash_form_feedback("planning-spares", f"{tail_state.tail_number} marked SPARE.")
     except ParkingPlanError as error:
         db.session.rollback()
-        flash(str(error), "error")
-    return redirect(_planning_url(operation.id, "departure"))
+        flash_form_feedback("planning-spares", str(error), "error")
+    return redirect(_planning_url(operation.id, "departure") + "#planning-spares")
 
 
 @bp.route(
@@ -3311,11 +3317,11 @@ def clear_operation_spare(operation_id):
             user=current_user,
         )
         db.session.commit()
-        flash(f"{tail_state.tail_number} cleared from SPARE.", "info")
+        flash_form_feedback("planning-spares", f"{tail_state.tail_number} cleared from SPARE.")
     except ParkingPlanError as error:
         db.session.rollback()
-        flash(str(error), "error")
-    return redirect(_planning_url(operation.id, "departure"))
+        flash_form_feedback("planning-spares", str(error), "error")
+    return redirect(_planning_url(operation.id, "departure") + "#planning-spares")
 
 
 @bp.route(
@@ -3340,11 +3346,26 @@ def create_operation_spare(operation_id):
             user=current_user,
         )
         db.session.commit()
-        flash(f"{tail_state.tail_number} standalone SPARE created.", "info")
+        flash_form_feedback("planning-spare-create", f"{tail_state.tail_number} standalone SPARE created.")
     except ParkingPlanError as error:
         db.session.rollback()
-        flash(str(error), "error")
-    return redirect(_planning_url(operation.id, "departure"))
+        message = str(error)
+        field = {
+            "Tail is required to create a standalone Spare.": "tail_number",
+            "This tail already has an arrival. Use MARK SPARE instead.": "tail_number",
+            "A tail with a departure mission cannot be marked SPARE.": "tail_number",
+            "AC Type must be 757, 767, A300, or Other.": "aircraft_type",
+            "Select a valid parking position.": "position_code",
+            "Select slot 1 or 2.": "lane_number",
+        }.get(message)
+        session["planning_spare_feedback"] = {
+            "operation_id": operation.id, "field": field, "message": message,
+            "values": {name: request.form.get(name, "")[:32]
+                       for name in ("tail_number", "aircraft_type", "position_code", "lane_number")},
+        }
+        if field:
+            return redirect(_planning_url(operation.id, "departure"))
+    return redirect(_planning_url(operation.id, "departure") + "#planning-spares")
 
 
 @bp.route(
@@ -3364,11 +3385,11 @@ def remove_operation_spare(operation_id):
             request.form.get("tail_number"),
         )
         db.session.commit()
-        flash(f"{tail_number} standalone SPARE removed.", "info")
+        flash_form_feedback("planning-spares", f"{tail_number} standalone SPARE removed.")
     except ParkingPlanError as error:
         db.session.rollback()
-        flash(str(error), "error")
-    return redirect(_planning_url(operation.id, "departure"))
+        flash_form_feedback("planning-spares", str(error), "error")
+    return redirect(_planning_url(operation.id, "departure") + "#planning-spares")
 
 
 @bp.route("/motherbrain/operations/<int:operation_id>/window", methods=["POST"])
