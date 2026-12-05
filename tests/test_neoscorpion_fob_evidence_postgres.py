@@ -88,7 +88,10 @@ class FobConcurrencyPostgresTest(unittest.TestCase):
                     return 'corrected'
                 return 'verified' if fuel.complete_fuel_on_board(g,d,aid).changed else 'duplicate'
             except ValueError as exc:
-                self.assertTrue('Insufficient verified fuel' in str(exc) or 'Completed fuel assignments' in str(exc),str(exc))
+                if i == 0:
+                    self.assertRegex(str(exc), r'Completed fuel assignments|^Fuel On Board completion cannot use Fueler entry\.$')
+                else:
+                    self.assertIn('Insufficient verified fuel', str(exc))
                 db.session.rollback();return 'rejected'
         result=self.run_concurrent(action)
         self.assertEqual(result.count('rejected'),1)

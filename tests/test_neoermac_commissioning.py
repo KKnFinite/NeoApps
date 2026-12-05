@@ -19,7 +19,7 @@ from app.services.neoermac_archive_connection import configure_archive_connectio
 from app.services.neoermac_deadline_handoff import DeadlinePeers
 from app.services.neoermac_snapshot_pilot import deadline_callback, open_physical_window, qualification, utc_interval
 from app.services.node_finalization import AUDIT, CAPSULE, STATE, current_state
-from scripts.neoermac_database_roles import prepare, reviewed_grants
+from scripts.neoermac_database_roles import prepare, reviewed_grants, WRITER_FUNCTIONS
 from tests.test_neoermac_snapshot_pilot import OPEN, URI, disposable_fixture, make_app, set_session
 
 
@@ -81,16 +81,20 @@ class CommissionedIdentityTest(unittest.TestCase):
     def test_operational_and_archive_roles_run_real_paths_with_distinct_connections(self):
         suffix = uuid4().hex
         writer, archive, coordinator = (f"writer_{suffix}", f"archive_{suffix}", f"coord_{suffix}")
+        test_passwords = {role: uuid4().hex for role in (writer, archive)}
         admin = create_engine(URI)
         try:
             with disposable_fixture() as (app, operation_id, directory, schema):
                 with admin.begin() as conn:
                     for role in (writer, archive):
-                        conn.exec_driver_sql(f"CREATE ROLE {role} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE")
+                        conn.exec_driver_sql(f"CREATE ROLE {role} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD %s",
+                                             (test_passwords[role],))
                     conn.exec_driver_sql(f"CREATE ROLE {coordinator} NOLOGIN")
                     conn.exec_driver_sql(f"GRANT {coordinator} TO {writer}")
                 now = OPEN.astimezone(timezone.utc).replace(tzinfo=None)
                 with app.app_context():
+                    from app.services.schema_sync import sync_database_schema
+                    sync_database_schema(app)
                     operation = db.session.get(SortDateOperation, operation_id)
                     gateway = Gateway.query.one()
                     gateway_id = gateway.id
@@ -109,11 +113,25 @@ class CommissionedIdentityTest(unittest.TestCase):
                     with db.engine.begin() as conn:
                         grants, _ = reviewed_grants()
                         self.assertEqual(set(db.metadata.tables) - grants.keys(), set())
+                        for signature in WRITER_FUNCTIONS:
+                            conn.exec_driver_sql(f"REVOKE EXECUTE ON FUNCTION {signature} FROM PUBLIC")
                         applied = prepare(conn, writer, archive, coordinator, apply=True)
                         self.assertEqual(prepare(conn, writer, archive, coordinator), applied)
+                        for signature in WRITER_FUNCTIONS:
+                            self.assertTrue(conn.scalar(text("SELECT has_function_privilege(:role,:sig,'EXECUTE')"),
+                                                        {"role": writer, "sig": signature}))
+                        conn.exec_driver_sql(f"REVOKE EXECUTE ON FUNCTION ermac_publication_stamp(integer,integer) FROM {writer}")
+                        with self.assertRaisesRegex(ValueError, "Missing EXECUTE"):
+                            prepare(conn, writer, archive, coordinator)
+                        prepare(conn, writer, archive, coordinator, apply=True)
+                        with conn.begin_nested() as trial:
+                            conn.exec_driver_sql("CREATE FUNCTION unreviewed_fixture() RETURNS integer LANGUAGE sql AS 'SELECT 1'")
+                            with self.assertRaisesRegex(ValueError, "Unreviewed application routines"):
+                                prepare(conn, writer, archive, coordinator)
+                            trial.rollback()
 
-                writer_url = make_url(URI).set(username=writer)
-                archive_url = make_url(URI).set(username=archive)
+                writer_url = make_url(URI).set(username=writer, password=test_passwords[writer])
+                archive_url = make_url(URI).set(username=archive, password=test_passwords[archive])
                 runtime = make_app(writer_url, schema, pilot=directory, commissioned=True)
                 runtime.config.update(NEOERMAC_ARCHIVE_DATABASE_URL=archive_url,
                                       NEOERMAC_ARCHIVE_DATABASE_ROLE=archive)
@@ -192,6 +210,9 @@ class CommissionedIdentityTest(unittest.TestCase):
                         (engine, "INSERT INTO node_finalization_pilot_capsules DEFAULT VALUES"),
                         (engine, "UPDATE node_finalization_pilot_epochs SET revision=0"),
                         (engine, "CREATE TABLE forbidden_fixture (id integer)"),
+                        (engine, "UPDATE sort_date_crew_assignments SET id=id WHERE false"),
+                        (engine, "UPDATE fuel_vendor_companies SET name=name WHERE false"),
+                        (engine, "DELETE FROM account_security_events WHERE false"),
                         (archive_engine, "SELECT * FROM users"),
                         (archive_engine, "UPDATE sort_date_missions SET departure_status='cancelled'"),
                         (archive_engine, "DELETE FROM node_finalization_pilot_capsules"),

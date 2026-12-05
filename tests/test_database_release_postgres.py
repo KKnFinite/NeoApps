@@ -1,4 +1,5 @@
 """Exercise the actual CI and Render commands against an isolated, disposable database."""
+from contextlib import closing
 import os
 from pathlib import Path
 import shutil
@@ -171,13 +172,14 @@ assert client.get('/motherbrain/master-schedule').status_code in (302, 303)
         self.serve()
         self.gate(first, ok=False)
         self.gate(second, MIGRATION_DATABASE_URL=self.migrator, ok=False)
-        with psycopg2.connect(self.runtime) as runtime, runtime.cursor() as cur:
+        with closing(psycopg2.connect(self.runtime)) as runtime, runtime.cursor() as cur:
             cur.execute("SELECT id FROM users")
             self.assertTrue(cur.fetchall())
             with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
                 cur.execute("DELETE FROM neoapps_release.receipts")
         # Fail after the legacy bootstrap's internal commits. Both DDL and DML must roll back.
         pipeline = self.repo / "app/services/database_bootstrap.py"
+        original_source = pipeline.read_bytes()
         source = pipeline.read_text(encoding="utf-8")
         at = '    return {\n        "username": user.username,'
         self.assertIn(at, source)
@@ -196,7 +198,7 @@ assert client.get('/motherbrain/master-schedule').status_code in (302, 303)
         self.q.execute("SELECT to_regclass('release_test_probe')")
         self.assertIsNone(self.q.fetchone()[0])
         self.assertEqual(self.data(), original)
-        pipeline.write_text(source, encoding="utf-8")
+        pipeline.write_bytes(original_source)
         recovered = self.commit("revert failed migration")
         self.release(recovered)
         self.gate(recovered)

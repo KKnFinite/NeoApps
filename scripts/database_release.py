@@ -130,7 +130,7 @@ def migrate_existing(connection, app):
 
 def apply(sha, digest, app):
     from app.extensions import db
-    from scripts.neoermac_database_roles import prepare, configure_login, reviewed_grants, PILOT_ARCHIVE
+    from scripts.neoermac_database_roles import prepare, configure_login, configure_operational_login, PILOT_ARCHIVE
 
     with app.app_context(), db.engine.begin() as connection:
         connection.exec_driver_sql("SET LOCAL lock_timeout='5s'")
@@ -157,11 +157,8 @@ def apply(sha, digest, app):
                     writer, archive = os.environ["RELEASE_WRITER"], os.environ["RELEASE_ARCHIVER"]
                     if group != os.environ["RELEASE_COORDINATOR"]:
                         raise ValueError("Unexpected coordinator binding")
-                    tables, columns = reviewed_grants()
-                    if set(db.metadata.tables) - tables.keys():
-                        raise ValueError("Missing operational grant disposition for a mapped table")
                     schema = os.environ["RELEASE_SCHEMA"]
-                    configure_login(connection, schema, writer, tables, columns, apply=True)
+                    configure_operational_login(connection, schema, writer, apply=True)
                     configure_login(connection, schema, archive, PILOT_ARCHIVE, {}, apply=True)
                     prepare(connection, writer, archive, group)
         connection.execute(text(f"INSERT INTO {LEDGER} (sha,digest,migrated) VALUES (:sha,:digest,:changed)"),

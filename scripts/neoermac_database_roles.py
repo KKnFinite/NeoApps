@@ -15,6 +15,15 @@ from app.services.neoermac_publication_fence import bind_coordinator
 
 
 OPERATIONS = frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"})
+# Direct invoker calls, including functions invoked by table triggers and indexes.
+# Trigger entry points themselves need no EXECUTE grant on the runtime login.
+WRITER_FUNCTIONS = {
+    "ermac_writer_policy()": "name",
+    "ermac_publication_stamp(integer,integer)": "text",
+    "neo_mission_flight_key(text)": "text",
+    "neoscorpion_row_pending(text)": "boolean",
+    "staffing_employee_id_key(text)": "text",
+}
 ARCHIVE_READS = frozenset({
     "gateway_sort_matrix", "gateways", "sort_timeline_settings", "sort_timeline_sort_settings",
     "sort_date_operations", "sort_date_missions", "sort_date_parking_assignments",
@@ -36,9 +45,14 @@ PILOT_ARCHIVE = {
 
 
 def reviewed_grants():
+    from app.extensions import db
+    from app import models  # Register the complete application metadata before checking its disposition.
+
     directory = Path(__file__).parent
     tables = json.loads((directory / "neoermac_runtime_grants.json").read_text())
     columns = json.loads((directory / "neoermac_runtime_update_columns.json").read_text())
+    if set(tables) != set(db.metadata.tables) or set(columns) - tables.keys():
+        raise ValueError("Every mapped application relation requires a reviewed operational disposition")
     return ({name: set(grants.split()) for name, grants in tables.items()} | PILOT_WRITER,
             {name: frozenset(fields.split()) for name, fields in columns.items()})
 
@@ -52,7 +66,6 @@ def check_login(connection, schema, role):
             AND NOT EXISTS (SELECT FROM pg_shdepend WHERE refclassid='pg_authid'::regclass
                              AND refobjid=r.oid AND deptype='o')
             AND NOT EXISTS (SELECT FROM pg_proc p WHERE p.prosecdef
-                             AND has_schema_privilege(r.oid, p.pronamespace, 'USAGE')
                              AND has_function_privilege(r.oid, p.oid, 'EXECUTE')
                              AND p.pronamespace = to_regnamespace(:schema))
         FROM pg_roles r WHERE rolname=:role
@@ -61,13 +74,52 @@ def check_login(connection, schema, role):
         raise ValueError("Commissioning requires a non-owning login without elevated database privileges")
 
 
-def configure_login(connection, schema, role, grants, columns, *, apply=False):
+def configure_functions(connection, schema, role, functions, *, apply, require_all):
+    quote = connection.dialect.identifier_preparer.quote_identifier
+    # Extension objects belong to their extension. The application's trigger
+    # entry points execute through their bound triggers, not as direct SQL calls.
+    routines = set(connection.scalars(text("""
+        SELECT p.proname || '(' || replace(oidvectortypes(p.proargtypes), ', ', ',') || ')'
+          FROM pg_proc p WHERE p.pronamespace=to_regnamespace(:schema)
+           AND NOT (p.prokind='f' AND p.prorettype='pg_catalog.trigger'::regtype)
+           AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid='pg_proc'::regclass
+               AND d.objid=p.oid AND d.deptype='e')
+    """), {"schema": schema}))
+    unknown = routines - functions.keys()
+    if unknown:
+        raise ValueError("Unreviewed application routines: " + ", ".join(sorted(unknown)))
+    for signature, result_type in functions.items():
+        if WRITER_FUNCTIONS.get(signature) != result_type:
+            raise ValueError("Unreviewed executable function")
+        name, args = signature.split("(", 1)
+        qualified = f"{quote(schema)}.{quote(name)}({args}"
+        params = {"function": qualified, "role": role}
+        row = connection.execute(text("""
+            SELECT p.prosecdef, p.prokind, p.prorettype::regtype::text,
+                   has_function_privilege(:role,p.oid,'EXECUTE'),
+                   has_function_privilege(:role,p.oid,'EXECUTE WITH GRANT OPTION')
+              FROM pg_proc p WHERE p.oid=to_regprocedure(:function)
+        """), params).one_or_none()
+        if row is None and not require_all:
+            continue  # Some isolated node fixtures install only that node's schema.
+        if row is None or row[:3] != (False, "f", result_type) or row[4]:
+            raise ValueError(f"Unexpected application function: {signature}")
+        if not row[3]:
+            if not apply:
+                raise ValueError(f"Missing EXECUTE on {signature}")
+            connection.exec_driver_sql(f"GRANT EXECUTE ON FUNCTION {qualified} TO {quote(role)}")
+
+
+def configure_login(connection, schema, role, grants, columns, *, apply=False,
+                    functions=None, require_all_functions=True):
     check_login(connection, schema, role)
     quote = connection.dialect.identifier_preparer.quote_identifier
     prefix, principal = quote(schema), quote(role)
     params = {"schema": schema, "role": role}
     if any(actions - OPERATIONS for actions in grants.values()):
         raise ValueError("The reviewed manifest contains an unsupported privilege")
+    if functions is not None:
+        configure_functions(connection, schema, role, functions, apply=apply, require_all=require_all_functions)
 
     relations = {name: oid for name, oid in connection.execute(text("""
         SELECT c.relname, c.oid FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -95,6 +147,8 @@ def configure_login(connection, schema, role, grants, columns, *, apply=False):
             connection.exec_driver_sql(f"GRANT UPDATE ({fields}) ON {prefix}.{quote(table)} TO {principal}")
         for sequence in sorted(sequences):
             connection.exec_driver_sql(f"GRANT USAGE ON SEQUENCE {prefix}.{quote(sequence)} TO {principal}")
+    if not connection.scalar(text("SELECT has_schema_privilege(:role,to_regnamespace(:schema),'USAGE')"), params):
+        raise ValueError("Operational schema is inaccessible")
 
     for table, privilege, actual, delegable, any_column, column_delegable in connection.execute(text("""
         SELECT c.relname, p, has_table_privilege(:role,c.oid,p),
@@ -104,7 +158,9 @@ def configure_login(connection, schema, role, grants, columns, *, apply=False):
             CASE WHEN p IN ('SELECT','INSERT','UPDATE','REFERENCES')
                  THEN has_any_column_privilege(:role,c.oid,p || ' WITH GRANT OPTION') ELSE false END
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-        CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','TRIGGER','REFERENCES']) p
+        CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','TRIGGER','REFERENCES'] ||
+            CASE WHEN current_setting('server_version_num')::integer >= 170000
+                 THEN ARRAY['MAINTAIN'] ELSE ARRAY[]::text[] END) p
         WHERE n.nspname=:schema AND c.relkind IN ('r','p','v','m','f')
     """), params):
         allowed = privilege in grants.get(table, ())
@@ -130,6 +186,12 @@ def configure_login(connection, schema, role, grants, columns, *, apply=False):
     return {"relations": len(grants), "sequences": len(sequences)}
 
 
+def configure_operational_login(connection, schema, writer, *, apply=False, require_all_functions=True):
+    tables, columns = reviewed_grants()
+    return configure_login(connection, schema, writer, tables, columns, apply=apply,
+                           functions=WRITER_FUNCTIONS, require_all_functions=require_all_functions)
+
+
 def prepare(connection, writer, archiver, coordinator, *, apply=False):
     """The application schema must already be installed and the named roles pre-created."""
     if len({writer, archiver, coordinator}) != 3:
@@ -149,8 +211,7 @@ def prepare(connection, writer, archiver, coordinator, *, apply=False):
     """), {"writer": writer, "archive": archiver, "coordinator": coordinator}).tuples())
     if memberships != {(writer, coordinator, False)}:
         raise ValueError("An Ermac principal has a role grant outside the reviewed group")
-    grants, columns = reviewed_grants()
-    writer_receipt = configure_login(connection, schema, writer, grants, columns, apply=apply)
+    writer_receipt = configure_operational_login(connection, schema, writer, apply=apply)
     archive_receipt = configure_login(connection, schema, archiver, PILOT_ARCHIVE, {}, apply=apply)
     if apply:
         bind_coordinator(connection, coordinator)

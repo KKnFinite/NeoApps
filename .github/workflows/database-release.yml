@@ -1,7 +1,9 @@
 name: NeoApps database release
 on:
+  pull_request:
+    branches: [main]
   push:
-    branches: [main, codex/neoermac-snapshot-pilot]
+    branches: [main]
 permissions:
   contents: read
 concurrency:
@@ -24,9 +26,40 @@ jobs:
           sudo -u postgres psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE fixture LOGIN SUPERUSER PASSWORD 'local-fixture'"
           sudo -u postgres createdb -O fixture neoermac_test_runner
           "$RUNNER_TEMP/release/bin/python" -m unittest discover -s tests -p test_database_release_postgres.py -v
+          "$RUNNER_TEMP/release/bin/python" -m unittest -v tests.test_neoermac_commissioning
+      - name: Require a disposition for each employee-recovery relationship
+        run: >-
+          "$RUNNER_TEMP/release/bin/python" -m unittest -v
+          tests.test_neostaffing_employee_recovery.EmployeeRecoveryTest.test_policy_covers_all_current_person_foreign_keys_without_following_shared_parents
+  permission-compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash scripts/install_database_release.sh
+      - name: Exercise both identities on clones of the same disposable fixture
+        env:
+          PERMISSION_TEST_OWNER_URL: postgresql://fixture:local-fixture@127.0.0.1/neostaffing_test_gate
+          PERMISSION_TEST_WRITER_URL: postgresql://fixture_writer:local-writer@127.0.0.1/neostaffing_test_gate
+          SHARD: ${{ matrix.shard }}
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE fixture LOGIN SUPERUSER PASSWORD 'local-fixture'"
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE fixture_writer LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD 'local-writer'"
+          sudo -u postgres createdb -O fixture neostaffing_test_gate
+          "$RUNNER_TEMP/release/bin/pip" install --only-binary=:all: pytest==8.4.2
+          "$RUNNER_TEMP/release/bin/python" -m tests.permission_gate.source_contract
+          "$RUNNER_TEMP/release/bin/python" -m tests.permission_gate.run --shards 4 --shard "$SHARD" --jobs 2
+          "$RUNNER_TEMP/release/bin/python" -m tests.permission_gate.run --release-schema --shards 4 --shard "$SHARD" --jobs 2
   migrate:
-    needs: rehearse
-    if: github.ref == 'refs/heads/main' && github.repository == 'KKnFinite/NeoApps' && vars.NEOAPPS_RELEASE_COMMISSIONED == '1'
+    needs: [rehearse, permission-compatibility]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'KKnFinite/NeoApps' && vars.NEOAPPS_RELEASE_COMMISSIONED == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     environment: neoapps-database-release
