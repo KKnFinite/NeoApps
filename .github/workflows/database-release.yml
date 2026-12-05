@@ -1,0 +1,54 @@
+name: NeoApps database release
+on:
+  push:
+    branches: [main, codex/neoermac-snapshot-pilot]
+permissions:
+  contents: read
+concurrency:
+  group: neoapps-database-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  rehearse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash scripts/install_database_release.sh
+      - name: Exercise release and rollback with disposable PostgreSQL
+        env:
+          NEOERMAC_TEST_POSTGRES_URL: postgresql://fixture:local-fixture@127.0.0.1/neoermac_test_runner
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE fixture LOGIN SUPERUSER PASSWORD 'local-fixture'"
+          sudo -u postgres createdb -O fixture neoermac_test_runner
+          "$RUNNER_TEMP/release/bin/python" -m unittest discover -s tests -p test_database_release_postgres.py -v
+  migrate:
+    needs: rehearse
+    if: github.ref == 'refs/heads/main' && github.repository == 'KKnFinite/NeoApps' && vars.NEOAPPS_RELEASE_COMMISSIONED == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: neoapps-database-release
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install reviewed migration dependencies
+        run: bash scripts/install_database_release.sh
+      - name: Apply and verify the exact commit
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          RELEASE_MIGRATOR: ${{ vars.RELEASE_MIGRATOR }}
+          RELEASE_WRITER: ${{ vars.RELEASE_WRITER }}
+          RELEASE_ARCHIVER: ${{ vars.RELEASE_ARCHIVER }}
+          RELEASE_COORDINATOR: ${{ vars.RELEASE_COORDINATOR }}
+          RELEASE_SCHEMA: ${{ vars.RELEASE_SCHEMA }}
+          RELEASE_DATABASE: ${{ vars.RELEASE_DATABASE }}
+          DEFAULT_GATEWAY_CODE: ${{ vars.DEFAULT_GATEWAY_CODE }}
+          BOOTSTRAP_ADMIN_USERNAME: ${{ vars.BOOTSTRAP_ADMIN_USERNAME }}
+          BOOTSTRAP_ADMIN_EMAIL: ${{ vars.BOOTSTRAP_ADMIN_EMAIL }}
+          PGSSLROOTCERT: /etc/ssl/certs/ca-certificates.crt
+        run: '"$RUNNER_TEMP/release/bin/python" scripts/database_release.py migrate'
