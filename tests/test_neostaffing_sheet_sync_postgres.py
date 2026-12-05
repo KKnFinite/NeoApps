@@ -2,10 +2,10 @@
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier, Lock
+from threading import Barrier, Event, Lock, local
 from unittest.mock import patch
 from uuid import uuid4
-from sqlalchemy import create_engine,text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import make_url
 from app import create_app
 from app.extensions import db
@@ -84,3 +84,41 @@ class StaffingSheetPostgresTest(base.StaffingSheetSyncTest):
         db.session.remove()
         with ThreadPoolExecutor(2) as pool:results=list(pool.map(run,(0,1)))
         self.assertEqual(sorted(results),[False,True]);self.assertEqual(calls,[1])
+
+    def test_waiting_claim_observes_completed_delivery(self):
+        self.employee()
+        self.app.config['NEOSTAFFING_TEST_SHEETS_SYNC_ENABLED'] = True
+        sync._dirty(db.session(), initial=True)
+        db.session.commit()
+        engine = db.engine
+        db.session.remove()
+        ready, delivered, worker = Barrier(2), Event(), local()
+        providers = []
+
+        def before_lock(_conn, _cursor, statement, *_):
+            if 'FOR UPDATE SKIP LOCKED' in statement:
+                ready.wait(10)
+                if worker.index == 1:
+                    self.assertTrue(delivered.wait(10))
+
+        def provider():
+            providers.append(worker.index)
+            return base.Adapter()
+
+        def drain(index):
+            worker.index = index
+            with self.app.app_context():
+                try:
+                    return sync.drain(adapter_factory=provider)
+                finally:
+                    db.session.remove()
+                    if index == 0:
+                        delivered.set()
+
+        event.listen(engine, 'before_cursor_execute', before_lock)
+        try:
+            with ThreadPoolExecutor(2) as pool:
+                self.assertEqual(list(pool.map(drain, (0, 1))), [True, False])
+        finally:
+            event.remove(engine, 'before_cursor_execute', before_lock)
+        self.assertEqual(providers, [0])
