@@ -17,6 +17,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version-file: scripts/database-release.python-version
       - run: bash scripts/install_database_release.sh
       - name: Exercise release and rollback with disposable PostgreSQL
         env:
@@ -42,6 +45,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version-file: scripts/database-release.python-version
       - run: bash scripts/install_database_release.sh
       - name: Exercise both identities on clones of the same disposable fixture
         env:
@@ -69,6 +75,9 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version-file: scripts/database-release.python-version
       - name: Install reviewed migration dependencies
         run: bash scripts/install_database_release.sh
       - name: Apply and verify the exact commit
