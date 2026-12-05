@@ -224,12 +224,13 @@ def perform(gateway_id, kinds):
 
 class ArchiveDeadlines:
     """One existing Timer at a time, coalesced hints, no idle connection."""
-    def __init__(self, app, timer_factory):
+    def __init__(self, app, timer_factory, *, startup_only=False, startup_delay=10):
         self.app, self.timer_factory = app, timer_factory
+        self.startup_only = startup_only
         self.lock = Lock()
         self.timer = None
         self.generation = 0
-        self.deadline = utcnow() + timedelta(seconds=10)
+        self.deadline = utcnow() + timedelta(seconds=0.1 if startup_only else startup_delay)
         self.safety = self.archive_deadline = self.deadline
         self.weather_schedule = None
         self.weather_revision = None
@@ -241,6 +242,13 @@ class ArchiveDeadlines:
         self.observed = utcnow()
         self.expedite = set()
         self.arm_failed = False
+        self.startup_recovery_done = False
+        if app.config.get("NEOERMAC_PILOT_COORDINATED_WRITES"):
+            from app.services.neoermac_deadline_handoff import start_for_archive_worker
+            try:
+                start_for_archive_worker(app)
+            except (OSError, ValueError, RuntimeError) as error:
+                app.logger.warning("Ermac deadline handoff unavailable: %s", type(error).__name__)
         self.arm()
 
     def arm(self):
@@ -282,6 +290,15 @@ class ArchiveDeadlines:
                 type(error).__name__)
 
     def wake(self, generation):
+        if self.startup_only:
+            with self.lock:
+                if generation != self.generation or self.running:
+                    return
+                self.running = True
+            with self.app.app_context():
+                self.recover_node_deadlines(utcnow())
+            return
+
         with self.lock:
             if generation != self.generation or self.running:
                 return
@@ -319,6 +336,7 @@ class ArchiveDeadlines:
                         due, next_due = plan(at, safety=safety, hinted=hinted, expedite=self.expedite)
                         self.weather_schedule = g.get("krfd_metar_schedule")
                         self.weather_revision = g.get("krfd_schedule_revision")
+                        self.recover_node_deadlines(at)
                         db.session.remove()
                     self.run_weather()
                     if not archive_due:
@@ -358,6 +376,26 @@ class ArchiveDeadlines:
                 self.deadline = min(self.archive_deadline, self.weather_deadline or self.archive_deadline)
                 self.rearm()
 
+    def recover_node_deadlines(self, at):
+        if self.startup_recovery_done:
+            return
+        self.startup_recovery_done = True
+        if self.app.config.get("NEOERMAC_PILOT_COORDINATED_WRITES"):
+            # The peer replays local tickets. Missing proof of physical hours
+            # cannot authorize a separate database discovery on startup.
+            return
+        if not (self.app.testing and self.app.config.get("NEOERMAC_PILOT_ARM_DEADLINES")
+                and self.app.config.get("NEOERMAC_SNAPSHOT_PILOT_DIR")):
+            return
+        from app.services.neoermac_snapshot_pilot import recover_deadlines_on_archive_startup
+        try:
+            recover_deadlines_on_archive_startup(at)
+        except Exception as error:
+            # Retry only on an already scheduled archive invocation.
+            self.startup_recovery_done = False
+            db.session.rollback()
+            self.app.logger.warning("Node deadline startup recovery deferred: %s", type(error).__name__)
+
     def run_weather(self):
         if (self.weather_schedule is None or self.weather_revision is None
                 or self.weather_revision != krfd_observations.schedule_revision()):
@@ -381,6 +419,8 @@ def notify_archive_worker(app):
     worker = app.extensions.get(EXTENSION)
     if worker is not None:
         worker.notify()
+    elif send := app.extensions.get("background_peer_wakeup"):
+        send(b"archive")
 
 
 def repair_failed_timer(app):
@@ -463,3 +503,45 @@ def _rolled_back(session, previous):
         session.info.pop('recovery_deadline_hint', None)
         session.info.pop('archive_deadline_hint', None)
         session.info.pop("krfd_schedule_hint", None)
+
+
+def arm_bounded_deadline(app, key, deadline, closes_at, callback, *, replace=False):
+    """One-shot transition with the archive deadline mechanism's wall-clock fence."""
+    from threading import Timer
+
+    deadlines = app.extensions.setdefault("bounded_transition_deadlines", {"lock": Lock(), "entries": {}})
+    entries = deadlines["entries"]
+    with deadlines["lock"]:
+        previous = entries.get(key)
+        if deadline is None or deadline >= closes_at or utcnow() >= closes_at:
+            if previous:
+                previous[2].cancel()
+                entries.pop(key, None)
+            return False
+        if previous and previous[:2] == (deadline, closes_at) and not replace:
+            return True
+
+        def run():
+            with deadlines["lock"]:
+                if entries.get(key, (None, None, None))[2] is not timer:
+                    return
+                entries.pop(key)
+            if utcnow() >= closes_at:
+                return
+            if utcnow() < deadline:
+                arm_bounded_deadline(app, key, deadline, closes_at, callback)
+                return
+            try:
+                callback()
+            except Exception as error:
+                app.logger.warning("Bounded node transition deferred: %s", type(error).__name__)
+
+        timer = Timer(max(0.05, (deadline - utcnow()).total_seconds()), run)
+        timer.daemon = True
+        # The new thread cannot pass the lock above until ownership is recorded.
+        # If start raises, keep the old owner and never acknowledge a dead timer.
+        timer.start()
+        entries[key] = (deadline, closes_at, timer)
+        if previous:
+            previous[2].cancel()
+        return True

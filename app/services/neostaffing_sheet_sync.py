@@ -238,16 +238,21 @@ def drain(_gateway_id=None, *, adapter_factory=GoogleAdapter):
     if not enabled() or active_night_operation() is None:return False
     _dirty(db.session(),initial=True)
     db.session.commit()
-    previous=db.session.get(Receipt,1)
-    if previous and previous.requested_revision==previous.delivered_revision and not (previous.content_checksum or '').startswith('P1'):
-        # A previously VERIFIED TEST receipt must not suppress the first production delivery.
-        _dirty(db.session())
-        db.session.commit()
-    receipt=db.session.execute(select(Receipt).where(Receipt.id==1).with_for_update(skip_locked=True)).scalar_one_or_none()
+    receipt = db.session.scalar(select(Receipt).where(Receipt.id == 1)
+                                .with_for_update(skip_locked=True).execution_options(populate_existing=True))
     at=now()
-    if (receipt is None or receipt.requested_revision==receipt.delivered_revision
-            or receipt.retry_at>at or receipt.lease_until and receipt.lease_until>at):
+    if receipt is None or receipt.lease_until and receipt.lease_until > at:
         db.session.rollback();return False
+    if receipt.requested_revision == receipt.delivered_revision:
+        if (receipt.content_checksum or '').startswith('P1'):
+            db.session.rollback();return False
+        # Promote a legacy TEST receipt once under the same lock as the lease.
+        # Preserve an outstanding failure backoff just as a new dirty edit does.
+        receipt.requested_revision += 1
+        if receipt.last_error is None or receipt.retry_at <= at:
+            receipt.retry_at = at
+    if receipt.retry_at > at:
+        db.session.commit();return False
     token=uuid4().hex;receipt.lease_token=token;receipt.lease_until=at+timedelta(minutes=5)
     receipt.attempts+=1;db.session.commit()
     revision=None;checksum=None;error=None;window_closed=False

@@ -325,6 +325,7 @@ def uld_workspace_state_payload(
     *,
     request_records=_PRELOADED_UNSET,
     event_records=_PRELOADED_UNSET,
+    _publisher_partition=False,
 ):
     """Return ULD activity relevant to one user's persistent Door View workspace."""
     operation = _resolve_operation(gateway, operation)
@@ -341,7 +342,7 @@ def uld_workspace_state_payload(
         for record in request_records
         if request_has_counts(record)
         and (
-            record.door in supervised
+            _publisher_partition or record.door in supervised
             or (
                 requested_by_user_id is not None
                 and record.requested_by_user_id == requested_by_user_id
@@ -366,7 +367,7 @@ def uld_workspace_state_payload(
     events = [
         event
         for event in event_records
-        if event.door in supervised
+        if _publisher_partition or event.door in supervised
         or (
             requested_by_user_id is not None
             and event.requested_by_user_id == requested_by_user_id
@@ -380,6 +381,14 @@ def uld_workspace_state_payload(
         )
     )
 
+    if _publisher_partition:
+        return {
+            "operation_id": operation.id if operation else None,
+            "requests": [[row.door, row.requested_by_user_id, _single_request_counts_payload(gateway, row)]
+                         for row in request_records],
+            "on_the_way_events": [[row.door, row.requested_by_user_id, _event_payload(_event_view(gateway, row))]
+                                  for row in events],
+        }
     return {
         "operation_id": operation.id if operation else None,
         "requests": [

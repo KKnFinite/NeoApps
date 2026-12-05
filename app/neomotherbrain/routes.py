@@ -739,6 +739,55 @@ def _render_node_refresh_timings(gateway, can_edit, *, screen_key=None, interval
     )
 
 
+@bp.route("/motherbrain/system-settings/data-delivery", methods=["GET", "POST"])
+@gateway_node_required("motherbrain")
+def data_delivery_settings():
+    from sqlalchemy import inspect
+    from app.services.data_delivery_settings import (
+        DEFAULT_REBUILD_SECONDS, DELIVERY_SETTINGS, REBUILD_SECONDS, RebuildSettingConflict,
+        change_rebuild_setting, rebuild_setting,
+    )
+    from app.services.form_feedback import FormFieldError
+    from app.services.neoermac_snapshot_pilot import coordinated, pilot_store
+
+    denied = _permission_guard(SYSTEM_SETTINGS_VIEW_PERMISSION)
+    if denied:
+        return denied
+    gateway = get_current_gateway()
+    permitted = can_manage_system(current_user) and user_can(NODE_REFRESH_TIMINGS_EDIT_PERMISSION)
+    if request.method == "POST" and not permitted:
+        abort(403)
+    available = bool(coordinated() and inspect(db.session.connection()).has_table(DELIVERY_SETTINGS.name))
+    def render(*, error=None, field_error=False, draft=None, status=200):
+        seconds, version = rebuild_setting(gateway.id) if available else (DEFAULT_REBUILD_SECONDS, 0)
+        return render_template("neomotherbrain/data_delivery_settings.html", gateway=gateway,
+            commissioned=available, delivering=available and pilot_store() is not None,
+            can_edit=available and permitted, choices=REBUILD_SECONDS, seconds=seconds,
+            version=request.form.get("version", "") if status == 409 else version,
+            error=error, field_error=field_error, draft=draft), status
+
+    if request.method != "POST":
+        return render()
+    if not available:
+        return render(error="Data Delivery settings are unavailable until the pilot schema is installed.", status=409)
+    field = "minimum_rebuild_seconds"
+    try:
+        saved = change_rebuild_setting(gateway.id, request.form.get(field, type=int),
+                                       request.form.get("version", type=int), current_user)
+        if saved:
+            db.session.commit()
+            flash_form_feedback("data-delivery", "Snapshot rebuild interval saved.")
+        else:
+            db.session.rollback()
+            flash_form_feedback("data-delivery", "The rebuild interval is already set to this value.", "info")
+    except (ValueError, IntegrityError) as error:
+        db.session.rollback()
+        return render(error=str(error) if isinstance(error, ValueError) else "Unable to save the rebuild interval.",
+                      field_error=isinstance(error, FormFieldError), draft=request.form.get(field),
+                      status=409 if isinstance(error, RebuildSettingConflict) else 400)
+    return redirect(url_for("neomotherbrain.data_delivery_settings"))
+
+
 def _neosektor_authority_actor():
     return str(
         getattr(current_user, "email", None)

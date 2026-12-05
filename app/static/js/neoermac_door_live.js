@@ -488,11 +488,17 @@
     const refreshState = async () => {
         const ticket = responseOrder.beginPoll();
         const pollUrl = new URL(stateUrl, window.location.origin);
+        if (initialRefreshStatus?.snapshot_operation_id) pollUrl.searchParams.set("snapshot_operation", initialRefreshStatus.snapshot_operation_id);
         if (currentRevision) pollUrl.searchParams.set("revision", currentRevision);
         const response = await (window.NeoLiveRevision?.fetch || fetch)(pollUrl, {cache: "no-store", credentials: "same-origin"});
         if (!response.ok) throw new Error("Door View refresh failed.");
         const payload = await response.json();
         if (!payload.ok) throw new Error("Door View refresh failed.");
+        if (payload.refresh?.auto_refresh_enabled === false &&
+            ["outside_sort_window", "unknown_sort_scope"].includes(payload.refresh.reason)) {
+            setRefreshStatus(payload.refresh);
+            return;
+        }
         if (!responseOrder.accepts(ticket)) return;
         setRefreshStatus(payload.refresh || payload.state?.refresh);
         if (payload.changed === false) return;

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% from "_form_feedback.html" import feedback, invalid_field, receipts %}
+{% block title %}Data Delivery Settings | NeoMotherBrain{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/motherbrain_planning.css', v=config.STATIC_ASSET_VERSION) }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/motherbrain_admin.css', v=config.STATIC_ASSET_VERSION) }}">
+<section class="panel mb-planning mb-admin" aria-labelledby="data-delivery-title">
+    <header class="mb-heading">
+        <div><p>{{ gateway.code }} · System Settings</p><h1 id="data-delivery-title">Data Delivery</h1></div>
+        <a href="{{ url_for('neomotherbrain.system_settings') }}">System Settings</a>
+    </header>
+    <section class="mb-section">
+        <h2>NeoErmac snapshot delivery</h2>
+        <p>{{ 'Snapshot delivery enabled' if delivering else 'Canonical direct reads' }}</p>
+        <p>Minimum time between rebuilds of the same snapshot during a physical Sort. Screen refresh timings stay separate.</p>
+        {% if can_edit %}
+        <p>Current setting · {{ seconds }} {{ 'second' if seconds == 1 else 'seconds' }}</p>
+        <form method="post" class="operation-form" data-field-validation>
+            {{ csrf_field() }}
+            <input type="hidden" name="version" value="{{ version }}">
+            <label for="minimum-rebuild-seconds">Minimum snapshot rebuild interval</label>
+            <select id="minimum-rebuild-seconds" name="minimum_rebuild_seconds" required
+                {% if field_error %}{{ invalid_field('rebuild-error') }}{% endif %}>
+                {% if draft is not none and draft not in choices|map('string')|list %}
+                <option value="" disabled selected>Choose an interval</option>
+                {% endif %}
+                {% for choice in choices %}
+                <option value="{{ choice }}" {% if (draft if draft is not none else seconds|string) == choice|string %}selected{% endif %}>
+                    {{ choice }} {{ 'second' if choice == 1 else 'seconds' }}
+                </option>
+                {% endfor %}
+            </select>
+            {% if field_error %}{{ feedback(error, 'error', 'rebuild-error', true) }}{% endif %}
+            <button type="submit" class="action-button">Save rebuild interval</button>
+            {% if error and not field_error %}{{ feedback(error, 'error') }}{% endif %}
+            {{ receipts('data-delivery') }}
+        </form>
+        {% else %}
+        <p>Minimum snapshot rebuild interval · {{ seconds }} {{ 'second' if seconds == 1 else 'seconds' }}</p>
+        {% if not commissioned %}<p>Settings become editable after commissioning.</p>{% endif %}
+        {% if error %}{{ feedback(error, 'error') }}{% endif %}
+        {% endif %}
+    </section>
+</section>
+{% endblock %}

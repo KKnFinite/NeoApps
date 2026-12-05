@@ -1,8 +1,17 @@
 from flask_login import LoginManager
 from flask_sqlalchemy import SQLAlchemy
+from flask_sqlalchemy.session import Session
 
 
-db = SQLAlchemy()
+class NeoAppsSession(Session):
+    def get_bind(self, *args, **kwargs):
+        archive = self.info.get("ermac_archive_engine")
+        if archive is not None:
+            return archive
+        return super().get_bind(*args, **kwargs)
+
+
+db = SQLAlchemy(session_options={"class_": NeoAppsSession})
 login_manager = LoginManager()
 login_manager.login_view = "auth.login"
 

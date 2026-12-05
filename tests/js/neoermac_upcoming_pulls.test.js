@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function setup() {
+function setup(refresh = {}) {
     const pending = [], rootEvents = {}, boardEvents = {}, timers = [];
     const doc = {activeElement: null, addEventListener() {}};
     const buttons = ['east', 'west', 'both'].map(side => ({dataset: {upcomingSideButton: side},
@@ -22,7 +22,7 @@ function setup() {
         querySelectorAll: s => s === '[data-upcoming-actual]' ? [input] : panels,
         addEventListener: (name, fn) => {boardEvents[name] = fn;},
         replaceChildren(next) {this.replacements.push(next); panels.forEach(p => p.hidden = false);}};
-    const root = {dataset: {upcomingRevision: 'r0', refreshStatus: '{}', refreshIntervalMs: '10000',
+    const root = {dataset: {upcomingRevision: 'r0', refreshStatus: JSON.stringify(refresh), refreshIntervalMs: '10000',
         stateUrl: '/state', saveUrl: '/save'},
         querySelector: s => s === '[data-upcoming-pulls-board-host]' ? board : s === '[data-upcoming-receipt]' ? receipt : null,
         querySelectorAll: () => buttons, addEventListener: (name, fn) => {rootEvents[name] = fn;}};
@@ -39,7 +39,7 @@ function setup() {
                     clear(control) { delete control.error; },
                 }),
             },
-            NeoLiveUpdates: {create(options) {
+            NeoLiveUpdates: {insidePhysicalSort: () => true, create(options) {
             poll = options.poll; return {setServerStatus() {}};
         }}},
         fetch(url, options) {return new Promise(resolve => pending.push({url: String(url), options,
@@ -53,6 +53,41 @@ function setup() {
         blur() {doc.activeElement=null;boardEvents.focusout({target:input});timers.splice(0).forEach(fn=>fn());}};
 }
 const state = revision => ({ok:true,changed:true,revision,board_html:'board-'+revision,refresh:{}});
+
+test('a signed screen immediately reconciles a successful save after an older poll settles', async () => {
+    const h = setup({snapshot_pilot: true, snapshot_operation_id: 7, physical_sort_end_ms: Date.now() + 60000});
+    const old = h.poll();
+    h.change('1218');
+    h.pending[1].resolve({ok: true, filled: 1});
+    await tick();
+    assert.equal(h.pending.length, 2);
+    h.pending[0].resolve(state('old'));
+    await old;
+    await tick();
+    assert.equal(h.board.replacements.length, 0);
+    assert.equal(h.pending.length, 3);
+    h.pending[2].resolve(state('committed'));
+    await tick();
+    assert.equal(h.board.replacements[0].html, 'board-committed');
+});
+
+test('a signed screen honors an early close during a draft and coalesces overlapping refreshes', async () => {
+    const h = setup({snapshot_pilot: true, snapshot_operation_id: 7, physical_sort_end_ms: Date.now() + 60000});
+    const polling = h.poll();
+    h.blur();
+    assert.equal(h.pending.length, 1);
+    h.input.value = '12:18';
+    h.doc.activeElement = h.input;
+    h.pending[0].resolve({ok: true, changed: false, refresh: {
+        snapshot_pilot: true, auto_refresh_enabled: false, reason: 'outside_sort_window',
+    }});
+    await polling;
+    assert.equal(h.input.value, '12:18');
+    assert.equal(h.board.replacements.length, 0);
+    h.key('Escape');
+    await tick();
+    assert.equal(h.pending.length, 1);
+});
 
 test('WEST defaults; EAST and BOTH toggles survive replacement and can switch back', async () => {
     const h=setup();

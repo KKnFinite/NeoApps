@@ -29,7 +29,7 @@ def recovery_cycle():
     return min(safety, deadline) if deadline else safety
 
 
-def start_recovery_worker(app):
+def start_recovery_worker(app, *, startup_delay=10):
     if app.testing or 'sqlalchemy' not in app.extensions or app.extensions.get('employee_recovery_worker'):
         return
     wake=Event()
@@ -39,7 +39,7 @@ def start_recovery_worker(app):
 
     def run():
         # Let the web worker start without opening a database connection.
-        delay=10
+        delay=startup_delay
         deadline=None
         observed=None
         while True:
@@ -90,4 +90,7 @@ def start_recovery_worker(app):
 
 def notify_recovery_worker(app):
     wake=app.extensions.get('employee_recovery_worker')
-    if wake: wake.set()
+    if wake:
+        wake.set()
+    elif send := app.extensions.get("background_peer_wakeup"):
+        send(b"recovery")

@@ -1,15 +1,17 @@
 """Additive finalization compatibility, run only by schema/bootstrap handling."""
+from contextlib import nullcontext
+
 from sqlalchemy import inspect, text
 
 from app.extensions import db
 from app.models.staffing_employee_record import StaffingEmployeeRecord
 
 
-def ensure_employee_record_delivery():
+def ensure_employee_record_delivery(connection=None):
     table = StaffingEmployeeRecord.__table__
     name = "ck_employee_record_finalization"
     constraint = next(item for item in table.constraints if item.name == name)
-    with db.engine.connect() as conn:
+    with (nullcontext(connection) if connection is not None else db.engine.connect()) as conn:
         checks = inspect(conn).get_check_constraints(table.name)
         existing = next((item["sqltext"] for item in checks if item["name"] == name), "")
         if "'delivered'" in existing:
@@ -19,7 +21,8 @@ def ensure_employee_record_delivery():
             # no original or append-only event is rewritten.
             conn.execute(text(f"ALTER TABLE {table.name} DROP CONSTRAINT IF EXISTS {name}"))
             conn.execute(text(f"ALTER TABLE {table.name} ADD CONSTRAINT {name} CHECK ({constraint.sqltext})"))
-            conn.commit()
+            if connection is None:
+                conn.commit()
         elif conn.dialect.name == "sqlite":
             # SQLite cannot ALTER CHECK. Rebuild only this table, preserving all
             # data, indexes and immutable triggers, with FK validation before commit.

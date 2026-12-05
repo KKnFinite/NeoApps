@@ -16,6 +16,9 @@ app=create_app(type('Config',(),dict(TESTING=True,SECRET_KEY='isolated-lifecycle
     SQLALCHEMY_DATABASE_URI='sqlite:///'+database,SQLALCHEMY_ENGINE_OPTIONS={},
     SQLALCHEMY_TRACK_MODIFICATIONS=False,NEOAPPS_MEMORY_DIAGNOSTICS_ENABLED=False)))
 with app.app_context():db.create_all();db.session.remove();db.engine.dispose()
+background_dir = os.environ.get("NEOAPPS_LIFECYCLE_BACKGROUND_DIR")
+if background_dir:
+    app.config.update(NEOAPPS_SINGLE_HOST_BACKGROUND=True, NEOAPPS_BACKGROUND_DIR=background_dir)
 app.testing=False
 checks=[]
 def expiry_check():
@@ -36,9 +39,11 @@ def application(environ,start_response):
         try:client.meta.service_model.operation_model('GetObject')
         finally:client.close();del client
         gc.collect()
-    notify_recovery_worker(app)
-    deadline=time.monotonic()+2
-    while not checks and time.monotonic()<deadline:time.sleep(.01)
+    if not background_dir or environ.get('QUERY_STRING') == 'notify':
+        notify_recovery_worker(app)
+        if 'employee_recovery_worker' in app.extensions:
+            deadline=time.monotonic()+2
+            while not checks and time.monotonic()<deadline:time.sleep(.01)
     wake=app.extensions.get('employee_recovery_worker')
     # The hook receives worker.wsgi, which is this wrapper. Delegate below.
     value=dict(pid=os.getpid(),expiry_threads=sum(t.name=='employee-recovery-expiry' for t in threading.enumerate()),
@@ -53,3 +58,5 @@ application.extensions=app.extensions
 application.config=app.config
 application.app_context=app.app_context
 application.logger=app.logger
+application.instance_path=app.instance_path
+application.static_folder=app.static_folder

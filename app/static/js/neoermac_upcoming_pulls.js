@@ -11,9 +11,11 @@
     let currentRevision = root.dataset.upcomingRevision || "";
     let controller = null;
     const initialStatus = JSON.parse(root.dataset.refreshStatus || "{}");
+    let currentStatus = initialStatus;
 
     const applyRefreshStatus = (status) => {
         const refresh = status || {};
+        currentStatus = refresh;
         const enabled = refresh.auto_refresh_enabled !== false;
         const banner = root.querySelector("[data-operation-refresh-banner]");
         if (banner) {
@@ -51,10 +53,16 @@
         applySide();
     });
 
-    const poll = async () => {
+    const fetchBoard = async () => {
         if (protectedInput()) return;
+        if (initialStatus.snapshot_operation_id || currentStatus.snapshot_pilot) {
+            const close = currentStatus.physical_sort_end_ms ?? initialStatus.physical_sort_end_ms;
+            if (currentStatus.auto_refresh_enabled === false || !Number.isFinite(close)
+                || Date.now() >= close || !window.NeoLiveUpdates.insidePhysicalSort()) return;
+        }
         const requestEpoch = ++epoch;
         const pollUrl = new URL(root.dataset.stateUrl, window.location.origin);
+        if (initialStatus.snapshot_operation_id) pollUrl.searchParams.set("snapshot_operation", initialStatus.snapshot_operation_id);
         pollUrl.searchParams.set("revision", currentRevision);
         const response = await (window.NeoLiveRevision?.fetch || fetch)(pollUrl, {
             cache: "no-store",
@@ -69,6 +77,11 @@
             throw new Error(payload.error || "Upcoming Pulls live refresh failed.");
         }
 
+        if (payload.refresh?.auto_refresh_enabled === false &&
+            ["outside_sort_window", "unknown_sort_scope"].includes(payload.refresh.reason)) {
+            applyRefreshStatus(payload.refresh);
+            return;
+        }
         // A poll started before focus or a save must not erase the edit or
         // acknowledge a revision whose HTML was never installed.
         if (requestEpoch !== epoch || protectedInput()) return;
@@ -88,6 +101,17 @@
         applySide();
     };
 
+    let inFlight = null;
+    let inFlightEpoch = null;
+    const poll = () => {
+        if (!initialStatus.snapshot_operation_id) return fetchBoard();
+        if (!inFlight) {
+            inFlight = fetchBoard().finally(() => { inFlight = null; });
+            inFlightEpoch = epoch;
+        }
+        return inFlight;
+    };
+
     const receipt = root.querySelector("[data-upcoming-receipt]");
     const fields = new WeakMap();
     const fieldsFor = input => {
@@ -98,7 +122,9 @@
     const feedback = (input, message, state = "") => {
         window.NeoFormFeedback.status(input.form.querySelector("[data-upcoming-save-status]"), message, state);
     };
-    const refreshAfterEdit = () => poll().catch(() => {
+    // A committed edit still needs a fresh response if an older poll was running.
+    const refreshAfterEdit = () => (inFlight && inFlightEpoch !== epoch
+        ? inFlight.then(poll, poll) : poll()).catch(() => {
         const status = root.querySelector("[data-live-update-status]");
         if (status) status.textContent = "Refresh failed. Retrying…";
     });

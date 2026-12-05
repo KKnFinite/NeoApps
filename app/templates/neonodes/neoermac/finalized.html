@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block title %}Finalized Sorts | NeoErmac{% endblock %}
+
+{% block content %}
+<section class="neoermac-shell neoermac-placeholder" aria-labelledby="finalized-sorts-title">
+    <section class="neoermac-placeholder-panel">
+        <h1 id="finalized-sorts-title">FINALIZED SORTS</h1>
+        <ul>
+        {% for receipt in receipts %}
+            <li>{{ receipt.sort_date }} {{ receipt.sort_name|title }} · {{ receipt.created_at.strftime('%H:%M') }} UTC
+            {% for screen in screens %}
+                {% set label = {'upcoming': 'Upcoming Pulls', 'lineup': 'Building Lineup', 'outbound': 'View Outbound', 'door': 'Door View'} %}
+                <a href="{{ url_for('neoermac.finalized_snapshot', operation_id=receipt.operation_id, generation=receipt.generation, screen=screen) }}">{{ label[screen] }}</a>
+            {% endfor %}
+            </li>
+        {% else %}
+            <li>No finalized Sorts are available.</li>
+        {% endfor %}
+        </ul>
+    </section>
+</section>
+{% endblock %}

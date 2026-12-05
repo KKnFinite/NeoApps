@@ -111,6 +111,7 @@
         const poll = async () => {
             const ticket = order.beginPoll();
             const url = new URL(root.dataset.stateUrl, global.location.origin);
+            if (config.refresh.snapshot_operation_id) url.searchParams.set("snapshot_operation", config.refresh.snapshot_operation_id);
             url.searchParams.set('revision', appliedRevision);
             if (commonVersion) url.searchParams.set('common', commonVersion);
             const response = await (window.NeoLiveRevision?.fetch || fetch)(url, {cache: 'no-store', credentials: 'same-origin'});

@@ -1,4 +1,5 @@
 from sqlalchemy import inspect, text
+from sqlalchemy.engine import Connection
 
 from app.extensions import db
 from app.services.neorain_delay_info_schema import sync_neorain_delay_info_schema
@@ -2176,10 +2177,15 @@ def _create_missing_application_tables(existing_table_names):
                   StaffingEmployeeRecordSetting, StaffingEmployeeRecord, StaffingEmployeeRecordEvent):
         model.__table__.create(bind=db.engine, checkfirst=True)
     from app.services.neostaffing_employee_record_schema import ensure_employee_record_delivery
-    ensure_employee_record_delivery()
     from app.services.neostaffing_employee_recovery_schema import install_recovery_guards
-    with db.engine.begin() as connection:
-        install_recovery_guards(connection)
+    if isinstance(db.engine, Connection):
+        # The release job owns a transaction spanning DDL, seeds and the release receipt.
+        ensure_employee_record_delivery(db.engine)
+        install_recovery_guards(db.engine)
+    else:
+        ensure_employee_record_delivery()
+        with db.engine.begin() as connection:
+            install_recovery_guards(connection)
 
 
 def _create_google_mission_link_table():

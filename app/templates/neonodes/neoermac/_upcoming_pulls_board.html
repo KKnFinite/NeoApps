@@ -24,7 +24,7 @@
                     <span class="neoermac-upcoming-location">{{ pull.location }}</span>
                     {% if can_edit_upcoming_pulls %}
                     <form class="neoermac-upcoming-actual" data-upcoming-pull-form>
-                        {{ csrf_field() }}
+                        {% if pilot_shared %}<!-- neoermac-csrf -->{% else %}{{ csrf_field() }}{% endif %}
                         <input type="hidden" name="operation_id" value="{{ dashboard_context.operation.id }}">
                         <input type="hidden" name="mission_id" value="{{ pull.mission_id }}">
                         <input type="hidden" name="destination" value="{{ pull.destination }}">

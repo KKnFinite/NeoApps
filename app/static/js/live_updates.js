@@ -126,7 +126,17 @@
             }
         }
 
+        insideServerWindow() {
+            const end = this.serverStatus.physical_sort_end_ms;
+            return !Number.isFinite(end) || Date.now() < end;
+        }
+
         refreshNow(options = {}) {
+            if (this.enabled && !this.insideServerWindow()) {
+                this.clearTimer();
+                this.renderStatus("outside_sort_window", "Live updates off - outside Sort hours");
+                return Promise.resolve(false);
+            }
             if (
                 !this.enabled
                 || this.running
@@ -155,7 +165,7 @@
             this.lastRefreshStartedAt = Date.now();
             if (options.force) window.NeoLiveRevision?.resume();
             return Promise.resolve()
-                .then(() => insidePhysicalSort() && this.poll())
+                .then(() => this.insideServerWindow() && insidePhysicalSort() && this.poll())
                 .then(() => {
                     this.failures = 0;
                     if (this.enabled && !this.inactivityPaused) {
@@ -196,6 +206,10 @@
                 || document.hidden
                 || this.inactivityPaused
             ) {
+                return;
+            }
+            if (!this.insideServerWindow()) {
+                this.renderStatus("outside_sort_window", "Live updates off - outside Sort hours");
                 return;
             }
             const cooldown = Math.max(0, this.retryAt - Date.now());

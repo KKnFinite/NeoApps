@@ -283,6 +283,7 @@ class DatabaseBootstrapTest(unittest.TestCase):
         from contextlib import ExitStack
         from app.services import database_bootstrap as pipeline
         from app.services import neoscorpion_spear_schema as spear_schema
+        from app.services import staffing_identity_reconciliation
         order = []
         def tracked(label, function):
             def invoke(*args, **kwargs):
@@ -304,11 +305,13 @@ class DatabaseBootstrapTest(unittest.TestCase):
                 (pipeline, "ensure_google_motherbrain_live_polling_setting", "poll"),
                 (pipeline, "_find_or_create_bootstrap_user", "admin"),
                 (pipeline, "backfill_default_gateway_node_roles", "access"),
+                (staffing_identity_reconciliation, "reconcile_accounts", "identity receipt"),
                 (db.session, "commit", "commit"),
             ):
                 stack.enter_context(patch.object(owner, name, side_effect=tracked(label, getattr(owner, name))))
             bootstrap_database(self.app)
-        self.assertEqual(order, ["create", "sync", "verify", "gateway", "permissions", "sheets", "poll", "admin", "access", "commit"])
+        self.assertEqual(order, ["create", "sync", "verify", "gateway", "permissions", "sheets",
+                                 "poll", "admin", "access", "commit", "identity receipt", "commit"])
 
     def test_sqlite_fallback_is_used_when_database_url_missing(self):
         with patch.dict(os.environ, {}, clear=True):

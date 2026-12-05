@@ -21,6 +21,7 @@ from app.neonodes.neoermac import bp
 from app.services.access_control import (
     access_initialization_changed_this_request,
     get_current_gateway,
+    user_can_access_node,
 )
 from app.services.neoermac_building_lineup import (
     LineupConflict,
@@ -74,10 +75,18 @@ from app.services.neoermac_view_outbound import (
     view_outbound_revision,
 )
 from app.services.permission_rules import permission_access
-from app.services.neoermac_transport import lineup_common, outbound_snapshot, outbound_response
+from app.services.neoermac_transport import (
+    door_delivery, lineup_common, outbound_snapshot, outbound_response, prepare_door_delivery,
+)
 from app.services.neoermac_upcoming_pulls import fill_upcoming_pull
 from app.services.permission_rules import user_can
 from app.services import neostaffing as staffing_service
+from app.services.neoermac_snapshot_pilot import (
+    arm_deadline, clock, coordinated, open_physical_window, pilot_page_refresh, pilot_state, pilot_store, reconcile,
+)
+from app.services import node_finalization
+from app.services.neoermac_final_capsule import finalized_receipts, load_screen
+from app.services.operational_snapshots import SnapshotUnavailable
 from app.services.neoermac_live_refresh import (
     NEOERMAC_BUILDING_LINEUP_REFRESH_KEY,
     neoermac_live_refresh_status,
@@ -132,18 +141,109 @@ def index_slash():
     return redirect(url_for("neoermac.index", operation_id=request.args.get("operation_id", type=int)))
 
 
-@bp.route("/settings")
+FINALIZED_SCREEN_PERMISSIONS = {
+    "upcoming": UPCOMING_PULLS_VIEW_PERMISSION,
+    "lineup": BUILDING_LINEUP_VIEW_PERMISSION,
+    "outbound": VIEW_OUTBOUND_VIEW_PERMISSION,
+    "door": DOOR_VIEW_VIEW_PERMISSION,
+}
+
+
+@bp.route("/settings", methods=["GET", "POST"])
 @gateway_node_required("ermac")
 def settings():
     gateway = get_current_gateway()
-    access = permission_access(SETTINGS_VIEW_PERMISSION)
-    if not access["can_view"]:
+    if not user_can(SETTINGS_VIEW_PERMISSION):
+        if request.method == "POST":
+            abort(403)
         flash("Access denied.", "error")
         return redirect(url_for("neoermac.index"))
-    return render_template(
-        "neonodes/neoermac/settings.html",
-        gateway=gateway,
-    )
+    store = pilot_store()
+    if store is None:
+        if request.method == "POST":
+            abort(404)
+        return render_template("neonodes/neoermac/settings.html", gateway=gateway)
+
+    operation = current_upcoming_pulls_operation(gateway)
+    window = open_physical_window(gateway, operation)
+    sort_name = operation.sort_name if operation else "night"
+    can_manage = user_can_access_node(current_user, gateway.code, "ermac", minimum_role="simulator")
+    if request.method == "POST":
+        if not can_manage:
+            abort(403)
+        if request.form.get("sort_name") != sort_name:
+            abort(409)
+        action = request.form.get("action")
+        try:
+            if action == "duration":
+                node_finalization.change_duration(gateway.id, "ermac", sort_name,
+                    request.form.get("minutes", type=int), current_user.id, clock(gateway))
+                db.session.commit()
+            elif action == "reopen":
+                if not window or request.form.get("operation_id", type=int) != operation.id:
+                    abort(409)
+                result = reconcile(gateway, operation, window, actor=current_user.id,
+                                   expected_generation=request.form.get("generation", type=int))
+                db.session.commit()
+                try:
+                    store.invalidate(("ermac", gateway.id), urgent=True)
+                except OSError:
+                    current_app.logger.warning("Ermac reopen cache invalidation deferred to authorized demand.")
+                arm_deadline(gateway.id, operation.id, result)
+            else:
+                abort(400)
+        except (node_finalization.StaleTransition, SnapshotUnavailable) as exc:
+            db.session.rollback()
+            abort(409, str(exc))
+        except ValueError as exc:
+            db.session.rollback()
+            abort(400, str(exc))
+        return redirect(url_for("neoermac.settings"))
+
+    return render_template("neonodes/neoermac/settings.html", gateway=gateway, operation=operation,
+        finalization={"can_manage": can_manage, "window": window, "sort_name": sort_name,
+            "minutes": node_finalization.configured_duration(gateway.id, "ermac", sort_name),
+            "options": node_finalization.DURATIONS,
+            "state": node_finalization.current_state(operation.id, "ermac") if operation else None})
+
+
+@bp.route("/finalized")
+@gateway_node_required("ermac")
+def finalized_sorts():
+    if not coordinated() and pilot_store() is None:
+        abort(404)
+    screens = [screen for screen, permission in FINALIZED_SCREEN_PERMISSIONS.items() if user_can(permission)]
+    if not screens:
+        abort(403)
+    return render_template("neonodes/neoermac/finalized.html", gateway=get_current_gateway(),
+                           receipts=finalized_receipts(get_current_gateway().id), screens=screens)
+
+
+@bp.route("/finalized/<int:operation_id>/<int:generation>/<screen>")
+@gateway_node_required("ermac")
+def finalized_snapshot(operation_id, generation, screen):
+    if screen not in FINALIZED_SCREEN_PERMISSIONS or (not coordinated() and pilot_store() is None):
+        abort(404)
+    if not user_can(FINALIZED_SCREEN_PERMISSIONS[screen]):
+        abort(403)
+    gateway = get_current_gateway()
+    cohort = ()
+    if screen == "door":
+        door = normalize_door(request.args.get("door") or "D1")
+        if door not in get_outbound_door_options():
+            abort(400)
+        supervised = tuple(sorted(_current_user_supervised_doors(gateway)))
+        cohort = (door, supervised, False)
+    try:
+        content = load_screen(gateway.id, operation_id, generation, screen, cohort)
+    except SnapshotUnavailable:
+        abort(404)
+    if screen == "door":
+        content = _restrict_door_content(content, _uld_workspace_doors(supervised, door), current_user.id)
+    response = jsonify(content)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.vary.add("Cookie")
+    return response
 
 
 @bp.route("/stats")
@@ -176,6 +276,7 @@ def upcoming_pulls():
     gateway = get_current_gateway()
     operation = current_upcoming_pulls_operation(gateway)
     refresh_status = upcoming_pulls_refresh_status(gateway, operation=operation)
+    refresh_status = pilot_page_refresh(gateway, operation, refresh_status)
     dashboard_context = neoermac_dashboard_context(
         gateway,
         operation=operation,
@@ -223,6 +324,22 @@ def upcoming_pulls_state():
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    if pilot_store() is not None:
+        can_edit = user_can(DOOR_VIEW_EDIT_PERMISSION)
+
+        def pull_board(pub_gateway, pub_operation):
+            return {"board_html": current_app.jinja_env.get_template("neonodes/neoermac/_upcoming_pulls_board.html").render(
+                dashboard_context=neoermac_dashboard_context(pub_gateway, operation=pub_operation,
+                    refresh_status=refresh_status, initialize_lineup=False),
+                can_edit_upcoming_pulls=can_edit, pilot_shared=True)}
+
+        def bind_csrf(content):
+            from app.services.csrf import csrf_field
+            return {"board_html": content["board_html"].replace("<!-- neoermac-csrf -->", str(csrf_field()))}
+
+        pilot = pilot_state(gateway, operation, refresh_status, [can_edit], pull_board, bind_csrf)
+        if pilot is not None:
+            return pilot
     revision = upcoming_pulls_revision(gateway, operation=operation)
     if client_revision == revision:
         response = jsonify(
@@ -362,6 +479,18 @@ def building_lineup_state():
     if not access["can_view"]:
         return jsonify({"ok": False, "error": "Access denied."}), 403
     operation = current_upcoming_pulls_operation(gateway)
+    refresh = neoermac_live_refresh_status(gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY)
+    if pilot_store() is not None:
+
+        def lineup_delta(content):
+            state = dict(content["state"])
+            common = lineup_common(state, request.args.get("common"))
+            return {"state": state, "common_version": common}
+
+        pilot = pilot_state(gateway, operation, refresh, [],
+            lambda g, o: {"state": building_lineup_state_payload(g, operation=o)}, lineup_delta)
+        if pilot is not None:
+            return pilot
     revision = upcoming_pulls_revision(gateway, operation=operation, include_lineup_choices=True)
     changed = str(request.args.get("revision") or "") != revision
     changed_payload = {}
@@ -375,9 +504,7 @@ def building_lineup_state():
             "changed": changed,
             **changed_payload,
             "revision": revision,
-            "refresh": neoermac_live_refresh_status(
-                gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY
-            ),
+            "refresh": refresh,
         }
     )
 
@@ -398,7 +525,7 @@ def view_outbound():
         return redirect(url_for("neoermac.index"))
 
     operation = current_view_outbound_operation(gateway)
-    refresh_status = view_outbound_refresh_status(gateway, operation=operation)
+    refresh_status = pilot_page_refresh(gateway, operation, view_outbound_refresh_status(gateway, operation=operation))
     context = view_outbound_context(
         gateway,
         operation=operation,
@@ -446,6 +573,20 @@ def view_outbound_state():
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    def outbound_content(pub_gateway, pub_operation):
+        context = view_outbound_context(pub_gateway, operation=pub_operation,
+            refresh_status=refresh_status, initialize_lineup=False)
+        snapshot = outbound_snapshot(context)
+        return {"snapshot": snapshot, "full": outbound_response(context, snapshot, None)}
+
+    def outbound_delta(content):
+        if request.args.get("rows"):
+            return outbound_response(None, content["snapshot"], request.args.get("rows"), fallback=content["full"])
+        return content["full"]
+
+    pilot = pilot_state(gateway, operation, refresh_status, [], outbound_content, outbound_delta)
+    if pilot is not None:
+        return pilot
     revision = view_outbound_revision(gateway, operation=operation)
     if client_revision == revision:
         response = jsonify(
@@ -686,13 +827,41 @@ def door_view_state():
     try:
         selected_door = request.args.get("door", "")
         operation = current_door_view_operation(gateway)
+        refresh_status = neoermac_refresh_status(gateway, operation=operation)
+        if pilot_store() is not None:
+            normalized = normalize_door(selected_door)
+            if normalized not in get_outbound_door_options():
+                raise ValueError("Select an available door.")
+            viewer_id = current_user.id
+            supervised = tuple(sorted(_current_user_supervised_doors(gateway)))
+            workspace_doors = _uld_workspace_doors(supervised, normalized)
+            can_edit = access["can_edit"]
+            refresh = refresh_status
+
+            def door_content(pub_gateway, pub_operation):
+                from app.services.uld_requests import uld_workspace_state_payload
+
+                bundle = door_view_operational_state(pub_gateway, operation=pub_operation, initialize_lineup=False)
+                state = door_view_uld_state(pub_gateway, normalized, supervised_doors=workspace_doors,
+                    operation=pub_operation, refresh_status=refresh, bundle=bundle,
+                    initialize_lineup=False, render_pull_content=True, can_edit=can_edit, pilot_shared=True)
+                workspace = uld_workspace_state_payload(pub_gateway, (), None, operation=pub_operation,
+                    request_records=bundle.uld_requests, event_records=bundle.uld_events, _publisher_partition=True)
+                return {"state": state, "workspace": workspace}
+
+            pilot = pilot_state(gateway, operation, refresh, [normalized, list(supervised), can_edit],
+                door_content,
+                prepare=prepare_door_delivery,
+                viewer_delivery=lambda content, scope, status, prior: door_delivery(
+                    content, workspace_doors, viewer_id, scope, status, prior))
+            if pilot is not None:
+                return pilot
         revision = door_view_poll_revision(
             gateway,
             selected_door,
             current_user.id,
             operation=operation,
         )
-        refresh_status = neoermac_refresh_status(gateway, operation=operation)
         client_revision = str(request.args.get("revision") or "").strip()
         if client_revision and client_revision == revision:
             return jsonify(
@@ -886,9 +1055,9 @@ def _building_lineup_response(gateway, access, rows=None, status_code=200, **fee
         slot_flight_value=slot_flight_value,
         can_view=access["can_view"],
         can_edit=access["can_edit"],
-        refresh_status=neoermac_live_refresh_status(
-            gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY
-        ),
+        refresh_status=pilot_page_refresh(gateway, current_upcoming_pulls_operation(gateway),
+            neoermac_live_refresh_status(gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY)) if request.method == "GET" and (pilot_store() is not None or coordinated())
+            else neoermac_live_refresh_status(gateway, NEOERMAC_BUILDING_LINEUP_REFRESH_KEY),
         building_lineup_revision=upcoming_pulls_revision(gateway, include_lineup_choices=True),
         **feedback,
     )
@@ -918,6 +1087,7 @@ def _door_view_response(gateway, access, selected_door, status_code=200, **feedb
         bundle and bundle.initialization_changed
     )
     context = door_view_context(gateway, active_door, bundle=bundle)
+    context["refresh_status"] = pilot_page_refresh(gateway, operation, context["refresh_status"])
     context["linked_supervised_pull_doors"] = tuple(
         door
         for destination in context["destinations"]
@@ -987,6 +1157,17 @@ def _door_view_response(gateway, access, selected_door, status_code=200, **feedb
     response.headers["Pragma"] = "no-cache"
     response.headers["Expires"] = "0"
     return response, persistent_state_changed
+
+
+def _restrict_door_content(content, workspace_doors, viewer_id):
+    # Evaluate fresh supervision or ownership before hashing or delivery.
+    workspace = content["workspace"]
+    visible = {key: [payload for door, owner, payload in workspace[key]
+                     if door in workspace_doors or owner == viewer_id]
+               for key in ("requests", "on_the_way_events")}
+    state = {**content["state"], **visible,
+             "uld_workspace": {"operation_id": workspace["operation_id"], **visible}}
+    return {"state": state}
 
 
 def _uld_workspace_doors(supervised_doors, active_door):

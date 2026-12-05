@@ -120,6 +120,7 @@ class SpearLearningCaptureTest(unittest.TestCase):
         db.session.flush()
         self.work = NeoScorpionFuelWorkState(
             fuel_assignment_id=self.assignment.id,
+            visit_number=1,
             tail_number="N412UP",
             on_at_utc=datetime(2026, 9, 3, 4, 40),
             off_at_utc=datetime(2026, 9, 3, 5, 20),

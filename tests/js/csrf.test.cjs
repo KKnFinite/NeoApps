@@ -74,6 +74,24 @@ test('concurrent autosaves share renewal without losing independent bodies',asyn
     finish(h.response(200,{csrf_token:'new.shared.token',expires_in:7200}));await Promise.all([a,b]);
     assert.equal(h.calls.length,3);assert.deepEqual(h.calls.slice(1).map(call=>call.init.body),['A','B']);
 });
+test('manual save still renews after a simultaneous scoped renewal learns of closure',async()=>{
+    const h = harness(true);
+    h.advance(3 * 3600000);
+    let finish;
+    h.window.NeoErmacScheduled = {closed: () => false, isHeartbeat: () => false,
+        renewalUrl: url => url + '?snapshot_operation=17'};
+    h.renew(() => new Promise(resolve => { finish = resolve; }));
+    h.winEvents.focus();
+    await settle();
+    assert.equal(h.calls[0].url, '/csrf-token?snapshot_operation=17');
+    const save = h.window.fetch('/save', {method:'POST', body:'operator draft'});
+    h.renew(() => h.response(200, {csrf_token:'new.manual.token', expires_in:7200}));
+    finish(h.response(200, {}, {'X-Neo-Ermac-Physical-End':'0'}));
+    await save;
+    assert.deepEqual(h.calls.map(call => call.url), ['/csrf-token?snapshot_operation=17', '/csrf-token', '/save']);
+    assert.equal(h.calls[2].init.headers.get('X-CSRF-Token'), 'new.manual.token');
+    assert.equal(h.calls[2].init.body, 'operator draft');
+});
 test('native expired submit preserves submitter and drafts and blocks duplicate clicks',async()=>{
     const h=harness();h.advance(3*3600000);const {form,draft,button}=h.form();
     const event=h.dispatch(form,button);h.dispatch(form,button);

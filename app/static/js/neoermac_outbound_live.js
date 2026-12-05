@@ -79,6 +79,7 @@
         const poll = async () => {
             const ticket = ++issued;
             const url = new URL(root.dataset.refreshUrl || global.location.href, global.location.origin);
+            if (config.refresh.snapshot_operation_id) url.searchParams.set("snapshot_operation", config.refresh.snapshot_operation_id);
             if (currentRevision) url.searchParams.set('revision', currentRevision);
             const encoded = manifest && JSON.stringify(manifest);
             // Stay below the production request-line limit. Very large boards
@@ -97,7 +98,6 @@
             const payload = await response.json();
             if (ticket !== issued) return;
             if (!payload.ok) throw new Error('Outbound refresh failed.');
-            applyRefreshStatus(payload.refresh);
             if (payload.changed === true) {
                 if (typeof payload.content_html === 'string') content.innerHTML = payload.content_html;
                 else if (!applyDelta(content, payload.row_delta, manifest, payload.row_manifest)) {
@@ -109,6 +109,7 @@
                 manifest = payload.row_manifest || null;
             }
             currentRevision = payload.revision || currentRevision;
+            applyRefreshStatus(payload.refresh);
         };
         const controller = global.NeoLiveUpdates.create({
             intervalMs: config.refresh.live_screen_refresh_interval_ms,

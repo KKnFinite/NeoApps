@@ -147,7 +147,7 @@ test('Door actual poll wiring rejects old polls after save and unapplied members
     const html=fs.readFileSync('app/static/js/neoermac_door_live.js','utf8');
     const source=html.slice(html.indexOf('    const responseOrder ='),html.indexOf('    const escapeHtml ='));
     const requests=[], applied=[];
-    const context={window:{NeoErmacLiveIntegrity:integrity,location:{origin:'https://test'}},root:{dataset:{doorViewRevision:'r0'}},stateUrl:'/state',URL,
+    const context={window:{NeoErmacLiveIntegrity:integrity,location:{origin:'https://test'}},root:{dataset:{doorViewRevision:'r0'}},stateUrl:'/state',initialRefreshStatus:{snapshot_operation_id:42},URL,
         setRefreshStatus(){},applyState(s){applied.push(s);return s.complete;},fetch(){const d=deferred();requests.push(payload=>d.resolve({ok:true,json:async()=>payload}));return d.promise;}};
     vm.runInNewContext(source+'\nwindow.poll=refreshState;window.revision=()=>currentRevision;',context);
     const old=context.window.poll();const ticket=context.window.neoErmacBeginPullSave();

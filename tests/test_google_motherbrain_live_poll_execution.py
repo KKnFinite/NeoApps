@@ -259,38 +259,40 @@ class GoogleMotherBrainLivePollExecutionTest(unittest.TestCase):
         self.assertEqual(SortDateMission.query.count(), 0)
         self.assertIsNone(self._state(operation).last_success_at_utc)
 
-    def test_primary_errors_survive_expired_orm_and_unavailable_failure_bookkeeping(self):
-        for failure_at in ('reader', 'applier'):
-            with self.subTest(failure_at=failure_at):
-                self._enable()
-                operation = self._ensure_operation()
-                operation_id = operation.id
-                down = False
-                outage_sql = []
+    def test_reader_error_survives_unavailable_failure_bookkeeping(self):
+        self._assert_primary_failure('reader')
 
-                def fail(*_args, **_kwargs):
-                    nonlocal down
-                    db.session.expire_all()
-                    down = True
-                    raise TimeoutError('original failure')
+    def test_applier_error_survives_unavailable_failure_bookkeeping(self):
+        self._assert_primary_failure('applier')
 
-                def offline(_conn, _cursor, statement, *_args):
-                    if down:
-                        outage_sql.append(statement.lstrip().split()[0].upper())
-                        raise OperationalError('synthetic DB unavailable', {}, Exception('offline'))
+    def _assert_primary_failure(self, failure_at):
+        self._enable()
+        operation = self._ensure_operation()
+        operation_id = operation.id
+        down = False
+        outage_sql = []
 
-                event.listen(db.engine, 'before_cursor_execute', offline)
-                try:
-                    result = execute_google_motherbrain_live_poll(self.gateway, now=self.NOW,
-                        reader=fail if failure_at == 'reader' else lambda: {},
-                        applier=fail if failure_at == 'applier' else Mock())
-                finally:
-                    event.remove(db.engine, 'before_cursor_execute', offline)
-                self.assertEqual(result, {'status': 'failed', 'operation_id': operation_id})
-                self.assertTrue(outage_sql)
-                self.assertNotIn('SELECT', outage_sql)
-                MotherBrainGoogleLivePollState.query.delete()
-                db.session.commit()
+        def fail(*_args, **_kwargs):
+            nonlocal down
+            db.session.expire_all()
+            down = True
+            raise TimeoutError('original failure')
+
+        def offline(_conn, _cursor, statement, *_args):
+            if down:
+                outage_sql.append(statement.lstrip().split()[0].upper())
+                raise OperationalError('synthetic DB unavailable', {}, Exception('offline'))
+
+        event.listen(db.engine, 'before_cursor_execute', offline)
+        try:
+            result = execute_google_motherbrain_live_poll(self.gateway, now=self.NOW,
+                reader=fail if failure_at == 'reader' else lambda: {},
+                applier=fail if failure_at == 'applier' else Mock())
+        finally:
+            event.remove(db.engine, 'before_cursor_execute', offline)
+        self.assertEqual(result, {'status': 'failed', 'operation_id': operation_id})
+        self.assertTrue(outage_sql)
+        self.assertNotIn('SELECT', outage_sql)
 
     def test_rollback_failure_cannot_trigger_a_bookkeeping_commit(self):
         self._enable()

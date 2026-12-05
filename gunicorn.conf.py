@@ -22,9 +22,25 @@ def on_starting(server):
 def post_worker_init(worker):
     from app.services.neostaffing_employee_recovery_worker import start_recovery_worker
     from app.services.neoscorpion_spear_decisions import initialize_delivery_heartbeat
-    start_recovery_worker(worker.wsgi)
-    worker.wsgi.logger.info('NeoApps employee recovery expiry initialized in web worker pid=%s',worker.pid)
-    initialize_delivery_heartbeat(worker.wsgi)
-    worker.wsgi.logger.info('NeoApps archive heartbeat initialized in web worker pid=%s',worker.pid)
+    app = worker.wsgi
+
+    def initialize(startup_delay=10):
+        start_recovery_worker(app, startup_delay=startup_delay)
+        app.logger.info('NeoApps employee recovery expiry initialized in web worker pid=%s', worker.pid)
+        initialize_delivery_heartbeat(app, startup_delay=startup_delay)
+        app.logger.info('NeoApps archive heartbeat initialized in web worker pid=%s', worker.pid)
+
+    if app.config.get("NEOAPPS_SINGLE_HOST_BACKGROUND") or app.config.get("NEOERMAC_COORDINATED_PILOT"):
+        from app.services.neoermac_deadline_handoff import start_for_archive_worker
+        from app.services.single_host_background import start
+        # Both workers accept optional Ermac deadlines. Only the elected worker
+        # runs normal archive and employee-recovery discovery.
+        try:
+            start_for_archive_worker(app)
+        except (OSError, ValueError, RuntimeError) as error:
+            app.logger.warning("Ermac deadline peer unavailable: %s", type(error).__name__)
+        start(app, initialize)
+    else:
+        initialize()
     from app.services.memory_diagnostics import record_process_memory_checkpoint
     record_process_memory_checkpoint('web_worker_initialized',app=worker.wsgi)

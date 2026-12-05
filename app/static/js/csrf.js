@@ -10,6 +10,7 @@
     const margin = Math.min(300, ttl * 0.2) * 1000;
     let refreshAt = Number(meta.content.split('.')[0]) * 1000 + ttl * 1000 - margin;
     let renewing = null, timer = null, retryAt = 0, lastError = null, blocked = false;
+    let scopedRenewal = false;
     let retryDelay = 60000;
     const token = () => meta.content || '';
     const sameOrigin = value => {
@@ -43,7 +44,7 @@
     };
     const schedule = () => {
         clearTimeout(timer);
-        if (!token() || meta.dataset.authenticated !== 'true' || document.hidden || blocked) return;
+        if (!token() || meta.dataset.authenticated !== 'true' || document.hidden || blocked || window.NeoErmacScheduled?.closed()) return;
         if (!window.NeoLiveUpdates?.insidePhysicalSort()) {
             const opening = window.NeoLiveUpdates?.nextPhysicalOpening();
             if (opening) timer = setTimeout(renewIfDue, Math.max(1000, opening - Date.now()));
@@ -51,20 +52,27 @@
         }
         timer = setTimeout(() => { void renewIfDue(); }, Math.max(1000, Math.max(refreshAt, retryAt) - Date.now()));
     };
-    const ensureFresh = async () => {
+    const ensureFresh = async (scheduled = false) => {
         if (!token()) return '';
-        if (renewing) return renewing;
+        if (renewing) {
+            if (scopedRenewal && !scheduled) return renewing.then(value => value || ensureFresh());
+            return renewing;
+        }
         if (Date.now() < refreshAt) return token();
         if (blocked || Date.now() < retryAt) throw lastError;
+        scopedRenewal = Boolean(scheduled && window.NeoErmacScheduled);
         renewing = Promise.resolve().then(async () => {
             const controller = new AbortController();
             const timeout = setTimeout(() => controller.abort(), 10000);
             try {
-                const response = await originalFetch(meta.dataset.renewUrl, {
+                const url = scheduled && window.NeoErmacScheduled
+                    ? window.NeoErmacScheduled.renewalUrl(meta.dataset.renewUrl) : meta.dataset.renewUrl;
+                const response = await originalFetch(url, {
                     method: 'GET', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
                     headers: {'Accept': 'application/json', 'X-CSRF-Renewal': '1', 'X-CSRF-Token': token()},
                     signal: controller.signal,
                 });
+                if (scheduled && window.NeoErmacScheduled && response.headers.get('X-Neo-Ermac-Physical-End') === '0') return '';
                 const payload = await response.json();
                 if (!response.ok || typeof payload.csrf_token !== 'string' || !payload.csrf_token
                     || !(Number(payload.expires_in) > 0)) {
@@ -86,15 +94,15 @@
                 retryDelay = Math.min(300000, retryDelay * 2);
                 throw lastError;
             } finally {
-                clearTimeout(timeout); renewing = null; schedule();
+                clearTimeout(timeout); renewing = null; scopedRenewal = false; schedule();
             }
         });
         return renewing;
     };
     async function renewIfDue() {
-        if (document.hidden || !token() || meta.dataset.authenticated !== 'true') return;
+        if (document.hidden || !token() || meta.dataset.authenticated !== 'true' || window.NeoErmacScheduled?.closed()) return;
         if (!window.NeoLiveUpdates?.insidePhysicalSort()) { schedule(); return; }
-        try { await ensureFresh(); }
+        try { await ensureFresh(true); }
         catch (error) { feedback(error); }
         schedule();
     }
@@ -105,7 +113,7 @@
         const url = input instanceof Request ? input.url : input;
         if (!token() || !unsafe.has(method) || !sameOrigin(url)) return originalFetch(input, init);
         // Resolve before sending anything; concurrent autosaves share renewal.
-        try { await ensureFresh(); }
+        try { await ensureFresh(Boolean(window.NeoErmacScheduled?.isHeartbeat(url))); }
         catch (error) { feedback(error); throw error; }
         const signal = init.signal || (input instanceof Request ? input.signal : null);
         if (signal?.aborted) throw new DOMException('The request was aborted.', 'AbortError');

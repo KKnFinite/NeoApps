@@ -787,6 +787,7 @@ def door_view_uld_state(
     bundle=None,
     render_pull_content=False,
     can_edit=False,
+    pilot_shared=False,
 ):
     selected_door = normalize_door(selected_door)
     if not selected_door:
@@ -842,7 +843,7 @@ def door_view_uld_state(
             "neonodes/neoermac/_door_pull_content.html"
         ).render(
             destinations=destinations, selected_door=selected_door,
-            can_edit=can_edit, pull_fields=PULL_FIELDS,
+            can_edit=can_edit, pull_fields=PULL_FIELDS, pilot_shared=pilot_shared,
             linked_supervised_pull_doors=any(
                 linked_supervised_pull_doors(gateway, selected_door, card["destination"], supervised_doors, bundle=bundle, master_flight_schedule_id=card["master_flight_schedule_id"])
                 for card in destinations

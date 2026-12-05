@@ -40,6 +40,9 @@ staffing_vacation_management_change_requests neorain_load_planner_contacts
 neorain_crew_admin_assignments neosubzero_callout_assignments'''.split())
 SHARED = frozenset('''master_flight_schedules sort_date_missions neosubzero_ucc_assignments
 neosubzero_spray_records staffing_vacation_management_turn_states'''.split())
+# A live account link blocks employee deletion. The recovery service never
+# detaches it or changes the corresponding NeoApps account.
+PROTECTED_REFERENCES = frozenset({('staffing_account_identities', 'person_id')})
 
 
 class RecoveryConflict(ValueError):
@@ -146,6 +149,8 @@ def collect(person):
                 for source in rows:
                     row = dict(source); key = identity(table,row)
                     if key in deleted.get(table.name,{}): continue
+                    if (table.name, fk.parent.name) in PROTECTED_REFERENCES:
+                        raise ValueError('This employee is linked to a NeoApps account and cannot be deleted.')
                     # Nullable actor references on someone else's request, or
                     # operational flight/spray/position rows, are not ownership.
                     detach = (table.name in SHARED or _other_owner(table,row,person.id))
