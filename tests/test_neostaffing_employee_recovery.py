@@ -181,10 +181,19 @@ class EmployeeRecoveryTest(unittest.TestCase):
         self.assertIsNone(db.session.get(Backup,bid).encrypted_payload)
 
     def test_policy_covers_all_current_person_foreign_keys_without_following_shared_parents(self):
+        self.assertTrue(recovery.OWNED.isdisjoint(recovery.SHARED))
+        protected = set()
         for table in db.metadata.tables.values():
             for fk in table.foreign_keys:
                 if fk.column.table.name=='staffing_people':
-                    self.assertIn(table.name,recovery.OWNED|recovery.SHARED)
+                    edge = (table.name, fk.parent.name)
+                    if edge in recovery.PROTECTED_REFERENCES:
+                        self.assertNotIn(table.name, recovery.OWNED | recovery.SHARED)
+                        protected.add(edge)
+                    else:
+                        self.assertIn(table.name, recovery.OWNED | recovery.SHARED, edge)
+        self.assertEqual(protected, recovery.PROTECTED_REFERENCES)
+        self.assertIn(('staffing_account_identities', 'person_id'), protected)
         self.assertNotIn('users',recovery.OWNED);self.assertNotIn('sort_date_missions',recovery.OWNED)
 
     def test_reinstalling_schema_guards_is_safe_and_history_stays_immutable(self):

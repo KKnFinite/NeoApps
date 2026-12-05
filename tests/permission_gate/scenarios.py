@@ -110,7 +110,7 @@ class RecoveryGraph(EmployeeRecoveryTest):
             return [(row.id, row.app_code, row.status, row.role, row.is_active)
                     for row in PortalAppAccess.query.filter_by(user_id=user.id).order_by(PortalAppAccess.id)]
         before = grants()
-        with self.assertRaisesRegex(ValueError, "safe deletion policy.*staffing_account_identities"):
+        with self.assertRaisesRegex(ValueError, "linked to a NeoApps account"):
             self.delete()
         db.session.rollback()
         self.assertEqual(grants(), before)

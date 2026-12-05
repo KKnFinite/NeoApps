@@ -18,7 +18,7 @@ The operational login has the explicit table, sequence and column permissions in
 
 ### Operational permission gate
 
-**Commissioning is on hold.** The previous two failures were reproducible on disposable PostgreSQL. The corrected writer can delete an eligible empty Staffing unit and create a verified vendor company. The audit also found the following requirements outside those two paths.
+The previous two failures were reproducible on disposable PostgreSQL. The corrected writer can delete an eligible empty Staffing unit and create a verified vendor company. The audit also found the following requirements outside those two paths.
 
 | Application workflow | Correction and verification |
 | --- | --- |
@@ -42,7 +42,7 @@ python -m unittest -v tests.test_database_release_postgres tests.test_neoermac_c
 
 The local evidence covers 520 paired workload IDs, including focused reruns after fixing fixture setup and a Fuel On Board assertion for the second legitimate race outcome. The latter still verifies the persisted quantity, winning verification and absence of inventory postings. The [release-schema cohort](../tests/permission_gate/release_workloads.txt) exercises 38 cases with actual schema synchronization before cloning. Five separate migration, rollback, archive and commissioning tests passed. The recovery graph probe also exercised 270 statements per identity, including incoming-row locks, restore-parent locks, owned reinserts and shared-column detachment. Zero-row probes complement the populated deletion/restore cases. These figures count distinct checks in the inventories, not production transactions or every possible route parameter.
 
-**Outstanding recovery decision.** An existing policy test identifies one unclassified employee reference, the account-to-Staffing link. A real linked-employee deletion is refused under both logins before an employee, account grant, or recovery receipt changes. An unlinked employee can be deleted and restored. Granting more database rights cannot resolve the linked case. The existing policy completeness test is a required release check. Keep commissioning blocked until the intended linked-employee behavior has an explicit disposition and passing tests. Pilot activation remains a separate owner decision.
+**Employee recovery.** The owner confirmed the existing linked-employee deletion safeguard. A populated account-to-employee reference blocks deletion before any employee, account grant or recovery receipt changes. An unlinked employee can be deleted and restored. The release checks exercise both paths under both logins and require an explicit policy for each employee foreign key. Pilot activation remains a separate owner decision.
 
 **Two-worker Hours Log finding.** Both roles reproduced duplicate delivery in a forced interleaving. Two workers loaded the same pending receipt, the first finished delivery, and the second reused stale ORM values after acquiring the row lock. Both reported success. The corrected worker inspects current receipt values after locking, and handles the legacy-receipt conversion in that transaction. Only the first worker contacts the provider double. The tests also cover an edit during delivery, a superseded lease, uncertain write verification, failure backoff and Sort closure.
 
