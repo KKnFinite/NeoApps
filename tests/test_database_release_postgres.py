@@ -33,7 +33,7 @@ class ReleaseSequence(unittest.TestCase):
         database = "neoermac_test_release_" + suffix
         password = uuid4().hex
         for role in (migrator, writer, archiver):
-            cursor.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD %s").format(sql.Identifier(role)), (password,))
+            cursor.execute(sql.SQL("CREATE ROLE {} LOGIN NOINHERIT PASSWORD %s").format(sql.Identifier(role)), (password,))
             self.addCleanup(cursor.execute, sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
         cursor.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(group)))
         self.addCleanup(cursor.execute, sql.SQL("DROP ROLE {}").format(sql.Identifier(group)))
@@ -121,7 +121,7 @@ with create_app(auto_bootstrap=False).app_context():
                             RENDER_GIT_COMMIT=sha, DATABASE_URL=self.runtime, **kw)
 
     def data(self):
-        self.q.execute("""SELECT (SELECT md5(string_agg(row_to_json(u)::text,'' ORDER BY id)) FROM users u),
+        self.q.execute("""SELECT (SELECT md5(string_agg(to_jsonb(u)::text,'' ORDER BY id)) FROM users u),
             (SELECT md5(string_agg(row_to_json(e)::text,'' ORDER BY id)) FROM account_security_events e),
             (SELECT array_agg(code ORDER BY id) FROM gateways),
             (SELECT md5(string_agg(row_to_json(m)::text,'' ORDER BY id)) FROM sort_date_missions m)""")
@@ -143,13 +143,19 @@ assert client.get('/motherbrain/master-schedule').status_code in (302, 303)
 
     def test_release_migration_reuse_failure_and_recovery(self):
         # A real legacy column that canonical schema synchronization already knows how to upgrade.
-        self.q.execute("ALTER TABLE neorain_operational_settings DROP COLUMN default_planned_fph")
         original = self.data()
+        self.q.execute("ALTER TABLE neorain_operational_settings DROP COLUMN default_planned_fph")
+        self.q.execute("ALTER TABLE users DROP COLUMN temporary_password_expires_at")
         first = self.commit("existing compatibility migration")
         self.gate(first, ok=False)
         self.release(first, GITHUB_REF="refs/heads/untrusted", ok=False)
         self.release("0" * 40, ok=False)
         self.assertIn("bootstrap verified", self.release(first))
+        self.gate(first)
+        group = sql.Identifier(self.env["RELEASE_COORDINATOR"])
+        self.q.execute(sql.SQL("GRANT INSERT ON neoapps_release.receipts TO {}").format(group))
+        self.gate(first, ok=False)
+        self.q.execute(sql.SQL("REVOKE INSERT ON neoapps_release.receipts FROM {}").format(group))
         self.gate(first)
         self.serve()
         self.q.execute("SELECT default_planned_fph FROM neorain_operational_settings")

@@ -62,12 +62,13 @@ def check_reader(cursor):
     writer, migrator = os.environ["RELEASE_WRITER"], os.environ["RELEASE_MIGRATOR"]
     cursor.execute("""SELECT n.nspowner = m.oid AND c.relowner = m.oid AND c.relkind = 'r'
         AND NOT pg_has_role(w.oid, m.oid, 'MEMBER')
-        AND NOT (w.rolsuper OR w.rolcreaterole OR w.rolcreatedb OR w.rolbypassrls OR w.rolreplication)
-        AND NOT has_schema_privilege(w.oid,n.oid,'CREATE')
-        AND NOT has_schema_privilege(w.oid,current_schema(),'CREATE')
+        AND NOT EXISTS (SELECT FROM pg_roles p WHERE pg_has_role(w.oid,p.oid,'MEMBER')
+            AND (p.rolsuper OR p.rolcreaterole OR p.rolcreatedb OR p.rolbypassrls OR p.rolreplication
+                 OR has_schema_privilege(p.oid,n.oid,'CREATE')
+                 OR has_schema_privilege(p.oid,current_schema(),'CREATE')
+                 OR has_table_privilege(p.oid,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
+                 OR has_any_column_privilege(p.oid,c.oid,'INSERT,UPDATE,REFERENCES')))
         AND has_table_privilege(w.oid,c.oid,'SELECT')
-        AND NOT has_table_privilege(w.oid,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
-        AND NOT has_any_column_privilege(w.oid,c.oid,'INSERT,UPDATE,REFERENCES')
         FROM pg_roles w, pg_roles m, pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid
         WHERE w.rolname=%s AND m.rolname=%s AND c.oid='neoapps_release.receipts'::regclass""",
         (writer, migrator))
@@ -110,11 +111,13 @@ def migrate_existing(connection, app):
     event.listen(connection, "commit", premature_end)
     event.listen(connection, "rollback", premature_end)
     try:
-        gateway = Gateway.query.filter_by(code=app.config["DEFAULT_GATEWAY_CODE"]).one()
-        app.config["DEFAULT_GATEWAY_NAME"] = gateway.name
-        user = User.query.filter_by(username=os.environ["BOOTSTRAP_ADMIN_USERNAME"],
-                                    email=os.environ["BOOTSTRAP_ADMIN_EMAIL"],
-                                    is_active=True, role="grandmaster").with_for_update().one()
+        # These checks precede schema sync. Hydrating a current ORM object here
+        # would require columns that this very release may need to add.
+        app.config["DEFAULT_GATEWAY_NAME"] = db.session.query(Gateway.name).filter_by(
+            code=app.config["DEFAULT_GATEWAY_CODE"]).with_for_update().one().name
+        user = db.session.query(User.username, User.email).filter_by(
+            username=os.environ["BOOTSTRAP_ADMIN_USERNAME"], email=os.environ["BOOTSTRAP_ADMIN_EMAIL"],
+            is_active=True, role="grandmaster").with_for_update().one()
         _bootstrap_database_once(app, user.username, user.email, None, False)
     finally:
         try:
