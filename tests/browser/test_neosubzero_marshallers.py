@@ -139,6 +139,7 @@ class MarshallerBrowserTest(unittest.TestCase):
             else:
                 page.locator(".operational-board-exit").click()
                 page.locator("[data-ucc-tv-enter]").click()
+                page.clock.run_for(100)
                 tv = page.locator(".ucc-tv-wallboard")
                 expect(tv).to_be_visible()
                 expect(tv.locator("[data-ucc-marshaller-display]")).to_have_count(7)
