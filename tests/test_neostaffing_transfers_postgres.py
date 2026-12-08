@@ -140,6 +140,49 @@ class EmployeeTransferPostgresTest(contracts.EmployeeTransferTest):
             self.assertEqual(current.work_area_unit_id,self.area.id)
             self.assertEqual(saved.first_name,'New profile')
 
+    def test_concurrent_conversion_and_leadership_assignment_serialize_on_the_employee(self):
+        employee = self.person("conversion-race", "full_time_supervisor")
+        db.session.commit()
+        person_id, department_id = employee.id, self.department.id
+        values = {
+            "employee_id": employee.employee_id,
+            "first_name": employee.first_name,
+            "last_name": employee.last_name,
+            "seniority_date": employee.seniority_date.isoformat(),
+            "expected_person_version": staffing.entity_version(employee),
+            "classification": "part_time",
+            "confirm_classification_change": "yes",
+            "expected_assignment_version": staffing.assignment_service.version(employee),
+        }
+        ready = Barrier(2, timeout=10)
+
+        def convert():
+            with self.app.app_context():
+                person = db.session.get(StaffingPerson, person_id)
+                ready.wait()
+                staffing.save_employee_editor(person, values)
+                db.session.commit()
+
+        def assign():
+            with self.app.app_context():
+                person = db.session.get(StaffingPerson, person_id)
+                unit = db.session.get(StaffingUnit, department_id)
+                ready.wait()
+                try:
+                    staffing.create_leadership_assignment(person, unit)
+                    db.session.commit()
+                except ValueError as error:
+                    db.session.rollback()
+                    self.assertIn("classification cannot lead", str(error))
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            conversion, assignment = executor.submit(convert), executor.submit(assign)
+            conversion.result(timeout=15)
+            assignment.result(timeout=15)
+        db.session.expire_all()
+        self.assertEqual(employee.classification, "part_time")
+        self.assertFalse(any(row.active for row in employee.leadership_assignments))
+
     def test_nullable_upgrade_preserves_legacy_rows_and_rejects_undated_nonseasonal(self):
         person=self.employee();identity=(person.id,person.employee_id,person.seniority_date)
         db.session.execute(text(f'ALTER TABLE staffing_people DROP CONSTRAINT {CONSTRAINT}'))

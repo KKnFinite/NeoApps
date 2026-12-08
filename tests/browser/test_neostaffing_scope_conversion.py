@@ -1,6 +1,4 @@
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
-from threading import Barrier
 
 import pytest
 from playwright.sync_api import expect
@@ -200,46 +198,3 @@ def test_editor_converts_the_same_linked_employee_in_both_directions(signed_in, 
     expect(page.locator(f'#v11-needs-assignment [data-board-person="{pid}"]')).to_have_count(1)
     page.goto(f"{site.origin}/neostaffing/org-chart")
     expect(page.locator(management_link)).to_have_count(0)
-
-
-def test_concurrent_conversion_and_leadership_assignment(staffing_site):
-    _, units = staffing_site
-    app = browser_fixture.MobileDrawerBrowserTest.app
-    with app.app_context():
-        employee = person("scope-race", "full_time_supervisor")
-        db.session.commit()
-        pid = employee.id
-        payload = dict(employee_id=employee.employee_id, first_name=employee.first_name,
-            last_name=employee.last_name, seniority_date="08/15/2004", classification="part_time",
-            expected_person_version=staffing.entity_version(employee),
-            expected_assignment_version=staffing.assignment_service.version(employee),
-            confirm_classification_change="yes")
-    ready = Barrier(2, timeout=10)
-
-    def convert():
-        with app.app_context():
-            employee = db.session.get(StaffingPerson, pid)
-            ready.wait()
-            staffing.save_employee_editor(employee, payload)
-            db.session.commit()
-
-    def assign():
-        with app.app_context():
-            employee = db.session.get(StaffingPerson, pid)
-            department = db.session.get(StaffingUnit, units["Unload/Load"])
-            ready.wait()
-            try:
-                staffing.create_leadership_assignment(employee, department)
-                db.session.commit()
-            except ValueError as error:
-                db.session.rollback()
-                assert "classification cannot lead" in str(error)
-
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        conversion, assignment = executor.submit(convert), executor.submit(assign)
-        conversion.result(timeout=15)
-        assignment.result(timeout=15)
-    with app.app_context():
-        employee = db.session.get(StaffingPerson, pid)
-        assert employee.classification == "part_time"
-        assert all(not row.active for row in employee.leadership_assignments)

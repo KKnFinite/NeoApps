@@ -135,7 +135,8 @@ class EmployeeTransferTest(unittest.TestCase):
         db.session.commit();self.assertIsNone(person.seniority_date)
         values=dict(employee_id=person.employee_id,first_name=person.first_name,last_name=person.last_name,
             seniority_date='',classification='part_time',employee_status='active',active='1',shared_editor='1',
-            expected_person_version=staffing.entity_version(person))
+            expected_person_version=staffing.entity_version(person),
+            expected_assignment_version=staffing.assignment_service.version(person), confirm_classification_change='yes')
         route=f'/neostaffing/app-management/people/{person.id}/update'
         self.assertEqual(self.client.post(route,data=values).status_code,400)
         db.session.expire_all();self.assertEqual(person.classification,'seasonal');self.assertIsNone(person.seniority_date)
