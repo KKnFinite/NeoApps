@@ -120,7 +120,7 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
                 if replacement:
                     work.locator('[data-ucc-move-choice="remove"]').click()
             self.assertEqual(result.value.status, 200, (role, value, result.value.text()))
-            expect(team.locator("[data-ucc-management-save]")).to_have_text("Saved")
+            expect(team.locator("[data-ucc-management-save]")).to_be_hidden()
             expect(version).not_to_have_value(previous)
             if value:
                 if team.locator(".ucc-team-controls:popover-open").is_visible():
@@ -205,7 +205,7 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
         unit.locator('[name="destination_ramp"]').select_option("Bravo")
         unit.locator('[name="destination_position"]').select_option("2")
         unit.locator('button[type="submit"]').click()
-        expect(slot.locator("[data-ucc-management-save]")).to_have_text("Saved")
+        expect(slot.locator("[data-ucc-management-save]")).to_be_hidden()
         tick(tv, 5000)
         bravo = board.locator(".ucc-tv-ramp").filter(has=tv.get_by_role("heading", name="Bravo", exact=True))
         expect(bravo).to_contain_text("2. 12")
@@ -222,7 +222,7 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
         unit.locator('[name="destination_position"]').select_option("1")
         unit.locator('[name="resolution"]').select_option("swap")
         unit.locator('button[type="submit"]').click()
-        expect(bravo_slot.locator("[data-ucc-management-save]")).to_have_text("Saved")
+        expect(bravo_slot.locator("[data-ucc-management-save]")).to_be_hidden()
         tick(tv, 5000)
         expect(alpha).to_contain_text("1. 12")
         expect(bravo).to_contain_text("D · C. Longname-Deicer-0")
@@ -262,7 +262,7 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
         failures.add("fragment")
         assign_truck = early.locator('[data-ucc-crew-form="truck"] select')
         assign_truck.select_option("UCC-831")
-        expect(early.locator("[data-ucc-management-save]")).to_have_text("Saved")
+        expect(early.locator("[data-ucc-management-save]")).to_be_hidden()
         for _ in range(3):
             with tv.expect_response(lambda r: is_fragment(r.request) and r.status == 503):
                 self.assertTrue(tick(tv, 5000)["changed"])

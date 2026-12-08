@@ -140,7 +140,8 @@ class DeicerManagementBrowserTest(TestCase):
             self.assert_active(tabs, "PERMANENT")
             attendance = page.locator(f'[data-attendance-person="{permanent_id}"]')
             attendance.locator("select").select_option("call_in")
-            expect(attendance.locator("[data-attendance-state]")).to_have_text("Saved")
+            expect(attendance.locator("[data-attendance-state]")).to_have_attribute("data-state", "saved")
+            expect(attendance.locator("[data-attendance-state]")).to_be_hidden()
             page.reload()
             expect(attendance.locator("select")).to_have_value("call_in")
 

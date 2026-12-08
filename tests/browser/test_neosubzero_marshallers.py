@@ -128,6 +128,8 @@ class MarshallerBrowserTest(unittest.TestCase):
                     selector.select_option(value)
                 self.assertEqual(saved.value.status, 200)
                 expect(slot.locator('[data-ucc-assignment-form]')).to_have_attribute("data-current-person-id", value)
+                expect(slot.locator("[data-ucc-management-save]")).to_be_hidden()
+                expect(page.locator("[data-ucc-feedback]")).to_be_hidden()
                 if not mobile:
                     closer = slot.get_by_role("button", name="Close crew editor")
                     if closer.is_visible():

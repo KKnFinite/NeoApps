@@ -61,7 +61,6 @@
   let editable=form.dataset.canEdit==='true';
   const dirty=input=>input.value!==input.dataset.savedValue;
   const timers=new Map(),pending=new Set(),errors=new Map();
-  const confirmed=new Set();
   let activeSave=null,generation=0,polling=false,capturing=false;
   const showStatus=()=>{
     feedback.status(status,!editable?'Read-only':errors.size?'Save failed — review Sort Inputs.':activeSave?'Saving…':inputs.some(dirty)?'Unsaved changes':'Auto-saves');
@@ -77,8 +76,7 @@
         input.removeAttribute('aria-invalid');
         input.removeAttribute('aria-describedby');
       }
-      const saved=confirmed.has(input)&&!dirty(input);
-      feedback.status(slot,fieldError||(saved?'Saved':''),fieldError?'error':saved?'success':'');
+      feedback.status(slot,fieldError||'',fieldError?'error':'');
       root.querySelector(`[data-report-use-saved="${input.name}"]`).hidden=!errors.has(input);
     });
   };
@@ -135,14 +133,13 @@
             throw rejection;
           }
           apply(payload,sent);
-          changed.forEach(i=>{errors.delete(i);confirmed.add(i);if(dirty(i)&&!timers.has(i))pending.add(i);});
+          changed.forEach(i=>{errors.delete(i);if(dirty(i)&&!timers.has(i))pending.add(i);});
         }catch(error){
           const invalid=changed.find(input=>error.fields?.[input.name]&&input.value===sent[input.name]);
           const general=invalid
             ? (changed.length>1?'The other inputs in this save are still unsaved. Review them after fixing the marked field.':'')
             : (error.fields?'The attempted save was rejected. Review the current draft.':error.message);
           changed.forEach(i=>{
-            confirmed.delete(i);
             errors.set(i,{field:i===invalid?error.fields[i.name]:'',general,
               validationSource:error.validation?invalid:null});
             pending.delete(i);
@@ -167,7 +164,7 @@
         if(dirty(other))pending.add(other);
       }
     }
-    errors.delete(input);confirmed.delete(input);cancel(input);
+    errors.delete(input);cancel(input);
     if(dirty(input))timers.set(input,setTimeout(()=>enqueue(input),650));showStatus();
   });
   form.addEventListener('focusout',event=>{if(inputs.includes(event.target))enqueue(event.target);});

@@ -8,7 +8,7 @@ function harness() {
     const requests=[], buttons=['trucks','spear','statistics'].map(section=>({dataset:{dispatchCollapse:section},
         attrs:{},setAttribute(k,v){this.attrs[k]=v;},hasAttribute(){return false;}}));
     const bodies={trucks:{hidden:false},spear:{hidden:false},statistics:{hidden:false}};
-    const status={classList:{toggle(){}},textContent:''};
+    const status={classList:{add(){}},textContent:''};
     const saved={rowKey:'mission-1',tableScrollTop:125,y:90,openDetails:['mission-1']};
     let click, restored, observer;
     const classes=new Set();
@@ -16,7 +16,9 @@ function harness() {
         addEventListener(name,fn){if(name==='click')click=fn;},
         querySelectorAll(s){return s==='[data-dispatch-collapse]'?buttons:s==='[data-dispatch-preference-status]'?[status]:[];},
         querySelector(s){return s.includes('"trucks"')?bodies.trucks:s.includes('"spear"')?bodies.spear:s.includes('"statistics"')?bodies.statistics:null;}};
-    const context={root,document:{querySelector:()=>({content:'csrf'}),body:{classList:{contains:c=>classes.has(c)}}},URLSearchParams,
+    const context={root,window:{NeoFormFeedback:{status(node,text,state=''){
+        Object.assign(node,{textContent:text,hidden:!text,feedbackState:state});
+    }}},document:{querySelector:()=>({content:'csrf'}),body:{classList:{contains:c=>classes.has(c)}}},URLSearchParams,
         MutationObserver:class {constructor(callback){observer=callback;}observe(){}},
         initializeDispatchScroll:()=>({snapshot:()=>saved,restoreSnapshot:s=>restored=s}),
         applyDispatchSort:()=>{},applyMissionSearch:()=>{},fetch(url,options){return new Promise(resolve=>requests.push({options,
@@ -39,6 +41,7 @@ test('collapse is immediate, independent and preserves mission scroll/details an
     assert.equal(h.requests[0].options.body.has('secondary_sort'),false);
     h.acknowledge(0,{truck_cards_collapsed:true});await tick();
     assert.equal(h.bodies.trucks.hidden,true);
+    assert.equal(h.status.hidden,true);
     h.click(1);assert.equal(h.bodies.spear.hidden,true);
     h.acknowledge(1,{truck_cards_collapsed:true,spear_data_collapsed:true});await tick();
     assert.equal(h.bodies.trucks.hidden,true);assert.equal(h.bodies.spear.hidden,true);

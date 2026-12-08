@@ -81,7 +81,7 @@ class FuelerRedesignBrowserTest(unittest.TestCase):
                             card.locator('[data-apu-running]').select_option('no')
                             card.locator('[name=transfer_fuel_gallons]').fill('2000')
                             card.locator('[name=notes]').fill('Independent visit notes')
-                            expect(card.locator('[data-fuel-data-status]')).to_have_text('Saved',timeout=15000)
+                            expect(card.locator('[data-fuel-data-status]')).to_be_hidden(timeout=15000)
                             expect(card.locator('[name=notes]')).to_have_value('Independent visit notes')
                             with F.app.app_context():
                                 work=db.session.get(NeoScorpionFuelWorkState,int(wid))
@@ -90,13 +90,13 @@ class FuelerRedesignBrowserTest(unittest.TestCase):
                             # Manual draft is not applied by unrelated autosaves.
                             card.locator('[data-apu-running]').select_option('yes')
                             card.locator('[data-apu-source]').select_option('l_out' if engine=='chromium' else 'left')
-                            expect(card.locator('[data-fuel-data-status]')).to_have_text('Saved',timeout=15000)
+                            expect(card.locator('[data-fuel-data-status]')).to_be_hidden(timeout=15000)
                             card.locator('[data-apu-override-value]').fill('0.5')
                             card.locator('[name=notes]').fill('Notes while APU remains a draft')
                             expect(card.locator('[data-fuel-data-status]')).to_contain_text('Manual APU draft',timeout=15000)
                             with F.app.app_context():self.assertFalse(db.session.get(NeoScorpionFuelWorkState,int(wid)).apu_override_enabled)
                             card.locator('[data-apu-use-manual]').click()
-                            expect(card.locator('[data-fuel-data-status]')).to_have_text('Saved',timeout=15000)
+                            expect(card.locator('[data-fuel-data-status]')).to_be_hidden(timeout=15000)
                             with F.app.app_context():self.assertEqual(db.session.get(NeoScorpionFuelWorkState,int(wid)).apu_override_allowance_lbs,500)
                             ordered=card.evaluate("""c=>['.scorpion-fueler-mission','.neoscorpion-truck-on-row',
                                 '.neoscorpion-fuel-tank-grid','.scorpion-fueler-apu','[name=transfer_fuel_gallons]',
@@ -106,9 +106,9 @@ class FuelerRedesignBrowserTest(unittest.TestCase):
                             page.evaluate("document.activeElement?.blur();scrollTo({top:0,behavior:'instant'})")
                             page.screenshot(path=str(evidence/f'active-apu-{engine}-390.png'),full_page=True)
                             card.locator('[data-apu-use-recommended]').click()
-                            expect(card.locator('[data-fuel-data-status]')).to_have_text('Saved',timeout=15000)
+                            expect(card.locator('[data-fuel-data-status]')).to_be_hidden(timeout=15000)
                             card.locator('[data-apu-running]').select_option('no')
-                            expect(card.locator('[data-fuel-data-status]')).to_have_text('Saved',timeout=15000)
+                            expect(card.locator('[data-fuel-data-status]')).to_be_hidden(timeout=15000)
                             # An outage keeps drafts, clears Saving, and never
                             # resends until the operator makes another edit.
                             endpoint=f'**/neoscorpion/fueler/assignments/{aid}*'
@@ -120,7 +120,7 @@ class FuelerRedesignBrowserTest(unittest.TestCase):
                             with F.app.app_context():self.assertNotEqual(db.session.get(NeoScorpionFuelWorkState,int(wid)).notes,'Retained outage draft')
                             page.unroute(endpoint)
                             card.locator('[name=notes]').fill('Intentional retry after outage')
-                            expect(card.locator('[data-fuel-data-status]')).to_have_text('Saved',timeout=10000)
+                            expect(card.locator('[data-fuel-data-status]')).to_be_hidden(timeout=10000)
                             # A second authorized operator changes the same
                             # field before this request reaches the lock.
                             def concurrent(route):
@@ -139,7 +139,7 @@ class FuelerRedesignBrowserTest(unittest.TestCase):
                             with F.app.app_context():self.assertEqual(db.session.get(NeoScorpionFuelWorkState,int(wid)).notes,'Other operator committed')
                             page.unroute(endpoint)
                             card.locator('[name=notes]').fill('Reviewed new intentional value')
-                            expect(card.locator('[data-fuel-data-status]')).to_have_text('Saved',timeout=10000)
+                            expect(card.locator('[data-fuel-data-status]')).to_be_hidden(timeout=10000)
                             # A slow save must not disable typing or replace a
                             # newer draft with the older response.
                             from app.neonodes.neoscorpion import routes
@@ -150,7 +150,7 @@ class FuelerRedesignBrowserTest(unittest.TestCase):
                                 card.locator('[name=notes]').fill('Older in-flight value')
                                 expect(card.locator('[data-fuel-data-status]')).to_have_text('Saving…',timeout=10000)
                                 card.locator('[name=notes]').fill('Newer value during save')
-                                expect(card.locator('[data-fuel-data-status]')).to_have_text('Saved',timeout=15000)
+                                expect(card.locator('[data-fuel-data-status]')).to_be_hidden(timeout=15000)
                             expect(card.locator('[name=notes]')).to_be_focused()
                             with F.app.app_context():self.assertEqual(db.session.get(NeoScorpionFuelWorkState,int(wid)).notes,'Newer value during save')
                             wait_for_fuel_saved(card)

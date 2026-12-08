@@ -617,7 +617,7 @@
             return;
         }
         status.dataset.state = state || "";
-        window.NeoFormFeedback.status(status, message, state === "saved" ? "success" : "");
+        window.NeoFormFeedback.status(status, message, state === "error" ? "error" : "");
     };
 
     const updatePullFormCompleteState = () => {
@@ -664,7 +664,7 @@
 
         if (!applySnapshot) {
             setCardError(card, "");
-            setCardStatus(card, "SAVED", "saved");
+            setCardStatus(card, "");
             return;
         }
         window.neoErmacApplyDoorCardState?.(
@@ -677,7 +677,7 @@
         );
 
         setCardError(card, "");
-        setCardStatus(card, "SAVED", "saved");
+        setCardStatus(card, "");
         updatePullFormCompleteState();
     };
 
@@ -780,7 +780,7 @@
             }
         } catch (_reconciliationError) {
             setCardError(card, "");
-            setCardStatus(card, "SAVED - VIEW WILL REFRESH", "saved");
+            setCardStatus(card, "The view could not update. Check the current values before editing again.", "error");
         }
         if (fieldWrite.queued && (Boolean(toggle.checked) !== submitted.no_pull
             || (toggle.checked ? '' : input.value.trim()) !== submitted.value)) {

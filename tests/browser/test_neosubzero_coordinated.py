@@ -57,12 +57,12 @@ class CoordinatedDuccBrowserTest(unittest.TestCase):
             with page.expect_response(lambda r:r.url.endswith('/neosubzero/truck') and r.request.method=='POST') as assigned:
                 team.locator('[name="truck_number"]').select_option('TV-101')
             self.assertEqual(assigned.value.status,200)
-            expect(page.locator('[data-ucc-feedback]')).to_contain_text('truck saved')
+            expect(page.locator('[data-ucc-feedback]')).to_be_hidden()
             expect(team.locator('[data-ucc-assignment-form][data-current-person-id="%s"]' % case.people[0])).to_have_count(1)
             with page.expect_response(lambda r:r.url.endswith('/neosubzero/ucc') and r.request.method=='POST') as assigned:
                 team.locator('[name="team_role"][value="flyer"]').locator('xpath=ancestor::form').locator('select').select_option(str(employee_id))
             self.assertEqual(assigned.value.status,200)
-            expect(page.locator('[data-ucc-feedback]')).to_contain_text('saved')
+            expect(page.locator('[data-ucc-feedback]')).to_be_hidden()
             expect(team.locator('.ucc-legacy-save:visible')).to_have_count(0)
             expect(page.locator('[data-ucc-ramp="Alpha"] [data-ucc-queue-position]')).to_have_count(4)
             expect(page.locator('[data-ucc-ramp="Alpha"] [data-ucc-deice-pad] .ucc-pad-outline')).to_be_visible()

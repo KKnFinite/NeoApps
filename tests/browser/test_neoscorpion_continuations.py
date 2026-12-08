@@ -191,7 +191,7 @@ class ContinuationBrowserTest(unittest.TestCase):
                         trucks=dispatch.locator('[data-dispatch-collapse="trucks"]')
                         if trucks.get_attribute('aria-expanded')=='false':trucks.click();expect(dispatch.locator('[data-dispatch-section="trucks"]')).to_be_visible()
                         trucks.click();expect(dispatch.locator('[data-dispatch-section="trucks"]')).to_be_hidden()
-                        expect(dispatch.locator('[data-dispatch-preference-status]').first).to_have_text('SAVED')
+                        expect(dispatch.locator('[data-dispatch-preference-status]').first).to_be_hidden()
                         dispatch.locator('[data-operational-board-toggle]:visible').click()
                         expect(dispatch.locator('[data-dispatch-section="trucks"]')).to_be_visible()
                         dispatch.screenshot(path=str(F.evidence/f'continuation-{engine.name}-board.png'),full_page=True)

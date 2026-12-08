@@ -33,7 +33,7 @@
         const item = counter.closest('[data-attendance-summary-item]');
         if (item) item.hidden = !value;
       }
-      status(notice, 'Saved.', 'success');
+      status(notice, '');
     } catch (error) {
       status(notice, `Not saved. ${error.message || 'Reload to verify current attendance.'}`, 'error');
     } finally {

@@ -85,7 +85,8 @@
           if (input) input.value = String(displayValue || '');
           delete root.dataset.rainOverrideDirty;
           root._rainPendingClear = null;
-          note(root, action === 'reset' ? 'Reset saved.' : (action === 'clear' ? 'Cleared.' : 'Saved.'), 'success');
+          if (action === 'reset') note(root, 'Reset to source value.', 'success');
+          else note(root, '');
           root.querySelector('[data-rain-override-message]').title = payload.sync_detail || '';
         }
       } catch (error) {

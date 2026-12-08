@@ -357,9 +357,9 @@ class CompactRainBrowserTest(unittest.TestCase):
                     expect(control).to_have_attribute("aria-invalid", "true")
                     self.assertGreaterEqual(receipt.bounding_box()["y"], control.bounding_box()["y"])
                     self.assertEqual(self.save(page, field, "1234")["value"], "12:34")
-                    expect(receipt).to_have_text("Saved.")
-                    expect(receipt).to_have_css("color", "rgb(162, 242, 196)")
-                    self.assertGreaterEqual(receipt.bounding_box()["y"], control.bounding_box()["y"] + control.bounding_box()["height"])
+                    expect(control).to_have_value("12:34")
+                    expect(receipt).to_be_hidden()
+                    expect(receipt).to_be_empty()
 
     def test_google_refresh_populates_empty_protects_drafts_and_active_override(self):
         browser = self.fixture.pw.chromium.launch(headless=True)
