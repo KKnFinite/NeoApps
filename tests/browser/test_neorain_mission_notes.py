@@ -168,15 +168,16 @@ class NeoRainMissionNotesBrowserTest(unittest.TestCase):
                     with self.env.app.app_context():
                         db.session.get(SortDateOperation, operation_id).archived_at_utc = datetime(2026, 12, 8, 11)
                         db.session.commit()
-                    for tab in ("rainrock", "daily-briefing"):
-                        self.env().ready(page, f"/neorain/reports?tab={tab}&operation_id={operation_id}")
-                        expect(page.get_by_text("Historical Sort", exact=True)).to_be_visible()
-                        expect(report_filter).to_have_attribute("aria-pressed", "true")
-                        expect(page.locator("[data-auto-state-url]")).to_have_count(0)
-                        if tab == "rainrock":
-                            expect(cancelled).to_be_hidden()
-                        else:
-                            expect(preview).not_to_contain_text(cancellation)
+                    with patch("app.neonodes.neorain.routes.current_neorain_outbound_operation", return_value=None):
+                        for tab in ("rainrock", "daily-briefing"):
+                            self.env().ready(page, f"/neorain/reports?tab={tab}&operation_id={operation_id}")
+                            expect(page.get_by_text("Historical Sort", exact=True)).to_be_visible()
+                            expect(report_filter).to_have_attribute("aria-pressed", "true")
+                            expect(page.locator("[data-auto-state-url]")).to_have_count(0)
+                            if tab == "rainrock":
+                                expect(cancelled).to_be_hidden()
+                            else:
+                                expect(preview).not_to_contain_text(cancellation)
                 finally:
                     with self.env.app.app_context():
                         db.session.get(SortDateOperation, operation_id).archived_at_utc = None
