@@ -469,8 +469,11 @@ class NeoSubZeroUccTest(unittest.TestCase):
         set_staffing_person_qualification(self.callout, DEICE_QUALIFICATION_KEY, False, qualification=qualification)
         db.session.commit()
         self.assertEqual(slot.person_id, self.callout.id)
-        self.assertFalse(self.callout_row.active)
-        self.assertEqual(self.callout_row.removal_reason, "qualification")
+        self.assertTrue(self.callout_row.active)
+        self.assertIsNone(self.callout_row.removal_reason)
+        with self.assertRaisesRegex(NeoSubZeroUccError, "Deice-qualified"):
+            set_neosubzero_ucc_assignment(self.operation, "Alpha", 2, "driver", self.callout)
+        self.assertEqual(slot.person_id, self.callout.id)
 
     def test_grid_reuse_is_bound_to_the_current_session_and_authorized_representation(self):
         client = self.app.test_client()

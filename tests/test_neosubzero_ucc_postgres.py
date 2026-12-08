@@ -87,6 +87,38 @@ class UccPostgresTest(unittest.TestCase):
         db.session.commit()
         self.assertNotEqual(fixtures.neosubzero_ucc_revision(f.gateway, f.operation), before)
 
+    def test_direct_crew_edits_reject_revoked_permanent_employee_in_every_group(self):
+        f = self.fixture
+        actor = f._user("qualification-editor", "simulator")
+        client = f.app.test_client()
+        f._login(client, actor)
+        stale_slot = set_neosubzero_ucc_assignment(f.operation, "Alpha", 1, "driver", f.permanent)
+        db.session.commit()
+        fixtures.set_staffing_person_qualification(f.permanent, "deice", False)
+        db.session.commit()
+
+        from app.services.neosubzero_ucc import EARLY_OUT, UCC_STAFFING_SECTIONS
+
+        with patch("app.neonodes.neosubzero.routes.current_neosubzero_operation", return_value=f.operation):
+            for ramp in UCC_STAFFING_SECTIONS:
+                for role in ("driver", "flyer"):
+                    response = client.post("/neosubzero/ucc", data={
+                        "operation_id": f.operation.id, "ramp": ramp, "position_number": 2,
+                        "team_role": role, "person_id": f.permanent.id, "expected_version": "",
+                        **({"source_assignment_id": stale_slot.id, "source_expected_version": fixtures.entity_version(stale_slot)}
+                           if ramp != EARLY_OUT else {}),
+                    }, headers={"X-UCC-Request": "1"})
+                    self.assertEqual(response.status_code, 409)
+                    self.assertIn("Deice-qualified", response.json["error"])
+
+        db.session.refresh(stale_slot)
+        self.assertEqual(stale_slot.person_id, f.permanent.id)
+        crew = neosubzero_ucc_context(f.gateway, f.operation)
+        self.assertNotIn(f.permanent.id, {row["person"].id for row in crew["staffing_pool"]})
+        set_neosubzero_ucc_assignment(f.operation, "Alpha", 1, "driver", None, assignment=stale_slot)
+        db.session.commit()
+        self.assertIsNone(stale_slot.person_id)
+
     def test_simultaneous_whole_unit_moves_have_exactly_one_winner(self):
         from app.models import NeoSubZeroTruck
         f = self.fixture

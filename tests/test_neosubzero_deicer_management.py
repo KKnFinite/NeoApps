@@ -12,7 +12,7 @@ from app.models import (
 )
 from app.services.live_collaboration import entity_version
 from app.services.neostaffing import deice_attendance_originals, save_employee_editor
-from app.services.neosubzero_staffing import neosubzero_callout_context
+from app.services.neosubzero_staffing import neosubzero_callout_context, set_staffing_person_qualification
 from app.services.neosubzero_trucks import manage_truck
 from app.services.neosubzero_ucc import neosubzero_ucc_context
 from tests import test_neosubzero_ucc as fixtures
@@ -115,6 +115,8 @@ class DeicerManagementTest(unittest.TestCase):
             self.assertEqual(client.post("/neosubzero/truck", headers=headers,
                                          data={**truck_data, "ramp": "Alpha"}).status_code, 409)
             permanent_person = self.people[0]
+            set_staffing_person_qualification(permanent_person, "deice", True)
+            db.session.commit()
             for ramp, person in (("Early Out", permanent_person), ("Alpha", permanent_person), ("Remote", self.candidate)):
                 response = client.post("/neosubzero/ucc", headers=headers, data={
                     "operation_id": operation.id, "person_id": person.id, "position_number": 1,
@@ -148,7 +150,7 @@ class DeicerManagementTest(unittest.TestCase):
             })
             self.assertFalse(authorization.active)
             self.assertEqual([item["action"] for item in authorization.change_history], ["grant", "revoke"])
-            self.assertFalse(callout.active)
+            self.assertTrue(callout.active)
             self.assertEqual(NeoSubZeroUccAssignment.query.filter_by(person_id=self.candidate.id).count(), 1)
 
             viewer = f._user("deice-viewer", "watcher")

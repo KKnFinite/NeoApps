@@ -109,7 +109,7 @@ def neosubzero_ucc_context(gateway, operation):
     staffing = subzero_staffing_snapshot(
         operation, attendance_person_ids={row.person_id for row in assignment_rows if row.person_id},
     )
-    staffing_pool = staffing["staffing_pool"]
+    staffing_pool = staffing["ducc_staffing_pool"]
     recorded_attendance = staffing["recorded_attendance"]
     available_people = {
         item["person"].id: item for item in staffing_pool
@@ -770,7 +770,7 @@ def _validate_available_person(operation, person):
     if active is None:
         raise NeoSubZeroUccError("Choose an active employee.")
     eligible_ids = {
-        item["person"].id for item in current_subzero_staffing_pool(operation)
+        item["person"].id for item in current_subzero_staffing_pool(operation, qualified_only=True)
     }
     if person.id not in eligible_ids:
         raise NeoSubZeroUccError("Choose an available Deice-qualified employee.")
