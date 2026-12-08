@@ -97,8 +97,17 @@ def _sqlite_rebuild(tables):
                     ddl=re.sub(r',\s*\)\s*$', '\n)', ddl)
                 elif table in {"neosubzero_ucc_assignments", "neosubzero_ucc_truck_assignments"}:
                     ddl, count = re.subn(r"(ramp IN \([^)]*'Echo')\)", r"\1, 'Early Out')", ddl)
-                    if count != 1:
+                    if count != 1 and "'Early Out'" not in ddl:
                         raise RuntimeError("Unrecognized NeoSubZero UCC ramp constraint.")
+                    if table == "neosubzero_ucc_assignments" and "ck_neosubzero_ucc_assignment_slot" not in ddl:
+                        from app.models.neosubzero_ucc_assignment import UCC_CREW_SLOT_RULE
+                        ddl, position = re.subn(
+                            r"CONSTRAINT ck_neosubzero_ucc_assignment_position CHECK \(position_number BETWEEN 1 AND 4\)",
+                            f"CONSTRAINT ck_neosubzero_ucc_assignment_slot CHECK ({UCC_CREW_SLOT_RULE})", ddl,
+                        )
+                        ddl, role = re.subn(r",\s*CONSTRAINT ck_neosubzero_ucc_assignment_role CHECK \(team_role IN \('driver', 'flyer'\)\)", "", ddl)
+                        if (position, role) != (1, 1):
+                            raise RuntimeError("Unrecognized NeoSubZero UCC crew constraints.")
                     ddl = re.sub(r',?\s*CONSTRAINT uq_neosubzero_ucc_operation_person\s+UNIQUE\s*\([^)]*\)\s*,?', ',', ddl)
                     ddl = re.sub(r',\s*\)\s*$', '\n)', ddl)
                 else:

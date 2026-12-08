@@ -898,8 +898,8 @@ def sync_database_schema(app):
     sync_staffing_assignment_schema()
     from app.services.neosubzero_release2_schema import sync_release2_schema
     sync_release2_schema()
-    from app.services.neosubzero_schema import _upgrade_ucc_early_out
-    _upgrade_ucc_early_out(db.session.connection())
+    from app.services.neosubzero_schema import upgrade_ucc_staffing_slots
+    upgrade_ucc_staffing_slots(db.session.connection())
     sync_neorain_delay_info_schema(db.session.connection())
     db.session.flush()
 

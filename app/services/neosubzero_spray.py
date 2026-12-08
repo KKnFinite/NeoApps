@@ -209,11 +209,11 @@ def current_user_ucc_assignment(operation, user):
     eligible_ids = {row["person"].id for row in current_subzero_staffing_pool(operation)}
     if person.id not in eligible_ids:
         return None
-    from app.services.neosubzero_ucc import EARLY_OUT
+    from app.services.neosubzero_ucc import EARLY_OUT, UCC_ROLES
     return (
         NeoSubZeroUccAssignment.query.options(joinedload(NeoSubZeroUccAssignment.person))
         .filter_by(sort_date_operation_id=operation.id, person_id=person.id)
-        .filter(NeoSubZeroUccAssignment.ramp != EARLY_OUT)
+        .filter(NeoSubZeroUccAssignment.ramp != EARLY_OUT, NeoSubZeroUccAssignment.team_role.in_(UCC_ROLES))
         .one_or_none()
     )
 

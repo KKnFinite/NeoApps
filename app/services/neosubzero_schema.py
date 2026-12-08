@@ -1,6 +1,7 @@
 from sqlalchemy import inspect, text
 
 from app.extensions import db
+from app.models.neosubzero_ucc_assignment import UCC_CREW_SLOT_RULE
 from app.models import (
     NeoSubZeroDepartureDeiceEvent,
     NeoSubZeroCalloutAssignment,
@@ -88,6 +89,7 @@ NEOSUBZERO_TABLES = (
 )
 
 
+
 def _missing_tables(connection):
     inspector = inspect(connection)
     return tuple(table for table in NEOSUBZERO_TABLES if not inspector.has_table(table.name))
@@ -130,6 +132,8 @@ def verify_neosubzero_schema_contract(connection):
     from app.services.neosubzero_release2_schema import verify_release2_contract
     verify_release2_contract(connection)
     _verify_ucc_early_out(connection)
+    if not _has_ucc_marshaller_slot(inspector):
+        raise RuntimeError("NeoSubZero UCC Marshaller slot constraint is missing.")
     from app.services.frost_schema import verify
     verify(connection)
 
@@ -173,6 +177,25 @@ def _upgrade_ucc_early_out(connection):
     _verify_ucc_early_out(connection)
 
 
+def _has_ucc_marshaller_slot(inspector):
+    checks = inspector.get_check_constraints(NeoSubZeroUccAssignment.__tablename__)
+    names = {check["name"] for check in checks}
+    return ("ck_neosubzero_ucc_assignment_slot" in names
+            and not names.intersection({"ck_neosubzero_ucc_assignment_position", "ck_neosubzero_ucc_assignment_role"}))
+
+
+def upgrade_ucc_staffing_slots(connection):
+    _upgrade_ucc_early_out(connection)
+    if _has_ucc_marshaller_slot(inspect(connection)):
+        return
+    connection.execute(text(
+        "ALTER TABLE neosubzero_ucc_assignments "
+        "DROP CONSTRAINT IF EXISTS ck_neosubzero_ucc_assignment_position, "
+        "DROP CONSTRAINT IF EXISTS ck_neosubzero_ucc_assignment_role, "
+        f"ADD CONSTRAINT ck_neosubzero_ucc_assignment_slot CHECK ({UCC_CREW_SLOT_RULE})"
+    ))
+
+
 def sync_sqlite_ucc_early_out():
     """Preserve existing local rows while updating SQLite's inline constraints."""
     from app.services.neosubzero_release2_schema import _sqlite_rebuild
@@ -187,6 +210,8 @@ def sync_sqlite_ucc_early_out():
         if any("Early Out" not in check["sqltext"] for check in inspector.get_check_constraints(table)
                if check["name"] in {"ck_neosubzero_ucc_assignment_ramp", "ck_neosubzero_ucc_truck_ramp"})
     ]
+    if tables[0] not in legacy_tables and not _has_ucc_marshaller_slot(inspector):
+        legacy_tables.append(tables[0])
     if legacy_tables:
         db.session.commit()
         _sqlite_rebuild(legacy_tables)
@@ -228,7 +253,7 @@ def ensure_neosubzero_pretreat_table(app):
                         f"ADD COLUMN {column_name} {column_type}"
                     )
                 )
-            _upgrade_ucc_early_out(connection)
+            upgrade_ucc_staffing_slots(connection)
             db.session.commit()
             from app.services.neosubzero_release2_schema import sync_release2_schema
             sync_release2_schema()

@@ -258,6 +258,99 @@ class UccPostgresTest(unittest.TestCase):
                     db.session.flush()
         self.assertEqual(NeoSubZeroUccAssignment.query.filter_by(person_id=slot.person_id).count(), 2)
 
+    def test_marshaller_upgrade_and_seven_independent_scoped_slots(self):
+        from sqlalchemy.exc import IntegrityError
+        from app.models import NeoSubZeroUccAssignment
+        from app.services.neosubzero_ucc import UCC_STAFFING_SECTIONS
+
+        f = self.fixture
+        retained = set_neosubzero_ucc_assignment(f.operation, "Alpha", 1, "driver", f.permanent)
+        db.session.commit()
+        original = (retained.id, retained.person_id, retained.updated_at)
+        db.session.remove()
+        with db.engine.begin() as connection:
+            connection.execute(text("""ALTER TABLE neosubzero_ucc_assignments
+                DROP CONSTRAINT ck_neosubzero_ucc_assignment_slot,
+                ADD CONSTRAINT ck_neosubzero_ucc_assignment_position CHECK (position_number BETWEEN 1 AND 4),
+                ADD CONSTRAINT ck_neosubzero_ucc_assignment_role CHECK (team_role IN ('driver', 'flyer'))"""))
+        with patch.dict(f.app.config, {"TESTING": False}):
+            self.assertTrue(ensure_neosubzero_pretreat_table(f.app))
+            self.assertTrue(ensure_neosubzero_pretreat_table(f.app))
+        retained = db.session.get(NeoSubZeroUccAssignment, original[0])
+        self.assertEqual((retained.id, retained.person_id, retained.updated_at), original)
+        operation = retained.operation
+        area = retained.person.work_assignments[0].work_area
+        for index, ramp in enumerate(UCC_STAFFING_SECTIONS):
+            person = f._person(f"MARSHAL-{index}", "Deice", f"Marshaller{index}", area)
+            fixtures.set_staffing_person_qualification(person, "deice", True)
+            set_neosubzero_ucc_assignment(operation, ramp, 0, "marshaller", person)
+        db.session.commit()
+        assignments = NeoSubZeroUccAssignment.query.filter_by(team_role="marshaller").all()
+        self.assertCountEqual([row.ramp for row in assignments], UCC_STAFFING_SECTIONS)
+        self.assertEqual(len({row.person_id for row in assignments}), 7)
+        for position, role in ((1, "marshaller"), (0, "driver"), (0, "flyer")):
+            with self.assertRaises(IntegrityError):
+                with db.session.begin_nested():
+                    db.session.add(NeoSubZeroUccAssignment(
+                        sort_date_operation_id=operation.id, ramp="Echo", position_number=position, team_role=role,
+                    ))
+                    db.session.flush()
+        with self.assertRaises(NeoSubZeroUccError):
+            set_neosubzero_ucc_assignment(operation, "Bravo", 0, "marshaller", retained.person)
+        new_sort = SortDateOperation(gateway=operation.gateway, gateway_code=operation.gateway_code,
+             sort_name="night", sort_date=operation.sort_date.replace(day=operation.sort_date.day - 1))
+        db.session.add(new_sort)
+        db.session.flush()
+        self.assertFalse(neosubzero_ucc_context(operation.gateway, new_sort)["ramps"][0]["marshaller"]["person"])
+        self.assertEqual(NeoSubZeroUccAssignment.query.filter_by(team_role="marshaller").count(), 7)
+
+    def test_marshaller_mutations_keep_qualification_permissions_and_sort_fences(self):
+        from app.models import NeoSubZeroUccAssignment
+        from app.services.live_collaboration import entity_version
+
+        f = self.fixture
+        client = f.app.test_client()
+        editor = f._user("marshaller-editor", "simulator")
+        viewer = f._user("marshaller-viewer", "watcher")
+        headers = {"X-UCC-Request": "1"}
+        payload = dict(operation_id=f.operation.id, ramp="Remote", position_number=0,
+                       team_role="marshaller", person_id=f.callout.id, expected_version="")
+        with patch("app.neonodes.neosubzero.routes.current_neosubzero_operation", return_value=f.operation):
+            f._login(client, viewer)
+            self.assertEqual(client.post("/neosubzero/ucc", data=payload, headers=headers).status_code, 403)
+            f._login(client, editor)
+            self.assertEqual(client.post("/neosubzero/ucc", data=payload, headers=headers).status_code, 200)
+            slot = NeoSubZeroUccAssignment.query.filter_by(team_role="marshaller").one()
+            self.assertEqual(slot.assigned_by_user_id, editor.id)
+            self.assertIsNotNone(slot.assigned_at)
+            for changed in (dict(person_id=""), dict(operation_id=f.operation.id + 1)):
+                rejected = client.post("/neosubzero/ucc", data={**payload, **changed}, headers=headers)
+                self.assertEqual(rejected.status_code, 409)
+            fixtures.set_staffing_person_qualification(f.permanent, "deice", False)
+            db.session.commit()
+            current = {**payload, "expected_version": entity_version(slot)}
+            rejected = client.post("/neosubzero/ucc", data={**current, "person_id": f.permanent.id}, headers=headers)
+            self.assertEqual(rejected.status_code, 409)
+            self.assertIn("Deice-qualified", rejected.json["error"])
+            self.assertEqual(slot.person_id, f.callout.id)
+            self.assertEqual(client.post("/neosubzero/ucc", data={**current, "person_id": ""}, headers=headers).status_code, 200)
+            self.assertIsNone(slot.person_id)
+
+    def test_competing_marshaller_posts_share_the_crew_version_fence(self):
+        f = self.fixture
+        people = (f.permanent.id, f.callout.id)
+        from app.models import NeoSubZeroUccAssignment, StaffingPerson
+
+        def assign(index, operation):
+            if NeoSubZeroUccAssignment.query.filter_by(sort_date_operation_id=operation.id,
+                   ramp="Alpha", position_number=0, team_role="marshaller").first():
+                raise NeoSubZeroUccError("Occupied slot")
+            set_neosubzero_ucc_assignment(operation, "Alpha", 0, "marshaller",
+                                           db.session.get(StaffingPerson, people[index]))
+
+        self.assertCountEqual(self.race(assign), ["saved", "conflict"])
+        self.assertEqual(NeoSubZeroUccAssignment.query.filter_by(team_role="marshaller").count(), 1)
+
     def test_same_registered_truck_cannot_win_two_concurrent_positions(self):
         from app.services.neosubzero_trucks import manage_truck
         from app.services.neosubzero_spray import set_neosubzero_ucc_truck, NeoSubZeroSprayError

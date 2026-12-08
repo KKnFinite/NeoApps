@@ -116,8 +116,8 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/neoermac_view_outbound.css', v=config.STATIC_ASSET_VERSION, ui='ermac-verified-pulls-1') }}">
     {% endif %}
     {% if request.blueprint == 'neosubzero' %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/neosubzero_workspace.css', v='shared-sidebar-logo-105') }}">
-    {% if request.endpoint == 'neosubzero.ucc' %}<link rel="stylesheet" href="{{ url_for('static', filename='css/neosubzero_ducc_desktop.css', v='subzero-fields-191') }}">{% endif %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/neosubzero_workspace.css', v='ducc-scroll-230') }}">
+    {% if request.endpoint == 'neosubzero.ucc' %}<link rel="stylesheet" href="{{ url_for('static', filename='css/neosubzero_ducc_desktop.css', v='ducc-229-230') }}">{% endif %}
     {% endif %}
     {% if uses_operational_shell and operational_shell_supports_board_view %}
     <script nonce="{{ csp_nonce() }}">

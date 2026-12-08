@@ -24,6 +24,7 @@ from app.models import (
     MotherBrainParkingSettings,
     StaffingPerson,
 )
+from app.models.neosubzero_ucc_assignment import MARSHALLER_POSITION, MARSHALLER_ROLE
 from app.services.live_collaboration import entity_version
 from app.services.memory_diagnostics import memory_diagnostics
 from app.services.neosubzero_staffing import current_subzero_staffing_pool, subzero_staffing_snapshot
@@ -125,24 +126,25 @@ def neosubzero_ucc_context(gateway, operation):
         item["visual_label"] = _visual_label(item["visual_state"])
         rows_by_ramp[ramp].append(item)
 
+    def crew_slot(ramp, position, role):
+        assignment = assignment_by_slot.get((ramp, position, role))
+        person = assignment.person if assignment else None
+        attendance = recorded_attendance.get(person.id) if person else None
+        return {
+            "assignment": assignment,
+            "person": person,
+            "version": entity_version(assignment),
+            "available": bool(person and person.id in available_people),
+            "attendance_display": (
+                "unmarked" if not attendance or attendance.status in {"", "unmarked"}
+                else "here" if attendance.status == "here" else "unavailable"
+            ),
+        }
+
     def staffing_slots(ramp):
         slots = []
         for position in UCC_POSITIONS:
-            roles = {}
-            for role in UCC_ROLES:
-                assignment = assignment_by_slot.get((ramp, position, role))
-                person = assignment.person if assignment else None
-                attendance = recorded_attendance.get(person.id) if person else None
-                roles[role] = {
-                    "assignment": assignment,
-                    "person": person,
-                    "version": entity_version(assignment),
-                    "available": bool(person and person.id in available_people),
-                    "attendance_display": (
-                        "unmarked" if not attendance or attendance.status in {"", "unmarked"}
-                        else "here" if attendance.status == "here" else "unavailable"
-                    ),
-                }
+            roles = {role: crew_slot(ramp, position, role) for role in UCC_ROLES}
             truck = truck_by_position.get((ramp, position))
             slots.append(
                 {
@@ -199,6 +201,7 @@ def neosubzero_ucc_context(gateway, operation):
                 "active_conflicts": tuple((active if pad is None else []) + pad_reviews),
                 "unverified_finishes": tuple(row for row in aircraft if _is_unverified_finish(row)) if ramp in UCC_RAMP_ORDER else (),
                 "slots": staffing_slots(ramp),
+                "marshaller": crew_slot(ramp, MARSHALLER_POSITION, MARSHALLER_ROLE),
             }
         )
     assignment_index = {"regular": {}, "early": {}}
@@ -217,7 +220,9 @@ def neosubzero_ucc_context(gateway, operation):
         "fluid_settings": fluid_settings,
         "staffing_version": ucc_staffing_version(operation),
         "assignment_index": assignment_index,
-        "early_out": {"name": EARLY_OUT, "slots": staffing_slots(EARLY_OUT)},
+        "early_out": {"name": EARLY_OUT, "slots": staffing_slots(EARLY_OUT),
+                      "marshaller": crew_slot(EARLY_OUT, MARSHALLER_POSITION, MARSHALLER_ROLE)},
+        "marshaller_position": MARSHALLER_POSITION,
         "whos_left": tuple(row for row in staffing_pool if str(row["person"].id) not in assignment_index["regular"]),
         "detached_units": (),  # Remote teams are now always in the visible roster.
     }
@@ -752,7 +757,9 @@ def _validated_slot(operation, ramp, position_number, team_role, assignment):
         position = int(position_number)
     except (TypeError, ValueError) as exc:
         raise NeoSubZeroUccError("Choose a valid treatment position.") from exc
-    if ramp not in UCC_STAFFING_SECTIONS or position not in UCC_POSITIONS or role not in UCC_ROLES:
+    valid_slot = (position == MARSHALLER_POSITION if role == MARSHALLER_ROLE
+                  else role in UCC_ROLES and position in UCC_POSITIONS)
+    if ramp not in UCC_STAFFING_SECTIONS or not valid_slot:
         raise NeoSubZeroUccError("Choose a valid UCC staffing slot.")
     if assignment is not None and (
         assignment.sort_date_operation_id != operation.id
