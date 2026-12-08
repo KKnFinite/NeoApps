@@ -47,8 +47,13 @@ class SektorUIPassTest(unittest.TestCase):
                 fixture().login(page)
                 fixture().ready(page, '/neosektor/tunnel-conductor')
                 wave = page.locator('[data-tunnel-wave-input]:visible').first
-                wave.evaluate('(input) => { input.value = "7"; input.dispatchEvent(new Event("change", {bubbles: true})); }')
-                expect(wave.locator('xpath=following-sibling::*[1]')).to_have_css('color', 'rgb(162, 242, 196)')
+                wave_row = wave.locator("..")
+                before = wave_row.bounding_box()["height"]
+                with page.expect_response(lambda r: r.url.endswith('/tunnel-conductor/wave') and r.status == 200):
+                    wave.evaluate('(input) => { input.value = "7"; input.dispatchEvent(new Event("change", {bubbles: true})); }')
+                expect(wave).to_have_value('7')
+                expect(wave_row.locator('[data-feedback-state="success"]')).to_have_count(0)
+                self.assertAlmostEqual(wave_row.bounding_box()["height"], before, delta=1)
                 page.route('**/tunnel-conductor/wave', lambda route: route.fulfill(status=400,
                     json={'ok': False, 'error': 'Rejected fixture update.'}))
                 with page.expect_response(lambda r: r.url.endswith('/tunnel-conductor/wave') and r.status == 400):
@@ -57,18 +62,41 @@ class SektorUIPassTest(unittest.TestCase):
                 expect(rejected).to_have_css('color', 'rgb(255, 176, 184)')
                 expect(rejected).to_contain_text('Entered: 8.')
                 page.unroute('**/tunnel-conductor/wave')
+                page.route('**/tunnel-conductor/wave', lambda route: route.abort("failed"))
+                wave.evaluate('(input) => { input.value = "9"; input.dispatchEvent(new Event("change", {bubbles: true})); }')
+                expect(rejected).to_contain_text("Left to arrive update failed")
+                page.unroute('**/tunnel-conductor/wave')
+                bay = page.locator('[data-discharge-status]:visible').first
+                card = bay.locator("..")
+                baseline = card.bounding_box()["height"]
+                bay_label = "Empty" if bay.input_value() != "0" else "Overflowing"
+                with page.expect_response(lambda r: '/tunnel-conductor/ballmat' in r.url and r.ok):
+                    bay.press("Home" if bay_label == "Empty" else "End")
+                expect(card.locator("strong")).to_have_text(bay_label)
+                expect(card.locator('[data-feedback-state="success"]')).to_have_count(0)
+                self.assertAlmostEqual(card.bounding_box()["height"], baseline, delta=1)
 
-                fixture().ready(page, '/neosektor/ebm')
-                count = page.locator('[data-bm-input][data-bm-value="first:total"]' if width < 900
-                                     else '[data-ballmat-side="east"] [data-wave-count]').first
+                for side, path in (("east", "ebm"), ("west", "wbm")):
+                    fixture().ready(page, f'/neosektor/{path}')
+                    count = page.locator('[data-bm-input][data-bm-value="first:total"]' if width < 900
+                                         else f'[data-ballmat-side="{side}"] [data-wave-count]').first
+                    before = count.locator("..").bounding_box()["height"]
+                    if width < 900:
+                        count.fill('-1')
+                        count.blur()
+                        expect(count.locator('xpath=following-sibling::*[1]')).to_have_css('color', 'rgb(255, 176, 184)')
+                        expect(count).to_have_value('-1')
+                    update_url = page.locator('#ballmat-operator').get_attribute('data-update-url')
+                    with page.expect_response(lambda r: update_url in r.url and r.request.method == 'POST' and r.ok):
+                        count.fill('5')
+                        count.blur()
+                    expect(count).to_have_value('5')
+                    expect(page.locator('#ballmat-operator [data-feedback-state="success"]')).to_have_count(0)
+                    self.assertAlmostEqual(count.locator("..").bounding_box()["height"], before, delta=1)
+
                 if width < 900:
-                    count.fill('-1')
-                    count.blur()
-                    expect(count.locator('xpath=following-sibling::*[1]')).to_have_css('color', 'rgb(255, 176, 184)')
-                    expect(count).to_have_value('-1')
-                count.fill('5')
-                count.blur()
-                expect(count.locator('xpath=following-sibling::*[1]')).to_have_css('color', 'rgb(162, 242, 196)')
+                    test_ballmat_spotters_mobile.BallmatMobileTest().request_and_approve_two_spotters(page, "west")
+                    expect(page.locator('#ballmat-operator [data-feedback-state="success"]')).to_have_count(0)
 
                 fixture().ready(page, f'/neosektor/discharge?request_id={request_id}')
                 send = page.locator('[data-discharge-send]')
