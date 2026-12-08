@@ -197,11 +197,15 @@ def briefing_context(operation, *, current=False, missions=None, facts=None):
 
 
 def briefing_payload(context):
-    return dict(briefing=format_briefing(context),
+    reports = dict(briefing=format_briefing(context),
         briefing_detailed=format_briefing(context, include_delay_details=True), fields=context['fields'])
+    if any(context[side].get('cancelled') for side in ('inbound', 'outbound')):
+        reports['briefing_active'] = format_briefing(context, hide_cancelled=True)
+        reports['briefing_active_detailed'] = format_briefing(context, include_delay_details=True, hide_cancelled=True)
+    return reports
 
 
-def format_briefing(context, *, include_delay_details=False):
+def format_briefing(context, *, include_delay_details=False, hide_cancelled=False):
     """Plain-text report projection; the default preserves the concise format."""
     operation, fields = context['operation'], context['fields']
     def value(key):
@@ -226,9 +230,10 @@ def format_briefing(context, *, include_delay_details=False):
                 result.append(line + details(row))
             else:
                 result.append(line + (' ' + row['codes'] if row['codes'] else ''))
-        for row in data.get('cancelled', []):
-            suffix = f" — {row['cancellation_notes']}" if row["cancellation_notes"] else ""
-            result.append(f"{row['flight']} — CANCELLED" + suffix)
+        if not hide_cancelled:
+            for row in data.get('cancelled', []):
+                suffix = f" — {row['cancellation_notes']}" if row["cancellation_notes"] else ""
+                result.append(f"{row['flight']} — CANCELLED" + suffix)
         if include_delay_details:
             for row in data.get('other', []):
                 result.append(row['flight'] + details(row))

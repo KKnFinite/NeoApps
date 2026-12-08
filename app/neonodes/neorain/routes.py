@@ -332,7 +332,9 @@ def _reports_payload(operation, current, tabs):
                 rainrock_html=render_template("neonodes/neorain/_rainrock_report.html",
                                               report=report, operation=operation) if report else None,
                 briefing=briefing["briefing"] if briefing else None,
-                briefing_detailed=briefing["briefing_detailed"] if briefing else None)
+                briefing_detailed=briefing["briefing_detailed"] if briefing else None,
+                briefing_active=briefing.get("briefing_active") if briefing else None,
+                briefing_active_detailed=briefing.get("briefing_active_detailed") if briefing else None)
 
 
 @bp.route("/reports/state")

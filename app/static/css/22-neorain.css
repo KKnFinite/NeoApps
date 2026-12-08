@@ -918,3 +918,28 @@ body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page="outbound
 .neorain-outbound-shell [data-rain-fuel-color="teal"] { color: #77ddd3; }
 .neorain-outbound-shell [data-rain-fuel-color="green"] { color: #94e0aa; }
 .neorain-outbound-shell [data-rain-fuel-color="red"] { color: #ff919c; }
+
+button.neorain-hide-cancelled {
+    border: 1px solid var(--neo-line, #52637a);
+    border-radius: 6px;
+    padding: 5px 9px;
+    min-height: 32px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: .75rem;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+button.neorain-hide-cancelled[aria-pressed="true"] {
+    border-color: #61bbff;
+    box-shadow: inset 0 -2px #61bbff;
+}
+
+body[data-rain-hide-cancelled] [data-neorain-cancelled="true"],
+body[data-rain-hide-cancelled] [data-neorain-cancelled="true"] + [data-neorain-delay-panel],
+body:not([data-rain-hide-cancelled]) .rainrock-no-active-flights {
+    display: none !important;
+}
