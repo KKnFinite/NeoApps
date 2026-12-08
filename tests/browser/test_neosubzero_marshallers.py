@@ -46,7 +46,8 @@ class MarshallerBrowserTest(unittest.TestCase):
                 set_neosubzero_ucc_assignment(operation, section, 0, "marshaller", person)
                 db.session.add(StaffingDailyAttendance(
                     person_id=person.id, sort_unit_id=night.id, attendance_date=operation.sort_date,
-                    sort_date_operation_id=operation.id, work_area_unit_id=area.id, status="here",
+                    sort_date_operation_id=operation.id, work_area_unit_id=area.id,
+                    status="call_in" if section == "Bravo" else "here",
                 ))
             db.session.commit()
 
@@ -144,6 +145,7 @@ class MarshallerBrowserTest(unittest.TestCase):
                 expect(tv).to_be_visible()
                 expect(tv.locator("[data-ucc-marshaller-display]")).to_have_count(7)
                 expect(tv.locator("[data-ucc-marshaller-display]").first).to_have_css("color", "rgb(146, 223, 166)")
+                expect(tv.locator("[data-ucc-marshaller-display]").nth(1)).to_have_css("color", "rgb(255, 156, 156)")
                 self.assertEqual(tv.evaluate("el => el.scrollWidth - el.clientWidth"), 0)
                 self.assertEqual(tv.evaluate("el => el.clientHeight"), 768)
                 page.screenshot(path=evidence / "tv-1366x768.png")
