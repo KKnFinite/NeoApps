@@ -116,14 +116,13 @@ class ScheduleWorkspaceBrowserTest(unittest.TestCase):
         self.assertEqual(posts, [])
         clock.fill("0430")
         clock.blur()
-        expect(status).to_have_text("SAVED")
+        expect(status).to_have_text("AUTO-SAVE READY")
         receipt = page.locator("label").filter(has=clock).locator('[data-feedback-state="success"]')
-        expect(receipt).to_have_text("SAVED")
-        expect(receipt).to_have_css("color", "rgb(162, 242, 196)")
+        expect(receipt).to_have_count(0)
         expect(clock).to_have_value("04:30")
         clock.fill("0500")
         clock.blur()
-        expect(status).to_have_text("SAVED")
+        expect(status).to_have_text("AUTO-SAVE READY")
 
         if width == 390:
             return
@@ -156,7 +155,8 @@ class ScheduleWorkspaceBrowserTest(unittest.TestCase):
         expect(card.locator("[data-delete-value='03:20']")).to_have_count(1)
         page.reload()
         card.locator("[data-delete-value='03:20']").click()
-        expect(status).to_have_text("SAVED")
+        expect(status).to_have_text("AUTO-SAVE READY")
+        expect(card.locator("[data-delete-value='03:20']")).to_have_count(0)
         page.reload()
         expect(card.locator("[data-delete-value='03:15'], [data-delete-value='03:20']")).to_have_count(0)
         expect(card.locator("[data-delete-value='01:20']")).to_have_count(1)

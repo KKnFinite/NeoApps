@@ -315,10 +315,10 @@
             receipt.className = "form-feedback form-feedback-field";
         }
         const placement = control?.isConnected && (control.closest("label") || control.closest("fieldset"));
-        if (state === "saved" || state === "error") {
+        if (state === "error") {
             if (placement) placement.append(receipt);
             else status.after(receipt);
-            window.NeoFormFeedback.status(receipt, message, state === "saved" ? "success" : "error");
+            window.NeoFormFeedback.status(receipt, message, "error");
             status.hidden = true;
         } else {
             window.NeoFormFeedback.status(receipt, "");
@@ -360,7 +360,7 @@
             updatePreviewMetrics(payload);
             markSpecialRowsSaved();
             clearDeleteMarkers();
-            if (submitted === editGeneration) setStatus("SAVED", "saved");
+            if (submitted === editGeneration) setStatus("AUTO-SAVE READY");
         } catch (error) {
             if (error.name === "AbortError") {
                 return;

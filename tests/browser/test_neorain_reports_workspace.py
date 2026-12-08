@@ -54,8 +54,8 @@ class ReportsWorkspaceBrowserTest(unittest.TestCase):
                 with page.expect_response(lambda r: "/reports/inputs" in r.url) as response:
                     briefing.click()
                 self.assertEqual(response.value.status, 200)
-                expect(feedback).to_have_text("Saved")
-                expect(feedback).to_have_css("color", "rgb(162, 242, 196)")
+                expect(feedback).to_be_hidden()
+                expect(feedback).to_be_empty()
                 expect(page.locator("#briefing-text")).to_contain_text(f"Volume Actual: {int(value):,}")
                 expect(page.locator("[data-rainrock-value=actual_volume]")).to_have_text(f"{int(value):,}")
                 expect(page.locator("[name=operation_id]")).to_have_value(str(host.operation_id))

@@ -51,7 +51,7 @@ class VisitLifecycleBrowserTest(unittest.TestCase):
                                 if actual is not None:card.locator(f'[name="actual_{code}"]').fill('0' if code=='ctr' else str(actual))
                             card.locator('[name="transfer_fuel_gallons"]').fill(str(transfer))
                             wait_for_fuel_saved(card)
-                            expect(card.locator('[data-fuel-data-status]')).to_contain_text('Saved')
+                            expect(card.locator('[data-fuel-data-status]')).to_be_hidden()
                         def verify_current():
                             d.bring_to_front();button=row.locator('button[formaction$="/fuel-dispatch/complete"]')
                             expect(button).to_have_count(1,timeout=10000);button.click()

@@ -73,6 +73,8 @@
         return (control, message, state) => {
             if (!control) return;
             clear(control);
+            // Routine operational saves only dismiss stale error feedback.
+            if (state === "success") return;
             if (state === "error" && control.matches('input, select, textarea')) {
                 fieldErrors().mark(control, message);
                 return;

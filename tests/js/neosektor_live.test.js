@@ -240,3 +240,24 @@ test('Driver keeps controller options and next-window/visibility lifecycle', asy
     context.setStatus({auto_refresh_enabled: false, next_check_seconds: 30});
     callbacks.pagehide(); assert.equal(timers.size, 0);
 });
+
+
+test('operational success clears earlier errors without creating a receipt', () => {
+    const active = new Set(), marked = new Set();
+    const errors = {mark(control) { marked.add(control); }, clear(control) { marked.delete(control); }};
+    const window = {NeoFormFeedback: {attach: () => errors, status(node, message) { node.text = message; }}};
+    const document = {createElement() { return {remove() { active.delete(this); }}; }};
+    vm.runInNewContext(helper, {window, document});
+    const feedback = window.NeoSektorLive.editFeedback({addEventListener() {}});
+    const input = {matches: () => true};
+    const button = {matches: () => false, after(node) { active.add(node); }};
+    feedback(input, 'Rejected', 'error');
+    assert.equal(marked.size, 1);
+    feedback(button, 'Uncertain save', 'error');
+    assert.equal([...active][0].text, 'Uncertain save');
+    feedback(input, 'Saved.', 'success');
+    feedback(button, 'Saved.', 'success');
+    feedback(button, 'Saved again.', 'success');
+    assert.equal(marked.size, 0);
+    assert.equal(active.size, 0);
+});

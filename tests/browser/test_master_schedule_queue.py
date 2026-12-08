@@ -157,7 +157,7 @@ class MasterQueueBrowserTest(TestCase):
         created.get_by_role('checkbox',name='Friday').uncheck()
         created.locator('.master-active-control').click()
         expect(created.locator('.master-active-control')).to_have_text('Inactive')
-        expect(status).to_have_text('Saved')
+        expect(status).to_have_text('No unsaved changes')
         created.get_by_role('button',name='Delete UPS9000').click()
         expect(page.get_by_role('button',name='Delete UPS9000')).to_have_count(0)
         with env.app.app_context():
@@ -181,7 +181,7 @@ class MasterQueueBrowserTest(TestCase):
         page.clock.fast_forward(3500)
         self.assertEqual(page.evaluate('saves.sizes.slice('+str(start)+')'),[8])
         page.clock.fast_forward(1800)
-        expect(status).to_have_text('Saved')
+        expect(status).to_have_text('No unsaved changes')
         self.assertEqual(page.evaluate('saves.sizes.slice('+str(start)+')'),[8,1])
         self.assertEqual(page.evaluate('saves.peak'),1)
 

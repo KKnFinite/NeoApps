@@ -49,7 +49,7 @@ test('Sort Timeline never autosaves partial mobile input; blur sends normalized 
     await new Promise(setImmediate);
     assert.equal(h.clock.value, '05:00');
     assert.deepEqual(h.calls, ['05:00']);
-    assert.equal(h.status.textContent, 'SAVED');
+    assert.equal(h.status.textContent, 'AUTO-SAVE READY');
 });
 
 test('Sort Timeline invalid time never reaches autosave; dynamic Special Poll uses same input', () => {

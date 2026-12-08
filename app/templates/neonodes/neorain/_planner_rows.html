@@ -1,4 +1,4 @@
-{% from "_form_feedback.html" import feedback, receipts %}
+{% from "_form_feedback.html" import feedback %}
 {% if ack_feedback is defined and ack_feedback and (not can_ack or ack_feedback.id not in rows|map(attribute='mission_id')|list) %}
 {{ feedback(ack_feedback.error, 'error') }}
 {% endif %}
@@ -28,7 +28,6 @@
                     <button type="submit" aria-label="Fuel ACK for {{ row.flight_number }}" aria-pressed="{{ 'true' if row.fuel_acknowledged else 'false' }}">{{ 'ACK ✓' if row.fuel_acknowledged else 'ACK' }}</button>
                     <output class="form-feedback" data-planner-ack-feedback hidden></output>
                     {% if rejected %}{{ feedback(rejected.error, 'error') }}{% endif %}
-                    {{ receipts('rain-planner-ack:' ~ row.mission_id) }}
                 </form>
             {% elif field == 'fuel_ack_label' and can_ack and ack_feedback is defined and ack_feedback.id == row.mission_id %}
                 {{ feedback(ack_feedback.error, 'error') }}

@@ -93,7 +93,8 @@ class DeicerManagementBrowserTest(unittest.TestCase):
         with management.expect_response(lambda response: response.request.method == "POST") as saved:
             select.select_option("call_in")
         self.assertEqual(saved.value.status, 200, saved.value.text())
-        expect(management.locator(f'[data-attendance-person="{person_id}"] [data-attendance-state]')).to_have_text("Saved")
+        expect(management.locator(f'[data-attendance-person="{person_id}"] [data-attendance-state]')).to_have_attribute("data-state", "saved")
+        expect(management.locator(f'[data-attendance-person="{person_id}"] [data-attendance-state]')).to_be_hidden()
         management.reload()
         expect(select).to_have_value("call_in")
         board.bring_to_front()

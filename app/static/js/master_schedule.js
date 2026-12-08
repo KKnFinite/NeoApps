@@ -15,7 +15,7 @@
     const editedDuringSave = new Set();
     let saving = new Set();
     let timer, busy = false, activeCommand = null, action = null, failed = false, conflict = false;
-    let actionControlsLocked = false, confirmed = false;
+    let actionControlsLocked = false, explicitSaveConfirmed = false;
 
     const indexOf = row => row.querySelector("[name=row_indexes]").value;
     const prefixOf = row => "row_" + indexOf(row) + "_";
@@ -70,7 +70,7 @@
     const clearError = () => feedback.status(error, "", "error");
     function arm() {
         clearTimeout(timer);
-        const saved = confirmed && !busy && !failed && !dirty.size && !action;
+        const saved = explicitSaveConfirmed && !busy && !failed && !dirty.size && !action;
         feedback.status(status, busy ? "Saving" : failed ? "Save failed" : dirty.size || action ? "Unsaved changes"
             : saved ? "Saved" : "No unsaved changes", saved ? "success" : "");
         save.disabled = conflict || (!dirty.size && !action);
@@ -229,6 +229,8 @@
         }
         if (!command) rows = rows.filter(ready);
         if (!rows.length) { manual.clear(); arm(); return; }
+        const explicitSave = rows.some(row => manual.has(row))
+            || Boolean(command && !command.button.matches(".master-active-control"));
         busy = true;
         saving = new Set(rows);
         activeCommand = command;
@@ -237,7 +239,7 @@
         arm();
         try {
             await post(rows, command);
-            confirmed = true;
+            explicitSaveConfirmed = explicitSave;
             if (command === action) action = null;
         } catch (failure) {
             failed = true;
