@@ -167,6 +167,26 @@ class UccBrowserTest(unittest.TestCase):
                 finally:
                     browser.close()
 
+    def test_mobile_staffing_autosave_persists_without_a_caption(self):
+        with self.pw.webkit.launch() as browser:
+            page = browser.new_page(**self.pw.devices["iPhone 13"], service_workers="block")
+            page.clock.install(time=self.sort_now)
+            self.login(page)
+            self.ready(page, "/neosubzero/ucc")
+            control = page.locator('[data-ucc-editor="Delta-4"] [data-ucc-crew-form="driver"] select')
+            expect(control).to_be_visible()
+            prior_version = control.locator('xpath=ancestor::form').locator('[name="expected_version"]').input_value()
+            with page.expect_response(lambda r: r.url.endswith("/neosubzero/ucc") and r.request.method == "POST") as saved:
+                control.select_option(str(self.people[2]))
+            self.assertEqual(saved.value.status, 200, saved.value.text())
+            expect(control).to_be_enabled()
+            expect(control).to_have_value(str(self.people[2]))
+            expect(control.locator('xpath=ancestor::form').locator('[name="expected_version"]')).not_to_have_value(prior_version)
+            expect(page.locator("[data-ucc-feedback]")).to_be_hidden()
+            expect(page.locator('[data-ucc-editor="Delta-4"] [data-ucc-management-save]')).to_be_hidden()
+            page.reload()
+            expect(control).to_have_value(str(self.people[2]))
+
     def test_physical_parking_rows_and_recorded_start_in_all_views(self):
         order = ((4, 8), (3, 7), (2, 6), (1, 5))
         ramp_names = ("Alpha", "Bravo", "Charlie", "Delta", "Echo")
