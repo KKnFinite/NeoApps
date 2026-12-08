@@ -10,6 +10,7 @@ from app.models import (
     SortDateOperation, StaffingDailyAttendance, StaffingLeadershipAssignment,
     StaffingPersonQualification, StaffingUnit,
 )
+from app.models.staffing_account_identity import StaffingAccountIdentity
 from app.services.live_collaboration import entity_version
 from app.services.neostaffing import deice_attendance_originals, save_employee_editor
 from app.services.neosubzero_staffing import neosubzero_callout_context, set_staffing_person_qualification
@@ -25,17 +26,20 @@ def canonical_roster(fixture, manager):
     deice = fixture._unit("work_area", "Deice", aviation)
     supervisor = fixture._person(manager.employee_id, "Deice", "Supervisor", deice)
     supervisor.classification = "full_time_supervisor"
+    db.session.merge(StaffingAccountIdentity(
+        user_id=manager.id, person_id=supervisor.id, state="linked", evidence="manual",
+    ))
     db.session.delete(supervisor.work_assignments[0])
     db.session.add(StaffingLeadershipAssignment(
         person_id=supervisor.id, unit_id=aviation.id, leadership_level="department",
     ))
     fixture.permanent.work_assignments[0].work_area_unit_id = deice.id
-    for record in fixture.permanent.qualifications:
-        db.session.delete(record)
     people = [fixture.permanent] + [
         fixture._person(f"DICE-{index}", f"Permanent {index}", "Deice", deice)
         for index in range(1, 5)
     ]
+    for person in people[1:]:
+        set_staffing_person_qualification(person, "deice", True)
     shift = fixture._unit("department", "Shift", ramp)
     door = fixture._unit("work_area", "Door 1", shift)
     fixture.callout.work_assignments[0].work_area_unit_id = door.id
@@ -115,8 +119,6 @@ class DeicerManagementTest(unittest.TestCase):
             self.assertEqual(client.post("/neosubzero/truck", headers=headers,
                                          data={**truck_data, "ramp": "Alpha"}).status_code, 409)
             permanent_person = self.people[0]
-            set_staffing_person_qualification(permanent_person, "deice", True)
-            db.session.commit()
             for ramp, person in (("Early Out", permanent_person), ("Alpha", permanent_person), ("Remote", self.candidate)):
                 response = client.post("/neosubzero/ucc", headers=headers, data={
                     "operation_id": operation.id, "person_id": person.id, "position_number": 1,

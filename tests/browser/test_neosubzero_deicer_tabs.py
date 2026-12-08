@@ -149,7 +149,7 @@ class DeicerManagementBrowserTest(TestCase):
                 case.fixture.ready(page, "/neosubzero/ucc")
                 slot = page.locator(f'[data-ucc-assignment-form][data-current-person-id="{retained_id}"]')
                 expect(slot).to_have_count(1)
-                expect(slot.locator(f'option[value="{retained_id}"]')).to_be_disabled()
+                expect(slot.locator(f'option[value="{retained_id}"]')).to_have_attribute("disabled", "")
                 self.assertEqual(page.locator(
                     f'[data-ucc-assignment-form]:not([data-current-person-id="{retained_id}"]) option[value="{retained_id}"]'
                 ).count(), 0)

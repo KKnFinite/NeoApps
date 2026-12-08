@@ -977,6 +977,9 @@ def callouts():
             action = request.form.get("action")
             if action not in {"add", "remove"}:
                 raise NeoSubZeroStaffingError("Choose a valid callout action.")
+            if action == "add":
+                # A stale selection may no longer have a row to carry feedback.
+                feedback_key = "subzero-callout"
             person = StaffingPerson.query.filter_by(id=person_id).with_for_update().one_or_none()
             assignment = NeoSubZeroCalloutAssignment.query.filter_by(
                 sort_date_operation_id=operation.id, person_id=getattr(person, "id", None),
@@ -984,14 +987,14 @@ def callouts():
             expected = request.form.get("expected_version") or ""
             if expected != entity_version(assignment):
                 raise NeoSubZeroStaffingError("Callout membership changed. Review current values.")
-            if action == "add":
-                # An employee removed from the candidate list has no row to carry feedback.
-                feedback_key = "subzero-callout"
             set_neosubzero_callout_membership(
                 operation, person, action == "add", user_id=current_user.id, assignment=assignment,
             )
             db.session.commit()
-            flash_form_feedback(f"subzero-callout-{person_id}", "CALLOUT ADDED." if action == "add" else "CALLOUT REMOVED.")
+            if action == "add":
+                flash_form_feedback(f"subzero-callout-{person_id}", "CALLOUT ADDED.")
+            else:
+                flash_form_feedback("subzero-callout", "CALLOUT REMOVED.")
         except (ValueError, IntegrityError) as exc:
             db.session.rollback()
             error = safe_mutation_error(exc, "save Deice staffing")

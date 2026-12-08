@@ -939,7 +939,9 @@ button.neorain-hide-cancelled[aria-pressed="true"] {
 }
 
 body[data-rain-hide-cancelled] [data-neorain-cancelled="true"],
+body[data-rain-hide-cancelled] [data-neorain-cancelled="true"] + .rain-saved-delays,
 body[data-rain-hide-cancelled] [data-neorain-cancelled="true"] + [data-neorain-delay-panel],
+body[data-rain-hide-cancelled] [data-neorain-cancelled="true"] + .rain-saved-delays + [data-neorain-delay-panel],
 body:not([data-rain-hide-cancelled]) .rainrock-no-active-flights {
     display: none !important;
 }

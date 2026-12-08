@@ -1,5 +1,5 @@
 """Legacy note editing in Delay Info and Rainrock's PNG visibility contract."""
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import unittest
@@ -9,7 +9,7 @@ from PIL import Image
 from playwright.sync_api import expect
 
 from app.extensions import db
-from app.models import Gateway, NeoRainDelayInfo, NeoRainMissionNote, SortDateMission
+from app.models import Gateway, NeoRainDelayInfo, NeoRainMissionNote, SortDateMission, SortDateOperation
 from app.services.google_rain_integration_mode import set_rain_integration_mode
 from tests.browser import test_neorain_compact_overrides as fixture
 from tests.browser import test_mobile_drawer
@@ -130,6 +130,7 @@ class NeoRainMissionNotesBrowserTest(unittest.TestCase):
                 page.locator("[data-rainrock-notes]").check()
                 self.assertEqual(details.inner_text().strip(), "15 WX - Weather delay; Aircraft reassigned to East ramp")
                 self.assertEqual(cancelled.inner_text().strip(), cancellation)
+                page.clock.resume()
                 page.evaluate("""() => {
                     const capture = window.html2canvas;
                     window.html2canvas = (report, options) => {
@@ -161,3 +162,22 @@ class NeoRainMissionNotesBrowserTest(unittest.TestCase):
                     self.assertNotEqual(reduced.tobytes(), original.tobytes())
                 expect(page.locator('.rainrock-no-active-flights')).to_be_visible()
                 self.assertEqual(page.evaluate("document.documentElement.scrollWidth - innerWidth"), 0)
+
+                operation_id = self.rain.operation_id
+                try:
+                    with self.env.app.app_context():
+                        db.session.get(SortDateOperation, operation_id).archived_at_utc = datetime(2026, 12, 8, 11)
+                        db.session.commit()
+                    for tab in ("rainrock", "daily-briefing"):
+                        self.env().ready(page, f"/neorain/reports?tab={tab}&operation_id={operation_id}")
+                        expect(page.get_by_text("Historical Sort", exact=True)).to_be_visible()
+                        expect(report_filter).to_have_attribute("aria-pressed", "true")
+                        expect(page.locator("[data-auto-state-url]")).to_have_count(0)
+                        if tab == "rainrock":
+                            expect(cancelled).to_be_hidden()
+                        else:
+                            expect(preview).not_to_contain_text(cancellation)
+                finally:
+                    with self.env.app.app_context():
+                        db.session.get(SortDateOperation, operation_id).archived_at_utc = None
+                        db.session.commit()
