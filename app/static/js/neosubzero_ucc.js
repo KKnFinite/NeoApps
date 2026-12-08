@@ -174,7 +174,9 @@
     });
 
     const field = (form, name) => form.querySelector(`[name="${name}"]`);
-    const normalDesktop = () => tvDesktop.matches && !tvMode && !document.body.classList.contains("operational-board-view");
+    const normalDesktop = () => tvDesktop.matches && !tvMode;
+    const viewport = root.closest(".ucc-board-viewport");
+    const boardScroll = () => document.body.classList.contains("operational-board-view") ? viewport : null;
     function copyAttendance(target, source) {
         if (!target) return;
         const status = source?.dataset.uccAttendance;
@@ -226,7 +228,7 @@
     function openCrew(team, role) {
         if (!normalDesktop() || !team) return;
         const editor = team.querySelector(".ucc-team-controls");
-        const triggers = [...team.querySelectorAll("[data-ucc-crew-line][data-ucc-assigned] [data-ucc-crew-edit]")];
+        const triggers = [...team.querySelectorAll("[data-ucc-crew-line][data-ucc-assigned] [data-ucc-crew-edit], [data-ucc-crew-edit=marshaller]")];
         const trigger = triggers.find(button => button.dataset.uccCrewEdit === role) || triggers[0];
         if (!editor || !trigger || crewEditor === editor) return;
         closeCrew({restoreFocus: false, force: true});
@@ -240,7 +242,10 @@
         // to the editor's former in-flow position before it is anchored.
         editor.style.left = editor.style.top = "8px";
         const {scrollX, scrollY} = window;
+        const scrollingBoard = boardScroll();
+        const boardTop = scrollingBoard?.scrollTop;
         editor.showPopover();
+        if (scrollingBoard) scrollingBoard.scrollTop = boardTop;
         if (window.scrollX !== scrollX || window.scrollY !== scrollY) {
             window.scrollTo({left: scrollX, top: scrollY, behavior: "instant"});
         }
@@ -258,6 +263,7 @@
     if (typeof root.showPopover === "function") {
         root.dataset.uccCrewEditor = "true";
         window.addEventListener("scroll", positionCrew, {passive: true});
+        viewport?.addEventListener("scroll", positionCrew, {passive: true});
         window.addEventListener("resize", positionCrew);
         tvDesktop.addEventListener("change", () => closeCrew({restoreFocus: false, force: true}));
         tvEnter?.addEventListener("click", () => closeCrew({restoreFocus: false, force: true}));
@@ -656,7 +662,8 @@
             }
             if (operationId !== nextOperationId) lastStaffingFeedback = null;
             const expanded = Array.from(root.querySelectorAll("[data-ucc-editor][open]")).map((el) => el.dataset.uccEditor);
-            const scroll = window.scrollY;
+            const scrollingBoard = boardScroll();
+            const scroll = scrollingBoard?.scrollTop ?? window.scrollY;
             const sortLabel = root.querySelector('.neosubzero-ucc-head-actions > strong');
             if (sortLabel) sortLabel.textContent = next.querySelector('.neosubzero-ucc-head-actions > strong').textContent;
             if (deferred) {
@@ -753,7 +760,8 @@
                 root.dataset.revision = next.dataset.revision;
                 root.dispatchEvent(new CustomEvent("ucc:tv-source"));
             }
-            if (!tvMode) window.scrollTo({top: scroll, behavior: "instant"});
+            if (scrollingBoard) scrollingBoard.scrollTop = scroll;
+            else if (!tvMode) window.scrollTo({top: scroll, behavior: "instant"});
             return !deferred;
         } finally { loading = null; }
     };

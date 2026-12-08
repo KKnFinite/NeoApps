@@ -3,8 +3,16 @@ from datetime import datetime
 from app.extensions import db
 
 
+MARSHALLER_POSITION = 0
+MARSHALLER_ROLE = "marshaller"
+UCC_CREW_SLOT_RULE = (
+    f"(team_role = '{MARSHALLER_ROLE}' AND position_number = {MARSHALLER_POSITION}) OR "
+    "(team_role IN ('driver', 'flyer') AND position_number BETWEEN 1 AND 4)"
+)
+
+
 class NeoSubZeroUccAssignment(db.Model):
-    """One current-sort Driver or Flyer slot in the SubZero UCC."""
+    """One current-Sort DUCC crew assignment."""
 
     __tablename__ = "neosubzero_ucc_assignments"
     __table_args__ = (
@@ -13,12 +21,8 @@ class NeoSubZeroUccAssignment(db.Model):
             name="ck_neosubzero_ucc_assignment_ramp",
         ),
         db.CheckConstraint(
-            "position_number BETWEEN 1 AND 4",
-            name="ck_neosubzero_ucc_assignment_position",
-        ),
-        db.CheckConstraint(
-            "team_role IN ('driver', 'flyer')",
-            name="ck_neosubzero_ucc_assignment_role",
+            UCC_CREW_SLOT_RULE,
+            name="ck_neosubzero_ucc_assignment_slot",
         ),
         db.UniqueConstraint(
             "sort_date_operation_id",

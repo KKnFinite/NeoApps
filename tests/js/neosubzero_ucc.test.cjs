@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 function fixture() {
     const listeners = {};
-    const classList = {add(){}, remove(){}, toggle(){}};
+    const classList = {add(){}, remove(){}, toggle(){}, contains(){return false;}};
     const feedback = {hidden:true, textContent:'', classList};
     const currentLink = {hidden:true};
     let replacements = 0, forecastReplacements = 0, poll, serverRevision = 'r2', getCount = 0;
@@ -15,6 +15,7 @@ function fixture() {
     const upcoming = {replaceWith(){ forecastReplacements++; }};
     const root = {
         dataset:{revision:'r1',revisionUrl:'/neosubzero/ucc/revision',refreshIntervalMs:'1000',refreshStatus:'{}',uccMobileView:'ramp',uccSelectedRamp:'Bravo'}, classList,
+        closest(){return null;},
         querySelectorAll(){return [];},
         querySelector(selector){
             return {'[data-ucc-feedback]':feedback,'[data-ucc-current-link]':currentLink,'[data-ucc-live-board]':board,'[data-ucc-upcoming]':upcoming}[selector] || null;

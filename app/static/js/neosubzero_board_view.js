@@ -1,4 +1,4 @@
-/* Read-only TV projection and existing interactive Board View fitting. */
+/* Read-only TV and mobile ramp projections, plus desktop ramp alignment. */
 (() => {
     "use strict";
     const root = document.querySelector("[data-subzero-ucc]");
@@ -108,6 +108,11 @@
         return team;
     }
 
+    function marshallerView(source) {
+        const assignment = source?.querySelector('[data-ucc-marshaller-display][data-ucc-attendance]');
+        return assignment?.cloneNode(true);
+    }
+
     function rampView(name, source, tv = false) {
         const pad = source?.querySelector("[data-ucc-deice-pad]");
         const padAircraft = pad?.querySelector(".ucc-plane");
@@ -116,6 +121,8 @@
             ? aircraft(padAircraft, true, tv)
             : element("div", "ucc-tv-pad-idle", label(padReview || "DEICE PAD"),
                 padReview ? null : element("span", "ucc-tv-plane-icon")));
+        const marshaller = marshallerView(source);
+        if (marshaller) padView.prepend(marshaller);
         const stands = element("div", "ucc-tv-stands");
         for (let row = 1; row <= 4; row++) {
             const queue = source?.querySelector(`[data-ucc-queue-position="${row}"]`);
@@ -157,7 +164,7 @@
             const stands = Array.from(source?.querySelectorAll('[data-ucc-parking]') || [],
                 stand => aircraftAt(stand, stand.dataset.uccParking));
             projection = element('section', 'ucc-tv-ramp ucc-mobile-remote', heading(name),
-                element('div', 'ucc-mobile-remote-crews', ...assignments),
+                element('div', 'ucc-mobile-remote-crews', marshallerView(source), ...assignments),
                 element('div', 'ucc-mobile-remote-stands', ...stands));
         } else projection = rampView(name, source);
         const warnings = rampWarnings(source);
@@ -218,7 +225,7 @@
         const ramps = Array.from(tvSource.querySelectorAll("[data-ucc-ramp]"));
         const find = (name) => ramps.find(ramp => ramp.dataset.uccRamp === name);
         const remote = find("Remote");
-        const staffedCrews = section => [1, 2, 3, 4].map(position => crew(section, position)).filter(Boolean);
+        const staffedCrews = section => [marshallerView(section), ...[1, 2, 3, 4].map(position => crew(section, position))].filter(Boolean);
         const remoteCrews = staffedCrews(remote);
         const earlyCrews = staffedCrews(tvSource.querySelector("[data-ucc-early-out]"));
         const remoteAircraft = Array.from(remote?.querySelectorAll(".ucc-parking-place:has(.ucc-plane)") || [],
@@ -290,13 +297,13 @@
         root.style.removeProperty("--ucc-staffing-row-height");
         root.style.removeProperty("--ucc-staffing-height");
         root.style.removeProperty("--ucc-parking-row-height");
-        const main = '.ucc-ramp:not([data-ucc-ramp="Remote"])';
-        const summaries = [...root.querySelectorAll(`${main} .ucc-team`)];
+        const main = '.ucc-ramp[data-ucc-ramp]:not([data-ucc-ramp="Remote"])';
+        const summaries = [...root.querySelectorAll(`${main} .ucc-team:not(.ucc-marshaller)`)];
         const stands = [...root.querySelectorAll(`${main} .ucc-parking-grid > div`)];
         root.style.setProperty("--ucc-staffing-row-height", `${Math.max(72, ...summaries.map(el => el.scrollHeight))}px`);
         const groups = [...root.querySelectorAll(`${main} .ucc-staffing-grid`)];
         root.style.setProperty("--ucc-staffing-height", `${Math.max(0, ...groups.map(el => el.scrollHeight))}px`);
-        const minimumStand = document.body.classList.contains("operational-board-view") ? 108 : 36;
+        const minimumStand = 36;
         // scrollHeight rounds to whole CSS pixels; reserve the fractional line
         // box/border remainder so every ramp uses the exact same safe row size.
         root.style.setProperty("--ucc-parking-row-height", `${Math.ceil(Math.max(minimumStand, ...stands.map(el => el.scrollHeight))) + 2}px`);
@@ -304,7 +311,6 @@
     function fit() {
         frame = 0;
         if (!root.isConnected) return;
-        const board = document.body.classList.contains("operational-board-view");
         const tv = document.body.classList.contains("neosubzero-ucc-tv-mode");
         if (tv && desktop.matches) {
             renderTv();
@@ -316,39 +322,12 @@
         }
         if (!desktop.matches) {
             renderMobileRamp();
-            root.style.removeProperty("width");
-            root.style.removeProperty("transform");
             root.style.removeProperty("--ucc-staffing-row-height");
             root.style.removeProperty("--ucc-staffing-height");
             root.style.removeProperty("--ucc-parking-row-height");
             return;
         }
-        root.style.transform = "none";
-        if (!board) {
-            root.style.removeProperty("width");
-            alignRamps();
-            return;
-        }
-        // Keep all five ramps, optional Remote, weather, staffing and warnings.
-        // Measure after compact Board CSS, including opened details and drafts.
-        const availableWidth = Math.max(1, window.innerWidth - 16);
-        const availableHeight = Math.max(1, window.innerHeight - 48);
-        let width = Math.max(1500, availableWidth);
-        root.style.transform = "none";
-        let height;
-        // Widen the virtual canvas when height-limited. This lets responsive
-        // weather/staffing grids use spare horizontal space before scaling,
-        // rather than leaving a narrow board beside a large empty gutter.
-        for (let pass = 0; pass < 5; pass++) {
-            root.style.width = `${width}px`;
-            alignRamps();
-            height = Math.max(root.scrollHeight, root.getBoundingClientRect().height, 1);
-            const ratio = height * availableWidth / width / availableHeight;
-            if (ratio <= 1.01 || pass === 4) break;
-            width *= Math.min(1.5, ratio);
-        }
-        const scale = Math.min(1, availableWidth / width, availableHeight / height);
-        root.style.transform = `scale(${scale})`;
+        alignRamps();
     }
     function schedule() {
         if (!frame) frame = window.requestAnimationFrame(fit);

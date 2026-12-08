@@ -278,10 +278,10 @@ body.neosubzero-ucc-tv-mode .neosubzero-ucc .ucc-team-readonly { display:grid; }
     .blueprint-neosubzero .neosubzero-ucc[data-ucc-mobile-view="ramp"] .ucc-deice-pad { height:110px; min-height:110px; }
 }
 
-/* Ordinary desktop management only. Mobile, Board View and TV keep their own layout. */
+/* Desktop Working DUCC, including the chrome-free Board view. */
 .blueprint-neosubzero .neosubzero-ucc .ucc-management-only { display:none; }
 @media (min-width:901px) {
-    .blueprint-neosubzero:not(.neosubzero-ucc-tv-mode,.operational-board-view) .neosubzero-ucc {
+    .blueprint-neosubzero:not(.neosubzero-ucc-tv-mode) .neosubzero-ucc {
         min-width:0; grid-template-columns:repeat(10,minmax(0,1fr)); gap:8px;
 
         & :is(.neosubzero-weather,.neosubzero-ucc-upcoming) {
@@ -348,6 +348,10 @@ body.neosubzero-ucc-tv-mode .neosubzero-ucc .ucc-team-readonly { display:grid; }
             align-items:start; gap:5px;
         }
         & .ucc-ramp:not(.ucc-early-out,[data-ucc-ramp="Remote"]) :is(.ucc-staffing-grid,.ucc-ramp-diagram) { display:contents; }
+        & .ucc-treatment-layout:has(.ucc-marshaller) .ucc-deice-pad { grid-row:2; }
+        & .ucc-ramp:not(.ucc-early-out,[data-ucc-ramp="Remote"]) .ucc-marshaller {
+            grid-area:1 / 2 / 2 / 3;
+        }
         & .ucc-deice-pad {
             position:static; grid-area:1 / 2 / 3 / 3; align-self:stretch;
             width:auto; height:auto; min-height:0; border:0; padding:0;
@@ -383,6 +387,9 @@ body.neosubzero-ucc-tv-mode .neosubzero-ucc .ucc-team-readonly { display:grid; }
                 gap:1px; align-items:center; color:#dcecf5;
                 font:500 .73rem/1.24 NeoFontPlain,"Segoe UI",sans-serif;
             }
+            & .ucc-team.ucc-marshaller:has(> .ucc-crew-compact) { grid-template-rows:auto; }
+            & .ucc-marshaller .ucc-crew-line:not([data-ucc-assigned]) { display:flex; }
+            & .ucc-marshaller .ucc-team-controls:not(:popover-open) > form { display:none; }
             & .ucc-crew-compact, & .ucc-team-controls:not(:popover-open) { display:contents; }
             & :is([data-ucc-crew-line="truck"], .ucc-team-controls:not(:popover-open) [data-ucc-crew-form="truck"]) { grid-row:truck; }
             & :is([data-ucc-crew-line="driver"], .ucc-team-controls:not(:popover-open) [data-ucc-crew-form="driver"]) { grid-row:driver; }
@@ -393,8 +400,7 @@ body.neosubzero-ucc-tv-mode .neosubzero-ucc .ucc-team-readonly { display:grid; }
             & .ucc-crew-line { display:flex; align-items:center; gap:2px; }
             & .is-mirrored .ucc-crew-line { flex-direction:row-reverse; }
             & .ucc-crew-line > .ucc-crew-value {
-                display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
-                min-width:0; overflow:hidden; overflow-wrap:anywhere; line-height:1.08;
+                display:block; min-width:0; overflow-wrap:anywhere; line-height:1.2;
             }
             & .ucc-crew-line > .ucc-crew-position { order:-1; }
             & .ucc-crew-line[data-ucc-crew-line="truck"] { font-weight:750; }
@@ -466,6 +472,19 @@ body.neosubzero-ucc-tv-mode .neosubzero-ucc .ucc-team-readonly { display:grid; }
         & [data-ucc-ramp="Remote"] .ucc-ramp-diagram { grid-area:auto; }
         & [data-ucc-ramp="Remote"] .ucc-remote-parking { grid-template-columns:repeat(auto-fit,minmax(min(100%,70px),1fr)); }
         & [data-ucc-ramp="Remote"] .ucc-plane .ucc-plane-icon { font-size:1.6rem; }
+
+        @media (max-width:1280px) {
+            &:is(body.operational-board-view .neosubzero-ucc) {
+                & [data-ucc-ramp="Alpha"] { grid-column:1 / 4; }
+                & [data-ucc-ramp="Bravo"] { grid-column:4 / 7; }
+                & [data-ucc-ramp="Charlie"] { grid-column:7 / -1; }
+                & [data-ucc-ramp="Delta"] { grid-area:11 / 1 / 12 / 4; }
+                & [data-ucc-ramp="Echo"] { grid-area:11 / 4 / 12 / 7; }
+                & [data-ucc-ramp="Remote"] { grid-area:11 / 7 / 12 / -1; }
+                & [data-ucc-ramp="Remote"] .ucc-treatment-layout { grid-template-columns:minmax(0,1fr); }
+                & [data-ucc-ramp="Remote"] .ucc-staffing-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+            }
+        }
 
         @media (max-width:1180px) {
             & .neosubzero-weather { grid-column:1 / -1; }
@@ -814,3 +833,16 @@ body.neosubzero-ucc-tv-mode .ucc-tv-observation .neosubzero-weather-current {dis
     }
     .neosubzero-ucc .neosubzero-weather-hour-priority :is(small,em) {white-space:normal; overflow-wrap:anywhere; letter-spacing:normal}
 }
+
+/* The independent slot does not belong to a numbered truck position. */
+.neosubzero-ucc .ucc-marshaller { grid-column:1 / -1; }
+.neosubzero-ucc .ucc-marshaller .ucc-crew-editor-head + form .ucc-crew-field-label { overflow-wrap:normal; }
+.neosubzero-ucc .ucc-marshaller-save { display:block; overflow-wrap:anywhere; font-size:.72rem; }
+.neosubzero-ucc .ucc-marshaller-save:empty { display:none; }
+.ucc-tv-wallboard [data-ucc-marshaller-display],
+.ucc-mobile-projection [data-ucc-marshaller-display] {
+    font-size:.78em; line-height:1.2; overflow-wrap:anywhere;
+}
+.ucc-tv-wallboard [data-ucc-marshaller-display][data-ucc-attendance="here"] { color:var(--tv-person); }
+.ucc-tv-wallboard [data-ucc-marshaller-display][data-ucc-attendance="unmarked"] { color:var(--tv-unmarked); }
+.ucc-tv-wallboard [data-ucc-marshaller-display][data-ucc-attendance="unavailable"] { color:var(--tv-unavailable); }
