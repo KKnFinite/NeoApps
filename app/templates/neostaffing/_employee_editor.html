@@ -26,13 +26,35 @@
   </label>
   {% if person %}
   <section class="employee-classification-change" data-employee-classification-change hidden>
-    <p id="employee-classification-effect">Saving ends any active Work Area, Shift Flow, leadership, Reports To or 20C assignments that are incompatible with the new classification. The employee keeps their account link and historical records. If no assignment remains, the employee will be Unassigned.</p>
+    <p id="employee-classification-effect">Saving ends any active Work Area, Shift Flow, leadership, Reports To or 20C assignments that are incompatible with the new classification. The employee keeps their account link and historical records. Choose a compatible placement here. Authorized roster administrators can find Unassigned employees in All People.</p>
     <label><input type="checkbox" name="confirm_classification_change" value="yes" aria-describedby="employee-classification-effect" disabled> Confirm classification change</label>
   </section>
   {% endif %}
   <label data-person-field="phone"><span>Phone</span><input name="phone_number" value="{{ (person.phone_number or '') if person else '' }}" inputmode="tel" placeholder="xxx-xxx-xxxx" maxlength="12"></label>
   {% if deice_training %}<div data-person-field="deice-trained"><span>DEICE TRAINED</span> <strong>{{ 'YES' if deice_training.qualified else 'NO' }}</strong></div>{% endif %}
   {% if assignment_display %}<section class="employee-assignment-summary" aria-label="{{ assignment_display.heading }}"><strong>{{ assignment_display.heading }}</strong><ul>{% for assignment in assignment_display["items"] %}<li><span>{{ assignment.label }}</span> <b>{{ assignment.path }}</b></li>{% else %}<li>Unassigned</li>{% endfor %}</ul></section>{% endif %}
+  {% if placement and person.active %}
+  <input type="hidden" name="expected_placement_version" value="{{ placement.version }}">
+  {% if placement.sources|length > 1 or (placement.sources and not placement.selected) %}
+  <label><span>Assignment to edit</span>
+    <select name="editor_assignment_source">
+      <option value="">Keep current placements / add an assignment</option>
+      {% for key, unit_id, path in placement.sources %}<option value="{{ key }}" data-unit-id="{{ unit_id }}">{{ path }}</option>{% endfor %}
+    </select>
+  </label>
+  {% else %}
+  <input type="hidden" name="editor_assignment_source" data-unit-id="{{ placement.selected[1] if placement.selected else '' }}" value="{{ placement.selected[0] if placement.selected else '' }}">
+  {% endif %}
+  <label><span>Work Area</span>
+    <select name="editor_work_area_id" aria-describedby="employee-work-area-help"{% if placement.scoped %} data-scoped-placement{% endif %}>
+      <option value="">{{ 'Keep compatible assignments' if placement.sources else 'Unassigned' }}</option>
+      {% for id, path, classifications in placement.options %}
+      <option value="{{ id }}" data-classifications="{{ classifications | join(' ') }}"{% if placement.selected and id == placement.selected[1] and person.classification in classifications %} selected{% endif %}>{{ path }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <p id="employee-work-area-help">Choose a Work Area, or the management unit allowed for the selected classification. A move uses the existing Transfer rules and retains recorded attendance.</p>
+  {% endif %}
   {% if not person and not create_in_shift %}<label>Work Area<select name="initial_work_area_unit_id" required><option value="">Select Work Area</option>{% for area in work_areas %}<option value="{{ area.id }}">{{ area.name }}</option>{% endfor %}</select></label>{% endif %}
   {% if (home and person.active) or create_in_shift %}
   <fieldset class="employee-shift-fields"><legend>SHIFT FLOW</legend>

@@ -22,6 +22,8 @@ class AttendanceAuthority:
     person_id: int | None = None
     work_area_ids: frozenset = frozenset()
     unit_ids: frozenset = frozenset()
+    scope_unit_ids: frozenset = frozenset()
+    linked_person_id: int | None = None
 
 
 def attendance_authority(user, hierarchy=None):
@@ -35,13 +37,13 @@ def attendance_authority(user, hierarchy=None):
             StaffingLeadershipAssignment.person_id == StaffingPerson.id,
             StaffingLeadershipAssignment.active.is_(True),
         ),
-    ).filter(Identity.user_id == user.id, Identity.state == "linked", StaffingPerson.active.is_(True)).populate_existing().all()
-    if len({person.id for person, _ in rows}) != 1 or not rows[0][0].active:
+    ).filter(Identity.user_id == user.id, Identity.state == "linked").populate_existing().all()
+    if len({person.id for person, _ in rows}) != 1:
         return AttendanceAuthority()
     person = rows[0][0]
     level = LEVELS.get(person.classification)
-    if not level:
-        return AttendanceAuthority()
+    if not person.active or not level:
+        return AttendanceAuthority(linked_person_id=person.id)
     hierarchy = hierarchy if hierarchy is not None else staffing._daily_attendance_hierarchy()
     units = hierarchy["by_id"]
 
@@ -71,7 +73,8 @@ def attendance_authority(user, hierarchy=None):
     area_paths = [ancestry(unit.id) for unit in units.values() if unit.unit_type == "work_area"]
     allowed = [path for path in area_paths if any(ancestor.id in scopes for ancestor in path)]
     return AttendanceAuthority(person.id, frozenset(path[0].id for path in allowed),
-                               frozenset(unit.id for path in allowed for unit in path))
+                               frozenset(unit.id for path in allowed for unit in path),
+                               frozenset(scopes), person.id)
 
 
 def require_attendance_assignments(user, assignments, person_ids, hierarchy):
