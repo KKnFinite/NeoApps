@@ -40,7 +40,7 @@
 {% include "neonodes/neorain/_board_layout_shared.html" %}
 {% include "neonodes/neorain/_override_assets.html" %}
 {% if can_edit_service_fields %}
-<script defer src="{{ url_for('static', filename='js/neorain_outbound_service_fields.js', v=config.STATIC_ASSET_VERSION, ui='feedback-191') }}"></script>
+<script defer src="{{ url_for('static', filename='js/neorain_outbound_service_fields.js', v=config.STATIC_ASSET_VERSION, ui='quiet-autosave-233') }}"></script>
 {% endif %}
 <script nonce="{{ csp_nonce() }}">
 (() => {

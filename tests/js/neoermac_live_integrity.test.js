@@ -45,7 +45,7 @@ test('Lineup reverses independent autosave responses without cross-slot overwrit
     h.pending[0].resolve({ok: true, destination: 'SDF', original: 'east-1'}); await tick();
     assert.deepEqual(h.selects.map(s => s.value), ['SDF','ONT']);
     assert.equal(h.originals.original_west.value, 'west-1');
-    assert.equal(h.selects[1].feedback.state, 'success');
+    assert.equal(h.selects[1].feedback.state, '');
 });
 
 test('Lineup serializes same-slot changes and never rolls back newer desired input', async () => {

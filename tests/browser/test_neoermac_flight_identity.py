@@ -56,7 +56,7 @@ class FlightIdentityBrowserTest(unittest.TestCase):
                         self.assertEqual(saved.value.status,200)
                         expect(select).to_have_value(str(masterb))
                         slot=select.locator('..');expect(slot.locator('[data-pull-time-key="pure"]')).to_have_text('00:20')
-                        expect(slot.locator('[data-lineup-slot-feedback]')).to_have_css('color', 'rgb(162, 242, 196)')
+                        expect(slot.locator('[data-lineup-slot-feedback]')).to_be_hidden()
                         # Another live editor's canonical flight selection must propagate.
                         with Fixture.app.app_context():
                             from app.services.neoermac_building_lineup import save_building_lineup_destination,lineup_original
@@ -99,7 +99,7 @@ class FlightIdentityBrowserTest(unittest.TestCase):
                         with page.expect_response(lambda r:'/pull-autosave' in r.url and r.request.method=='POST') as saved:
                             actual.fill('0025');actual.blur()
                         self.assertEqual(saved.value.status,200)
-                        expect(card.locator('[data-pull-autosave-status]')).to_have_css('color', 'rgb(162, 242, 196)')
+                        expect(card.locator('[data-pull-autosave-status]')).to_be_hidden()
                         with Fixture.app.app_context():
                             self.assertEqual(NeoErmacDoorPull.query.one().sort_date_mission_id,bid)
                             self.assertIsNone(db.session.get(SortDateMission,aid).actual_pure_pull_time_local)

@@ -388,7 +388,8 @@ class StaffingWorkspaceBrowserTest(unittest.TestCase):
             with page.expect_response(lambda response: "/attendance/save" in response.url) as mutation:
                 status.select_option(value)
             self.assertEqual(mutation.value.status, 200)
-            expect(status.locator("..").get_by_role("status")).to_have_text("Saved")
+            expect(status.locator("..").locator("[data-attendance-state]")).to_have_attribute("data-state", "saved")
+            expect(status.locator("..").locator("[data-attendance-state]")).to_be_hidden()
             expect(status).to_have_value(value)
         page.reload()
         expect(status).to_have_value("")

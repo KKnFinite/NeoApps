@@ -96,7 +96,7 @@
             }
             if (payload.preferences) adoptPreferences(payload.preferences);
             if (!response.ok || payload.ok !== true) throw new Error(payload.error || "Unable to save Dispatch preferences.");
-            preferenceMessage = "SAVED";
+            preferenceMessage = "";
         } catch (error) {
             preferenceMessage = `NOT SAVED: ${error.message || "Connection failed. Select again to retry."}`;
             preferenceQueued = false;
@@ -253,11 +253,9 @@
         });
         scope.querySelectorAll("[data-dispatch-preference-status]").forEach(status => {
             const error = preferenceMessage.startsWith("NOT SAVED");
-            status.textContent = error ? "NOT SAVED · select again" : preferenceMessage;
             status.title = preferenceMessage;
             status.classList.add("form-feedback");
-            status.dataset.feedbackState = error ? "error" : preferenceMessage === "SAVED" ? "success" : "";
-            status.setAttribute("role", error ? "alert" : "status");
+            window.NeoFormFeedback?.status(status, error ? "NOT SAVED · select again" : preferenceMessage, error ? "error" : "");
         });
     }
 
@@ -1700,7 +1698,6 @@
         if (Object.prototype.hasOwnProperty.call(input.dataset, "savedLbs")) {
             body.set("expected_lbs", input.dataset.savedLbs);
         }
-        let confirmed = false;
         try {
             const response = await fetch(autosaveUrl, {
                 method: "POST",
@@ -1716,7 +1713,6 @@
             if (!response.ok || payload.ok !== true) {
                 throw new Error(payload.error || "Save failed.");
             }
-            confirmed = payload.changed;
             input.dataset.savedValue = payload.display_value || "";
             input.dataset.savedLbs = payload.saved_lbs === null || payload.saved_lbs === undefined
                 ? "" : String(payload.saved_lbs);
@@ -1736,7 +1732,7 @@
                 await refreshCriticalCompletion(String(payload.operation_id ?? 'none'),
                     Number(payload.revision || 0),String(payload.tail_revision || ''));
             }
-            dispatchFeedback(status, payload.changed ? "Saved" : "No change", payload.changed ? "success" : "");
+            dispatchFeedback(status, "");
             return true;
         } catch (error) {
             input.dataset.autosaveFailed = "true";
@@ -1751,12 +1747,6 @@
             syncDirtyState();
             if (pendingFuelDataRefresh && !hasUnsavedControls()) {
                 await reloadPage();
-                if (confirmed && !input.isConnected) {
-                    const field = root.querySelector(
-                        `[data-dispatch-mission-id="${CSS.escape(missionId)}"] [data-autosave-field="${input.dataset.autosaveField}"]`
-                    );
-                    dispatchFeedback(field?.parentElement.querySelector("[data-autosave-status]"), "Saved", "success");
-                }
             }
         }
     };

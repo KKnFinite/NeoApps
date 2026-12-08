@@ -82,7 +82,7 @@
         });
         const hours = row.querySelector('[data-row-hours]'); if (hours) hours.textContent = `${saved.hours} hrs`;
         row.querySelectorAll('.timecard-exception').forEach(item => { item.hidden = true; });
-        dirty.delete(row); notice('Saved', true, ' Refresh checks', 'success');
+        dirty.delete(row); notice('Checks may have changed.', true, ' Refresh checks');
       } catch (error) {
         blocked = true; notice(error.message || 'Save failed. Reload before trying again.', true, undefined, 'error');
       } finally { busy = false; pending--; controls(blocked); }

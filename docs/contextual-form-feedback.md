@@ -1,10 +1,18 @@
-# Contextual form feedback for issue #191
+# Contextual form feedback
 
-Use the shared `_form_feedback.html` macros for server-rendered feedback and `NeoFormFeedback` for forms updated in place. A completed POST can redirect to a named receipt inside the originating workspace. Put a validation message directly after its control and associate it with `aria-describedby` and `aria-invalid`. Focus the first invalid control and open its containing disclosure when necessary. Keep a general error next to submission controls when the server cannot identify one field. Render success only after a confirmed save. An ambiguous result must tell the user to check saved values before retrying.
+Use the shared `_form_feedback.html` macros for server-rendered feedback and `NeoFormFeedback` for forms updated in place. A completed POST can redirect to a named receipt inside the originating workspace. Put a validation message directly after its control and associate it with `aria-describedby` and `aria-invalid`. Focus the first invalid control and open its containing disclosure when necessary. Keep a general error next to submission controls when the server cannot identify one field. An ambiguous result must tell the user to check saved values before retrying.
 
 Keep rejected values and the original concurrency evidence. In workflows with a separate conflict screen, review the stale-token behavior before relocating the message. Passwords and recovery secrets must continue to follow their existing handling rules.
 
-## Inventory
+## Save feedback standard
+
+Automatic field saves settle silently. This applies to typing or blurring a field, changing a select or checkbox, clicking an inline toggle, and dragging an item to assign it. Update the control and other operational displays as usual. Clear feedback owned by the successful field with `NeoFormFeedback.status(output, "")` or the workspace's wrapper around it. The shared helper resets its status and hides the empty caption.
+
+Show a routine **Saved** confirmation only after a confirmed explicit Save or equivalent form submission. Keep distinct operational outcomes where they communicate something the operator needs to know, such as a recorded Truck Off, an acknowledged destructive action, or checks that need a refresh. Keep pending, unsaved-draft, validation, conflict, failure and unknown-result messages actionable. A successful response for one edit must leave unrelated errors and newer drafts visible.
+
+When a form supports explicit and automatic writes, use the initiating action to choose the feedback. Check desktop and mobile for a quiet automatic success, persistence of the edited value, visible failure and recovery, and confirmation of an explicit Save. Make this a presentation decision with no extra data requests, polling, or SQL.
+
+## Inventory from the contextual feedback rollout
 
 | Workspace | Covered forms | Forms still to verify or convert |
 | --- | --- | --- |

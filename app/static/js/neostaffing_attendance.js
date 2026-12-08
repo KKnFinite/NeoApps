@@ -77,7 +77,7 @@
 
     function state(row, kind, message) {
         row.output.dataset.state = kind;
-        row.output.textContent = message;
+        window.NeoFormFeedback.status(row.output, message, kind === 'error' ? 'error' : '');
         row.retry.hidden = kind !== 'error';
     }
 
@@ -113,7 +113,7 @@
         if (bulkBusy || row.request || row.blocked || row.timer) return;
         const sent = draft(row);
         if (!differs(sent, row.saved)) {
-            if (row.output.dataset.state === 'saving') state(row, 'saved', 'Saved');
+            if (row.output.dataset.state === 'saving') state(row, 'saved', '');
             return;
         }
         state(row, 'saving', 'Saving…');
@@ -126,7 +126,7 @@
             reconcile(row, authoritative, sent);
             updateCounts();
             updateScopeCounts(scopeHere);
-            state(row, 'saved', 'Saved');
+            state(row, 'saved', '');
         }).catch(error => {
             row.blocked = true;
             if (error.current) {

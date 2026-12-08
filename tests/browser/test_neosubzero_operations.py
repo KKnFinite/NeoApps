@@ -598,14 +598,16 @@ class OperationsBrowserTest(unittest.TestCase):
                 feedback = inline.locator('[data-ops-inline-feedback]')
                 pass1, pass2 = (row.locator(f'[data-ops-participant-pass="{number}"]') for number in (1, 2))
 
-                def save(edit, status=200):
+                def save(edit, status=200, *, explicit=False):
                     with page.expect_response(lambda r: r.url.endswith('/operations/mutate')) as pending:
                         edit()
                     self.assertEqual(pending.value.status, status, pending.value.text())
                     expect(row).not_to_have_attribute('aria-busy', 'true')
-                    if status == 200:
+                    if explicit:
                         expect(feedback).to_have_text('PRETREAT SAVED.')
-                        expect(feedback).to_have_css('color', 'rgb(162, 242, 196)')
+                    elif status == 200:
+                        expect(feedback).to_be_hidden()
+                        expect(feedback).to_be_empty()
 
                 def edit(field, value):
                     def blur():
@@ -650,7 +652,7 @@ class OperationsBrowserTest(unittest.TestCase):
                 save(edit(first.get_by_label('Gallons'), '9.50'), status=409)
                 expect(first.get_by_role('button', name='Apply')).to_be_visible()
                 expect(first.get_by_label('Correction reason')).to_have_count(0)
-                save(first.get_by_role('button', name='Apply').click)
+                save(first.get_by_role('button', name='Apply').click, explicit=True)
                 expect(first.get_by_label('Gallons')).to_have_value('9.5')
                 expect(first.get_by_role('button', name='Apply')).to_be_hidden()
 

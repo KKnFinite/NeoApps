@@ -155,7 +155,7 @@
                 return;
             }
             applyState(missionId, payload.service, control);
-            showMessage(control, "Saved.", "success");
+            showMessage(control);
             if (payload.revision) {
                 root.dispatchEvent(new CustomEvent("neorain:revision", {
                     detail: { revision: payload.revision },

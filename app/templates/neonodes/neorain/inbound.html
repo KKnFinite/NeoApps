@@ -119,7 +119,7 @@
                         .forEach(editor => { editor.dataset.rainOverrideVersion = payload.row.version; });
                 });
             }
-            window.NeoFormFeedback.status(message, "Saved.", "success");
+            window.NeoFormFeedback.status(message, "");
             if (payload.late_summary) root.dispatchEvent(new CustomEvent("neorain:late-summary", {detail: {lateSummary: payload.late_summary, flightData: payload.flight_data}}));
             if (payload.revision) root.dispatchEvent(new CustomEvent("neorain:inbound-revision", { detail: { revision: payload.revision } }));
         } catch (_) {

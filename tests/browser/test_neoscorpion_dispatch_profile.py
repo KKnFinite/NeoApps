@@ -66,7 +66,7 @@ class DispatchProfileBrowserTest(unittest.TestCase):
                 row=lambda i:page.locator(f'tr[data-dispatch-mission-id="{ids[i]}"]:not([data-cycle-history])')
                 def select(selector):
                     page.locator(selector).click()
-                    expect(page.locator('[data-dispatch-preference-status]').first).to_have_text('SAVED')
+                    expect(page.locator('[data-dispatch-preference-status]').first).to_be_hidden()
                 self.assertEqual(order(),[ids[2],ids[1],ids[0],ids[3],ids[4]])
                 for i,color,weight in ((0,'rgb(213, 216, 222)','400'),(1,'rgb(143, 255, 168)','700'),(2,'rgb(255, 240, 176)','700')):
                     for text in row(i).locator('.neoscorpion-dispatch-arrival-text').all():

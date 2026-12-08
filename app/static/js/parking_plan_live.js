@@ -661,9 +661,11 @@
                 reportError(payload.message || "Parking assignment failed.");
                 return false;
             }
-            const message = payload.message || `${tail} parking saved.`;
-            if (options.successTarget) window.NeoFormFeedback.status(options.successTarget, message, "success");
-            else showMessage(message, "success");
+            if (options.successTarget) {
+                window.NeoFormFeedback.status(options.successTarget, payload.message || `${tail} parking saved.`, "success");
+            } else {
+                showMessage("");
+            }
             setSelectedTail("");
             return true;
         } catch (_error) {
@@ -677,7 +679,8 @@
         }
     };
 
-    const unassignTail = async (tail, report = showMessage) => {
+    const unassignTail = async (tail, receipt) => {
+        const report = receipt || showMessage;
         if (!canEdit || !tail || !page.dataset.unassignUrl) {
             return false;
         }
@@ -721,7 +724,8 @@
                 report(payload.message || "Parking unassign failed.", "error");
                 return false;
             }
-            report(payload.message || `${tail} unassigned.`, "success");
+            if (receipt) report(payload.message || `${tail} unassigned.`, "success");
+            else showMessage("");
             return true;
         } catch (_error) {
             report("The change could not be confirmed. Check the current parking assignment before retrying.", "error");

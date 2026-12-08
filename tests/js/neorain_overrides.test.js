@@ -9,12 +9,16 @@ function board(field = 'etd') {
   const events = {}, requests = [];
   const roots = [];
   for (let i = 0; i < 2; i++) {
-    const message = {textContent:''};
+    const message = {textContent:'',id:''};
     const root = {dataset:{rainOverrideMission:'12',rainOverrideField:field,rainOverrideVersion:'v1'},
-      isConnected:true,classList:{toggle(){}},getAttribute:() => 'ETD',
+      isConnected:true,classList:{toggle(){}},getAttribute:() => 'ETD',closest:()=>null,
       querySelector:selector => selector === '[data-rain-override-time]' ? input :
         selector === '[data-rain-override-message]' ? message : null};
     const input = {value:'01:25',disabled:false,readOnly:false,select(){},
+      attributes: {},
+      getAttribute(name){return this.attributes[name] ?? null;},
+      setAttribute(name,value){this.attributes[name]=value;},
+      removeAttribute(name){delete this.attributes[name];},
       matches:selector => selector.includes('[data-rain-override-time]'),
       closest:selector => selector === '[data-rain-override-mission]' ? root : null};
     roots.push({root,input,message});
@@ -24,7 +28,9 @@ function board(field = 'etd') {
   vm.runInNewContext(code, {
     document:{addEventListener:(name,fn) => {events[name]=fn;},querySelector:() => tools,
       querySelectorAll:selector => selector === '[data-rain-override-mission]' ? roots.map(r => r.root) : []},
-    window:{confirm:() => true},
+    window:{confirm:() => true, NeoFormFeedback:{status(node,text,state=''){
+      Object.assign(node,{textContent:text,hidden:!text,state});
+    }}},
     fetch:(_url,options) => new Promise(resolve => requests.push({body:JSON.parse(options.body),resolve}))
   });
   const emit = (name,target=roots[0].input,extra={}) => events[name]({target,...extra});
@@ -54,7 +60,7 @@ test('clear suppresses ETD planned fallback, updates mirrors and releases refres
   const b=board();b.input('');b.emit('focusout');await tick();await b.reply(0);
   assert.equal(b.roots[0].input.value,'');assert.equal(b.roots[1].input.value,'');
   assert.equal(b.roots[0].root.dataset.rainOverrideDirty,undefined);
-  assert.equal(b.roots[0].message.textContent,'Cleared.');
+  assert.equal(b.roots[0].message.textContent,'');
 });
 
 test('queued clear uses prior save version and an old save response cannot resurrect the draft',async () => {

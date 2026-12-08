@@ -131,7 +131,7 @@ class UccBrowserTest(unittest.TestCase):
                     self.assertLess(len(response.body()), len(legacy.body()) // 2)
                     expect(other).to_be_enabled()
                     expect(other).to_have_value(next_choice)
-                    expect(other_team.locator('[data-ucc-management-save]')).to_have_css('color','rgb(162, 242, 196)')
+                    expect(other_team.locator('[data-ucc-management-save]')).to_be_hidden()
                     reference = page.context.new_page()
                     self.ready(reference, '/neosubzero/ucc')
                     read = """() => Object.fromEntries(Array.from(document.querySelectorAll('[data-ucc-crew-form] select[name=person_id]'),
@@ -338,7 +338,7 @@ class UccBrowserTest(unittest.TestCase):
                 with page.expect_response(lambda r: r.request.method == 'POST') as saved:
                     control.select_option(value)
                 self.assertEqual(saved.value.status, 200)
-                expect(slot.locator('[data-ucc-management-save]')).to_have_text('Saved')
+                expect(slot.locator('[data-ucc-management-save]')).to_be_hidden()
                 expect(version).not_to_have_value(before_save)
                 expect(control).to_have_value(value)
                 expect(control).to_be_hidden()
@@ -388,7 +388,7 @@ class UccBrowserTest(unittest.TestCase):
             with mobile.expect_response(lambda r: r.url.endswith('/neosubzero/ucc') and r.request.method == 'POST') as saved:
                 select.select_option(str(self.people[1]))
             self.assertEqual(saved.value.status, 200)
-            expect(mobile.locator('[data-ucc-feedback]')).to_contain_text('saved')
+            expect(mobile.locator('[data-ucc-feedback]')).to_be_hidden()
             expect(page.locator('[data-ucc-editor="Bravo-2"] .ucc-team-controls')).to_contain_text('Longname-Deicer-1',timeout=10000)
             # Stale concurrent editor gets a visible conflict and retains its draft.
             desktop = page.locator('[data-ucc-editor="Delta-3"]')
@@ -396,7 +396,7 @@ class UccBrowserTest(unittest.TestCase):
             desktop_select.evaluate('(e,v)=>{e.value=v;e.dispatchEvent(new Event("input",{bubbles:true}))}',str(self.people[2]))
             mobile_editor = mobile.locator('[data-ucc-editor="Delta-3"]')
             mobile_editor.locator('select[name="person_id"]').first.select_option(str(self.people[0]))
-            expect(mobile.locator('[data-ucc-feedback]')).to_contain_text('saved')
+            expect(mobile.locator('[data-ucc-feedback]')).to_be_hidden()
             # Critical aircraft state keeps refreshing while a staffing draft has focus.
             expect(desktop_select).to_be_visible()
             with self.app.app_context():
@@ -419,7 +419,7 @@ class UccBrowserTest(unittest.TestCase):
             truck = mobile.locator('[data-ucc-editor="Delta-3"] [data-ucc-truck-form]')
             before_truck = truck.locator('[name="expected_version"]').input_value()
             truck.locator('select[name="truck_number"]').select_option('UCC-831')
-            expect(mobile.locator('[data-ucc-feedback]')).to_contain_text('truck saved')
+            expect(mobile.locator('[data-ucc-feedback]')).to_be_hidden()
             expect(truck.locator('[name="expected_version"]')).not_to_have_value(before_truck)
             # Start the unit command from a fresh roster-wide version, separate from the truck save.
             self.ready(mobile,"/neosubzero/ucc")

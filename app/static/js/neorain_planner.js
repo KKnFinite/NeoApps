@@ -32,7 +32,7 @@
                     cell.classList.toggle("rain-fuel-pending", !result.acknowledged);
             }
             root.dispatchEvent(new Event("neorain:revision"));
-            show(feedback, result.acknowledged ? "Fuel review acknowledged." : "Fuel acknowledgment cleared.", "success");
+            show(feedback, "");
             status.hidden = true;
         } catch (error) {
             show(form.isConnected ? feedback : status, error.message, "error");
