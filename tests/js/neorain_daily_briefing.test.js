@@ -79,3 +79,28 @@ test('cancellation preference selects matching concise and detailed previews on 
   p.handlers.filter();
   assert.equal(p.preview.textContent,'No cancellations with details');
 });
+
+test('a restored report tab uses the last cancellation preference', () => {
+  const script = fs.readFileSync('app/templates/neonodes/neorain/_hide_cancelled_script.html','utf8')
+    .split('\n').slice(1, -2).join('\n');
+  const listeners = {};
+  const button = {setAttribute(_, value) { this.pressed = value; },
+    addEventListener(_, listener) { this.click = listener; }};
+  let saved = null;
+  let bodyHidden;
+  vm.runInNewContext(script, {
+    document: {addEventListener(_, listener) { listener(); }, querySelectorAll: () => [button],
+      body: {toggleAttribute(_, value) { bodyHidden = value; }}, dispatchEvent() {}},
+    window: {addEventListener(name, listener) { listeners[name] = listener; }},
+    localStorage: {getItem: () => saved, setItem: (_, value) => { saved = value; }},
+    Event: class {},
+  });
+  assert.equal(button.pressed, 'false');
+  button.click();
+  assert.equal(saved, 'true');
+  assert.equal(bodyHidden, true);
+  saved = 'false';
+  listeners.pageshow({persisted: true});
+  assert.equal(button.pressed, 'false');
+  assert.equal(bodyHidden, false);
+});
