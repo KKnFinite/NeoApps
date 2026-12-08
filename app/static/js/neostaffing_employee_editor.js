@@ -22,12 +22,14 @@
       y:window.scrollY, x:scroll?.scrollLeft || 0, page:Number(first?.dataset.rosterColumn || 0),
       search:document.querySelector('[data-roster-search]')?.value || ''}));
   };
-  const reload = () => {
+  const reload = (target = null) => {
     remember(); dialog.close();
     // Keep the originating filters; a person_id deep link must not reopen a
     // successfully saved/deleted employee when the roster refreshes.
-    const url = new URL(location.href); url.searchParams.delete('person_id');
+    const url = new URL(target || location.href, location.href);
+    if (!target) url.searchParams.delete('person_id');
     const saved = JSON.parse(sessionStorage.getItem(stateKey)); saved.url = url.pathname + url.search;
+    if (target) Object.assign(saved, {y:0, x:0, page:0, search:''});
     sessionStorage.setItem(stateKey, JSON.stringify(saved));
     location.replace(saved.url);
   };
@@ -94,6 +96,25 @@
       if (conversion) {
         const confirm = form.elements.confirm_classification_change;
         const flow = form.querySelector('.employee-shift-fields');
+        const area = form.elements.editor_work_area_id;
+        const source = form.elements.editor_assignment_source;
+        const originalArea = () => source?.selectedOptions?.[0]?.dataset.unitId || source?.dataset.unitId || '';
+        const management = () => classification.selectedOptions[0]?.parentElement.label === 'Management';
+        let lastManagement = management();
+        const syncFlow = () => {
+          if (!flow) return;
+          flow.hidden = flow.disabled = Boolean(management() || (area?.value && area.value !== originalArea()));
+        };
+        const syncArea = chosen => {
+          if (!area) return;
+          for (const option of area.options) {
+            const allowed = !option.value || option.dataset.classifications.split(' ').includes(classification.value);
+            option.hidden = option.disabled = !allowed;
+          }
+          area.value = [...area.options].some(option => option.value === chosen && !option.disabled) ? chosen : '';
+          area.required = area.hasAttribute('data-scoped-placement') &&
+            classification.value !== classification.dataset.currentClassification;
+        };
         const syncConversion = () => {
           const changing = classification.value !== classification.dataset.currentClassification;
           conversion.hidden = !changing;
@@ -101,12 +122,15 @@
           confirm.required = changing;
           confirm.checked = false;
           if (transferButton) transferButton.hidden = changing;
-          if (flow) {
-            const management = classification.selectedOptions[0]?.parentElement.label === 'Management';
-            flow.hidden = management;
-            flow.disabled = management;
-          }
+          syncArea(management() === lastManagement ? area?.value : '');
+          lastManagement = management();
+          syncFlow();
         };
+        source?.addEventListener('change', () => {
+          syncArea(management() === (source.selectedOptions?.[0]?.value.startsWith('management:')) ? originalArea() : '');
+          syncFlow();
+        });
+        area?.addEventListener('change', syncFlow);
         classification.addEventListener('change', syncConversion);
         syncConversion();
       }
@@ -115,7 +139,10 @@
         if (busy) return;
         busy = true; form.setAttribute('aria-busy','true');
         form.querySelectorAll('button').forEach(button => { button.disabled = true; });
-        try { await post(url, form, extra); reload(); }
+        try {
+          const result = await post(url, form, extra);
+          reload(result.redirect_url);
+        }
         catch (cause) {
           if (extra.confirm_delete || cause.fieldErrors === undefined && !form.elements.creation_flow) error(cause.message);
           else validation.show(cause.fieldErrors === undefined

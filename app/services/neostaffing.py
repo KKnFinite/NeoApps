@@ -311,7 +311,7 @@ def repair_shift_door_finals():
     return corrected
 
 
-def save_employee_editor(person, values):
+def save_employee_editor(person, values, *, actor=None):
     """One locked transaction for the profile and its optional canonical flow."""
     if "deice_trained" in values:
         raise ValueError("DEICE TRAINED is managed in NeoSubZero Deicer Management.")
@@ -328,13 +328,23 @@ def save_employee_editor(person, values):
         assignment_service.validate_expected_version(person, values.get("expected_assignment_version"))
     if converting and person_values["employee_id"] != person.employee_id:
         raise PersonFieldError("employee_id", "Keep the existing Employee ID when converting this employee.")
-    if person.active and classification not in MANAGEMENT_CLASSIFICATIONS:
+    if values.get("editor_work_area_id") and not person_values["active"]:
+        raise PersonFieldError("editor_work_area_id", "Only active employees can change assignments.")
+    placement = None
+    if actor is not None:
+        from app.services.neostaffing_editor_placement import prepare
+
+        placement = prepare(person, values, classification, actor)
+    if (placement is None and person.active and classification not in MANAGEMENT_CLASSIFICATIONS
+            and (actor is None or values.get("expected_version"))):
         home = assignment_service.shift_home(person)
         if home:
             save_shift_flow_plan(person, values, home.work_area)
     _update_person_values(person, person_values)
+    if placement is not None:
+        person_field("editor_work_area_id", placement.apply, person)
     db.session.flush()
-    return person
+    return placement.unit if placement is not None else None
 
 
 def _locked_shift_flow_plan(person, expected_version):
@@ -3132,22 +3142,18 @@ def can_user_directly_edit_reporting_relationship(user, app_role):
     )
 
 
+MANAGEMENT_UNIT_TYPES = {
+    "part_time_supervisor": {"work_area"},
+    "full_time_supervisor": {"department"},
+    "twenty_c_full_time_supervisor": {"work_area", "department"},
+    "manager": {"operation"},
+    "division_manager": {"sort"},
+    "full_time_specialist": {"department", "operation"},
+}
+
+
 def default_leadership_level_for(person, unit):
-    classification = person.classification
-    if classification == "part_time_supervisor" and unit.unit_type == "work_area":
-        return "work_area"
-    if classification == "full_time_supervisor" and unit.unit_type == "department":
-        return "department"
-    if classification == "twenty_c_full_time_supervisor" and unit.unit_type in {
-        "work_area",
-        "department",
-    }:
-        return unit.unit_type
-    if classification == "manager" and unit.unit_type == "operation":
-        return "operation"
-    if classification == "division_manager" and unit.unit_type == "sort":
-        return "sort"
-    if classification == "full_time_specialist" and unit.unit_type in {"department", "operation"}:
+    if unit.unit_type in MANAGEMENT_UNIT_TYPES.get(person.classification, ()):
         return unit.unit_type
     raise ValueError("This person classification cannot lead the selected unit.")
 

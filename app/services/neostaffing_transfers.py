@@ -19,8 +19,9 @@ class TransferConflict(ValueError):
     pass
 
 
-def destinations():
-    units = {row.id: row for row in StaffingUnit.query.order_by(StaffingUnit.id).all()}
+def destinations(units=None):
+    if units is None:
+        units = {row.id: row for row in StaffingUnit.query.order_by(StaffingUnit.id).all()}
     result = []
     for area in units.values():
         if area.unit_type != 'work_area':
@@ -99,11 +100,24 @@ def _change_placement(person_id, actor, values, *, board=False):
         if (destination.id not in areas or (source and source.work_area_unit_id not in areas)
                 or (initial and (not scope['master'] or scope['selected']))):
             raise PermissionError('This employee or Work Area is outside the authorized Staffing Board.')
+    else:
+        from app.services.neostaffing_editor_placement import in_scope, scope_for
+
+        hierarchy = staffing._daily_attendance_hierarchy()
+        scope = scope_for(actor, hierarchy)
+        if not all(in_scope(area, scope, hierarchy) for area in (source.work_area, destination)):
+            raise PermissionError('This employee or Work Area is outside your authorized Staffing scope.')
     if source and source.work_area_unit_id == destination.id:
         return person, False
     target_sort = assignments.sort_of(destination)
     if any(row is not source and getattr(assignments.sort_of(row.work_area),'id',None) == target_sort.id for row in rows):
         raise ValueError('This employee already has an assignment in the destination Sort.')
+    save_work_placement(person, source, destination)
+    return person, True
+
+
+def save_work_placement(person, source, destination):
+    """Replace one placement under the caller's person lock and transaction."""
     # Keep the prior placement and dates as history; do not rewrite its area.
     if source:
         source.active = False
@@ -115,4 +129,3 @@ def _change_placement(person_id, actor, values, *, board=False):
             {'shift_flow_sort_start_work_area_id':destination.id}, destination)
         db.session.flush()
     db.session.expire(person, ['work_assignments','shift_flow_plan'])
-    return person, True

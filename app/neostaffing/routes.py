@@ -1,6 +1,7 @@
 from functools import wraps
 
 from flask import (
+    abort,
     current_app,
     flash,
     g,
@@ -708,18 +709,40 @@ def employee_editor():
     from app.services.neosubzero_staffing import employee_deice_context
     person_id = request.args.get("person_id", type=int)
     person = _get_person(person_id) if person_id else None
-    home = staffing_service.assignment_service.shift_home(person) if person else None
+    home = plan = None
     create_in_shift = person is None and request.args.get("origin") == "shift"
+    areas = []
     if create_in_shift:
         units = StaffingUnit.query.filter_by(active=True).all()
         by_id = {unit.id: unit for unit in units}
         areas = [unit for unit in units if staffing_service.assignment_service.is_shift(unit, by_id)]
-    else:
-        areas = staffing_service.shift_flow_area_options(home.work_area) if home else []
-    assignment_display = staffing_service._people_detail_assignment_display(
-        staffing_service._people_rows([person], None)[0]) if person else None
-    from app.services import neostaffing_transfers as transfers
-    transfer_sources = staffing_service.assignment_service.flow_assignments(person, active_only=True) if person else []
+    from app.services import neostaffing_editor_placement as placements, neostaffing_transfers as transfers
+    assignment_display = placement_context = None
+    transfer_sources = []
+    if person:
+        row = staffing_service._people_rows([person], None)[0]
+        hierarchy = staffing_service._daily_attendance_hierarchy()
+        scope = placements.scope_for(current_user, hierarchy)
+        try:
+            placement_context = placements.editor_context(
+                person, row["work_assignments"], row["leadership_assignments"], current_user, hierarchy, scope)
+        except PermissionError:
+            abort(403)
+        transfer_sources = [
+            entry for entry in row["work_assignments"] if placements.in_scope(entry.work_area, scope, hierarchy)
+        ]
+        home = next((entry for entry in transfer_sources if staffing_service.assignment_service.is_shift(
+            entry.work_area, hierarchy["by_id"])), None)
+        plan = person.shift_flow_plan if home else None
+        if scope is not None and plan and any(
+            unit and not placements.in_scope(unit, scope, hierarchy)
+            for unit in (plan.setup_work_area, plan.final_door_work_area)
+        ):
+            home = plan = None
+        if home:
+            areas = [unit for unit in staffing_service.shift_flow_area_options(home.work_area)
+                     if placements.in_scope(unit, scope, hierarchy)]
+        assignment_display = staffing_service._people_detail_assignment_display(row)
     choices = staffing_service.classification_choices()
     groups = (
         ("Union", staffing_service.UNION_CLASSIFICATIONS),
@@ -728,13 +751,15 @@ def employee_editor():
         ("Management", staffing_service.MANAGEMENT_CLASSIFICATIONS if person else ()),
     )
     return render_template("neostaffing/_employee_editor.html", person=person,
-        home=home, plan=person.shift_flow_plan if person else None,
+        home=home, plan=plan,
         deice_training=employee_deice_context(person),
         flow_version=staffing_service.shift_flow_revision(person, person.shift_flow_plan, home) if home else "",
         person_version=staffing_service.entity_version(person) if person else "",
         create_in_shift=create_in_shift, areas=areas, assignment_display=assignment_display,
+        placement=placement_context,
         transfer_sources=transfer_sources,
-        transfer_destinations=transfers.destinations() if transfer_sources else [],
+        transfer_destinations=[unit for unit in transfers.destinations(hierarchy["by_id"])
+                               if placements.in_scope(unit, scope, hierarchy)] if transfer_sources else [],
         assignment_version=staffing_service.assignment_service.version(person) if person else '',
         unit_path=staffing_service.unit_path,
         is_shift=staffing_service.assignment_service.is_shift,
@@ -2682,17 +2707,37 @@ def update_person(person_id):
     if request.form.get("shared_editor") == "1":
         old_classification = person.classification
         try:
-            staffing_service.save_employee_editor(person, request.form)
+            actor = current_user
+            classification = request.form.get("classification")
+            work_area = request.form.get("editor_work_area_id")
+            if work_area or classification != old_classification:
+                from app.services.neostaffing_write_authority import lock_staffing_write_authority
+
+                permissions = [PEOPLE_EDIT_PERMISSION]
+                if work_area and staffing_service.is_management_classification(classification):
+                    permissions.append(MANAGEMENT_ASSIGN_PERMISSION)
+                try:
+                    actor = lock_staffing_write_authority(actor, permissions)
+                except ValueError:
+                    raise PermissionError("Session changed. Sign in again before saving.") from None
+                if not user_has_app_access(actor, "neostaffing") or not user_can(PEOPLE_EDIT_PERMISSION, actor):
+                    raise PermissionError("You no longer have permission to edit employees.")
+            target = staffing_service.save_employee_editor(person, request.form, actor=actor)
             db.session.commit()
+        except PermissionError as error:
+            db.session.rollback()
+            return jsonify(ok=False, error=str(error)), 403
         except (ValueError, SQLAlchemyError) as error:
             db.session.rollback()
             return _person_validation_response(error, safe_mutation_error(error, "save employee"))
-        if old_classification != person.classification:
-            flash_form_feedback("staffing-editor",
-                "Classification saved. Review this employee’s assignments and add any new assignment separately.")
-        else:
-            flash_form_feedback("staffing-editor", "Employee saved.")
-        return jsonify(ok=True, person_id=person.id)
+        changed_classification = old_classification != person.classification
+        flash_form_feedback("staffing-editor", "Classification saved." if changed_classification else "Employee saved.")
+        redirect_url = None
+        if changed_classification or target is not None:
+            scope = {f"{target.unit_type}_id": target.id} if target else {"sort_id": ""}
+            redirect_url = url_for("neostaffing.people", person_id=person.id, inspect="1",
+                classification=person.classification, **scope)
+        return jsonify(ok=True, person_id=person.id, redirect_url=redirect_url)
     return _mutate_to_people(
         lambda: staffing_service.update_person(person, request.form, allow_classification_change=False),
         "Person updated.",
