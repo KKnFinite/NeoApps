@@ -247,7 +247,7 @@ class ShiftRosterBrowserTest(unittest.TestCase):
         self.assertEqual(saved.value.status, 200)
         self.assertEqual(set(saved.value.request.post_data_json), {'final_door_work_area_id', 'expected_version'})
         expect(destination.locator('[data-roster-person]')).to_have_text(['Zoe Adams!', 'Zoe Smith!', 'Ada Smith!'])
-        expect(page.locator('[data-roster-feedback]')).to_contain_text('Final Door saved')
+        expect(page.locator('[data-roster-feedback]')).to_be_hidden()
         expect(card.locator('[data-flow-warning]')).to_be_visible()
         with self.fixture.app.app_context():
             person = db.session.get(StaffingPerson, self.ids['MISSING'])

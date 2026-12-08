@@ -956,11 +956,14 @@
             }
             if (!autosave || autosaveValues(form) === sentValues) delete form.dataset.dirty;
             saveDraft();
+            const automatic = autosave || reasonSave || planned || form.matches('[data-ops-pretreat-config]');
+            const message = automatic ? '' : payload.message;
+            const state = automatic ? '' : 'success';
             if (inline) {
                 if (!autosave && form.contains(document.activeElement)) document.activeElement.blur();
-                inlineMessage(inline, payload.message, false, 'success');
+                inlineMessage(inline, message, false, state);
             }
-            else notify(payload.message, false, 'success');
+            else notify(message, false, state);
             if (!reasonSave) unlock();
             if (!isPretreat && !media.matches && root.dataset.layout === 'visual' && row &&
                 ['initial_contact','move_to_planned'].includes(body.get('action'))) {

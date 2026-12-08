@@ -1048,8 +1048,6 @@ def outbound_fuel_reviewed():
         db.session.rollback()
         return rejected("Fuel, assignment or acknowledgment changed. Check the current values.", 409)
     if not wants_json:
-        flash_form_feedback(f"rain-planner-ack:{mission_id}",
-                            "Fuel review acknowledged." if action == "true" else "Fuel acknowledgment cleared.")
         return redirect(url_for("neorain.load_planner", _anchor=f"planner-flight-{mission_id}"))
     return jsonify(ok=True, fuel_revision=next_revision, acknowledged=action == "true")
 

@@ -21,7 +21,7 @@ test('autosave submits one signed row, updates original, rejects stale without r
   await handlers.change({target:select}); assert.equal(requests.length,1);
   finish({ok:true,json:async()=>({ok:true,rows:{12:{status:'here',original:'signed-after'}}})}); await pending;
   assert.equal(original.value,'signed-after'); assert.equal(select.disabled,false);
-  assert.equal(notice.state,'success');
+  assert.equal(notice.textContent,'');
   select.value='no_call'; const conflict=handlers.change({target:select});
   finish({ok:false,json:async()=>({error:'Attendance changed. Reload.'})}); await conflict;
   assert.equal(select.value,'no_call'); assert.match(notice.textContent,/Not saved.*Reload/);

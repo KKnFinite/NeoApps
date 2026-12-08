@@ -282,7 +282,7 @@
         if (!output) return;
         output.dataset.state = state;
         output.classList.add("form-feedback");
-        window.NeoFormFeedback.status(output, message || {saving: "Saving…", saved: "Saved", error: "Not saved"}[state],
+        window.NeoFormFeedback.status(output, message || {saving: "Saving…", saved: "Saved", error: "Not saved"}[state] || "",
             state === "saved" ? "success" : state === "error" ? "error" : "");
     }
     function setStaffingFeedback(form, state, message = "") {
@@ -799,8 +799,12 @@
                 else input.defaultValue = input.value;
             });
             updateDirtyState();
-            const hasDraft = root.dataset.dirty === "true";
-            notify(payload.message + (hasDraft ? " Other unsaved drafts are preserved; live display will reconcile after editing." : ""), false, setStaffingFeedback(form, "saved") && !hasDraft, "success");
+            const automatic = !event.submitter; // Selector changes, drag/drop and move resolution submit programmatically.
+            const draftNotice = root.dataset.dirty === "true"
+                ? "Other drafts remain unsaved. Live display will reconcile after editing." : "";
+            const inline = setStaffingFeedback(form, automatic ? "idle" : "saved") && !draftNotice;
+            const message = automatic ? draftNotice : [payload.message, draftNotice].filter(Boolean).join(" ");
+            notify(message, false, inline, automatic ? "" : "success");
         } catch (error) {
             const message = error.name === "AbortError" ? "Request timed out; its outcome is unknown. Check current UCC before retrying. Your draft is preserved."
                 : error.message || "Unable to save. Your draft is preserved; check current UCC before retrying.";

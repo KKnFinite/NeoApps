@@ -97,13 +97,8 @@
     const plannedCount = document.querySelector('[data-roster-planned-count]');
     const ballmatTotal = root.querySelector('[data-ballmat-total-count]');
     const headerBallmatTotal = document.querySelector('[data-roster-header-ballmat-count]');
-    let dragged = null, pendingCard = null, saving = false, toastTimer;
+    let dragged = null, pendingCard = null, saving = false;
     const draggedClicks = new WeakSet();
-    const announce = (message, error = false) => {
-        clearTimeout(toastTimer);
-        window.NeoFormFeedback.status(feedback, message, error ? 'error' : 'success');
-        if (!error) toastTimer = setTimeout(() => { feedback.hidden = true; }, 3500);
-    };
     const refreshColumn = column => {
         const people = column.querySelector('[data-roster-people]');
         const colorOrder = {'at-door':0, 'wave-1':1, 'wave-2':2, discharge:3, cleanup:4};
@@ -351,7 +346,7 @@
                 if (phase) phase.dataset.version = payload.plan_version;
             }
             if (matches.length) showMatch();
-            announce(`Final Door saved · ${target.dataset.doorLabel}`);
+            window.NeoFormFeedback.status(feedback, "");
         } catch (error) {
             (fromRail ? source : source.querySelector('[data-roster-people]')).insertBefore(card, nextCard);
             if (reason) reason.hidden = false;
@@ -361,7 +356,7 @@
             } else refreshColumn(source);
             refreshColumn(target);
             if (matches.length) showMatch();
-            announce(error.message, true);
+            window.NeoFormFeedback.status(feedback, error.message, "error");
         }
         finally { saving = false; pendingCard = null; root.setAttribute('aria-busy', 'false'); }
     };

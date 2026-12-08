@@ -83,7 +83,7 @@
                     paintTimes(select);
                 }
                 success = true;
-                message(select, 'SAVED', 'success');
+                message(select, '');
             } catch (error) {
                 // Retain the unsaved choice; never replay a conflict or roll it
                 // back with an older response. The normal error remains visible.

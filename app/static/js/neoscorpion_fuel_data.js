@@ -299,7 +299,7 @@
             if(next) {next.focus({preventScroll:true});if(focus.start!==null && next.setSelectionRange) next.setSelectionRange(focus.start,focus.end);}
             window.scrollTo(scroll.x,scroll.y);
             accepted = true;
-            status(incoming, drafts.length ? "Saved · newer draft retained" : "Saved", "success");
+            status(incoming, drafts.length ? "Newer draft remains unsaved." : "");
             document.dispatchEvent(new CustomEvent('neoscorpion:fuel-data-saved',{detail:payload}));
         } catch(error) {
             status(card,`Autosave failed · ${error.name==='AbortError'?'result unknown; check current readings before retrying':error.message}. Draft retained; edit to retry.`, "error");

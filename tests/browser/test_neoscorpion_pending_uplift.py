@@ -109,7 +109,7 @@ window.NeoLiveUpdates = {...sharedLive, create(options) {
                             card.locator(f'[name="actual_{code}"]').fill('0' if code=='ctr' else ('17.62' if engine.name=='webkit' else '15'))
                         card.locator('[name="transfer_fuel_gallons"]').fill('3000')
                         card.locator('[name="transfer_fuel_gallons"]').blur()
-                        expect(card.locator('[data-fuel-data-status]')).to_contain_text('Saved')
+                        expect(card.locator('[data-fuel-data-status]')).to_be_hidden()
                         card.locator('.neoscorpion-fueler-off-form button').click();expect(card.locator('.scorpion-fueler-finish')).to_contain_text('TRUCK OFF')
                         card.locator('[data-fueler-submit-form] button').click();expect(card.locator('[data-fueler-submission-status]')).to_contain_text('READY FOR DISPATCHER COMPLETE')
                         dispatch.bring_to_front();dispatch.set_viewport_size({'width':1440,'height':900})

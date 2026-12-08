@@ -160,8 +160,7 @@ class FuelReviewBrowserTest(unittest.TestCase):
                         button.click()
                     self.assertEqual(result.value.status,200)
                     expect(button).to_have_attribute("aria-pressed","true")
-                    expect(button.locator("..").locator("[data-planner-ack-feedback]")).to_have_css(
-                        "color", "rgb(162, 242, 196)")
+                    expect(button.locator("..").locator("[data-planner-ack-feedback]")).to_be_hidden()
                     native_context = browser.new_context(storage_state=context.storage_state(),
                         viewport={"width": width, "height": 900}, java_script_enabled=False)
                     native = native_context.new_page()
@@ -180,7 +179,8 @@ class FuelReviewBrowserTest(unittest.TestCase):
                     native.goto(F.origin + "/neorain/load-planner")
                     with native.expect_navigation(wait_until="load"):
                         native_button.click()
-                    expect(native_form.get_by_text("Fuel review acknowledged.")).to_have_css("color", "rgb(162, 242, 196)")
+                    expect(native_button).to_have_attribute("aria-pressed", "true")
+                    expect(native_form.locator("[data-feedback-state=success]")).to_have_count(0)
                     native_context.close()
                     planner.screenshot(path=F.evidence / f'planner-{engine}.png')
                     with page.expect_response(lambda r:'/outbound/revision' in r.url):

@@ -80,7 +80,7 @@ class SubmissionBrowserTest(unittest.TestCase):
                         card.locator('[name="apu_running"]').select_option('no')
                         for code in ('left','ctr','right'):card.locator(f'[name="remaining_{code}"]').fill('0' if code=='ctr' else '6')
                         wait_for_fuel_saved(card)
-                        expect(card.locator('[data-fuel-data-status]')).to_contain_text('Saved');expect(off).to_be_disabled()
+                        expect(card.locator('[data-fuel-data-status]')).to_be_hidden();expect(off).to_be_disabled()
                         with F.app.app_context():
                             work=NeoScorpionFuelWorkState.query.filter_by(fuel_assignment_id=aid).one();self.assertIsNone(work.manual_on_at_utc);self.assertIsNone(work.on_at_utc)
                         dispatch=context.new_page();dispatch.clock.install(time=inside)

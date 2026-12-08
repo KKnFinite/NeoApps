@@ -52,8 +52,8 @@ class RetainedTimecardsBrowserTest(unittest.TestCase):
                         start.fill('2200');start.press('Tab')
                         with page.expect_response(lambda r:r.request.method=='POST' and '/timecards/save' in r.url) as saved:
                             row.locator('[data-end]').fill('0200');row.locator('[data-end]').press('Tab')
-                        self.assertEqual(saved.value.status,200);expect(row.locator('[data-row-status]')).to_contain_text('Saved')
-                        expect(row.locator('[data-row-status]')).to_have_css('color', 'rgb(162, 242, 196)')
+                        self.assertEqual(saved.value.status,200);expect(row.locator('[data-row-status]')).to_contain_text('Checks may have changed.')
+                        expect(row.get_by_role('link', name='Refresh checks')).to_be_visible()
                         expect(row.locator('[data-row-hours]')).to_have_text('4.00 hrs')
                         page.screenshot(path=str(evidence/f'{engine}-before-transfer.png'),full_page=True)
                         helper.ready(page,f'/neostaffing/people?person_id={pid}')
@@ -73,7 +73,7 @@ class RetainedTimecardsBrowserTest(unittest.TestCase):
                         stale=context.new_page();stale.on('pageerror',lambda error:errors.append(str(error)));helper.ready(stale,west_path)
                         with page.expect_response(lambda r:r.request.method=='POST' and '/timecards/save' in r.url) as edited:
                             row.locator('[data-end]').fill('0300');row.locator('[data-end]').press('Tab')
-                        self.assertEqual(edited.value.status,200);expect(row.locator('[data-row-status]')).to_contain_text('Saved')
+                        self.assertEqual(edited.value.status,200);expect(row.locator('[data-row-status]')).to_contain_text('Checks may have changed.')
                         old=stale.locator(f'[data-timecard-id="{rid}"]')
                         with stale.expect_response(lambda r:r.request.method=='POST' and '/timecards/save' in r.url) as conflict:
                             old.locator('[data-end]').fill('0400');old.locator('[data-end]').press('Tab')

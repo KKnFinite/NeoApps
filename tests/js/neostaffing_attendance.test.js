@@ -29,6 +29,10 @@ test('attendance totals use confirmed snapshots and ignore older responses', asy
     const pending = [];
     vm.runInNewContext(fs.readFileSync('app/static/js/neostaffing_attendance.js', 'utf8'), {
         document: {querySelector: () => roster, querySelectorAll: selector => selector === '[data-attendance-scope-here]' ? [area, outside] : []},
+        window: {NeoFormFeedback: {status(node, text, state) {
+            Object.assign(node, {textContent: text, hidden: !text});
+            node.dataset.feedbackState = state;
+        }}},
         fetch: () => new Promise(resolve => pending.push(resolve)), URLSearchParams, clearTimeout, setTimeout,
     });
 

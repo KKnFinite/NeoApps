@@ -55,7 +55,7 @@ class CrewEditorBrowserTest(unittest.TestCase):
             with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith(match)) as saved:
                 field_control.select_option(str(value))
             self.assertEqual(saved.value.status, 200, saved.value.text())
-            expect(crew.locator("[data-ucc-management-save]")).to_have_text("Saved")
+            expect(crew.locator("[data-ucc-management-save]")).to_be_hidden()
             expect(field_control).to_be_enabled()
             expect(field_control).to_have_value(str(value))
 
@@ -158,7 +158,7 @@ class CrewEditorBrowserTest(unittest.TestCase):
             with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/ucc/unit")) as response:
                 unit.get_by_role("button", name="APPLY UNIT MOVE").click()
             self.assertEqual(response.value.status, 200, response.value.text())
-            expect(editor.locator("[data-ucc-management-save]")).to_have_text("Saved")
+            expect(editor.locator("[data-ucc-management-save]")).to_be_hidden()
 
         move("Echo", 4, "move")
         expect(line("Echo-4", "truck")).to_have_text("12")
