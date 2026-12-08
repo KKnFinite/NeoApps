@@ -3,6 +3,7 @@
 {% from "_form_feedback.html" import receipts %}
 {% block title %}Inbound | NeoRain{% endblock %}
 {% block content %}
+{% include "neonodes/neorain/_hide_cancelled_script.html" %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/neorain_csp_inbound.css', v=config.STATIC_ASSET_VERSION, rev='crew-feedback-191') }}">
 <section class="neorain-outbound-shell" data-neorain-board-page="inbound" data-neorain-inbound-live data-revision-url="{{ url_for('neorain.inbound_revision', automatic=1, operation_id=operation.id if operation else none) }}" data-late-inclusion-url="{{ url_for('neorain.inbound_late_inclusion') }}" data-block-in-url="{{ url_for('neorain.inbound_block_in') }}" data-inbound-revision="{{ inbound_revision }}">
     <header class="neorain-outbound-head mobile-shell-duplicate-title">

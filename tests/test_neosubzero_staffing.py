@@ -18,6 +18,7 @@ from app.models import (
     StaffingWorkAssignment,
     User,
 )
+from app.models.staffing_account_identity import StaffingAccountIdentity
 from app.services import neostaffing as staffing_service
 from app.services.access_control import backfill_default_gateway_node_roles
 from app.services.live_collaboration import entity_version
@@ -43,7 +44,11 @@ class NeoSubZeroStaffingTest(unittest.TestCase):
         """Give this fixture real canonical authority; application role alone is insufficient."""
         person=StaffingPerson(employee_id='R100',first_name='Attendance',last_name='Recorder',
             seniority_date=date(2020,1,1),classification='division_manager',employee_status='active',active=True)
-        db.session.add(person);db.session.flush()
+        db.session.add(person)
+        db.session.flush()
+        db.session.merge(StaffingAccountIdentity(
+            user_id=self.recorder.id, person_id=person.id, state="linked", evidence="manual",
+        ))
         db.session.add(StaffingLeadershipAssignment(person_id=person.id,unit_id=self.night.id,
             leadership_level='sort',active=True))
         db.session.commit()
@@ -204,7 +209,7 @@ class NeoSubZeroStaffingTest(unittest.TestCase):
             )
         self.assertEqual(NeoSubZeroCalloutAssignment.query.count(), 0)
 
-    def test_revoking_deice_qualification_deactivates_callout(self):
+    def test_revoking_deice_qualification_preserves_callout(self):
         qualification = set_staffing_person_qualification(
             self.callout,
             DEICE_QUALIFICATION_KEY,
@@ -226,8 +231,11 @@ class NeoSubZeroStaffingTest(unittest.TestCase):
             qualification=qualification,
         )
         db.session.commit()
-        self.assertFalse(assignment.active)
-        self.assertEqual(assignment.removal_reason, "qualification")
+        self.assertTrue(assignment.active)
+        self.assertIsNone(assignment.removal_reason)
+        context = neosubzero_callout_context(self.operation)
+        self.assertFalse(context["callouts"][0]["qualified"])
+        self.assertNotIn(self.callout.id, {row["person"].id for row in context["staffing_pool"]})
         set_staffing_person_qualification(
             self.callout,
             DEICE_QUALIFICATION_KEY,
@@ -236,7 +244,7 @@ class NeoSubZeroStaffingTest(unittest.TestCase):
             qualification=qualification,
         )
         db.session.commit()
-        self.assertFalse(assignment.active)
+        self.assertTrue(assignment.active)
 
     def test_not_here_attendance_changes_availability_and_preserves_selected_callout(self):
         self.app.config["NEOSUBZERO_UNLOAD_LOAD_ATTENDANCE_ENABLED"] = True

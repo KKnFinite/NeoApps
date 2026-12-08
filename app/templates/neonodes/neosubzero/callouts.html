@@ -17,8 +17,15 @@
         {% endfor %}
     </nav>
     <p class="neosubzero-empty" data-deicer-sort-change role="status" hidden>Night Sort changed. Reload this page before editing.</p>
+    {% if tab == 'callouts' and operation %}
+    <div class="neosubzero-staffing-search">
+        <label for="deice-callout-search">FIND EMPLOYEE</label>
+        <input id="deice-callout-search" type="search" data-callout-search placeholder="Search by name" autocomplete="off">
+        <button type="button" data-callout-clear hidden>CLEAR</button>
+    </div>
+    {% endif %}
     <div data-deicer-panel>{% include "neonodes/neosubzero/_deicer_management_panel.html" %}</div>
 </section>
 {% if tab == 'permanent' and operation %}<script defer src="{{ url_for('static', filename='js/neostaffing_attendance.js', v='quiet-autosave-233') }}"></script>{% endif %}
-{% if tab != 'eligibility' and operation %}<script defer src="{{ url_for('static', filename='js/neosubzero_deicer_management.js', v='20261110-deice-v1') }}"></script>{% endif %}
+{% if tab != 'eligibility' and operation %}<script defer src="{{ url_for('static', filename='js/neosubzero_deicer_management.js', v='callout-search-228') }}"></script>{% endif %}
 {% endblock %}

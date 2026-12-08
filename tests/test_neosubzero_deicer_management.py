@@ -10,9 +10,10 @@ from app.models import (
     SortDateOperation, StaffingDailyAttendance, StaffingLeadershipAssignment,
     StaffingPersonQualification, StaffingUnit,
 )
+from app.models.staffing_account_identity import StaffingAccountIdentity
 from app.services.live_collaboration import entity_version
 from app.services.neostaffing import deice_attendance_originals, save_employee_editor
-from app.services.neosubzero_staffing import neosubzero_callout_context
+from app.services.neosubzero_staffing import neosubzero_callout_context, set_staffing_person_qualification
 from app.services.neosubzero_trucks import manage_truck
 from app.services.neosubzero_ucc import neosubzero_ucc_context
 from tests import test_neosubzero_ucc as fixtures
@@ -25,17 +26,20 @@ def canonical_roster(fixture, manager):
     deice = fixture._unit("work_area", "Deice", aviation)
     supervisor = fixture._person(manager.employee_id, "Deice", "Supervisor", deice)
     supervisor.classification = "full_time_supervisor"
+    db.session.merge(StaffingAccountIdentity(
+        user_id=manager.id, person_id=supervisor.id, state="linked", evidence="manual",
+    ))
     db.session.delete(supervisor.work_assignments[0])
     db.session.add(StaffingLeadershipAssignment(
         person_id=supervisor.id, unit_id=aviation.id, leadership_level="department",
     ))
     fixture.permanent.work_assignments[0].work_area_unit_id = deice.id
-    for record in fixture.permanent.qualifications:
-        db.session.delete(record)
     people = [fixture.permanent] + [
         fixture._person(f"DICE-{index}", f"Permanent {index}", "Deice", deice)
         for index in range(1, 5)
     ]
+    for person in people[1:]:
+        set_staffing_person_qualification(person, "deice", True)
     shift = fixture._unit("department", "Shift", ramp)
     door = fixture._unit("work_area", "Door 1", shift)
     fixture.callout.work_assignments[0].work_area_unit_id = door.id
@@ -148,7 +152,7 @@ class DeicerManagementTest(unittest.TestCase):
             })
             self.assertFalse(authorization.active)
             self.assertEqual([item["action"] for item in authorization.change_history], ["grant", "revoke"])
-            self.assertFalse(callout.active)
+            self.assertTrue(callout.active)
             self.assertEqual(NeoSubZeroUccAssignment.query.filter_by(person_id=self.candidate.id).count(), 1)
 
             viewer = f._user("deice-viewer", "watcher")

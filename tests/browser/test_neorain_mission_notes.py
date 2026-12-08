@@ -1,5 +1,7 @@
 """Legacy note editing in Delay Info and Rainrock's PNG visibility contract."""
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 import unittest
 from unittest.mock import patch
 
@@ -7,16 +9,29 @@ from PIL import Image
 from playwright.sync_api import expect
 
 from app.extensions import db
-from app.models import Gateway, NeoRainDelayInfo, NeoRainMissionNote, SortDateMission
+from app.models import Gateway, NeoRainDelayInfo, NeoRainMissionNote, SortDateMission, SortDateOperation
 from app.services.google_rain_integration_mode import set_rain_integration_mode
 from tests.browser import test_neorain_compact_overrides as fixture
+from tests.browser import test_mobile_drawer
+from tests import test_motherbrain_block_out_authority_postgres as pg
 
 
 class NeoRainMissionNotesBrowserTest(unittest.TestCase):
     @classmethod
+    def _start_rain(cls):
+        if not pg.URI:
+            cls.rain.setUpClass()
+            return
+
+        class Cleanup:
+            addCleanup = cls.addClassCleanup
+
+        pg.postgres_setup(Cleanup(), test_mobile_drawer, cls.rain.setUpClass)
+
+    @classmethod
     def setUpClass(cls):
         cls.rain = fixture.CompactRainBrowserTest
-        cls.rain.setUpClass()
+        cls._start_rain()
         cls.addClassCleanup(cls.rain.tearDownClass)
         cls.env = cls.rain.fixture
         cls.evidence = Path("instance/browser-evidence/issue90")
@@ -36,7 +51,12 @@ class NeoRainMissionNotesBrowserTest(unittest.TestCase):
         for engine, width in (("chromium", 1440), ("webkit", 390)):
             with self.subTest(engine=engine), getattr(self.env.pw, engine).launch() as browser, \
                     patch("app.services.neorain_reports.read_google_recap", side_effect=AssertionError("Unexpected Google read")):
-                page = browser.new_page(viewport={"width": width, "height": 880}, accept_downloads=True)
+                page = browser.new_page(viewport={"width": width, "height": 880}, accept_downloads=True,
+                                        is_mobile=engine == "webkit", has_touch=engine == "webkit",
+                                        service_workers="block")
+                at = self.rain.sort_time.replace(tzinfo=ZoneInfo("America/Chicago"))
+                page.clock.install(time=at - timedelta(minutes=1))
+                page.clock.pause_at(at)
                 self.rain().login_for_sort(page)
                 self.env().ready(page, "/neorain/inbound")
                 arrival_id = self.rain.ids["arrival"]
@@ -60,11 +80,38 @@ class NeoRainMissionNotesBrowserTest(unittest.TestCase):
                 self.assertEqual(saved.value.status, 200)
                 expect(panel.locator('[data-feedback-state="success"]')).to_have_text('DELAY INFO SAVED.')
                 page.screenshot(path=self.evidence / f"legacy-editor-{engine}.png")
+                filter_button = page.get_by_role("button", name="HIDE CANCELLED", exact=True)
+                filter_button.click()
+                expect(panel).to_be_hidden()
+                row = page.locator(f'[data-neorain-mission-id="{arrival_id}"]:visible')
+                expect(row).to_have_count(0)
+                self.env().ready(page, "/neorain/outbound")
+                expect(filter_button).to_have_attribute("aria-pressed", "true")
+                departure_id = self.rain.ids["departure"]
+                departure = page.locator(f'[data-neorain-mission-id="{departure_id}"]:visible')
+                expect(departure).to_have_count(1)
+                for status, visible in (("cancelled", 0), ("cancelled", 0), ("scheduled", 1)):
+                    with self.env.app.app_context():
+                        db.session.get(SortDateMission, departure_id).departure_status = status
+                        db.session.commit()
+                    with page.expect_response(lambda res: "/outbound/revision" in res.url) as poll:
+                        page.clock.fast_forward(30000)
+                    self.assertEqual(poll.value.status, 200)
+                    expect(departure).to_have_count(visible)
+                page.reload()
+                expect(filter_button).to_have_attribute("aria-pressed", "true")
+                expect(departure).to_have_count(1)
 
                 self.env().ready(page, "/neorain/daily-briefing")
                 preview = page.locator("#briefing-text")
                 cancellation = "UPS123 — CANCELLED — Mechanical issue; aircraft removed"
+                report_filter = page.get_by_role("button", name="HIDE CANCELLED", exact=True)
+                expect(report_filter).to_have_attribute("aria-pressed", "true")
+                expect(preview).not_to_contain_text(cancellation)
+                totals = [line for line in preview.inner_text().splitlines() if " late for " in line]
+                report_filter.click()
                 expect(preview).to_contain_text(cancellation)
+                self.assertEqual(totals, [line for line in preview.inner_text().splitlines() if " late for " in line])
                 expect(preview).not_to_contain_text("Aircraft reassigned to East ramp")
                 toggle = page.locator("#briefing-delay-details")
                 toggle.check()
@@ -83,6 +130,7 @@ class NeoRainMissionNotesBrowserTest(unittest.TestCase):
                 page.locator("[data-rainrock-notes]").check()
                 self.assertEqual(details.inner_text().strip(), "15 WX - Weather delay; Aircraft reassigned to East ramp")
                 self.assertEqual(cancelled.inner_text().strip(), cancellation)
+                page.clock.resume()
                 page.evaluate("""() => {
                     const capture = window.html2canvas;
                     window.html2canvas = (report, options) => {
@@ -100,3 +148,37 @@ class NeoRainMissionNotesBrowserTest(unittest.TestCase):
                 export = page.evaluate("window.capturedDetails")
                 self.assertIn("15 WX - Weather delay; Aircraft reassigned to East ramp", export)
                 self.assertIn("UPS123 — CANCELLED — Mechanical issue; aircraft removed", export)
+
+                report_filter.click()
+                expect(cancelled).to_be_hidden()
+                expect(details).to_be_visible()
+                with page.expect_download(timeout=25000) as filtered:
+                    page.locator("[data-rainrock-download]").click()
+                shorter = self.evidence / f"rainrock-filtered-{engine}.png"
+                filtered.value.save_as(shorter)
+                self.assertNotIn(cancellation, page.evaluate("window.capturedDetails"))
+                with Image.open(file) as original, Image.open(shorter) as reduced:
+                    self.assertGreater(reduced.height, 100)
+                    self.assertNotEqual(reduced.tobytes(), original.tobytes())
+                expect(page.locator('.rainrock-no-active-flights')).to_be_visible()
+                self.assertEqual(page.evaluate("document.documentElement.scrollWidth - innerWidth"), 0)
+
+                operation_id = self.rain.operation_id
+                try:
+                    with self.env.app.app_context():
+                        db.session.get(SortDateOperation, operation_id).archived_at_utc = datetime(2026, 12, 8, 11)
+                        db.session.commit()
+                    with patch("app.neonodes.neorain.routes.current_neorain_outbound_operation", return_value=None):
+                        for tab in ("rainrock", "daily-briefing"):
+                            self.env().ready(page, f"/neorain/reports?tab={tab}&operation_id={operation_id}")
+                            expect(page.get_by_text("Historical Sort", exact=True)).to_be_visible()
+                            expect(report_filter).to_have_attribute("aria-pressed", "true")
+                            expect(page.locator("[data-auto-state-url]")).to_have_count(0)
+                            if tab == "rainrock":
+                                expect(cancelled).to_be_hidden()
+                            else:
+                                expect(preview).not_to_contain_text(cancellation)
+                finally:
+                    with self.env.app.app_context():
+                        db.session.get(SortDateOperation, operation_id).archived_at_utc = None
+                        db.session.commit()

@@ -183,21 +183,6 @@ def set_staffing_person_qualification(
     else:
         row.revoked_at = now
         row.revoked_by_user_id = user_id
-        if key == DEICE_QUALIFICATION_KEY:
-            active_callouts = (
-                NeoSubZeroCalloutAssignment.query.filter(
-                    NeoSubZeroCalloutAssignment.person_id == person.id,
-                    or_(NeoSubZeroCalloutAssignment.active.is_(True),
-                        NeoSubZeroCalloutAssignment.removal_reason == "attendance"),
-                )
-                .with_for_update()
-                .all()
-            )
-            for callout in active_callouts:
-                callout.active = False
-                callout.removed_at = now
-                callout.removed_by_user_id = user_id
-                callout.removal_reason = "qualification"
     return row
 
 
@@ -221,17 +206,18 @@ def neosubzero_callout_context(operation):
     }
 
 
-def current_subzero_staffing_pool(operation):
+def current_subzero_staffing_pool(operation, *, qualified_only=False):
     """Return the bounded canonical permanent + selected callout pool for UCC."""
     if operation is None:
         return ()
-    return subzero_staffing_snapshot(operation)["staffing_pool"]
+    return subzero_staffing_snapshot(operation)["ducc_staffing_pool" if qualified_only else "staffing_pool"]
 
 
 def pretreat_crew_choices(operation):
     """Use registered deicers, including those unavailable for current DUCC assignment."""
     snapshot = subzero_staffing_snapshot(operation)
-    return tuple(member['person'] for group in ('permanent', 'callouts', 'candidates') for member in snapshot[group])
+    return tuple(member['person'] for group in ('permanent', 'callouts', 'candidates') for member in snapshot[group]
+                 if group != 'callouts' or member['qualified'])
 
 
 def set_neosubzero_callout_membership(
@@ -313,6 +299,12 @@ def subzero_staffing_snapshot(operation, *, attendance_person_ids=()):
     """Project staffing and recorded attendance, including any assigned people requested by UCC."""
     units_by_id = _staffing_units_by_id(active_only=True)
     permanent_area_ids = permanent_deice_work_area_ids(units_by_id)
+    callout_rows = NeoSubZeroCalloutAssignment.query.options(
+        joinedload(NeoSubZeroCalloutAssignment.person)
+    ).filter_by(sort_date_operation_id=operation.id).all()
+    callout_by_person = {row.person_id: row for row in callout_rows}
+    selected_ids = {row.person_id for row in callout_rows
+                    if row.active or row.removal_reason == "attendance"}
     qualification_join = and_(
         StaffingPersonQualification.person_id == StaffingPerson.id,
         StaffingPersonQualification.qualification_key == DEICE_QUALIFICATION_KEY,
@@ -339,6 +331,7 @@ def subzero_staffing_snapshot(operation, *, attendance_person_ids=()):
                 StaffingWorkAssignment.work_area_unit_id.in_(
                     permanent_area_ids or {-1}
                 ),
+                StaffingPerson.id.in_(selected_ids or {-1}),
             ),
         )
         .order_by(
@@ -366,19 +359,12 @@ def subzero_staffing_snapshot(operation, *, attendance_person_ids=()):
     qualified_ids = {
         person.id for person, _assignment, qualification in records if qualification
     }
+    for callout in callout_rows:
+        if callout.active or callout.removal_reason == "attendance":
+            people_by_id.setdefault(callout.person_id, callout.person)
     attendance = _attendance_records(
-        operation,
-        set(people_by_id).union(attendance_person_ids),
-        units_by_id,
+        operation, people_by_id.keys() | set(attendance_person_ids), units_by_id,
     )
-    callout_rows = (
-        NeoSubZeroCalloutAssignment.query.options(
-            joinedload(NeoSubZeroCalloutAssignment.person)
-        )
-        .filter_by(sort_date_operation_id=operation.id)
-        .all()
-    )
-    callout_by_person = {row.person_id: row for row in callout_rows}
     permanent_ids = {
         person_id
         for person_id, assignment in assignment_by_person.items()
@@ -409,6 +395,7 @@ def subzero_staffing_snapshot(operation, *, attendance_person_ids=()):
         return {
             "person": person,
             "source": source,
+            "qualified": person_id in qualified_ids,
             "work_area": work_area,
             "work_area_path": path,
             "attendance_source": attendance_source,
@@ -421,14 +408,7 @@ def subzero_staffing_snapshot(operation, *, attendance_person_ids=()):
         }
 
     permanent = tuple(row(person_id, "permanent") for person_id in permanent_ids)
-    selected_ids = {
-        person_id
-        for person_id, callout in callout_by_person.items()
-        if (callout.active or callout.removal_reason == "attendance")
-        and person_id in qualified_ids
-        and person_id not in permanent_ids
-        and person_id in people_by_id
-    }
+    selected_ids -= permanent_ids
     callouts = tuple(row(person_id, "callout") for person_id in selected_ids)
     candidate_ids = {person_id for person_id in qualified_ids - permanent_ids - selected_ids
                      if assignment_by_person.get(person_id)
@@ -437,7 +417,7 @@ def subzero_staffing_snapshot(operation, *, attendance_person_ids=()):
     staffing_pool = tuple(
         item
         for item in (*permanent, *callouts)
-        if item["available"]
+        if item["available"] and (item["source"] == "permanent" or item["qualified"])
     )
     sort_key = lambda item: (
         item["person"].last_name.casefold(),
@@ -449,6 +429,9 @@ def subzero_staffing_snapshot(operation, *, attendance_person_ids=()):
         "callouts": tuple(sorted(callouts, key=sort_key)),
         "candidates": tuple(sorted(candidates, key=sort_key)),
         "staffing_pool": tuple(sorted(staffing_pool, key=sort_key)),
+        "ducc_staffing_pool": tuple(sorted(
+            (item for item in staffing_pool if item["qualified"]), key=sort_key
+        )),
         "recorded_attendance": attendance,
     }
 

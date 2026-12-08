@@ -8,11 +8,12 @@
         <div class="neosubzero-staffing-table-wrap">
             <table class="neosubzero-staffing-table">
                 <thead><tr><th>Employee</th><th>Home Work Area</th><th>Attendance</th><th>Action</th></tr></thead>
-                <tbody>
+                <tbody data-callout-list>
                 {% for row in entries %}
-                    <tr><td>{{ employee(row) }}</td><td>{{ row.work_area_path }}</td>
+                    <tr data-callout-name="{{ row.person.first_name }} {{ row.person.last_name }}"><td>{{ employee(row) }}</td><td>{{ row.work_area_path }}</td>
                         <td class="{{ 'is-qualified' if row.available else 'is-unqualified' }}">{{ row.attendance_label }}
                             {% if row.attendance_source == 'assumed_here' %}<small> · assumed</small>{% endif %}
+                            {% if selected and not row.qualified %}<small> · Deice qualification required for reassignment</small>{% endif %}
                         </td>
                         <td>{% if can_edit and (selected or row.available) %}
                             <form method="post" action="{{ url_for('neosubzero.callouts', tab='callouts') }}">
@@ -26,6 +27,7 @@
                         {% endif %}</td>
                     </tr>
                 {% else %}<tr><td colspan="4">{{ 'No callouts selected.' if selected else 'No additional qualified candidates.' }}</td></tr>{% endfor %}
+                    <tr data-callout-no-results hidden><td colspan="4">No employees match this search.</td></tr>
                 </tbody>
             </table>
         </div>

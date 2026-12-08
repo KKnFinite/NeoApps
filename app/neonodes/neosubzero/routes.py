@@ -974,23 +974,27 @@ def callouts():
                 raise NeoSubZeroStaffingError("The selected Night Sort changed. Reload Deicer Management.")
             operation = SortDateOperation.query.filter_by(id=operation.id).populate_existing().with_for_update().one()
             _validate_ucc_sort(operation)
-            person = StaffingPerson.query.filter_by(
-                id=request.form.get("person_id", type=int), active=True,
-            ).with_for_update().one_or_none()
+            action = request.form.get("action")
+            if action not in {"add", "remove"}:
+                raise NeoSubZeroStaffingError("Choose a valid callout action.")
+            if action == "add":
+                # A stale selection may no longer have a row to carry feedback.
+                feedback_key = "subzero-callout"
+            person = StaffingPerson.query.filter_by(id=person_id).with_for_update().one_or_none()
             assignment = NeoSubZeroCalloutAssignment.query.filter_by(
                 sort_date_operation_id=operation.id, person_id=getattr(person, "id", None),
             ).with_for_update().one_or_none()
             expected = request.form.get("expected_version") or ""
             if expected != entity_version(assignment):
                 raise NeoSubZeroStaffingError("Callout membership changed. Review current values.")
-            action = request.form.get("action")
-            if action not in {"add", "remove"}:
-                raise NeoSubZeroStaffingError("Choose a valid callout action.")
             set_neosubzero_callout_membership(
                 operation, person, action == "add", user_id=current_user.id, assignment=assignment,
             )
             db.session.commit()
-            flash_form_feedback(feedback_key, "CALLOUT ADDED." if action == "add" else "CALLOUT REMOVED.")
+            if action == "add":
+                flash_form_feedback(f"subzero-callout-{person_id}", "CALLOUT ADDED.")
+            else:
+                flash_form_feedback("subzero-callout", "CALLOUT REMOVED.")
         except (ValueError, IntegrityError) as exc:
             db.session.rollback()
             error = safe_mutation_error(exc, "save Deice staffing")
@@ -1019,7 +1023,7 @@ def callouts():
 
             roster = [
                 (row["person"].id, row["person"].full_name, row["person"].employee_id,
-                 row["attendance_status"], row["attendance_source"], row["work_area_path"], row["version"])
+                 row["attendance_status"], row["attendance_source"], row["work_area_path"], row["qualified"], row["version"])
                 for row in (*context["callouts"], *context["candidates"])
             ]
             revision = sha256(dumps([len(context["callouts"]), access["can_edit"], roster]).encode()).hexdigest()

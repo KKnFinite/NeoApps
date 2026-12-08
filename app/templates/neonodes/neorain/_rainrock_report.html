@@ -22,7 +22,7 @@
   {% for side,heading,place,scheduled in (('inbound','INBOUND ARRIVALS','Origin','STA'),('outbound','OUTBOUND DEPARTURES','Destination','STD')) %}
   <section class="rainrock-flights"><h3>✈ {{ heading }}</h3><div class="rainrock-table-scroll" tabindex="0" role="region" aria-label="{{ heading }} flight table"><table class="rainrock-flight-table"><colgroup><col class="rainrock-flight-col"><col class="rainrock-tail-col"><col class="rainrock-route-col"><col class="rainrock-scheduled-col"><col class="rainrock-actual-col"><col class="rainrock-variance-col"><col></colgroup><thead><tr><th>Flight</th><th>Tail</th><th>{{ place }}</th><th>Scheduled</th><th>Actual</th><th>+/-</th><th>Delay Details</th></tr></thead><tbody>
   {% for row in report[side ~ '_rows'] %}
-  <tr data-rainrock-flight="{{ row.mission_id }}">
+  <tr data-rainrock-flight="{{ row.mission_id }}"{% if row.cancelled %} data-neorain-cancelled="true"{% endif %}>
     {% if row.cancelled %}
     <td colspan="7" data-rainrock-mission-notes>{{ row.flight }} — CANCELLED{% if row.cancellation_notes %} — {{ row.cancellation_notes }}{% endif %}</td>
     {% else %}
@@ -39,6 +39,9 @@
     {% endif %}
   </tr>
   {% else %}<tr><td colspan="7">No flights for this sort.</td></tr>{% endfor %}
+  {% if report[side ~ '_rows'] and not report[side ~ '_rows']|rejectattr('cancelled')|list %}
+    <tr class="rainrock-no-active-flights"><td colspan="7">No active flights for this Sort.</td></tr>
+  {% endif %}
   </tbody></table></div></section>{% endfor %}
   {% if report.closeout %}<section class="rainrock-report-notes"><h3>CLOSEOUT</h3>{% for entry in report.closeout %}<p><strong>{{ entry.label }}</strong> · {{ entry.value }}</p>{% endfor %}</section>{% endif %}
   {% if report.notes %}<section class="rainrock-report-notes"><h3>ADDITIONAL NOTES</h3>{% for note in report.notes %}<p>{{ note }}</p>{% endfor %}</section>{% endif %}

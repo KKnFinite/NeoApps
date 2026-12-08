@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Reports | NeoRain{% endblock %}
 {% block content %}
+{% include "neonodes/neorain/_hide_cancelled_script.html" %}
 {% macro input_control(key, show_label=true) %}
 {% set field = fields[key] %}{% set label, kind = input_specs[key] %}
 {% set help = field.source ~ (' · ' ~ field.value if field.value is not none and field.value != field.input_value else '') %}
@@ -75,7 +76,7 @@
   {% if rainrock_report %}
   <section id="report-panel-rainrock" role="tabpanel" aria-labelledby="report-tab-rainrock" data-report-panel="rainrock" data-rainrock {% if selected_tab != 'rainrock' %}hidden{% endif %}>
   {% set report = rainrock_report %}
-  <div class="rainrock-output-shell"><div class="rainrock-copy-tools"><label><input type="checkbox" autocomplete="off" data-rainrock-notes> INCLUDE NOTES</label><button type="button" data-rainrock-copy>COPY IMAGE</button><button type="button" data-rainrock-download title="Download complete report as a PNG image">↓ PNG</button><span data-rainrock-copy-status role="status"></span></div>
+  <div class="rainrock-output-shell"><div class="rainrock-copy-tools"><label><input type="checkbox" autocomplete="off" data-rainrock-notes> INCLUDE NOTES</label>{% include "neonodes/neorain/_hide_cancelled_toggle.html" %}<button type="button" data-rainrock-copy>COPY IMAGE</button><button type="button" data-rainrock-download title="Download complete report as a PNG image">↓ PNG</button><span data-rainrock-copy-status role="status"></span></div>
     <div data-rainrock-live>{% include 'neonodes/neorain/_rainrock_report.html' %}</div>
   </div>
   <small class="rainrock-source">{{ report.google_status }} · Sources shown in field tooltips. Missing values are not zero.</small>
@@ -86,12 +87,13 @@
   <section id="report-panel-daily-briefing" role="tabpanel" aria-labelledby="report-tab-daily-briefing" class="rain-report rain-daily-briefing" data-report-panel="daily-briefing" data-daily-briefing {% if selected_tab != 'daily-briefing' %}hidden{% endif %}>
   <section class="rain-report-panel"><h2>Copy-ready nightly briefing</h2>
     <div class="briefing-copy-controls">
+      {% include "neonodes/neorain/_hide_cancelled_toggle.html" %}
       <button type="button" id="copy-briefing">COPY BRIEFING</button>
       <label class="briefing-delay-toggle" for="briefing-delay-details"><input type="checkbox" id="briefing-delay-details" autocomplete="off" aria-controls="briefing-text"> INCLUDE DELAY DETAILS <span class="briefing-delay-mode" data-briefing-delay-mode>OFF</span></label>
       <span id="copy-briefing-status" role="status" aria-live="polite"></span>
     </div>
     <pre class="rain-report-briefing" id="briefing-text">{{ briefing.briefing }}</pre>
-    <script nonce="{{ csp_nonce() }}" type="application/json" data-briefing-reports>{{ {'briefing':briefing.briefing,'briefing_detailed':briefing.briefing_detailed}|tojson }}</script>
+    <script nonce="{{ csp_nonce() }}" type="application/json" data-briefing-reports>{{ {'briefing':briefing.briefing,'briefing_detailed':briefing.briefing_detailed,'briefing_active':briefing.get('briefing_active'),'briefing_active_detailed':briefing.get('briefing_active_detailed')}|tojson }}</script>
   </section>
   </section>
   {% endif %}
@@ -103,6 +105,6 @@
 {% endif %}
 <script src="{{ url_for('static',filename='js/neorain_rainrock.js',v='quiet-autosave-233') }}" defer></script>
 {% if briefing %}
-<script src="{{ url_for('static',filename='js/neorain_daily_briefing.js',v='unified-delay-1') }}" defer></script>
+<script src="{{ url_for('static',filename='js/neorain_daily_briefing.js',v='hide-cancelled-224') }}" defer></script>
 {% endif %}
 {% endblock %}

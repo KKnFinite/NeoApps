@@ -1,0 +1,31 @@
+<script nonce="{{ csp_nonce() }}">
+document.addEventListener('DOMContentLoaded', () => {
+  const buttons = document.querySelectorAll('[data-hide-cancelled]');
+  if (!buttons.length) return;
+
+  const key = 'neoapps.neorain.hide-cancelled';
+  let enabled = false;
+
+  const apply = () => {
+    document.body.toggleAttribute('data-rain-hide-cancelled', enabled);
+    buttons.forEach(button => button.setAttribute('aria-pressed', String(enabled)));
+    document.dispatchEvent(new Event('neorain:hide-cancelled'));
+  };
+  const restore = () => {
+    try { enabled = localStorage.getItem(key) === 'true'; } catch (_) { /* Storage is optional. */ }
+    apply();
+  };
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) restore();
+  });
+  window.addEventListener('storage', event => {
+    if (event.key === key || event.key === null) restore();
+  });
+  buttons.forEach(button => button.addEventListener('click', () => {
+    enabled = !enabled;
+    try { localStorage.setItem(key, String(enabled)); } catch (_) { /* Keep the current view usable. */ }
+    apply();
+  }));
+  restore();
+});
+</script>

@@ -9,7 +9,10 @@
   let reports = initial ? JSON.parse(initial.textContent) :
     {briefing:preview.textContent, briefing_detailed:preview.textContent};
   const renderReport = () => {
-    const text = toggle?.checked ? reports.briefing_detailed : reports.briefing;
+    const detailed = toggle?.checked;
+    const full = detailed ? reports.briefing_detailed : reports.briefing;
+    const active = detailed ? reports.briefing_active_detailed : reports.briefing_active;
+    const text = document.body.hasAttribute('data-rain-hide-cancelled') ? active ?? full : full;
     if (preview.textContent !== text) {
       preview.textContent = text;
       root.querySelector('#copy-briefing-status').textContent = '';
@@ -40,9 +43,11 @@
     }
   };
   const workspace = root.closest('[data-neorain-reports]');
+  document.addEventListener('neorain:hide-cancelled', renderReport);
   workspace.addEventListener('neorain:reports-updated', event => {
-    const {briefing, briefing_detailed} = event.detail;
-    reports = {briefing: briefing ?? '', briefing_detailed: briefing_detailed ?? briefing ?? ''};
+    const {briefing, briefing_detailed, briefing_active, briefing_active_detailed} = event.detail;
+    reports = {briefing: briefing ?? '', briefing_detailed: briefing_detailed ?? briefing ?? '',
+      briefing_active, briefing_active_detailed};
     renderReport();
   });
   root.querySelector('#copy-briefing').addEventListener('click', async () => {
