@@ -322,6 +322,8 @@ def fuel_dispatch_live_panel():
     )
     if not access["can_view"]:
         return _json_no_store({"ok": False, "error": "Access denied."}, 403)
+    if request.args.get("spear_only") == "1" and not current_app.config["SPEAR_PROCESSING_ENABLED"]:
+        return _json_no_store({"ok": False, "error": "SPEAR processing is temporarily suspended."}, 409)
     if request.args.get('operation_id') is not None:
         current = current_sort_operation(gateway)
         if request.args['operation_id'] != str(current.id if current else 'none'):
@@ -1693,6 +1695,9 @@ def settings():
 def spear_settings():
     gateway = get_current_gateway()
     access = permission_access(SETTINGS_VIEW_PERMISSION, SETTINGS_EDIT_PERMISSION)
+    if not current_app.config["SPEAR_PROCESSING_ENABLED"]:
+        allowed = access["can_edit"] if request.method == "POST" else access["can_view"]
+        return ("SPEAR processing is temporarily suspended.", 409) if allowed else ("Access denied.", 403)
     if request.method == "POST":
         if not access["can_edit"]:
             db.session.rollback()
@@ -1736,6 +1741,9 @@ def spear_settings():
 def spear_calibration():
     gateway = get_current_gateway()
     access = permission_access(SETTINGS_VIEW_PERMISSION, SETTINGS_EDIT_PERMISSION)
+    if not current_app.config["SPEAR_PROCESSING_ENABLED"]:
+        allowed = access["can_edit"] if request.method == "POST" else access["can_view"]
+        return ("SPEAR processing is temporarily suspended.", 409) if allowed else ("Access denied.", 403)
     if request.method == "POST":
         if not access["can_edit"]:
             db.session.rollback()
@@ -1773,6 +1781,8 @@ def spear_vault_test():
     if not access["can_edit"]:
         flash("Access denied.", "error")
         return _spear_settings_response(gateway, access, status_code=403)
+    if not current_app.config["SPEAR_PROCESSING_ENABLED"]:
+        return "SPEAR processing is temporarily suspended.", 409
     try:
         test_learning_vault_connection()
         flash_form_feedback("scorpion-vault-test", "SPEAR VAULT CONNECTION VERIFIED.")
@@ -1789,6 +1799,8 @@ def spear_calibration_archive():
     if not access["can_edit"]:
         flash("Access denied.", "error")
         return _spear_calibration_response(gateway, access, status_code=403)
+    if not current_app.config["SPEAR_PROCESSING_ENABLED"]:
+        return "SPEAR processing is temporarily suspended.", 409
     dispatch = fuel_dispatch_context(gateway)
     operation = dispatch["operation"]
     if operation is None:
@@ -1858,6 +1870,8 @@ def fuel_dispatch_spear_action():
             return _json_no_store({"ok": False, "error": "Access denied."}, 403)
         flash("Access denied.", "error")
         return _dispatch_response(gateway, access, status_code=403)
+    if not current_app.config["SPEAR_PROCESSING_ENABLED"]:
+        return _json_no_store({"ok": False, "error": "SPEAR processing is temporarily suspended."}, 409)
     try:
         context = fuel_dispatch_context(
             gateway, include_asset_choices=True, display_nicknames=False,
@@ -2019,6 +2033,8 @@ def spear_scorecard():
     gateway = get_current_gateway()
     if not user_can(HISTORY_VIEW_PERMISSION):
         return "Access denied.", 403
+    if not current_app.config["SPEAR_PROCESSING_ENABLED"]:
+        return "SPEAR processing is temporarily suspended.", 409
     choices = SortDateOperation.query.filter_by(gateway_id=gateway.id).order_by(
         SortDateOperation.sort_date.desc(), SortDateOperation.id.desc()).limit(200).all()
     operation = current_sort_operation(gateway) or (choices[0] if choices else None)
@@ -2517,7 +2533,7 @@ def _positive_form_id(value, label):
 @bp.after_request
 def _spear_learning_delivery(response):
     # Background only, bounded and rate limited; no external I/O in the request.
-    if request.endpoint == 'neoscorpion.spear_scorecard':
+    if not current_app.config["SPEAR_PROCESSING_ENABLED"] or request.endpoint == 'neoscorpion.spear_scorecard':
         return response  # The scorecard never reconciles, trains or schedules delivery.
     if getattr(current_user, 'is_authenticated', False):
         try:
@@ -2538,6 +2554,8 @@ def spear_decision_reason():
         if json_response:
             return _json_no_store({"ok": False, "error": "Access denied."}, 403)
         return 'Access denied.', 403
+    if not current_app.config["SPEAR_PROCESSING_ENABLED"]:
+        return _json_no_store({"ok": False, "error": "SPEAR processing is temporarily suspended."}, 409)
     gateway = get_current_gateway()
     from app.services.neoscorpion_spear_decisions import add_reason
     try:

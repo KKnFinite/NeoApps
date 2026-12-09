@@ -51,6 +51,20 @@ class FrostVaultTest(unittest.TestCase):
     client=fixtures.Release2Test.client
     flow=fixtures.Release2Test.flow
 
+    def test_suspended_vault_preserves_archive_access_and_blocks_processing(self):
+        self.f.app.config["FROST_PROCESSING_ENABLED"] = False
+        client = self.client('master')
+        g.pop('_login_user', None)
+        response = client.get('/neosubzero/frost-vault')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'FROST processing is temporarily suspended', response.data)
+        self.assertIn(b'SOURCE DOCUMENTS', response.data)
+        self.assertNotIn(b'data-frost-vault', response.data)
+        self.assertEqual(client.get('/neosubzero/frost-vault/status').status_code, 409)
+        with patch('app.services.frost_inference.predict') as predict:
+            self.assertEqual(client.post('/neosubzero/frost-vault/models/forecast').status_code, 409)
+        predict.assert_not_called()
+
     def storage(self):
         client=MemoryR2()
         self.enterContext(patch('app.services.neoscorpion_learning_vault._require_r2_config',return_value={'bucket':'fixture'}))

@@ -1,6 +1,6 @@
 """Minimal private source-evidence administration; never writes spray records."""
 import io
-from flask import abort,flash,jsonify,render_template,request,send_file,redirect,url_for
+from flask import abort,current_app,flash,jsonify,render_template,request,send_file,redirect,url_for
 from flask_login import current_user
 from sqlalchemy.exc import IntegrityError
 from app.neonodes.neosubzero import bp
@@ -31,9 +31,11 @@ def frost_upload_limit():
         request.max_content_length=backfill.MAX_ZIP+65536
 
 
-def authorized():
+def authorized(*, processing=False):
     # Reuse MotherBrain's configured SubZero administration authority.
     if not user_can('neosubzero.settings.edit'): abort(403)
+    if processing and not current_app.config["FROST_PROCESSING_ENABLED"]:
+        abort(409, 'FROST processing is temporarily suspended.')
     return get_current_gateway()
 
 
@@ -51,6 +53,8 @@ def frost_intelligence_settings():
         return response
     if not intelligence.can_edit(current_user):
         abort(403)
+    if not current_app.config["FROST_PROCESSING_ENABLED"]:
+        return jsonify(ok=False,error='FROST processing is temporarily suspended.'),409
     data = request.get_json() if request.is_json else request.form
     if request.is_json and not isinstance(data, dict):
         abort(400)
@@ -86,7 +90,7 @@ def catalog(gateway):
 @bp.route('/frost-vault',methods=['GET','POST'])
 @gateway_node_required('subzero')
 def frost_vault():
-    gateway=authorized();error=None;status=200
+    gateway=authorized(processing=request.method=='POST');error=None;status=200
     if request.method=='POST':
         try:
             upload=request.files.get('document')
@@ -108,13 +112,15 @@ def frost_vault():
     imported_id=request.args.get('imported',type=int)
     imported=catalog(gateway).filter_by(id=imported_id).one_or_none() if imported_id else None
     import_message=f'IMPORTED: {imported.original_filename}. Original securely saved.' if imported else None
+    research_context = {}
+    if current_app.config["FROST_PROCESSING_ENABLED"]:
+        research_context = dict(history=history.health(gateway.id),
+            model_status=models.status(gateway.id,before=request.args.get('models_before',type=int)),
+            research=frost_research.status(),auto_collection=frost_auto.status(gateway.id),
+            departure_correlation=frost_departures.status(gateway.id),local_backfill=backfill.pending(gateway.id))
     return render_template('neonodes/neosubzero/frost_vault.html',gateway=gateway,
         documents=items[:50],next_before=items[49].id if len(items)>50 else None,error=error,import_message=import_message,
-        vault_status=learning_vault_status(),categories=vault.CATEGORIES,history=history.health(gateway.id),
-        model_status=models.status(gateway.id,before=request.args.get('models_before',type=int)),
-        research=frost_research.status(),auto_collection=frost_auto.status(gateway.id),
-        departure_correlation=frost_departures.status(gateway.id),
-        local_backfill=backfill.pending(gateway.id),
+        vault_status=learning_vault_status(),categories=vault.CATEGORIES,**research_context,
         receipts=NeoSubZeroArchiveDelivery.query.filter_by(gateway_id=gateway.id).order_by(NeoSubZeroArchiveDelivery.id.desc()).limit(100).all()),status
 
 
@@ -135,7 +141,7 @@ def frost_forecast_validation():
 @bp.route('/frost-vault/status')
 @gateway_node_required('subzero')
 def frost_vault_status():
-    gateway=authorized()
+    gateway=authorized(processing=True)
     rows=catalog(gateway).limit(100).all()
     response=jsonify(ok=True,auto_collection=frost_auto.status(gateway.id),departure_correlation=frost_departures.status(gateway.id),history=history.health(gateway.id),documents=[dict(id=row.id,archived=bool(row.archived_at_utc),error=row.last_error,
         attempts=row.attempts) for row in rows])
@@ -146,7 +152,7 @@ def frost_vault_status():
 @bp.route('/frost-vault/research-models',methods=['POST'])
 @gateway_node_required('subzero')
 def frost_research_models():
-    gateway=authorized()
+    gateway=authorized(processing=True)
     try:
         upload=request.files.get('model')
         if not upload or not upload.filename.lower().endswith('.json'):raise ValueError('Choose an exact frozen research JSON artifact.')
@@ -356,7 +362,7 @@ def frost_weather_evidence(identifier):
 @bp.route('/frost-vault/models',methods=['GET','POST'])
 @gateway_node_required('subzero')
 def frost_models():
-    gateway=authorized()
+    gateway=authorized(processing=request.method=='POST')
     if request.method=='POST':
         try:
             action=request.form.get('action')
@@ -385,7 +391,7 @@ def frost_models():
 @bp.route('/frost-vault/models/forecast',methods=['POST'])
 @gateway_node_required('subzero')
 def frost_forecast():
-    gateway=authorized()
+    gateway=authorized(processing=True)
     from app.services.frost_inference import predict
     try:
         result=predict(gateway.id,record=True)

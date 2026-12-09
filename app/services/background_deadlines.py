@@ -41,12 +41,15 @@ def plan(at=None, *, safety=False, hinted=False, expedite=()):
         NeoSubZeroArchiveCursor as Cursor, NeoSubZeroArchiveCheckpoint as Checkpoint,
         FrostDocument as Document, FrostHistoryTask as Task, SortDateOperation as Operation,
         NeoSubZeroAuditEntry as Audit, SortDateMission as Mission)
-    from app.services import frost_auto as auto, frost_departures as departures
+    from app.services import frost_auto as auto, frost_departures as departures, neosubzero_archive as subzero
     from app.services import neoscorpion_spear_expiry as expiry
     at = at or utcnow()
     due, deadlines = {}, [safety_deadline(at)]
     next_frost_capture = None
     metar_enabled = krfd_observations.enabled()
+    frost_processing = current_app.config["FROST_PROCESSING_ENABLED"]
+    frost_enabled = frost_processing and current_app.config.get("FROST_AUTO_COLLECTION", True) is True
+    spear_processing = current_app.config["SPEAR_PROCESSING_ENABLED"]
     g.krfd_metar_schedule = None
     g.krfd_schedule_revision = krfd_observations.schedule_revision() if metar_enabled else None
     from app.services import google_ramp_staffing
@@ -86,8 +89,8 @@ def plan(at=None, *, safety=False, hinted=False, expedite=()):
             add(gateway_id, 'staffing_sheet', next_deadline(at))
             from app.services.neostaffing_raiden_sync import next_deadline as raiden_next_deadline
             add(gateway_id, 'staffing_raiden', raiden_next_deadline(at))
-        spear = db.session.scalar(select(NeoScorpionSettings.spear_learning_capture_enabled)
-            .where(NeoScorpionSettings.gateway_id == gateway_id))
+        spear = (db.session.scalar(select(NeoScorpionSettings.spear_learning_capture_enabled)
+            .where(NeoScorpionSettings.gateway_id == gateway_id)) if spear_processing else None)
         if spear is not None and safety and expiry.has_pending(gateway_id, expiry.closed_operations(gateway_id, at)):
             add(gateway_id, 'spear_expire', at)
         if spear:
@@ -106,7 +109,7 @@ def plan(at=None, *, safety=False, hinted=False, expedite=()):
                             if due_at is not None and due_at < close:
                                 add(gateway_id, 'spear', due_at)
         add(gateway_id, 'subzero_delivery', minimum(Delivery.retry_at,
-            Delivery.gateway_id == gateway_id, or_(Delivery.delivered_checksum.is_(None),
+            Delivery.gateway_id == gateway_id, *subzero.delivery_filters(), or_(Delivery.delivered_checksum.is_(None),
                 Delivery.delivered_checksum != Delivery.content_checksum)))
         add(gateway_id, 'subzero_discovery', minimum(Checkpoint.retry_at,
             Checkpoint.gateway_id == gateway_id, Checkpoint.last_error.is_not(None)))
@@ -118,9 +121,16 @@ def plan(at=None, *, safety=False, hinted=False, expedite=()):
                 Operation.gateway_id.is_(None) & (func.upper(Operation.gateway_code) == code.upper()))
             if db.session.scalar(select(Operation.id).where(owns).limit(1)) is not None:
                 add(gateway_id, 'subzero_discovery', at)
-        add(gateway_id, 'documents', minimum(Document.retry_at,
-            Document.gateway_id == gateway_id, Document.archived_at_utc.is_(None)))
+        if frost_processing:
+            add(gateway_id, 'documents', minimum(Document.retry_at,
+                Document.gateway_id == gateway_id, Document.archived_at_utc.is_(None)))
         if code.upper() != 'RFD':
+            continue
+        if frost_enabled or metar_enabled:
+            schedule = auto.Schedule.load(gateway)
+            if metar_enabled:
+                g.krfd_metar_schedule = schedule
+        if not frost_processing:
             continue
         batch = db.session.execute(select(Task.lease_token, Task.retry_at).where(
             Task.gateway_id == gateway_id, Task.kind == 'worker', Task.identity == 'memory-budget',
@@ -148,11 +158,6 @@ def plan(at=None, *, safety=False, hinted=False, expedite=()):
                 Task.kind == 'departure_control', Task.identity == 'discovery', Task.version == departures.VERSION)).scalar()
             if discovery is not None and not discovery.get('discovery_complete'):
                 research('departures', at)
-        frost_enabled = current_app.config.get('FROST_AUTO_COLLECTION', True) is True
-        if frost_enabled or metar_enabled:
-            schedule = auto.Schedule.load(gateway)
-        if metar_enabled:
-            g.krfd_metar_schedule = schedule
         if frost_enabled:
             aware=at.replace(tzinfo=timezone.utc)
             for cycle in schedule.capture_cycles(aware):
@@ -184,6 +189,11 @@ def perform(gateway_id, kinds):
     from app.services.neostaffing_historical_records import discover_and_seal
     from app.services.neostaffing_history_retention import purge_expired_history
     from app.services.google_ramp_staffing import acquire
+    if not current_app.config["SPEAR_PROCESSING_ENABLED"]:
+        kinds = kinds - {"spear", "spear_expire"}
+    frost_processing = current_app.config["FROST_PROCESSING_ENABLED"]
+    if not frost_processing:
+        kinds = kinds - {"auto", "documents", "xchange", "departures"}
     jobs = [('ramp_staffing', acquire), ('load_unload_payroll', partial(acquire, payroll=True)), ('auto', frost_auto.tick), ('spear', spear.drain),
         ('spear_expire', discard_expired), ('documents', frost_documents.drain), ('staffing_sheet', staffing_sheet_drain),
         ('staffing_raiden', staffing_raiden_drain), ('staffing_history', discover_and_seal),
@@ -208,7 +218,7 @@ def perform(gateway_id, kinds):
         finally:
             db.session.remove()
     from app.services.frost_resources import reason
-    if reason():
+    if not frost_processing or reason():
         return progress
     for name, job in (('xchange', frost_xchange_links.drain), ('departures', frost_departures.drain)):
         if name in kinds:
@@ -360,7 +370,8 @@ class ArchiveDeadlines:
                     frost_hour = next_frost.isoformat() if next_frost else 'not scheduled'
                     self.app.logger.info('Archive deadline cycle complete: groups=%s next_utc=%s next_frost_hour_utc=%s',
                         sum(len(kinds) for kinds in due.values()), next_due.isoformat()+'Z',
-                        frost_hour if self.app.config.get('FROST_AUTO_COLLECTION',True) is True else 'disabled')
+                        frost_hour if (self.app.config["FROST_PROCESSING_ENABLED"]
+                            and self.app.config.get('FROST_AUTO_COLLECTION', True) is True) else 'disabled')
                 finally:
                     try:
                         db.session.remove()

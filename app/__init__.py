@@ -28,7 +28,7 @@ from app.auth.permissions import (
     can_manage_system,
     can_manage_users,
 )
-from app.config import Config, configure_runtime_database_options, configure_secret_key
+from app.config import Config, configure_runtime_database_options, configure_secret_key, env_flag
 from app.extensions import db, login_manager
 from app.services.access_control import (
     prime_user_node_roles_for_request,
@@ -67,6 +67,9 @@ def create_app(config_class=Config, auto_bootstrap=False):
     app.config.from_object(Config)
     if config_class is not Config:
         app.config.from_object(config_class)
+    # Issue #244: pause production intelligence without changing saved settings.
+    for key in ("SPEAR_PROCESSING_ENABLED", "FROST_PROCESSING_ENABLED"):
+        app.config.setdefault(key, env_flag(key, not _is_production_environment(app)))
     configure_secret_key(app.config)
     configure_runtime_database_options(app.config)
 

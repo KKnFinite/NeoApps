@@ -14,6 +14,12 @@ def checksum(payload):
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode()).hexdigest()
 
 
+def delivery_filters():
+    if current_app.config["FROST_PROCESSING_ENABLED"]:
+        return ()
+    return (~Delivery.source_id.like("frost:%:outcome:%"),)
+
+
 def payloads_for_operation(op):
     """A retracted START is an audited correction, not a fictitious application.
 
@@ -23,8 +29,9 @@ def payloads_for_operation(op):
     from app.models import NeoSubZeroAuditEntry
     from app.services.neosubzero_evidence import evidence_values
     payloads={row['id']:archive_payload(row) for row in actual_passes(op)}
-    from app.services.frost_operational_evidence import payloads as outcome_payloads
-    payloads.update(outcome_payloads(op))
+    if current_app.config["FROST_PROCESSING_ENABLED"]:
+        from app.services.frost_operational_evidence import payloads as outcome_payloads
+        payloads.update(outcome_payloads(op))
     from app.services.frost_inspections import payloads as inspection_payloads
     payloads.update(inspection_payloads(op))
     for receipt in Delivery.query.filter_by(operation_id=op.id).all():
@@ -57,11 +64,11 @@ def _audit_version(operation_id):
 
 
 def drain(gateway_id, *, limit=3, reconcile_first=True):
-    from app.services.neoscorpion_learning_vault import export_subzero_pair
+    from app.services.neoscorpion_learning_vault import export_subzero_pair, export_subzero_record
     if reconcile_first:
         reconcile(gateway_id)
     now = datetime.utcnow()
-    pending = Delivery.query.filter(Delivery.gateway_id == gateway_id, Delivery.retry_at <= now,
+    pending = Delivery.query.filter(Delivery.gateway_id == gateway_id, Delivery.retry_at <= now, *delivery_filters(),
         or_(Delivery.delivered_checksum.is_(None), Delivery.delivered_checksum != Delivery.content_checksum)).order_by(
         Delivery.retry_at, Delivery.id).limit(limit).with_for_update(skip_locked=True).all()
     claims = []
@@ -94,9 +101,11 @@ def drain(gateway_id, *, limit=3, reconcile_first=True):
                 from app.services.frost_vault import put_json
                 key=put_json('frost-observations',gateway_id,payload['id'].replace(':','-'),payload)
                 saved=learning=dict(key=key,verified=True)
-            else:
+            elif current_app.config["FROST_PROCESSING_ENABLED"]:
                 saved, learning = export_subzero_pair(payload)
-            if saved.get('verified') is not True or learning.get('verified') is not True:
+            else:
+                saved, learning = export_subzero_record(payload), None
+            if saved.get('verified') is not True or (learning is not None and learning.get('verified') is not True):
                 raise ValueError('Archive pair read-back is not verified.')
             # Check the append-only canonical audit fence in the UPDATE itself,
             # even when the correction has not reached discovery yet. Count
@@ -106,10 +115,13 @@ def drain(gateway_id, *, limit=3, reconcile_first=True):
             newest = select(func.coalesce(func.max(NeoSubZeroAuditEntry.id), 0)).where(
                 NeoSubZeroAuditEntry.sort_date_operation_id == operation_id).scalar_subquery()
             verified_at = datetime.utcnow()
+            receipt = dict(delivered_checksum=expected, vault_key=saved['key'],
+                           delivered_at=verified_at, verified_at=verified_at, last_error=None)
+            if learning is not None:
+                receipt['learning_key'] = learning['key']
             delivered += Delivery.query.filter(Delivery.id == identifier, Delivery.content_checksum == expected,
-                Delivery.attempts == attempt, count == audit_version[0], newest == audit_version[1]).update(dict(
-                    delivered_checksum=expected, vault_key=saved['key'], learning_key=learning['key'],
-                    delivered_at=verified_at, verified_at=verified_at, last_error=None), synchronize_session=False)
+                Delivery.attempts == attempt, count == audit_version[0], newest == audit_version[1]).update(
+                    receipt, synchronize_session=False)
             db.session.commit()
         except Exception:
             db.session.rollback()

@@ -1,6 +1,6 @@
 import hashlib
 
-from flask import flash, jsonify, redirect, render_template, request, session, url_for
+from flask import current_app, flash, jsonify, redirect, render_template, request, session, url_for
 from flask_login import current_user
 from app.services.form_feedback import flash_form_feedback
 from markupsafe import Markup
@@ -1266,7 +1266,7 @@ def settings_response(gateway, can_edit, **feedback):
         "neonodes/neosubzero/settings.html",
         can_edit=can_edit,
         fluid_settings=neosubzero_fluid_settings(gateway),
-        frost_intelligence=frost_intelligence.read(gateway.id),
+        frost_intelligence=frost_intelligence.read(gateway.id) if current_app.config["FROST_PROCESSING_ENABLED"] else None,
         frost_intelligence_fields=zip(frost_intelligence.KEYS, frost_intelligence.LABELS),
         can_edit_frost_intelligence=frost_intelligence.can_edit(current_user),
         **feedback,

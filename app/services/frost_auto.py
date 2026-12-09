@@ -39,7 +39,8 @@ def identity(at):return cycle_identity(at)
 
 
 def enabled(gateway):
-    return gateway.is_active and gateway.code.upper()=='RFD' and current_app.config.get('FROST_AUTO_COLLECTION',True) is True
+    return (current_app.config["FROST_PROCESSING_ENABLED"] and gateway.is_active
+            and gateway.code.upper()=='RFD' and current_app.config.get('FROST_AUTO_COLLECTION',True) is True)
 
 
 def control(gateway_id):return jobs.task(gateway_id,'auto_control','collector',VERSION)
@@ -295,6 +296,8 @@ def record_gap(ctrl,current,schedule):
 @vault.capture_transport
 def tick(gateway_id):
     """One small slot/delivery per heartbeat, serialized across real processes."""
+    if not current_app.config["FROST_PROCESSING_ENABLED"]:
+        return 0
     gateway=db.session.get(Gateway,gateway_id)
     if not gateway or not enabled(gateway):return 0
     at=now();schedule=Schedule.load(gateway);cycle=None;current=None

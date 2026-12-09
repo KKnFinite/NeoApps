@@ -508,6 +508,12 @@ def fuel_dispatch_context(gateway, *, include_asset_choices=False, display_nickn
         _apply_operational_fueler_names(context, nicknames)
         context["fueling_performance"] = {"fuelers": (), "trucks": ()}
         return context
+    if not current_app.config["SPEAR_PROCESSING_ENABLED"]:
+        if display_nicknames:
+            _apply_operational_fueler_names(context, nicknames)
+        if include_fueling_performance:
+            context["fueling_performance"] = _fueling_performance_context(context, gateway, nicknames)
+        return context
 
     configured_planning_settings = None
     stage = "assignment recommendations"
@@ -599,7 +605,8 @@ def _attach_fueling_timing(rows, operation, settings, planning=None, calibration
     # Operational screens display baseline timing in OBSERVE. The full learning
     # review still runs in SPEAR/Dispatch and at canonical forecast capture.
     # APPLY always loads verified history; no cross-request cache or stale data.
-    learning_needed = review_learning or spear.live_calibration_mode == 'apply'
+    learning_needed = current_app.config["SPEAR_PROCESSING_ENABLED"] and (
+        review_learning or spear.live_calibration_mode == 'apply')
     if jobs is None:
         jobs = load_observation_jobs(operation.gateway_id, learning=True, now_utc=now_utc) if learning_needed else ()
     if calibrations is None:
@@ -3505,7 +3512,8 @@ def _lock_physical_truck_start(operation_id, truck_id, work_id):
 
 
 def _capture_physical_forecast(gateway, assignment, mission, work, now):
-    if not work.performance_context or work.off_at_utc or work.ended_early_at_utc:
+    if (not current_app.config["SPEAR_PROCESSING_ENABLED"] or not work.performance_context
+            or work.off_at_utc or work.ended_early_at_utc):
         return
     try:
         settings = NeoScorpionSettings.query.filter_by(gateway_id=gateway.id).first()
