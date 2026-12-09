@@ -49,17 +49,38 @@ def pretreat_context(gateway, operation=_OPERATION_UNSET):
     missions = SortDateMission.query.filter_by(sort_date_operation_id=operation.id).all()
     states = {_tail(row.tail_number): row for row in NeoSubZeroPretreatState.query.filter_by(sort_date_operation_id=operation.id).all()}
     arrivals_by_tail = {}
+    last_arrival = {}
+    last_exit = {}
     now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
     for mission in missions:
         tail = _tail(mission.assigned_tail_number)
-        if mission.mission_type != "arrival" or not tail or mission.arrival_status == "cancelled":
+        if not tail:
+            continue
+        if mission.mission_type == "departure":
+            if mission.departure_status != "cancelled" and _past_departure(mission):
+                exit_at = mission.actual_block_out_datetime_utc or mission.planned_datetime_utc or now_utc
+                last_exit[tail] = max(last_exit.get(tail, datetime.min), exit_at)
+            continue
+        block_in = mission.actual_block_in_datetime_utc
+        if block_in is not None and block_in <= now_utc:
+            # Actual presence survives cancellation of the old timetable row.
+            last_arrival[tail] = max(last_arrival.get(tail, datetime.min), block_in)
+        if mission.arrival_status == "cancelled":
             continue
         # Keep the existing earliest ETA for display, Ground Time and ordering.
         # Prefer confirmed evidence only when the ETA is otherwise identical.
-        block_in = mission.actual_block_in_datetime_utc
         confirmed = mission.arrival_status in {"arrived", "unloaded"} or (
             block_in is not None and block_in <= now_utc
         )
+        assumed_at = mission.api_assumed_arrived_time_utc
+        if block_in is None or block_in > now_utc:
+            presence_at = None
+            if assumed_at is not None and assumed_at <= now_utc:
+                presence_at = assumed_at
+            elif confirmed:
+                presence_at = mission.planned_datetime_utc or datetime.min
+            if presence_at is not None:
+                last_arrival[tail] = max(last_arrival.get(tail, datetime.min), presence_at)
         previous = arrivals_by_tail.get(tail)
         if previous is None or (mission.eta_datetime_utc or datetime.max, not confirmed) < (
             previous[0] or datetime.max, not previous[1]
@@ -81,6 +102,9 @@ def pretreat_context(gateway, operation=_OPERATION_UNSET):
         tail_state = tail_states.get(tail)
         assignment = parking.get(tail)
         completed = pretreat_complete(state)
+        # A reserved stand alone cannot establish that an expected inbound has arrived.
+        parked = bool(assignment and assignment.position_code and tail not in arrivals_by_tail and tail not in last_exit)
+        present = tail in last_arrival and (tail not in last_exit or last_arrival[tail] > last_exit[tail])
         rows.append({
             "mission_id": mission.id, "tail": tail or "-", "inbound_eta": format_local_hhmm(inbound_eta, mission.timezone or None),
             "inbound_arrived": inbound_arrived,
@@ -91,13 +115,19 @@ def pretreat_context(gateway, operation=_OPERATION_UNSET):
             "deice_status": str(getattr(tail_state, "deice_status", "unknown") or "unknown").replace("_", " ").upper(),
             "configured": format_local_hhmm(state.configured_at_utc, mission.timezone or None) if state else "", "completed": completed,
             "departed": status == 'departed',
+            "pretreat_priority": bool(not mission.master_retirement and not _past_departure(mission) and (present or parked)),
             "recorded_passes": _nonstandard_passes(state),
             "pass1_start": _display(state, "pass1_started_at_utc", mission), "pass1_end": _display(state, "pass1_ended_at_utc", mission),
             "pass2_start": _display(state, "pass2_started_at_utc", mission), "pass2_end": _display(state, "pass2_ended_at_utc", mission),
             "version": entity_version(state), "sort_eta": inbound_eta or datetime.max,
         })
-    rows.sort(key=lambda row: (row["sort_eta"], row["tail"], row["mission_id"]))
+    rows.sort(key=lambda row: (not row["pretreat_priority"], row["sort_eta"], row["tail"], row["mission_id"]))
     return {"operation": operation, "rows": rows}
+
+
+def _past_departure(mission):
+    return (mission.departure_status in {"blocked_out", "departed"}
+            or mission.actual_block_out_datetime_utc is not None or mission.api_status == "In Air")
 
 
 def has_departed_pretreat(mission, state):
