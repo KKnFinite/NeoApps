@@ -4,6 +4,7 @@ Captured in the existing authorized transaction/audit; delivered by the existing
 SubZero outbox. No network or added coordinator controls in CLEAR/FIN.
 """
 from datetime import timezone
+from flask import current_app
 from sqlalchemy import func
 from app.models import (NeoSubZeroAuditEntry, NeoSubZeroDepartureDeiceEvent,
     NeoSubZeroPretreatState, NeoSubZeroSprayRecord, SortDateMission,
@@ -18,6 +19,8 @@ def stamp(at):
 
 
 def capture(operation,mission,event,*,actor_id,action,previous):
+    if not current_app.config["FROST_PROCESSING_ENABLED"]:
+        return None
     # Generic CLEAR, NEGATIVE, missing treatment, cancellation and plans are NOT
     # no-frost observations. Require the explicit existing NOT SPRAYED action.
     explicit=action=='manual_not_sprayed' or (action=='clear' and previous and previous.get('status')=='not_sprayed')

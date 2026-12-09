@@ -55,6 +55,8 @@ def _index(gateway,at):
 
 
 def revision(gateway,*,now=None):
+    if not current_app.config["FROST_PROCESSING_ENABLED"]:
+        return "suspended"
     return _index(gateway,_now(now))[0]
 
 
@@ -146,6 +148,8 @@ def _verified(value,gateway_id,at,baseline,window=None):
 
 
 def project(gateway,*,now=None,window=None):
+    if not current_app.config["FROST_PROCESSING_ENABLED"]:
+        return "suspended", {}
     at=_now(now);version,rows=_index(gateway,at)
     if not rows:return version,{}
     baseline=frost_research.prospective_summary();captures=[]

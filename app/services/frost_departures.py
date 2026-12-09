@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 from sqlalchemy import event, inspect, select, insert, update
 from sqlalchemy.orm import Session
-from flask import has_app_context
+from flask import current_app, has_app_context
 
 from app.extensions import db
 from app.models import (FrostHistoryTask as Task, Gateway, SortDateMission as Mission,
@@ -120,7 +120,7 @@ def stage(connection, mission, *, deleted=False, historical=False):
 
 @event.listens_for(Session, 'before_flush')
 def remember(session, _context, _instances):
-    if not has_app_context():return
+    if not has_app_context() or not current_app.config["FROST_PROCESSING_ENABLED"]:return
     changed = [m for m in session.new.union(session.dirty).union(session.deleted)
         if isinstance(m, Mission) and (m.actual_block_out_datetime_utc or
             inspect(m).attrs.actual_block_out_datetime_utc.history.has_changes() or m in session.deleted) and
@@ -187,6 +187,8 @@ def correlate(gateway_id, outcome):
 @memory_diagnostics('frost_departure_reconciliation')
 def drain(gateway_id):
     """One shared lease, <=50 discovery rows, <=1 archive delivery per wake."""
+    if not current_app.config["FROST_PROCESSING_ENABLED"]:
+        return 0
     from app.services import frost_auto as auto, frost_history as jobs
     if not jobs.memory_allows_work():return 0
     gateway = db.session.get(Gateway, gateway_id)

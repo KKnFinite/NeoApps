@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from uuid import uuid4
+from flask import current_app
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.extensions import db
@@ -37,6 +38,8 @@ class LearningCaptureResult:
 
 def capture_completed_learning_outcome(gateway, assignment_id, *, backfill=False):
     """Queue in the caller's canonical transaction. Never commit or contact R2."""
+    if not current_app.config["SPEAR_PROCESSING_ENABLED"]:
+        return LearningCaptureResult(False, "learning_capture_off")
     try:
         return _queue_completed_learning_outcome(gateway, assignment_id, backfill=backfill)
     except SQLAlchemyError:
@@ -105,7 +108,7 @@ def _queue_completed_learning_outcome(gateway, assignment_id, *, backfill=False)
 
 
 def capture_current_sort_learning_outcomes(gateway, operation_id):
-    if operation_id not in expiry.open_operations(gateway.id):
+    if not current_app.config["SPEAR_PROCESSING_ENABLED"] or operation_id not in expiry.open_operations(gateway.id):
         return ()
     assignment_ids = [
         row.id

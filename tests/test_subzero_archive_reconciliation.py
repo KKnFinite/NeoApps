@@ -94,6 +94,28 @@ class ArchiveReconciliationTest(unittest.TestCase):
         for _ in range(count // discovery.HISTORY_BATCH + 2):
             archive.reconcile(self.gateway_id)
 
+    def test_frost_pause_delivers_operational_spray_and_leaves_research_receipt(self):
+        op = self.operation(0)
+        db.session.commit()
+        self.app.config["FROST_PROCESSING_ENABLED"] = False
+        self.recover_all(1)
+        spray = Delivery.query.one()
+        started = datetime.utcnow() - timedelta(seconds=20)
+        research = Delivery(operation_id=op.id, gateway_id=self.gateway_id,
+            source_id="frost:1:outcome:0", content_checksum="f" * 64, retry_at=started, attempts=1)
+        db.session.add(research)
+        db.session.commit()
+        with patch("app.services.neoscorpion_learning_vault.export_subzero_record",
+                   return_value={"key": "isolated/spray", "verified": True}) as operational, patch(
+                       "app.services.neoscorpion_learning_vault.export_subzero_pair") as paired:
+            self.assertEqual(archive.drain(self.gateway_id), 1)
+        operational.assert_called_once()
+        paired.assert_not_called()
+        self.assertEqual(spray.vault_key, "isolated/spray")
+        self.assertEqual(research.retry_at, started)
+        self.assertEqual(research.attempts, 1)
+        self.assertIsNone(research.delivered_checksum)
+
     def test_no_evidence_and_repeated_idle_have_no_writes(self):
         archive.reconcile(self.gateway_id)
         with measured() as counts:

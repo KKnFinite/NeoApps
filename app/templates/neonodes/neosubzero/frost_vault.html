@@ -1,9 +1,10 @@
 {% extends 'base.html' %}
 {% block title %}FROST Vault | NeoSubZero{% endblock %}
 {% block content %}
-<section class="neosubzero-shell frost-workspace" data-frost-vault data-status-url="{{ url_for('neosubzero.frost_vault_status') }}">
+<section class="neosubzero-shell frost-workspace"{% if config.FROST_PROCESSING_ENABLED %} data-frost-vault data-status-url="{{ url_for('neosubzero.frost_vault_status') }}"{% endif %}>
     <header class="neosubzero-head"><div><p>{{ gateway.code }} · PRIVATE EVIDENCE</p><h1>FROST VAULT</h1></div><a href="{{ url_for('neosubzero.settings') }}">SETTINGS</a></header>
     <p>{{ 'Private off-site storage configured.' if vault_status.configured else 'Off-site storage is not configured. Encrypted originals remain safely staged for retry.' }}</p>
+    {% if config.FROST_PROCESSING_ENABLED %}
     <form method="post" action="{{ url_for('neosubzero.frost_vault') }}" enctype="multipart/form-data" data-frost-upload>
         <label class="frost-file-picker">IMPORT CSV
             <input required type="file" name="document" aria-label="IMPORT CSV" aria-describedby="frost-file-help"
@@ -23,6 +24,9 @@
     <p>Historical analysis and training run locally. Archived research remains available; bulk result publication is retired.</p>
     {% include 'neonodes/neosubzero/_frost_models.html' %}
     {% include 'neonodes/neosubzero/_frost_research.html' %}
+    {% else %}
+    <p>FROST processing is temporarily suspended. Existing source documents and operational archives are available below.</p>
+    {% endif %}
     <h2>SOURCE DOCUMENTS</h2>
     {% for document in documents %}
     <article class="frost-document" data-frost-document="{{ document.id }}">
@@ -44,9 +48,11 @@
     <details><summary>STORAGE CONTRACT</summary><p>Independent FROST prefixes and manifests use the existing private provider. Evidence has no automatic expiration. No SPEAR object is moved or deleted.</p><p>{{ categories|join(' · ') }}</p></details>
 </section>
 <link rel="stylesheet" href="{{ url_for('static',filename='css/frost_vault.css',v=config.STATIC_ASSET_VERSION ~ '-frost-phase17') }}">
+{% if config.FROST_PROCESSING_ENABLED %}
 <script defer src="{{ url_for('static',filename='js/frost_predictions.js',v=config.STATIC_ASSET_VERSION ~ '-atmosphere1') }}"></script>
 <script defer src="{{ url_for('static',filename='js/frost_vault.js',v=config.STATIC_ASSET_VERSION ~ '-subzero-fields-191') }}"></script>
 <script defer src="{{ url_for('static',filename='js/frost_models.js',v=config.STATIC_ASSET_VERSION ~ '-subzero-fields-191') }}"></script>
 <link rel="stylesheet" href="{{ url_for('static',filename='css/frost_models.css',v=config.STATIC_ASSET_VERSION ~ '-frost-local-v1') }}">
 <link rel="stylesheet" href="{{ url_for('static',filename='css/frost_research.css',v=config.STATIC_ASSET_VERSION ~ '-frost-research-v1') }}">
+{% endif %}
 {% endblock %}

@@ -484,6 +484,20 @@ class NeoScorpionRoutesTest(unittest.TestCase):
         self.assertNotIn(b"READY FOR FUEL RECORDED.", response.data)
         self.assertNotIn(b"READY FOR FUEL WAS ALREADY RECORDED.", response.data)
 
+    def test_spear_pause_preserves_manual_dispatch(self):
+        self._login_approved_user(role="simulator")
+        self._add_current_departure(flight_number="UPS901", tail_number="N123UP", destination="ONT")
+        self.app.config["SPEAR_PROCESSING_ENABLED"] = False
+        with patch("app.services.neoscorpion.build_spear_plan") as build, patch(
+                "app.services.neoscorpion.build_live_calibration") as calibrate:
+            response = self.client.get("/neoscorpion/fuel-dispatch")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(b"UPS901", response.data)
+            self.assertIn(b'data-spear-recommendations-enabled="false"', response.data)
+            self.assertEqual(self.client.get("/neoscorpion/fuel-dispatch/live-panel?spear_only=1").status_code, 409)
+        build.assert_not_called()
+        calibrate.assert_not_called()
+
     def test_optional_spear_failures_rebuild_manual_fuel_dispatch(self):
         self._login_approved_user(role="simulator")
         operation, mission = self._add_current_departure(

@@ -4,6 +4,7 @@ Uses the existing compact FROST control catalog and immutable security audit.
 No training imports, worker, provider I/O or settings writes on reads.
 """
 from datetime import datetime, timezone
+from flask import current_app
 
 from app.extensions import db
 from app.models import AccountSecurityEvent, FrostHistoryTask, Gateway
@@ -87,6 +88,8 @@ def stamp_learning(operation, payload, *, previous=None):
     Nightly treatment/no-spray records alone cannot establish training truth.
     Eligibility is permission to consider evidence, not model validation.
     """
+    if not current_app.config["FROST_PROCESSING_ENABLED"]:
+        return dict(payload, testing_phase=True, learning_eligible=False)
     policy = read(operation.gateway_id) if operation.gateway_id else None
     control = dict(schema=VERSION, gateway_id=operation.gateway_id,
         revision=policy['revision'] if policy else 0,

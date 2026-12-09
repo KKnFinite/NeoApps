@@ -66,6 +66,8 @@ def load_top_off_history(operation, *, now_utc=None):
 
 def freeze_sent_forecast(operation,truck_id,sent_at):
     """Optional immutable prediction prepared before inserting the SENT event."""
+    if not current_app.config["SPEAR_PROCESSING_ENABLED"]:
+        return None, None
     from app.models import NeoScorpionSettings
     from app.services.neoscorpion_spear import effective_spear_settings
     from app.services.neoscorpion_spear_optimizer import top_off_policy

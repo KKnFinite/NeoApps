@@ -72,6 +72,8 @@ def operational_fingerprint(operation):
 
 
 def prepare_scope(operation, mission, assignment, revision):
+    if not current_app.config["SPEAR_PROCESSING_ENABLED"]:
+        return None
     result = scope(operation, mission, assignment, revision)
     try:
         with db.session.begin_nested():
@@ -83,6 +85,8 @@ def prepare_scope(operation, mission, assignment, revision):
 
 
 def enabled(gateway_id):
+    if not current_app.config["SPEAR_PROCESSING_ENABLED"]:
+        return False
     from app.models import NeoScorpionSettings
     return bool(db.session.query(NeoScorpionSettings.spear_learning_capture_enabled)
         .filter_by(gateway_id=gateway_id).scalar()) and learning_vault_status().configured
@@ -197,6 +201,8 @@ def _enqueue(kind, assignment, gateway_id, payload, event_key, *, now=None, sort
 
 def observe(gateway, assignment, before, action, *, actor=None, reference=None, now=None):
     """Call after successful canonical flush; the savepoint isolates learning failures."""
+    if not current_app.config["SPEAR_PROCESSING_ENABLED"]:
+        return None
     try:
         with db.session.begin_nested():
             if not enabled(gateway.id):
@@ -615,7 +621,8 @@ def drain(gateway_id, *, limit=3):
 def schedule_delivery(app, gateway_id):
     # Ordinary page/revision reads are not evidence notifications. Durable
     # commits also notify independently, including uploads and mission changes.
-    if app.config.get('TESTING') or (has_request_context() and request.method in ('GET', 'HEAD', 'OPTIONS')):
+    if (not app.config["SPEAR_PROCESSING_ENABLED"] or app.config.get('TESTING')
+            or (has_request_context() and request.method in ('GET', 'HEAD', 'OPTIONS'))):
         return
     from app.services.background_deadlines import notify_archive_worker
     notify_archive_worker(app)
@@ -640,5 +647,6 @@ def initialize_delivery_heartbeat(app, *, startup_delay=10):
     app.extensions[EXTENSION] = ArchiveDeadlines(app, threading.Timer, startup_only=startup_only, startup_delay=startup_delay)
     if startup_only:
         return
-    app.logger.info('Archive deadline scheduling initialized: safety_seconds=600 hourly_FROST=%s',
-        app.config.get('FROST_AUTO_COLLECTION',True) is True)
+    app.logger.info('Archive deadline scheduling initialized: safety_seconds=600 SPEAR_processing=%s FROST_processing=%s hourly_FROST=%s',
+        app.config["SPEAR_PROCESSING_ENABLED"], app.config["FROST_PROCESSING_ENABLED"],
+        app.config["FROST_PROCESSING_ENABLED"] and app.config.get('FROST_AUTO_COLLECTION',True) is True)

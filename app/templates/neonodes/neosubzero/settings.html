@@ -12,6 +12,7 @@
 
     <section class="neosubzero-settings frost-intelligence" aria-labelledby="subzero-frost-intelligence">
         <h2 id="subzero-frost-intelligence">FROST INTELLIGENCE</h2>
+        {% if config.FROST_PROCESSING_ENABLED %}
         <p>Historical-model experimental research predictions and weather collection remain independent.</p>
         <p class="frost-note">Verified future physical observations only. Retraining uses the controlled workstation worker; frozen models stay unchanged.</p>
         <form method="post" action="{{ url_for('neosubzero.frost_intelligence_settings') }}" class="neosubzero-settings-grid" data-field-validation>
@@ -33,6 +34,9 @@
             {{ receipts('subzero-frost-intelligence') }}
             {% else %}<p>Only authorized NeoApps platform Grandmasters may change these settings.</p>{% endif %}
         </form>
+        {% else %}
+        <p>FROST processing is temporarily suspended.</p>
+        {% endif %}
     </section>
 
     <section class="neosubzero-settings" aria-labelledby="subzero-fluid-settings">

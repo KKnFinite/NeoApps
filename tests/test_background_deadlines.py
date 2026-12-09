@@ -183,7 +183,7 @@ class DeadlineTest(unittest.TestCase):
 
         directory = self.enterContext(TemporaryDirectory())
         self.app.config["NEOAPPS_METAR_CACHE_DIR"] = directory
-        self.app.config["FROST_AUTO_COLLECTION"] = False
+        self.app.config["FROST_PROCESSING_ENABLED"] = False
         start = self.at
         requests = []
 
@@ -204,6 +204,45 @@ class DeadlineTest(unittest.TestCase):
         self.assertEqual([(stamp - start).total_seconds() for stamp in requests], [10, 600, 1500, 2400, 3300])
         self.assertEqual(sql_at_weather_wake, [])
         self.assertEqual(metar.latest(start + timedelta(seconds=3600))["value"][0]["temp"], 0)
+
+    def test_suspended_intelligence_skips_discovery_and_even_due_jobs(self):
+        from app.models import NeoScorpionSettings, NeoScorpionSpearObservation
+        from app.services import neoscorpion_spear_expiry, frost_xchange_links
+
+        document = self.upload(244)
+        db.session.add(NeoScorpionSettings(gateway_id=self.gateway_id, spear_learning_capture_enabled=True))
+        db.session.commit()
+        self.app.config.update(SPEAR_PROCESSING_ENABLED=False, FROST_PROCESSING_ENABLED=False,
+                               NEOSTAFFING_HISTORY_ENABLED=True)
+        statements = []
+        engine = db.engine
+        def record_sql(_conn, _cursor, statement, *_args):
+            statements.append(statement.lower())
+        event.listen(engine, "before_cursor_execute", record_sql)
+        try:
+            kinds = scheduling.plan(self.naive(), safety=True, hinted=True)[0][self.gateway_id]
+        finally:
+            event.remove(engine, "before_cursor_execute", record_sql)
+        paused = {"auto", "spear", "spear_expire", "documents", "xchange", "departures"}
+        self.assertFalse(kinds & paused)
+        self.assertIn("staffing_history", kinds)
+        for table in ("neoscorpion_settings", "neoscorpion_spear_observations", "frost_history_tasks", "frost_documents"):
+            self.assertFalse(any(table in statement for statement in statements), table)
+
+        with ExitStack() as stack:
+            tasks = [stack.enter_context(patch.object(service, method)) for service, method in (
+                (auto, "tick"), (spear, "drain"), (neoscorpion_spear_expiry, "discard_expired"),
+                (documents, "drain"), (frost_xchange_links, "drain"), (departures, "drain"),
+            )]
+            archive = stack.enter_context(patch.object(subzero, "drain"))
+            staffing = stack.enter_context(patch("app.services.neostaffing_historical_records.discover_and_seal"))
+            scheduling.perform(self.gateway_id, paused | {"subzero_delivery", "staffing_history"})
+        for task in tasks:
+            task.assert_not_called()
+        archive.assert_called_once_with(self.gateway_id, reconcile_first=False)
+        staffing.assert_called_once_with(self.gateway_id)
+        self.assertEqual(db.session.get(FrostDocument, document).attempts, 0)
+        self.assertEqual(NeoScorpionSpearObservation.query.count(), 0)
 
     def test_shared_schedule_cancellation_fences_cross_worker_weather_only_wake(self):
         import json

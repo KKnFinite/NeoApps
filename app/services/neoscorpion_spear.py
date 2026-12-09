@@ -7,7 +7,7 @@ import hashlib
 import json
 import re
 from types import SimpleNamespace
-from flask import current_app
+from flask import current_app, has_app_context
 from itsdangerous import URLSafeTimedSerializer, BadSignature
 
 from app.extensions import db
@@ -208,16 +208,17 @@ def validate_top_off_approval(raw, actor_id, operation_id, plan, step):
 
 
 def effective_spear_settings(settings):
+    processing = not has_app_context() or current_app.config["SPEAR_PROCESSING_ENABLED"]
     if settings is None:
-        return SpearSettings()
+        return SpearSettings(recommendations_enabled=processing)
     return SpearSettings(
-        recommendations_enabled=bool(settings.spear_recommendations_enabled),
-        automation_enabled=bool(settings.spear_automation_enabled),
-        learning_capture_enabled=bool(
+        recommendations_enabled=processing and bool(settings.spear_recommendations_enabled),
+        automation_enabled=processing and bool(settings.spear_automation_enabled),
+        learning_capture_enabled=processing and bool(
             getattr(settings, "spear_learning_capture_enabled", False)
         ),
         live_calibration_mode=(
-            "apply" if getattr(settings, "spear_live_calibration_mode", None) == "apply"
+            "apply" if processing and getattr(settings, "spear_live_calibration_mode", None) == "apply"
             else "observe"
         ),
         minimum_truck_reserve_gallons=int(
