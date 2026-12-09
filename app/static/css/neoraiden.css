@@ -1,6 +1,6 @@
 .raiden {
     --canvas:#0b151d; --surface:#12212b; --raised:#1b303d; --line:#374d5b;
-    --ink:#edf5f8; --muted:#aac0cb; --accent:var(--node-raiden-primary); --accent-bg:#1b3654; --neo-prefix:#76ded5;
+    --ink:#edf5f8; --muted:#aac0cb; --accent:var(--node-raiden-primary); --accent-bg:#1b3654;
     --ready:#89e6b4; --moving:#9fcaff; --hold:#ffcf82; --danger:#ffaba5;
     --rain-late:#f2a3aa;
     --fuel-gray:#b5bec9; --fuel-amber:#f4c66b; --fuel-orange:#ffb176; --fuel-yellow:#f6e37a;
@@ -18,7 +18,7 @@
 }
 .raiden[data-theme="light"] {
     --canvas:#eff4f6; --surface:#fff; --raised:#e2ebef; --line:#afc0c8; --ink:#152a35;
-    --muted:#455e6a; --accent:var(--node-raiden-secondary); --accent-bg:#dceaff; --neo-prefix:#006864; --ready:#17633f;
+    --muted:#455e6a; --accent:var(--node-raiden-secondary); --accent-bg:#dceaff; --ready:#17633f;
     --moving:#204e87; --hold:#794d05; --danger:#932e29; color-scheme:light;
     --rain-late:#932e29;
     --fuel-gray:#465767; --fuel-amber:#734908; --fuel-orange:#863807; --fuel-yellow:#645409;
@@ -29,9 +29,9 @@
 .raiden :is(h1,h2,p,form) {margin:0}
 .raiden :is(h1,h2) {color:var(--ink); font-family:inherit; font-weight:400; letter-spacing:-.025em}
 .raiden h1 {font-size:clamp(18px,1.4vw,22px); line-height:1.1}
-.raiden .rd-brand {color:var(--neo-prefix)}
+.raiden .rd-brand, .raiden-wordmark {color:#fff}
 .rd-wordmark {color:var(--node-raiden-primary)}
-.raiden[data-theme="light"] .rd-wordmark {background:var(--node-raiden-secondary); border-radius:.16em; padding-inline:.12em}
+.raiden[data-theme="light"] .rd-brand {background:var(--node-raiden-secondary); border-radius:.16em; padding-inline:.12em}
 .raiden h2 {font-size:1.04em}
 .raiden button,.raiden select,.raiden input {
     width:auto; min-height:32px; min-width:0; margin:0; padding:4px 9px; border:1px solid var(--line)!important;

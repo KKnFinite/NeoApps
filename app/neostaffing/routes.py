@@ -168,6 +168,7 @@ def _workspace_view(template, **context):
     return render_template(
         template, staffing_v11=True, workspace_scope=scope,
         scope_crumbs=workspace.scope_breadcrumbs(scope, breadcrumb_unit),
+        mobile_shift_board=workspace.is_shift_only_selection(scope),
         workspace_titles={endpoint: label for label, endpoint, _, _ in WORKSPACES} | {"neostaffing.shift_flow": "Shift Flow"},
         workspace_filter_keys=WORKSPACE_FILTERS.get(request.endpoint, ()), **context,
     )
@@ -254,10 +255,10 @@ def index():
 @neostaffing_app_required(permission_key=BOARD_VIEW_PERMISSION)
 def board():
     scope = workspace.workspace_scope(current_user)
+    if workspace.is_shift_only_selection(scope) and user_can(PEOPLE_VIEW_PERMISSION):
+        return redirect(url_for("neostaffing.shift_flow"))
     coverage, _summary = workspace.live_staffing(scope)
     selected_coverage = [area for area in coverage if area["shift"]]
-    if scope["selected"] and coverage and len(selected_coverage) == len(coverage) and user_can(PEOPLE_VIEW_PERMISSION):
-        return redirect(url_for("neostaffing.shift_flow"))
     can_edit_people = user_can(PEOPLE_EDIT_PERMISSION)
     general = [area for area in coverage if not area["shift"]]
     rows = {row["person"].id: row for area in general for row in area["rows"]}
@@ -681,6 +682,8 @@ def staffing_groups():
 @neostaffing_app_required(permission_key=PEOPLE_VIEW_PERMISSION)
 def shift_flow():
     scope = workspace.workspace_scope(current_user)
+    if request.args.get("from_board") == "1" and not workspace.is_shift_only_selection(scope):
+        return redirect(url_for("neostaffing.board"))
     if scope["selected"] and not workspace.shift_board_area_ids(scope, scope["active_areas"]):
         return _general_staffing_redirect()
     from app.services.neostaffing_sheet_sync import status as sheet_sync_status

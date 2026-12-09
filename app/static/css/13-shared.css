@@ -4123,3 +4123,12 @@ body.blueprint-neosektor.neosektor-live-counts-page .neosektor-live-shell > .cou
         font-size: 0.52rem;
     }
 }
+
+/* Opt-in density for ordinary operational rows. Content can expand the row. */
+.operational-row {
+    --operational-row-size: 36px;
+    --operational-row-padding-block: 3px;
+    min-block-size: var(--operational-row-size);
+}
+tr.operational-row { height: var(--operational-row-size); }
+.operational-row--two-lines { --operational-row-size: 56px; }
