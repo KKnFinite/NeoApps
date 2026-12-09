@@ -148,9 +148,13 @@ def sync_sort_operation_with_master(operation):
         linked_mission = missions_by_master_id.get(master_row.id)
         if linked_mission:
             if (_master_updated_after_operation_generation(master_row, operation)
-                    and linked_mission.master_template and not linked_mission.master_retirement):
+                    and not operation.locked_at_utc and not operation.archived_at_utc
+                    and linked_mission.master_template and not linked_mission.master_retirement
+                    and (linked_mission.arrival_status if linked_mission.mission_type == "arrival"
+                         else linked_mission.departure_status) != "cancelled"):
                 if update_linked_template(linked_mission, master_row, linked_mission.master_template, operation):
                     updated.append(linked_mission)
+                    existing_flight_numbers.add(flight_identity(linked_mission.flight_number))
             continue
 
         if flight_identity(master_row.flight_number) in existing_flight_numbers or removed_master(removed, master_row):

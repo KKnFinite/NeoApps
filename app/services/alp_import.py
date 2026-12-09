@@ -16,7 +16,7 @@ ALP_TIMEZONE = "America/Chicago"
 
 def normalize_alp_flight_number(value):
     key = alp_flight_key(value)
-    return f"UPS{key}" if key else None
+    return f"UPS{key}" if key and key.isdecimal() else key
 
 
 def alp_flight_key(value):
@@ -24,17 +24,11 @@ def alp_flight_key(value):
     if not text:
         return None
     text = re.sub(r"\s+", "", text)
-    for prefix in ("UPS", "5X"):
-        if text.startswith(prefix):
-            text = text[len(prefix) :]
-            break
-    digits = re.sub(r"\D", "", text)
-    if not digits:
-        return None
-    try:
-        return f"{int(digits):04d}"
-    except ValueError:
-        return None
+    ups = re.fullmatch(r"(?:UPS|5X)?([0-9]{1,8})", text)
+    if ups:
+        return ups[1].lstrip("0").zfill(4)
+    # A carrier prefix or flight suffix identifies a different flight.
+    return text if re.fullmatch(r"[A-Z0-9]{2,3}[0-9]{1,5}[A-Z]?", text) else None
 
 
 def preview_alp_paste(

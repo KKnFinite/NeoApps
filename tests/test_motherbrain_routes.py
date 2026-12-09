@@ -3025,7 +3025,8 @@ class MotherBrainRoutesTest(unittest.TestCase):
         for _ in range(2):
             save("UPS101", ["monday"], "02:30", master)
         self.assertEqual(active()["UPS101"], (first_id, "2nd EWR"))
-        response = self.client.post(url, data={"desired_active": "0", f"version_{master.id}": old_version})
+        response = self.client.post(url, data={"desired_active": "0", f"version_{master.id}": old_version},
+                                    headers={"Accept": "application/json"})
         self.assertEqual(response.status_code, 409)
         save("UPS101", ["tuesday"], "02:30", master)
         self.assertEqual(active(), {"UPS202": (second_id, "EWR")})

@@ -7,7 +7,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from app.services.bounded_http import ExternalResponseError, read_json
-from app.services.mission_identity import flight_identity
+from app.services.mission_identity import flight_identity, superseded_flights, superseded_source
 from app.services.mission_removal import lock_removals, removed_flight
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -475,7 +475,8 @@ def process_api_flights_for_operation(
     settings = settings or ensure_sort_timeline_settings(gateway)
     now_utc = _utc_naive(now)
     receipts = lock_removals(operation) if apply else operation.mission_removals or ()
-    missions = SortDateMission.query.filter_by(sort_date_operation_id=operation.id).all()
+    missions = SortDateMission.query.filter_by(sort_date_operation_id=operation.id).populate_existing().all()
+    superseded = superseded_flights(missions)
     matched = []
     review_items = []
     ignored_count = 0
@@ -502,6 +503,9 @@ def process_api_flights_for_operation(
         airport_field = "origin" if normalized_type == "arrival" else "destination"
         flight_key = normalized.get("provider_flight_key") or normalized.get("call_sign_key")
         airport = normalized.get(airport_field)
+        if superseded_source(superseded, normalized_type, normalized["flight_number"], airport):
+            ignored_count += 1
+            continue
         if removed_flight(receipts, normalized_type, flight_key, airport):
             if not any(m.mission_type == normalized_type and flight_identity(m.flight_number) == flight_identity(flight_key)
                        and (not airport or getattr(m, airport_field) == airport) for m in missions):
@@ -853,6 +857,13 @@ def accept_review_item(review_item, settings=None, now=None):
     payload = json.loads(review_item.raw_payload or "{}")
     normalized = normalize_api_flight(payload, operation, operation.gateway or None)
     _fill_normalized_from_review_item(normalized, review_item)
+    # The item may predate an authorized renumber, even if a viewer kept it open.
+    receipts = lock_removals(operation)
+    missions = SortDateMission.query.filter_by(sort_date_operation_id=operation.id).populate_existing().all()
+    airport = normalized.get("origin" if review_item.mission_type == "arrival" else "destination")
+    if (removed_flight(receipts, review_item.mission_type, normalized["flight_number"], airport)
+            or superseded_source(superseded_flights(missions), review_item.mission_type, normalized["flight_number"], airport)):
+        raise ValueError("Master Schedule superseded this flight. Review the current mission in Planning.")
     mission = build_api_added_mission(operation, normalized)
     db.session.add(mission)
     db.session.flush()
@@ -2374,6 +2385,11 @@ def pending_review_items_for_operation(operation, missions=None, items=None):
         missions = SortDateMission.query.filter_by(
             sort_date_operation_id=operation.id
         ).all()
+    if items:
+        superseded = superseded_flights(missions)
+        items = [item for item in items if not superseded_source(
+            superseded, item.mission_type, item.flight_number,
+            item.origin if item.mission_type == "arrival" else item.destination)]
     for item in items:
         item.review_reason = review_reason_for_item(item, missions)
         item.normalized_cores_tried = normalized_cores_display(
@@ -2535,7 +2551,10 @@ def review_item_or_404(gateway, review_item_id, for_update=False):
         gateway_code=gateway.code,
     )
     if for_update:
-        query = query.with_for_update()
+        # Follow the importer's lock order: Sort before review item.
+        db.session.query(SortDateOperation.id).filter(SortDateOperation.id == query.with_entities(
+            FlightApiReviewItem.sort_date_operation_id).scalar_subquery()).with_for_update().first()
+        query = query.populate_existing().with_for_update()
     return query.first_or_404()
 
 
@@ -2819,17 +2838,8 @@ def _ups_numeric_cores_from_values(*values):
 
 
 def _ups_numeric_core(value):
-    cleaned = _clean_flight_number(value)
-    if not cleaned:
-        return None
-    if cleaned.startswith("UPS"):
-        cleaned = cleaned[3:]
-    elif cleaned.startswith("5X"):
-        cleaned = cleaned[2:]
-    digits = "".join(re.findall(r"\d", cleaned))
-    if not digits:
-        return None
-    return str(int(digits)).zfill(4)
+    match = re.fullmatch(r"(?:UPS|5X)?([0-9]+)", _clean_flight_number(value))
+    return match[1].lstrip("0").zfill(4) if match else None
 
 
 def _mission_flight_identity_values(mission):

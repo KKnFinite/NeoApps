@@ -6746,7 +6746,8 @@ def _fuel_rows(
             arrival_status = "Arrived"
         # A cancellation without recorded Block-In supplies neither an ETA for
         # staging nor a physical arrival time. Canonical presence still sees it.
-        arrival_for_timing = arrival
+        arrival_for_timing = (arrivals_by_id.get(tail_presence["evidence_mission_id"])
+                              if tail_presence["has_actual_block_in"] else arrival)
         if arrival and arrival.arrival_status == "cancelled" and not tail_presence["has_actual_block_in"]:
             arrival_for_timing = None
         truck = trucks.get(assignment.assigned_truck_id) if assignment else None
