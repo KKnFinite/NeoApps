@@ -44,7 +44,7 @@
                 <button type="button" class="v11-primary" data-attendance-all aria-describedby="attendance-bulk-help">All Here</button>
                 {% endif %}
             </div>
-            <small data-attendance-matches role="status">{{ attendance.total_loaded }} matches</small>
+            <small data-attendance-matches role="status">{{ attendance.total_loaded }} {{ "match" if attendance.total_loaded == 1 else "matches" }}</small>
             {% if can_edit_attendance %}
             <small id="attendance-bulk-help">All Here marks authorized unmarked employees in the current roster scope, including employees hidden by search.</small>
             <p data-attendance-bulk-result role="status" hidden></p>
@@ -53,7 +53,7 @@
         <table class="v11-table v11-attendance-table" role="table" aria-label="Daily attendance roster">
             <thead role="rowgroup"><tr role="row"><th scope="col">Employee</th><th scope="col">Work Area</th><th scope="col">Attendance</th></tr></thead>
             <tbody role="rowgroup">
-                {% for row in attendance.rows %}
+                {%- for row in attendance.rows %}
                 <tr role="row" data-attendance-person="{{ row.person.id }}" data-attendance-work-area="{{ row.work_area.id if row.work_area else '' }}" data-attendance-status="{{ row.status }}" data-attendance-name="{{ row.person.full_name }}" data-attendance-employee-id="{{ row.person.employee_id }}">
                     <td role="cell"><input type="hidden" name="original_{{ row.person.id }}" value="{{ row.original_snapshot }}"><strong>{{ row.person.full_name }}</strong><small>{{ row.person.employee_id }}</small></td>
                     <td role="cell">{{ row.work_area.name if row.work_area else "Unassigned" }}</td>
@@ -61,8 +61,10 @@
                         {% if row.status and not row.status_writable %}<span>{{ row.status_label }}</span>
                         {% else %}
                         <select name="status_{{ row.person.id }}" aria-label="Attendance for {{ row.person.full_name }}" {% if not can_edit_attendance or not row.authorized %}disabled{% endif %}>
-                            <option value="" {% if not row.status %}selected{% endif %}>Unmarked</option>
-                            {% for value, label in attendance.status_choices %}<option value="{{ value }}" {% if row.status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                            <option value=""{% if not row.status %} selected{% endif %}>Unmarked</option>
+                            {%- for value, label in attendance.status_choices -%}
+                            <option value="{{ value }}"{% if row.status == value %} selected{% endif %}>{{ label }}</option>
+                            {%- endfor -%}
                         </select>
                         {% endif %}
                         {% if can_edit_attendance and row.authorized and row.status_writable %}
@@ -70,12 +72,12 @@
                         {% endif %}
                     </td>
                 </tr>
-                {% endfor %}
+                {%- endfor %}
                 <tr role="row" data-attendance-empty {% if attendance.rows %}hidden{% endif %}><td role="cell" colspan="3">No assigned employees match this attendance scope.</td></tr>
             </tbody>
         </table>
     </section>
 </div>
-<script defer src="{{ url_for('static', filename='js/neostaffing_attendance.js', v=config.STATIC_ASSET_VERSION, rev='scope-picker-233') }}"></script>
+<script defer src="{{ url_for('static', filename='js/neostaffing_attendance.js', v=config.STATIC_ASSET_VERSION, rev='dock-223') }}"></script>
 {% else %}<div class="v11-panel" role="status">{{ attendance.message }}</div>{% endif %}
 {% endblock %}

@@ -53,6 +53,11 @@ def shift_board_area_ids(scope, area_ids):
     return {area_id for area_id in area_ids if staffing.assignment_service.is_shift(units[area_id], units)}
 
 
+def is_shift_only_selection(scope):
+    areas = scope["active_areas"]
+    return bool(scope["selected"] and areas and areas == shift_board_area_ids(scope, areas))
+
+
 def general_board_area_ids(scope):
     areas = scope["active_areas"]
     return areas - shift_board_area_ids(scope, areas)

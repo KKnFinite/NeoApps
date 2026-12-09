@@ -148,6 +148,37 @@ class StaffingWorkspaceBrowserTest(unittest.TestCase):
     def test_webkit(self):
         self.capture_workspace("webkit", (390, 1440))
 
+    def test_mobile_dock_direct_shift_board_and_scope_fallback(self):
+        with self.fixture.pw.webkit.launch() as browser:
+            page = browser.new_context(viewport={"width": 390, "height": 844},
+                                       is_mobile=True, has_touch=True).new_page()
+            self.fixture().login(page)
+            self.fixture().ready(page, "/neostaffing")
+            nav = page.locator(".v11-dock")
+            board = nav.get_by_role("link", name="Board")
+            expect(board).to_have_attribute("href", "/neostaffing/board")
+            # A link from an old selected scope must still follow the current Board route.
+            response = page.request.get(self.fixture.origin + "/neostaffing/shift-flow?from_board=1", max_redirects=0)
+            self.assertEqual(response.status, 302)
+            self.assertEqual(response.headers["location"], "/neostaffing/board")
+
+            page.locator("[data-scope-picker] summary").tap()
+            active_level = page.locator("[data-scope-level]:visible")
+            for level in ("Night", "Ramp", "Shift"):
+                active_level.get_by_role("button", name=level, exact=False).first.tap()
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                active_level.get_by_role("button", name="Select Shift", exact=True).tap()
+
+            for label in ("Attendance", "Board", "People", "Menu", "Home"):
+                with page.expect_navigation(wait_until="domcontentloaded") as received:
+                    nav.get_by_role("link", name=label, exact=True).tap()
+                self.assertEqual(received.value.status, 200)
+                self.assertIsNone(received.value.request.redirected_from)
+                expect(page.locator("[data-scope-current]")).to_have_text("Night / Ramp / Shift")
+                expect(nav.get_by_role("link", name=label, exact=True)).to_have_attribute("aria-current", "page")
+            page.go_back(wait_until="domcontentloaded")
+            expect(nav.locator("[data-navigation-pending]")).to_have_count(0)
+
     def test_scope_picker_and_attendance_area_actions(self):
         evidence = Path("instance/browser-evidence/neostaffing-v11-usability").resolve()
         evidence.mkdir(parents=True, exist_ok=True)
@@ -279,8 +310,12 @@ class StaffingWorkspaceBrowserTest(unittest.TestCase):
                     expect(row17.get_by_role("combobox")).to_have_value("")
                     expect(row17).to_be_visible()
                     expect(current).to_have_text("Night / Ramp / Shift")
-                    nav.get_by_role("link", name="Board" if mobile else "Staffing Board").click()
-                    expect(page).to_have_url(self.fixture.origin + "/neostaffing/shift-flow")
+                    with page.expect_navigation() as navigation:
+                        nav.get_by_role("link", name="Board" if mobile else "Staffing Board").click()
+                    shift_url = self.fixture.origin + "/neostaffing/shift-flow"
+                    expect(page).to_have_url(shift_url + "?from_board=1" if mobile else shift_url)
+                    if mobile:
+                        self.assertIsNone(navigation.value.request.redirected_from)
                     expect(current).to_have_text("Night / Ramp / Shift")
                     expect(nav.get_by_role("link", name="Board" if mobile else "Staffing Board")).to_have_attribute(
                         "aria-current", "page")
@@ -296,8 +331,12 @@ class StaffingWorkspaceBrowserTest(unittest.TestCase):
                     expect(row13).to_have_count(2)
                     expect(row17).to_have_count(0)
 
-                    nav.get_by_role("link", name="Board" if mobile else "Staffing Board").click()
-                    expect(page).to_have_url(self.fixture.origin + "/neostaffing/shift-flow")
+                    with page.expect_navigation() as navigation:
+                        nav.get_by_role("link", name="Board" if mobile else "Staffing Board").click()
+                    shift_url = self.fixture.origin + "/neostaffing/shift-flow"
+                    expect(page).to_have_url(shift_url + "?from_board=1" if mobile else shift_url)
+                    if mobile:
+                        self.assertIsNone(navigation.value.request.redirected_from)
                     summary.click()
                     drill("Night")
                     drill("Ramp")

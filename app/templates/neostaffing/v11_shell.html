@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% macro nav_link(label, endpoint, icon="", short="") %}
-<a href="{{ url_for(endpoint) }}" {% if request.endpoint == endpoint or (request.endpoint == 'neostaffing.shift_flow' and endpoint == 'neostaffing.board') %}aria-current="page"{% endif %}>
+<a href="{{ url_for('neostaffing.shift_flow', from_board='1') if short and endpoint == 'neostaffing.board' and mobile_shift_board and 'neostaffing.people' in workspace_primary|map(attribute=1)|list else url_for(endpoint) }}" {% if request.endpoint == endpoint or (request.endpoint == 'neostaffing.shift_flow' and endpoint == 'neostaffing.board') %}aria-current="page"{% endif %}>
     {% if icon %}<span aria-hidden="true">{{ icon }}</span>{% endif %}{{ short or label }}
 </a>
 {% endmacro %}
@@ -55,7 +55,7 @@
 </a>
 {% endmacro %}
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/neostaffing_v11.css', v=config.STATIC_ASSET_VERSION, rev='scope-breadcrumbs') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/neostaffing_v11.css', v=config.STATIC_ASSET_VERSION, rev='dock-223') }}">
 <div class="v11-app" data-staffing-v11>
     <aside class="v11-sidebar">
         {{ workspace_brand() }}
@@ -124,5 +124,5 @@
         <a href="{{ url_for('neostaffing.workspace_menu') }}" {% if request.endpoint in ('neostaffing.workspace_menu','neostaffing.org_chart','neostaffing.hierarchy','neostaffing.reports') %}{% if request.endpoint == 'neostaffing.workspace_menu' %}aria-current="page"{% else %}class="v11-dock-active"{% endif %}{% endif %}><span aria-hidden="true">☰</span>Menu</a>
     </nav>
 </div>
-<script defer src="{{ url_for('static', filename='js/neostaffing_v11_shell.js', v=config.STATIC_ASSET_VERSION, rev='scope-picker') }}"></script>
+<script defer src="{{ url_for('static', filename='js/neostaffing_v11_shell.js', v=config.STATIC_ASSET_VERSION, rev='dock-223') }}"></script>
 {% endblock %}

@@ -451,7 +451,8 @@ body:has(.v11-app) > .shell > .content {
     }
     .v11-dock a { display: grid; flex: 1 1 0; justify-items: center; align-content: center; min-height: 50px; padding: 3px; border-radius: 6px; font-size: 11px; }
     .v11-dock a span { font-size: 17px; }
-    .v11-dock .v11-dock-active { color: var(--v11-teal); background: #173532; }
+    .v11-dock .v11-dock-active,
+    .v11-dock a:is(:active, [data-navigation-pending]) { color: var(--v11-teal); background: #173532; }
     .v11-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .v11-metric, .v11-panel { padding: 11px; }
     .v11-page-heading > .v11-action { display: none; }

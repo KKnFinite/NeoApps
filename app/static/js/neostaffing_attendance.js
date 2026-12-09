@@ -186,7 +186,8 @@
         filterRows();
         search.focus();
     });
-    filterRows();
+    // The server already rendered the unfiltered roster and count.
+    if (search.value) filterRows();
 
     roster.addEventListener('attendance:refresh', event => {
         for (const authoritative of event.detail) {

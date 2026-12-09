@@ -1,4 +1,26 @@
-/* NeoRain Load Planner mobile presentation; the desktop tables are unchanged. */
+/* Opt-in density for lineup data and contacts. */
+.neorain-load-planner-page .operational-row > td {
+    padding-block: var(--operational-row-padding-block);
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+}
+.neorain-load-planner-page .neorain-load-planner-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    max-width: 26rem;
+}
+.neorain-load-planner-page .neorain-load-planner-form > :not(.lineup-picker, button, input),
+.neorain-load-planner-page .neorain-mobile-contact-card form > :not(label, button, input) {
+    grid-column: 1 / -1;
+}
+.neorain-load-planner-page .lineup-picker select {
+    width: 100%;
+    min-width: 0;
+}
+.neorain-load-planner-page :is(.neorain-load-planner-readonly small, .neorain-load-planner-contact-summary) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
 .neorain-load-planner-page .lineup-picker { min-width: 0; }
 .neorain-load-planner-page :is(.lineup-picker, .neorain-load-planner-contact-table td) > .form-feedback-field {
     white-space: normal;
@@ -12,7 +34,7 @@
     .neorain-load-planner-page {
         display: flex;
         flex-direction: column;
-        gap: 12px;
+        gap: 8px;
         box-sizing: border-box;
         width: 100%;
         min-width: 0;
@@ -43,7 +65,7 @@
     }
     .neorain-load-planner-page .neorain-mobile-lineup-cards {
         display: grid;
-        gap: 7px;
+        gap: 3px;
         min-width: 0;
         max-width: 100%;
     }
@@ -51,7 +73,6 @@
         box-sizing: border-box;
         min-width: 0;
         max-width: 100%;
-        overflow: hidden;
         border: 1px solid rgba(var(--node-rgb), .32);
         border-left: 3px solid var(--node-primary);
         background: #0b1018;
@@ -67,22 +88,18 @@
         display: grid;
         align-content: center;
         justify-items: center;
-        gap: 4px;
         box-sizing: border-box;
         min-width: 0;
-        padding: 8px 3px;
+        padding: 4px 3px;
         background: #0b1018;
         text-align: center;
     }
-    .neorain-load-planner-page .neorain-mobile-lineup-facts span,
-    .neorain-load-planner-page .neorain-mobile-lineup-form label > span,
-    .neorain-load-planner-page .neorain-mobile-lineup-readonly > span,
-    .neorain-load-planner-page .neorain-mobile-contact-card label > span {
-        display: block;
-        color: #fff;
-        font-size: .55rem;
+    .neorain-load-planner-page :is(.neorain-mobile-lineup-head, .neorain-mobile-contact-head) {
+        text-align: center;
+        padding-block: 3px;
+        color: var(--node-highlight);
+        font-size: .65rem;
         font-weight: 800;
-        letter-spacing: .055em;
         line-height: 1.2;
     }
     .neorain-load-planner-page .neorain-mobile-lineup-facts strong {
@@ -98,11 +115,11 @@
     .neorain-load-planner-page .neorain-mobile-lineup-form {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
-        align-items: end;
-        gap: 7px;
+        align-items: start;
+        gap: 4px;
         min-width: 0;
         margin: 0;
-        padding: 8px;
+        padding: 3px 5px;
         border-top: 1px solid rgba(var(--node-rgb), .18);
     }
     .neorain-load-planner-page .neorain-mobile-lineup-form label {
@@ -147,9 +164,10 @@
     }
     .neorain-load-planner-page .neorain-mobile-lineup-readonly {
         display: grid;
-        gap: 4px;
+        align-content: center;
+        min-height: 35px;
         min-width: 0;
-        padding: 8px;
+        padding: 3px 5px;
         border-top: 1px solid rgba(var(--node-rgb), .18);
     }
     .neorain-load-planner-page .neorain-mobile-lineup-readonly strong {
@@ -186,16 +204,17 @@
     }
     .neorain-load-planner-page .neorain-mobile-contact-cards {
         display: grid;
-        gap: 8px;
+        gap: 4px;
         min-width: 0;
-        padding: 8px;
+        padding: 4px;
         border-top: 1px solid rgba(var(--node-rgb), .24);
     }
     .neorain-load-planner-page .neorain-mobile-contact-card {
         display: grid;
-        gap: 7px;
+        align-content: center;
+        gap: 3px;
         min-width: 0;
-        padding: 8px;
+        padding: 3px 5px;
         border: 1px solid rgba(var(--node-rgb), .2);
     }
     .neorain-load-planner-page .neorain-mobile-contact-card > strong {
@@ -203,20 +222,17 @@
         font-size: .73rem;
         overflow-wrap: anywhere;
     }
-    .neorain-load-planner-page .neorain-mobile-contact-card form {
+    .neorain-load-planner-page :is(.neorain-mobile-contact-card form, .neorain-mobile-contact-head) {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 7px;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(55px, auto);
+        align-items: start;
+        gap: 4px;
         min-width: 0;
     }
     .neorain-load-planner-page .neorain-mobile-contact-card label {
         display: grid;
         gap: 4px;
         min-width: 0;
-    }
-    .neorain-load-planner-page .neorain-mobile-contact-card button {
-        grid-column: 1 / -1;
-        justify-self: end;
     }
     .neorain-load-planner-page .neorain-mobile-contact-card > p {
         margin: 0;

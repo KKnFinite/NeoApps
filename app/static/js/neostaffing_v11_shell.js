@@ -1,4 +1,19 @@
 (() => {
+    const dock = document.querySelector('.v11-dock');
+    let pendingLink;
+    dock?.addEventListener('click', event => {
+        const link = event.target.closest('a[href]');
+        if (!link || event.defaultPrevented || event.button !== 0 ||
+            event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        pendingLink?.removeAttribute('data-navigation-pending');
+        pendingLink = link;
+        link.setAttribute('data-navigation-pending', '');
+    });
+    window.addEventListener('pageshow', () => {
+        pendingLink?.removeAttribute('data-navigation-pending');
+        pendingLink = undefined;
+    });
+
     const picker = document.querySelector('[data-scope-picker]');
     if (picker) {
         const trigger = picker.querySelector('summary');

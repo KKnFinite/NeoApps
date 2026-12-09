@@ -3,6 +3,7 @@ import os
 from datetime import date, datetime, timedelta
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
+from urllib.parse import urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -27,6 +28,33 @@ SCORPION = "/neoscorpion"
 
 @skipUnless(URI, "Requires disposable local PostgreSQL")
 class FuelEntryBrowserTest(TestCase):
+    def test_mobile_dispatch_opens_existing_fueler_editor(self):
+        dispatcher, mobile = self.open_browser(self.fixture.pw.webkit, mobile=True)
+        mission_id, assignment_id = self.prepare_assignment(dispatcher, manual=True)
+        path = f"{SCORPION}/fuel-dispatch/fueler-data/{assignment_id}"
+        self.fixture.ready(mobile, f"{SCORPION}/fuel-dispatch")
+        row = mobile.locator(f'[data-dispatch-mission-id="{mission_id}"]')
+        row.locator("[data-neoscorpion-mobile-details]").tap()
+        action = mobile.get_by_role("button", name="Open Fueler Data Screen")
+        expect(action).to_have_attribute("data-fuel-data-open", path)
+        action.tap()
+        dialog = mobile.locator("[data-fuel-data-dialog]")
+        card = dialog.locator("[data-fuel-data-card]")
+        select = dialog.locator('[name="remaining_right"]')
+        expect(select).to_be_editable()
+        select.fill("6.25")
+        with mobile.expect_response(lambda response: urlsplit(response.url).path == path and response.request.method == "POST") as receipt:
+            card.get_by_role("button", name="Save Fuel Entry").tap()
+        self.assertTrue(receipt.value.ok, receipt.value.text())
+        self.assertEqual(self.visit(assignment_id)[3]["right"], (6250, None))
+        expect(card).to_be_visible()
+
+        watcher = mobile.context.browser.new_context().new_page()
+        self.fixture.login(watcher, username="drawer-watcher")
+        response = self.post(watcher, path, {"remaining_right": "9.0"})
+        self.assertIn(response.status, (302, 403))
+        self.assertEqual(self.visit(assignment_id)[3]["right"], (6250, None))
+
     def test_dispatch_assignment_feedback_preserves_rejected_truck(self):
         for index, engine in enumerate(("chromium", "webkit")):
             with self.subTest(engine=engine), getattr(self.fixture.pw, engine).launch() as browser:

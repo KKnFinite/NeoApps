@@ -1,3 +1,4 @@
+import re
 import unittest
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -13,6 +14,28 @@ from tests.test_neorain_sort_refresh import configure_sort_window
 
 
 class CommandCenterBrowser(unittest.TestCase):
+    def test_wordmark_colors_on_desktop_mobile_and_tv(self):
+        fixture = fixtures.MobileDrawerBrowserTest
+        fixture.setUpClass()
+        self.addCleanup(fixture.tearDownClass)
+        for engine in ("chromium", "webkit"):
+            with self.subTest(engine=engine), getattr(fixture.pw, engine).launch() as browser:
+                page = browser.new_page(viewport={"width": 1440, "height": 900})
+                fixture().login(page)
+                for width, tv in ((1440, False), (390, False), (1440, True)):
+                    page.set_viewport_size({"width": width, "height": 900})
+                    fixture().ready(page, "/neoraiden" + ("?tv=1" if tv else ""))
+                    board = page.locator("[data-raiden]")
+                    if tv:
+                        expect(board).to_have_class(re.compile("rd-tv"))
+                    for theme in ("dark", "light"):
+                        if board.get_attribute("data-theme") != theme:
+                            board.locator("[data-theme-toggle]").click()
+                        expect(board.locator(".rd-brand")).to_have_css("color", "rgb(255, 255, 255)")
+                        expect(board.locator(".rd-wordmark")).to_have_css("color", "rgb(159, 201, 249)")
+                        if theme == "light":
+                            expect(board.locator(".rd-brand")).to_have_css("background-color", "rgb(4, 43, 88)")
+
     def test_authorized_navigation_refresh_and_board(self):
         fixture = fixtures.MobileDrawerBrowserTest
         fixture.setUpClass()
