@@ -1,10 +1,14 @@
 from datetime import time
+from uuid import uuid4
 
 import pytest
 from playwright.sync_api import expect
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from app.extensions import db
 from app.models import MasterFlightSchedule, SortDateMission, SortDateOperation
+from app.services.neoermac_publication_fence import bind_coordinator, install, stamp_expression
 from app.services.sort_date_operations import sync_sort_operation_with_master
 from tests.browser import test_neoscorpion_fuel_entry_postgres as pg
 
@@ -16,6 +20,9 @@ def test_save_both_renumbers_on_active_sort_board(engine, width):
     try:
         case.setUp()
         with case.app.app_context():
+            case.app.config.update(NEOERMAC_COORDINATED_PILOT=False,
+                                   NEOERMAC_SNAPSHOT_PILOT_DIR=None,
+                                   NEOERMAC_PILOT_COORDINATED_WRITES=False)
             operation = db.session.get(SortDateOperation, case.operation_id)
             for direction, number, origin, dest, planned in (
                 ("arrival", "UPS0673", "MCI", "RFD", time(23,15)),
@@ -28,6 +35,31 @@ def test_save_both_renumbers_on_active_sort_board(engine, width):
             sync_sort_operation_with_master(operation)
             db.session.commit()
             mission_ids = {m.flight_number: m.id for m in operation.missions}
+            gateway_id = operation.gateway_id
+            role = f"canonical_guard_{uuid4().hex}"
+            engine_pg = db.engine
+            db.session.remove()
+            with engine_pg.begin() as connection:
+                connection.exec_driver_sql(f"CREATE ROLE {role} NOLOGIN")
+                install(connection)
+                bind_coordinator(connection, role)
+
+            def drop_role():
+                with engine_pg.begin() as connection:
+                    connection.exec_driver_sql(f"DROP ROLE {role}")
+
+            case.addCleanup(drop_role)
+            stamp = stamp_expression(gateway_id, case.operation_id)
+            with engine_pg.connect() as connection:
+                original_stamp = connection.scalar(stamp.select())
+
+            # A SQL writer, with the same bound identity privileges, still fails
+            # at COMMIT if it never acknowledges the handoff or canonical path.
+            with pytest.raises(DBAPIError, match="without a handoff or canonical fallback"):
+                with engine_pg.begin() as connection:
+                    connection.execute(text(
+                        "UPDATE master_flight_schedules SET active=false WHERE flight_number='UPS0674'"
+                    ))
         with getattr(case.fixture.pw, engine).launch() as browser:
             page = browser.new_page(viewport={"width":width,"height":860}, is_mobile=width<500, has_touch=width<500)
             case.fixture.login(page)
@@ -46,5 +78,7 @@ def test_save_both_renumbers_on_active_sort_board(engine, width):
         with case.app.app_context():
             for before, after in (("UPS0673","GXA0673"),("UPS0674","GXA0674")):
                 assert db.session.get(SortDateMission, mission_ids[before]).flight_number == after
+            assert db.session.scalar(stamp.select()) != original_stamp
+            assert MasterFlightSchedule.query.filter_by(flight_number="GXA0674").one().active
     finally:
         case.doCleanups()

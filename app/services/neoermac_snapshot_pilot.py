@@ -119,7 +119,7 @@ def _configured_store():
 
 @event.listens_for(Session, "before_flush")
 def _note_writes(session, context, instances):
-    if _configured_store() is None and not coordinated():
+    if not has_app_context() or session is not db.session():
         return
     if any(getattr(obj, "__tablename__", "") in RELEVANT_TABLES
            for obj in session.new.union(session.dirty).union(session.deleted)):
@@ -138,23 +138,31 @@ def _note_bulk_writes(state):
     else:
         possible = ((state.is_insert or state.is_update or state.is_delete)
                     and getattr(getattr(stmt, "table", None), "name", "") in RELEVANT_TABLES)
-    if possible and (_configured_store() is not None or coordinated()):
+    if possible and has_app_context() and state.session is db.session():
         state.session.info["ermac_source_dml"] = True
 
 
 @event.listens_for(Session, "before_commit")
 def _qualify_in_writer_transaction(session):
-    store = _configured_store()
-    if (store is None and not coordinated()) or session.in_nested_transaction() or session is not db.session():
+    if not has_app_context() or session.in_nested_transaction() or session is not db.session():
         return
     session.flush()
     if not session.info.pop("ermac_source_dml", False):
         return
+    if session.get_bind().dialect.name != "postgresql":
+        return
+    store = _configured_store()
     marks, pending = session.execute(text(
         "SELECT coalesce(nullif(current_setting('neoapps.ermac_writes', true), ''), '{}')::jsonb, "
         "current_setting('neoapps.ermac_commit_guard',true)='pending'"
     ).execution_options(ermac_internal=True)).one()
     if not marks:
+        return
+    if store is None and not coordinated():
+        # A canonical rollback can leave the database's writer binding in place.
+        # Retain trigger validation and publication epochs without staging a handoff.
+        if pending:
+            seal_coordinated_write(session)
         return
     session.info["ermac_snapshot_hint"] = store
     invalidations = session.info.setdefault("ermac_invalidations", {})
