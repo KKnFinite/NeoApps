@@ -1532,7 +1532,7 @@ body.operational-board-view .neoscorpion-screen[data-fuel-dispatch-live] .neosco
 [data-assets-workspace] { font: 12px/1.35 NeoFontPlain, sans-serif; scroll-margin-top: 100px; }
 [data-assets-workspace] .neoscorpion-assets-summary { min-height: 34px; padding: 5px 9px; gap: 7px; font-size: 12px; }
 [data-assets-workspace] .neoscorpion-assets-summary::before { width: 20px; height: 20px; flex-basis: 20px; }
-[data-assets-workspace] .neoscorpion-assets-grid { grid-template-columns: minmax(180px, .65fr) minmax(0, 2fr); }
+[data-assets-workspace] .neoscorpion-assets-grid { grid-template-columns: minmax(170px, 220px) minmax(0, 1fr); }
 [data-assets-workspace] .neoscorpion-assets-section { gap: 6px; padding: 8px 10px; margin: 0; }
 [data-assets-workspace] .neoscorpion-assets-section > header { align-items: center; gap: 8px; }
 [data-assets-workspace] h2, [data-assets-workspace] h3, [data-assets-workspace] strong { font-family: NeoFontPlain, sans-serif; font-size: 12px; line-height: 1.35; letter-spacing: normal; margin: 0; }
@@ -1542,16 +1542,62 @@ body.operational-board-view .neoscorpion-screen[data-fuel-dispatch-live] .neosco
 [data-assets-workspace] input[type=checkbox] { width: auto; min-height: 16px; margin: 0; }
 [data-assets-workspace] .scorpion-assets-check { flex-direction: row; align-items: center; align-self: center; flex-basis: 200px; }
 [data-assets-workspace] .action-button { width: auto; min-height: 27px; margin: 0; padding: 3px 7px; font: 11px/1.3 NeoFontPlain, sans-serif; white-space: normal; }
-[data-assets-workspace] .neoscorpion-assets-row { min-height: 0; padding: 5px 0; gap: 4px 10px; }
+[data-assets-workspace] .neoscorpion-assets-row { min-height: 0; padding: 3px 0; gap: 4px 10px; }
 .scorpion-tail-note-indicator { color: #ffd84a !important; font-size: inherit; margin-left: .18em; }
 .is-fueler-on-break, select:has(option:checked.is-fueler-on-break) { color: #ff6b6b !important; }
 .neoscorpion-break-notice { color: #ffd84a; font-weight: 700; margin: .4rem 0; }
-[data-fueler-break-form] { flex: 0 0 auto; }
-[data-assets-workspace] .neoscorpion-assets-row > span { flex: 1 1 170px; }
-[data-assets-workspace] .neoscorpion-assets-nickname-form { flex: 1 1 220px; }
+[data-assets-workspace] [data-fueler-availability-form] { flex: 0 0 auto; }
+[data-assets-workspace] [data-fueler-deice-form] button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: transparent;
+    border-color: transparent;
+    color: #eee9d4;
+}
+[data-assets-workspace] .neoscorpion-assets-switch-track {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    width: 27px;
+    height: 15px;
+    padding: 2px;
+    border: 1px solid #75746a;
+    border-radius: 999px;
+    background: #292923;
+}
+[data-assets-workspace] .neoscorpion-assets-switch-track::after {
+    content: "";
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #c3c1b6;
+}
+[data-assets-workspace] button[aria-pressed="true"] .neoscorpion-assets-switch-track {
+    justify-content: end;
+    border-color: #d2ad4c;
+    background: #352b12;
+}
+[data-assets-workspace] button[aria-pressed="true"] .neoscorpion-assets-switch-track::after { background: #ffdf81; }
+[data-assets-workspace] .neoscorpion-assets-deice-status { background: #352b12; color: #ffdf81; }
+[data-assets-workspace] .neoscorpion-assets-deice-status { padding: 2px 6px; border-radius: 4px; }
+[data-assets-workspace] .neoscorpion-assets-deice-status--mobile { display: none; }
+[data-assets-workspace] .neoscorpion-assets-add-fueler { padding-top: 4px; }
+[data-assets-workspace] .neoscorpion-assets-row > span { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+[data-assets-workspace] .neoscorpion-assets-nickname-form { flex: 1 1 190px; }
+[data-assets-workspace] .neoscorpion-assets-nickname-form label { flex: 0 1 240px; }
+[data-assets-workspace] [data-lifecycle-status]:empty { display: none; }
 [data-assets-workspace] .neoscorpion-assets-rows, [data-assets-workspace] .neoscorpion-assets-trucks { gap: 0; }
-[data-assets-workspace] .neoscorpion-assets-truck { display: grid; grid-template-columns: minmax(0,1fr); gap: 5px; padding: 9px 0; min-width: 0; scroll-margin-top: 105px; border-radius: 0; background: transparent; }
-[data-assets-workspace] .neoscorpion-assets-truck > header { flex-wrap: wrap; justify-content: start; align-items: center; gap: 5px 12px; }
+[data-assets-workspace] .neoscorpion-assets-truck { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; padding: 6px 0; min-width: 0; scroll-margin-top: 105px; border-radius: 0; background: transparent; }
+[data-assets-workspace] .scorpion-assets-truck-identity header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+}
+[data-assets-workspace] .scorpion-assets-truck-identity header > strong { color: #ffdf81; }
+[data-assets-workspace] .scorpion-assets-truck-driver { min-width: 0; overflow-wrap: anywhere; }
+[data-assets-workspace] .scorpion-assets-truck-driver:empty { display: none; }
 [data-assets-workspace] small { font-size: 11px; line-height: 1.3; overflow-wrap: anywhere; }
 [data-assets-workspace] .scorpion-assets-truck-facts, [data-assets-workspace] .scorpion-assets-truck-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 14px; }
 [data-assets-workspace] .scorpion-assets-truck-controls form { flex: 0 1 auto; }
@@ -1581,13 +1627,25 @@ body.operational-board-view [data-assets-workspace] { flex: 0 1 auto; min-height
 body.operational-board-view [data-assets-workspace][open] { max-height: 50vh; overflow: auto; }
 body.operational-board-view [data-assets-workspace] > .neoscorpion-assets-summary { position: sticky; top: 0; z-index: 2; background: #0d0c06; }
 @media (min-width: 1200px) {
-    [data-assets-workspace] .neoscorpion-assets-truck { grid-template-columns: minmax(170px,.8fr) minmax(0,2fr); gap: 3px 16px; }
-    [data-assets-workspace] .neoscorpion-assets-truck > header { grid-column: 1; grid-row: 1; }
-    [data-assets-workspace] .scorpion-assets-truck-facts { grid-column: 1; grid-row: 2; gap: 2px 8px; }
-    [data-assets-workspace] .neoscorpion-assets-truck > .scorpion-assets-truck-controls { grid-column: 2; grid-row: 1 / span 2; }
-    [data-assets-workspace] .scorpion-asset-driver { grid-column: 1; grid-row: 3; align-self: center; }
-    [data-assets-workspace] .scorpion-asset-driver-controls { grid-column: 2; grid-row: 3; }
+    [data-assets-workspace] .neoscorpion-assets-truck {
+        grid-template-columns: minmax(170px, 1fr) minmax(200px, .9fr) minmax(300px, 1.3fr);
+        align-items: start;
+        gap: 3px 12px;
+    }
+    [data-assets-workspace] .scorpion-assets-truck-facts { gap: 2px 8px; }
+    [data-assets-workspace] .scorpion-assets-truck-inventory { gap: 4px 7px; }
+    [data-assets-workspace] .scorpion-inventory-inline { flex-basis: 155px; }
+    [data-assets-workspace] .scorpion-asset-driver-controls {
+        display: grid;
+        grid-template-columns: minmax(180px, 1.25fr) minmax(105px, 1fr);
+        align-items: end;
+        gap: 3px 10px;
+    }
+    [data-assets-workspace] .scorpion-asset-driver-controls:has(details[open]) > details {
+        grid-column: 1 / -1;
+    }
     [data-assets-workspace] .neoscorpion-assets-truck > details { grid-column: 1 / -1; }
+    [data-assets-workspace] .neoscorpion-assets-truck > details > summary { padding-block: 2px; }
 }
 @media (max-width: 1100px) {
     [data-assets-workspace] .neoscorpion-assets-grid { grid-template-columns: minmax(0,1fr); }
@@ -1597,6 +1655,7 @@ body.operational-board-view [data-assets-workspace] > .neoscorpion-assets-summar
     .neoscorpion-screen[data-fuel-dispatch-live] [data-assets-workspace] { display: block; }
     [data-assets-workspace] .neoscorpion-assets-summary { font-size: 10px; }
     [data-assets-workspace] .neoscorpion-assets-section { padding: 6px 8px; }
+    [data-assets-workspace] .neoscorpion-assets-deice-status--mobile { display: inline; }
     [data-assets-workspace] .scorpion-assets-mobile-note { display: block; margin: 3px 8px; color: #bfc5cc; font-size: 10px; }
     [data-assets-workspace] .scorpion-asset-accounts, [data-assets-workspace] [data-assets-disclosure],
     [data-assets-workspace] .scorpion-asset-driver-controls { display: none !important; }

@@ -131,6 +131,39 @@ class FuelerBreakTest(unittest.TestCase):
         db.session.rollback()
         self.assertEqual(db.session.get(NeoScorpionPendingUplift,pid).proposed_fueler_user_id,self.fueler.id)
 
+    def test_deice_is_independent_versioned_and_limited_to_dispatch_for_this_sort(self):
+        select_nightly_fueler(self.operation, self.fueler)
+        replacement = self.fixture._login_user("other-fueler", "operator")
+        select_nightly_fueler(self.operation, replacement)
+        db.session.commit()
+        row = NeoScorpionSortFueler.query.filter_by(user_id=self.fueler.id).one()
+        initial_version = row.availability_version
+        data = dict(dispatch_assets_workspace="1", operation_id=self.operation.id, action="set_fueler_deice",
+                    user_id=self.fueler.id, on_deice="1", expected_on_deice="0",
+                    expected_availability_version=initial_version)
+        self.login(self.fueler)
+        route = "/neoscorpion/fuel-dispatch/assets"
+        self.assertEqual(self.client.post(route, data=data).status_code, 403)
+        self.login(self.dispatcher)
+        self.assertEqual(self.client.post(route, data=dict(data, operation_id=self.operation.id+1)).status_code, 400)
+        first = self.client.post(route, data=data)
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertFalse(self.client.post(route, data=data).json["changed"])
+        self.assertTrue(row.on_deice)
+        self.assertFalse(row.on_break)
+        self.assertFalse(NeoScorpionSortFueler.query.filter_by(user_id=replacement.id).one().on_deice)
+        set_nightly_fueler_break(self.operation, self.fueler, "1", "0")
+        db.session.commit()
+        response = self.client.post(route, data=dict(data, on_deice="0", expected_on_deice="1",
+                                                   expected_availability_version=row.availability_version))
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(row.on_deice)
+        self.assertTrue(row.on_break)
+        self.assertEqual(self.client.post(route, data=data).status_code, 400)
+        set_nightly_fueler_break(self.operation, self.fueler, "0", "1")
+        db.session.commit()
+        fuel._validate_nightly_fueler_assignment(self.gateway, self.operation, self.fueler.id)
+
 
 class BreakPlanningTest(unittest.TestCase):
     def test_break_excludes_new_jobs_and_whole_sort_but_retains_current_assignment(self):
@@ -144,6 +177,8 @@ class BreakPlanningTest(unittest.TestCase):
         self.assertTrue(build_spear_plan([row],**kwargs).steps)
         self.assertFalse(build_spear_plan([row],on_break_fueler_ids={1},**kwargs).steps)
         self.assertFalse(optimize([row],on_break_fueler_ids={1},**kwargs).steps)
+        self.assertFalse(build_spear_plan([row], on_deice_fueler_ids={1}, **kwargs).steps)
+        self.assertFalse(optimize([row], on_deice_fueler_ids={1}, **kwargs).steps)
         row['assignment']=SimpleNamespace(assigned_fueler_user_id=1,assigned_truck_id=10,operational_status='active')
         plan=build_spear_plan([row],on_break_fueler_ids={1},**kwargs)
         self.assertIn(row['mission'].id,plan.risks_by_mission_id)

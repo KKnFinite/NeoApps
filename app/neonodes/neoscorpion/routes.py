@@ -916,10 +916,10 @@ def manage_nightly_assets():
         result = _apply_nightly_asset_action(gateway, operation, request.form)
         if result.changed:
             db.session.commit()
-            if not workspace_request:
+            if not workspace_request and action != "set_fueler_deice":
                 flash("TONIGHT'S ASSETS UPDATED.", "success")
         else:
-            if not workspace_request:
+            if not workspace_request and action != "set_fueler_deice":
                 flash("NO NIGHTLY ASSET CHANGES.", "info")
     except (IntegrityError, ValueError) as exc:
         db.session.rollback()
@@ -2433,13 +2433,17 @@ def _apply_nightly_asset_action(gateway, operation, form):
     action = (form.get("action") or "").strip()
     if action == "set_islands":
         return set_nightly_fuel_island_count(operation, form.get("fuel_island_count"))
-    if action == "set_fueler_break":
+    if action in {"set_fueler_break", "set_fueler_deice"}:
         if str(operation.id) != form.get("operation_id"):
             raise ValueError("The active sort changed. Refresh tonight's assets before continuing.")
-        from app.services.neoscorpion_assets import set_nightly_fueler_break
-        return set_nightly_fueler_break(operation,
-            _positive_form_id(form.get("user_id"), "fueler"),
-            form.get("on_break"), form.get("expected_on_break"))
+        from app.services.neoscorpion_assets import set_nightly_fueler_break, set_nightly_fueler_deice
+        user_id = _positive_form_id(form.get("user_id"), "fueler")
+        if action == "set_fueler_deice":
+            return set_nightly_fueler_deice(
+                operation, user_id, form.get("on_deice"), form.get("expected_on_deice"),
+                form.get("expected_availability_version"),
+            )
+        return set_nightly_fueler_break(operation, user_id, form.get("on_break"), form.get("expected_on_break"))
     if action == "add_fueler":
         user_id = _positive_form_id(form.get("user_id"), "fueler")
         eligible_ids = {user.id for user in eligible_nightly_fueler_users(gateway)}

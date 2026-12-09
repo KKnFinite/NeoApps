@@ -45,6 +45,34 @@ class PendingUpliftTest(unittest.TestCase):
         with patch.object(pending,'_attempt_promotion') if defer else nullcontext():
             fuel.complete_fueled_assignment(self.gateway,self.dispatcher,self.assignment.id,now_utc=self.start+timedelta(minutes=16))
         db.session.commit()
+    def test_deice_protects_existing_plan_and_rejects_reselection(self):
+        from app.models import NeoScorpionSortFueler
+        from app.services.neoscorpion_assets import set_nightly_fueler_deice
+
+        self.queue()
+        row = NeoScorpionSortFueler.query.filter_by(user_id=self.fueler.id).one()
+        set_nightly_fueler_deice(self.operation, self.fueler, "1", "0", row.availability_version)
+        db.session.commit()
+        self.edit(target="41")
+        self.assertEqual(self.pending.proposed_fueler_user_id, self.fueler.id)
+        self.edit(fueler="")
+        with self.assertRaisesRegex(ValueError, "on DEICE"):
+            self.edit()
+        db.session.rollback()
+        self.assertIsNone(self.pending.proposed_fueler_user_id)
+
+        row = NeoScorpionSortFueler.query.filter_by(user_id=self.fueler.id).one()
+        set_nightly_fueler_deice(self.operation, self.fueler, "0", "1", row.availability_version)
+        db.session.commit()
+        self.edit()
+        set_nightly_fueler_deice(self.operation, self.fueler, "1", "0", row.availability_version)
+        db.session.commit()
+        self.complete_parent()
+        self.assertEqual(self.pending.status, "promoted", self.pending.review_reason)
+        self.assertEqual(self.assignment.assigned_fueler_user_id, self.fueler.id)
+        self.assertEqual(self.selection.current_gallons, 7000)
+        self.assertEqual(NeoScorpionFuelingEvent.query.count(), 1)
+
     def test_apu_shortfall_below_target_promotes_without_false_review(self):
         self.mission.planned_fuel_load=34800;db.session.commit()
         self.queue('34.8');old_id=self.work.id

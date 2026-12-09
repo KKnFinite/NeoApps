@@ -851,6 +851,16 @@
     }
 
     const accountRowSelector = '.scorpion-asset-account';
+    const fuelerAvailabilityForm = '[data-fueler-availability-form]';
+    const refreshFuelerAvailabilityFeedback = (previous, incoming) => {
+        const errors = new Map(Array.from(previous.querySelectorAll('[data-fueler-deice-form]'), form => [
+            form.elements.user_id.value, form.querySelector('[data-lifecycle-status][data-state="error"]'),
+        ]));
+        incoming.querySelectorAll('[data-fueler-deice-form]').forEach(form => {
+            const feedback = errors.get(form.elements.user_id.value);
+            if (feedback) form.querySelector('[data-lifecycle-status]').replaceWith(feedback.cloneNode(true));
+        });
+    };
     const accountFeedbackSelector = '[data-vendor-account-feedback]';
     const accountConfirmations = {
         approved: 'Approved for tonight.',
@@ -978,13 +988,18 @@
         if (currentPreferences && nextPreferences) {
             if (typeof nextPreferences.dataset.onBreakFuelerIds === 'string') {
                 currentPreferences.dataset.onBreakFuelerIds = nextPreferences.dataset.onBreakFuelerIds;
-                const onBreak = new Set(nextPreferences.dataset.onBreakFuelerIds.split(',').filter(Boolean));
+                currentPreferences.dataset.onDeiceFuelerIds = nextPreferences.dataset.onDeiceFuelerIds || '';
+                const onBreak = new Set(nextPreferences.dataset.onBreakFuelerIds.split(','));
+                const onDeice = new Set(currentPreferences.dataset.onDeiceFuelerIds.split(','));
                 root.querySelectorAll('[data-nightly-fueler-option]').forEach(option => {
                     const paused = onBreak.has(option.value);
-                    option.disabled = paused;
+                    const deicing = onDeice.has(option.value);
+                    option.disabled = paused || deicing;
+                    option.hidden = deicing && !option.defaultSelected;
                     option.classList.toggle('is-fueler-on-break', paused);
-                    const name = option.textContent.replace(/ \(ON BREAK\)$/, '');
-                    option.textContent = name + (paused ? ' (ON BREAK)' : '');
+                    const states = [paused && 'ON BREAK', deicing && 'DEICE'].filter(Boolean);
+                    if (!states.length && option.hasAttribute('data-fueler-recommended')) states.push('SPEAR Recommended');
+                    option.textContent = option.dataset.fuelerName + (states.length ? ' (' + states.join(' / ') + ')' : '');
                 });
             }
             currentPreferences.dataset.readyAssignmentPulse = nextPreferences.dataset.readyAssignmentPulse;
@@ -1308,6 +1323,7 @@
                             Array.from(copy.querySelectorAll('[data-assets-disclosure]')).filter(n=>n.dataset.assetsDisclosure===open.dataset.assetsDisclosure).forEach(n=>n.open=true);
                         });
                         if (item.matches(accountRowSelector)) copyAccountFeedback(item, copy);
+                        if (item.dataset.assetsUnit === 'fuelers') refreshFuelerAvailabilityFeedback(item, copy);
                         if(item.outerHTML!==copy.outerHTML)item.replaceWith(copy);
                     }
                 } else if (fresh) {
@@ -1322,11 +1338,16 @@
                     dispatchFeedback(status, 'STATE CHANGED — refresh this request before submitting.', 'error');
                 }
                 incoming.delete(item.dataset.assetsUnit);
-                if (fresh) item.querySelectorAll('[data-fueler-break-form]').forEach(form => {
-                    const next = Array.from(fresh.querySelectorAll('[data-fueler-break-form]'))
-                        .find(n => n.elements.user_id.value === form.elements.user_id.value);
-                    if (next && !lifecycleSaving && form.outerHTML !== next.outerHTML) form.replaceWith(next.cloneNode(true));
-                });
+                if (fresh && item.dataset.assetsUnit === 'fuelers' && !lifecycleSaving) {
+                    const copy = fresh.cloneNode(true);
+                    refreshFuelerAvailabilityFeedback(item, copy);
+                    const nextForms = Array.from(copy.querySelectorAll(fuelerAvailabilityForm));
+                    item.querySelectorAll(fuelerAvailabilityForm).forEach(form => {
+                        const next = nextForms.find(n => n.elements.action.value === form.elements.action.value
+                            && n.elements.user_id.value === form.elements.user_id.value);
+                        if (next && form.outerHTML !== next.outerHTML) form.replaceWith(next);
+                    });
+                }
             });
             incoming.forEach(item=>{
                 const slot=item.dataset.assetsUnit.startsWith('account-')?'[data-assets-account-list]':item.dataset.assetsUnit.startsWith('truck-')?'[data-assets-truck-list]':null;
@@ -1529,6 +1550,7 @@
             if (currentAssets && freshAssets && currentAssets.dataset.assetsOperationId === freshAssets.dataset.assetsOperationId) {
                 const accounts = new Map(Array.from(currentAssets.querySelectorAll(accountRowSelector),
                     row => [row.dataset.assetsUnit, row]));
+                refreshFuelerAvailabilityFeedback(currentAssets, freshAssets);
                 freshAssets.querySelectorAll(accountRowSelector).forEach(row =>
                     copyAccountFeedback(accounts.get(row.dataset.assetsUnit), row));
             }
@@ -1803,6 +1825,19 @@
         button?.closest("[data-dispatch-apu-editor]")?.querySelector("summary")?.focus();
     };
 
+    const dispatchActionData = form => {
+        const data = new FormData(form);
+        // Send an unsaved choice that became ineligible during refresh so
+        // the server can reject it. A disabled saved choice stays omitted.
+        for (const select of form.elements) {
+            const option = select.selectedOptions?.[0];
+            if (option?.hidden && option.matches('[data-nightly-fueler-option]')) {
+                data.set(select.name, option.value);
+            }
+        }
+        return data;
+    };
+
     const submitAssignment = async (form, button) => {
         if (form.dataset.assignmentSaving === "true") {
             return;
@@ -1835,7 +1870,7 @@
         try {
             const response = await fetch(form.action, {
                 method: "POST",
-                body: new FormData(form),
+                body: dispatchActionData(form),
                 cache: "no-store",
                 credentials: "same-origin",
                 signal: controller.signal,
@@ -1915,7 +1950,7 @@
         syncDirtyState();
         let confirmed = false;
         try {
-            const body = new FormData(form);
+            const body = dispatchActionData(form);
             if(assetsWorkspace) {
                 body.set('dispatch_assets_workspace','1');
                 body.set('operation_id',assetsWorkspace.dataset.assetsOperationId || '');
@@ -1957,7 +1992,8 @@
                     .forEach(control => initialControlValues.set(control, controlValue(control)));
             }
             const accountConfirmation = accountRow && accountConfirmations[body.get('action')];
-            const confirmation = payload.message || accountConfirmation || (payload.changed ? "Saved" : "No change");
+            const confirmation = body.get('action') === 'set_fueler_deice' ? ""
+                : payload.message || accountConfirmation || (payload.changed ? "Saved" : "No change");
             const feedbackState = payload.changed === false ? "" : "success";
             dispatchFeedback(status, confirmation, feedbackState);
             if (accountRow && payload.account_html && String(payload.operation_id ?? '') === assetsWorkspace.dataset.assetsOperationId) {
