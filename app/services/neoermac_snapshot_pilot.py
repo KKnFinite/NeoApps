@@ -18,7 +18,7 @@ from app.extensions import db
 from app.models import Gateway, SortDateMission, SortDateOperation
 from app.services.gateway_matrix import current_gateway_local_datetime, gateway_timezone, physical_poll_windows
 from app.services.node_finalization import STATE, advance, current_state, gate, record_missed_deadlines
-from app.services.neoermac_publication_fence import SOURCES, seal_coordinated_write
+from app.services.neoermac_publication_fence import QUALIFICATION, SOURCES, seal_coordinated_write
 from app.services.operation_lifecycle import resolved_operational_sort_setting
 from app.services.request_cache import set_request_cached
 from app.services.operational_snapshots import FileSnapshotStore, SnapshotPending, SnapshotUnavailable
@@ -33,6 +33,7 @@ SCREENS = {
 STATE_ENDPOINTS = {f"{endpoint}_state": screen for endpoint, screen in SCREENS.items()}
 SCREEN_PATHS = frozenset("/neoermac/" + name.split(".")[1].replace("_", "-") for name in SCREENS)
 RELEVANT_TABLES = frozenset(SOURCES) - {STATE.name}
+GUARDED_TABLES = QUALIFICATION | {"gateways", "sort_timeline_settings"}
 MAX_AGE_SECONDS = 10
 MAX_UNCHANGED_PROJECTION_AGE_SECONDS = 30
 
@@ -121,7 +122,8 @@ def _configured_store():
 def _note_writes(session, context, instances):
     if not has_app_context() or session is not db.session():
         return
-    if any(getattr(obj, "__tablename__", "") in RELEVANT_TABLES
+    tables = RELEVANT_TABLES if coordinated() or _configured_store() is not None else GUARDED_TABLES
+    if any(getattr(obj, "__tablename__", "") in tables
            for obj in session.new.union(session.dirty).union(session.deleted)):
         session.info["ermac_source_dml"] = True
 
@@ -129,16 +131,18 @@ def _note_writes(session, context, instances):
 @event.listens_for(Session, "do_orm_execute")
 def _note_bulk_writes(state):
     stmt = state.statement
-    if state.execution_options.get("ermac_internal"):
+    if (state.execution_options.get("ermac_internal") or not has_app_context()
+            or state.session is not db.session()):
         return
     if isinstance(stmt, TextClause):
         # A CTE or stored procedure can write through a textual statement. PostgreSQL
         # decides whether any relevant rows actually changed in this transaction.
         possible = True
     else:
+        tables = RELEVANT_TABLES if coordinated() or _configured_store() is not None else GUARDED_TABLES
         possible = ((state.is_insert or state.is_update or state.is_delete)
-                    and getattr(getattr(stmt, "table", None), "name", "") in RELEVANT_TABLES)
-    if possible and has_app_context() and state.session is db.session():
+                    and getattr(getattr(stmt, "table", None), "name", "") in tables)
+    if possible:
         state.session.info["ermac_source_dml"] = True
 
 
