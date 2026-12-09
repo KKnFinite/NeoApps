@@ -45,6 +45,34 @@ class NeoSubZeroPretreatTest(unittest.TestCase):
         self.assertFalse(row["inbound_eta"])
         self.assertEqual(row["ground_time"], "-")
 
+    def test_priority_preserves_group_order_across_overnight_presence_changes(self):
+        # T1 has an earlier ETA and a reserved stand. T2 is already parked.
+        db.session.add(SortDateParkingAssignment(sort_date_operation_id=self.operation.id,
+                                                tail_number="T2", position_code="A2"))
+        self._mission("arrival", "A3", "T3", datetime(2026, 8, 31, 22))
+        self._mission("departure", "D4", "T4", datetime(2026, 9, 1, 3))
+        self._mission("departure", "D5", "T5", datetime(2026, 9, 1, 3)).departure_status = "cancelled"
+        db.session.commit()
+
+        def tails():
+            return [row["tail"] for row in pretreat_context(self.gateway, self.operation)["rows"]]
+
+        self.assertEqual(tails(), ["T2", "T1", "T4"])
+        revision = pretreat_revision(self.gateway, self.operation)
+        self.arrival.actual_block_in_datetime_utc = datetime(2026, 8, 31, 23, 5)
+        db.session.commit()
+        self.assertNotEqual(pretreat_revision(self.gateway, self.operation), revision)
+        self.assertEqual(tails(), ["T1", "T2", "T4"])
+        self.departure.actual_block_out_datetime_utc = datetime(2026, 9, 1, 1)
+        db.session.commit()
+        self.assertEqual(tails(), ["T2", "T1", "T4"])
+        self._mission("departure", "D6", "T1", datetime(2026, 9, 1, 4))
+        db.session.commit()
+        self.assertEqual(tails(), ["T2", "T1", "T1", "T4"])  # Existing missions remain separately addressable.
+        self.future_departure.assigned_tail_number = "T7"
+        db.session.commit()
+        self.assertEqual(tails(), ["T1", "T1", "T4", "T7"])
+
     def test_arrival_confirmation_is_independent_of_eta_and_treatment(self):
         original_eta = self.arrival.eta_datetime_utc
         actual = datetime(2026, 8, 31, 22, 50)

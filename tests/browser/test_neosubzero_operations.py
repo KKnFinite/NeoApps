@@ -120,6 +120,49 @@ class OperationsBrowserTest(unittest.TestCase):
             db.session.add(SortDateTailState(sort_date=op.sort_date,gateway_code='RFD',sort_name='night',tail_number='N440UP',pretreat_status=True))
             db.session.commit()
 
+    def test_pretreat_priority_reorders_live_on_desktop_and_mobile(self):
+        for engine, width in (("chromium", 1440), ("webkit", 390)):
+            self.seed()
+            with self.subTest(engine=engine), getattr(self.pw, engine).launch() as browser:
+                target = self.missions[1]
+                with self.app.app_context():
+                    db.session.get(SortDateMission, target).actual_block_out_datetime_utc = None
+                    db.session.commit()
+                self.addCleanup(self._restore_priority_fixture, target)
+                page = browser.new_page(viewport={"width": width, "height": 844}, service_workers="block")
+                page.clock.install(time=self.sort_now)
+                self.login(page)
+                self.ready(page, "/neosubzero/operations?mode=pretreat")
+                rows = page.locator("[data-ops-row]")
+                self.assertNotEqual(rows.first.get_attribute("data-mission-id"), str(target))
+                card = page.locator(f'[data-ops-row][data-mission-id="{target}"]')
+                if width < 900:
+                    card.locator("details[data-ops-accordion] > summary").click()
+                card.locator(".ops-pretreat-notes > summary").click()
+                notes = card.locator('textarea[name="notes"]')
+                notes.fill("Retain this draft during the arrival update")
+                root = page.locator("[data-ops-workspace]")
+                refresh = json.loads(root.get_attribute("data-refresh-status"))
+                self.assertTrue(refresh["auto_refresh_enabled"], refresh)
+                with self.app.app_context():
+                    inbound = db.session.get(SortDateMission, self.inbound_id)
+                    inbound.arrival_status = "arrived"
+                    db.session.commit()
+                    from app.services.neosubzero_operations import operations_context
+                    operation = db.session.get(SortDateOperation, self.operation_id)
+                    self.assertEqual(operations_context(operation.gateway, operation, "pretreat")["rows"][0]["mission_id"], target)
+                page.clock.fast_forward(refresh["live_screen_refresh_interval_ms"] + 1000)
+                expect(rows.first).to_have_attribute("data-mission-id", str(target), timeout=15000)
+                expect(card).to_have_count(1)
+                expect(notes).to_have_value("Retain this draft during the arrival update")
+                expect(notes).to_be_focused()
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"))
+
+    def _restore_priority_fixture(self, mission_id):
+        with self.app.app_context():
+            db.session.get(SortDateMission, mission_id).actual_block_out_datetime_utc = datetime(2026, 10, 23, 5, 1)
+            db.session.commit()
+
     def test_restoring_a_draft_obeys_the_physical_window(self):
         self.seed()
         before = self.sort_now - timedelta(minutes=71)
