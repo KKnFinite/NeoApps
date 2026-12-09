@@ -9,7 +9,7 @@
   "neorain_load_planner_contacts": "extension radio_channel updated_at",
   "neorain_operational_settings": "ground_time_threshold_minutes default_planned_fph updated_at",
   "neoscorpion_fueler_nicknames": "nickname nickname_key updated_at",
-  "neoscorpion_sort_fuelers": "on_break updated_at",
+  "neoscorpion_sort_fuelers": "on_break on_deice updated_at",
   "neoscorpion_spear_calibration_resets": "observed_after_utc reset_by_user_id",
   "neosubzero_callout_assignments": "active selected_at selected_by_user_id removed_at removed_by_user_id removal_reason updated_at",
   "neosubzero_settings": "type_i_fluid_name type_i_concentration_percent type_iv_fluid_name updated_at",

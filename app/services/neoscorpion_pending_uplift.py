@@ -6,7 +6,7 @@ from sqlalchemy.orm import joinedload
 from app.extensions import db
 from app.services.form_feedback import FormFieldError
 from app.models import (NeoScorpionPendingUplift,NeoScorpionFuelAssignment,NeoScorpionFuelWorkState,
-    NeoScorpionFuelingEvent,NeoScorpionSortTruck,NeoScorpionFuelTruck,NeoScorpionSettings)
+    NeoScorpionFuelingEvent,NeoScorpionSortFueler,NeoScorpionSortTruck,NeoScorpionFuelTruck,NeoScorpionSettings)
 
 OUTSTANDING=('pending','review')
 CONTINUATIONS=('continuation','increase')
@@ -61,9 +61,11 @@ def plan_continuation(gateway,user,form,*,now_utc=None):
         p.status='cancelled';p.review_reason=None
     elif action in {'create','save','activate'}:
         truck=fuel._int_or_none(form.get('proposed_truck_id'))
-        _planning_resources(gateway,op,a.assigned_fueler_user_id,truck)
+        fueler_id = a.assigned_fueler_user_id
+        _planning_resources(gateway, op, fueler_id, truck,
+                            allow_on_deice=fueler_id == p.proposed_fueler_user_id)
         if truck is None:raise ValueError('Select the next truck.')
-        p.proposed_truck_id=truck;p.proposed_fueler_user_id=a.assigned_fueler_user_id
+        p.proposed_truck_id=truck;p.proposed_fueler_user_id=fueler_id
         p.required_fuel_lbs=m.planned_fuel_load
         if p.status!='review':p.status='pending'
     else:raise ValueError('Select a valid planned-truck action.')
@@ -93,7 +95,8 @@ def target_changed(gateway,user,op,a,m,old,target,now):
         if p is None:
             p=NeoScorpionPendingUplift(sort_date_operation_id=op.id,mission_id=m.id,fuel_assignment_id=a.id,
                 parent_cycle_number=int(a.current_cycle_number or 1),parent_work_state_id=work.id,tail_number=work.tail_number,
-                required_fuel_lbs=target,plan_kind='increase',proposed_fueler_user_id=a.assigned_fueler_user_id,
+                required_fuel_lbs=target,plan_kind='increase',
+                proposed_fueler_user_id=_inherited_fueler_for_new_plan(op, a),
                 created_by_user_id=user.id,updated_by_user_id=user.id,created_at_utc=now,updated_at_utc=now)
             db.session.add(p);db.session.flush()
     elif work and not work.target_frozen:
@@ -145,7 +148,8 @@ def activate_after_submission(gateway,user,op,a,m,now):
         _audit(op,a,p,user,'Submitted visit retained; planned truck requires Dispatcher review.',now)
         return
     try:
-        _planning_resources(gateway,op,view.assigned_fueler_user_id,p.proposed_truck_id)
+        _planning_resources(gateway, op, view.assigned_fueler_user_id, p.proposed_truck_id,
+                            allow_on_deice=view.assigned_fueler_user_id == p.proposed_fueler_user_id)
     except ValueError as exc:
         p.status='review';p.review_reason='NEXT TRUCK NEEDS REVIEW — '+str(exc);p.version+=1
         _audit(op,a,p,user,'Valid Fueler submission retained; planned resources need review.',now)
@@ -336,9 +340,20 @@ def _audit(op,a,p,user,action,now,old=None):
         action,now_utc=now)
 
 
-def _planning_resources(gateway,operation,fueler_id,truck_id):
+def _inherited_fueler_for_new_plan(operation, assignment):
+    """An existing assignment does not reserve an unavailable Fueler for a new plan."""
+    fueler_id = assignment.assigned_fueler_user_id
+    if fueler_id is not None and db.session.query(NeoScorpionSortFueler.on_deice).filter_by(
+        sort_date_operation_id=operation.id, user_id=fueler_id
+    ).scalar():
+        return None
+    return fueler_id
+
+
+def _planning_resources(gateway, operation, fueler_id, truck_id, *, allow_on_deice=False):
     from app.services import neoscorpion as fuel
-    if fueler_id is not None:fuel._validate_nightly_fueler_assignment(gateway,operation,fueler_id)
+    if fueler_id is not None:
+        fuel._validate_nightly_fueler_assignment(gateway, operation, fueler_id, allow_on_deice=allow_on_deice)
     if truck_id is not None:
         selected=db.session.query(NeoScorpionSortTruck.id).join(NeoScorpionFuelTruck,
             NeoScorpionFuelTruck.id==NeoScorpionSortTruck.fuel_truck_id).filter(
@@ -375,7 +390,8 @@ def save_pending_uplift(gateway,user,form,*,now_utc=None):
         p=NeoScorpionPendingUplift(sort_date_operation_id=operation.id,mission_id=mission.id,fuel_assignment_id=assignment.id,
             parent_cycle_number=int(assignment.current_cycle_number or 1),parent_work_state_id=assignment.active_work_state_id,
             tail_number=fuel._normalize_tail(mission.assigned_tail_number),required_fuel_lbs=mission.planned_fuel_load,
-            proposed_fueler_user_id=assignment.assigned_fueler_user_id,proposed_truck_id=assignment.assigned_truck_id,
+            proposed_fueler_user_id=_inherited_fueler_for_new_plan(operation, assignment),
+            proposed_truck_id=assignment.assigned_truck_id,
             created_by_user_id=user.id,updated_by_user_id=user.id,created_at_utc=now,updated_at_utc=now,version=1,status='pending')
         db.session.add(p);db.session.flush()
     else:
@@ -391,7 +407,8 @@ def save_pending_uplift(gateway,user,form,*,now_utc=None):
             fueler_id=(fuel._int_or_none(form.get('proposed_fueler_user_id'))
                 if 'proposed_fueler_user_id' in form else p.proposed_fueler_user_id)
             truck_id=fuel._int_or_none(form.get('proposed_truck_id'))
-            _planning_resources(gateway,operation,fueler_id,truck_id)
+            _planning_resources(gateway, operation, fueler_id, truck_id,
+                                allow_on_deice=fueler_id == p.proposed_fueler_user_id)
             p.required_fuel_lbs=target;p.proposed_fueler_user_id=fueler_id;p.proposed_truck_id=truck_id
         elif action=='retry':
             if assignment.completed_at_utc is None:raise ValueError('Dispatcher must COMPLETE the parent cycle first.')
@@ -443,7 +460,7 @@ def _promote(gateway,user,operation,assignment,mission,p,now):
         NeoScorpionFuelWorkState.id!=work.id,NeoScorpionFuelWorkState.physical_finalized_at_utc.is_(None)).all()
     if any(w.manual_on_at_utc or w.confirmed_on_at_utc or w.off_at_utc or w.physical_transfer_review for w in other):
         raise ValueError('Outstanding prior physical segment requires review before uplift.')
-    _planning_resources(gateway,operation,p.proposed_fueler_user_id,p.proposed_truck_id)
+    _planning_resources(gateway, operation, p.proposed_fueler_user_id, p.proposed_truck_id, allow_on_deice=True)
     if p.proposed_truck_id is not None:
         fuel._validate_nightly_truck_assignment(gateway,operation,p.proposed_truck_id)
         selection=NeoScorpionSortTruck.query.filter_by(sort_date_operation_id=operation.id,fuel_truck_id=p.proposed_truck_id).with_for_update().one()

@@ -544,6 +544,7 @@ def fuel_dispatch_context(gateway, *, include_asset_choices=False, display_nickn
                 spear_settings=context["spear_settings"],
                 nightly_fuelers=context["nightly_assignment_fuelers"],
                 on_break_fueler_ids=context["nightly_on_break_fueler_ids"],
+                on_deice_fueler_ids=context["nightly_on_deice_fueler_ids"],
                 nightly_trucks=context["nightly_trucks"],
                 now_utc=datetime.utcnow(),
                 calibrations=live_calibrations,
@@ -5470,6 +5471,7 @@ def _assignment_resume_blocker(
             operation,
             assignment.assigned_fueler_user_id,
             allow_on_break=True,
+            allow_on_deice=True,
         )
     except ValueError as exc:
         return str(exc)
@@ -8310,7 +8312,7 @@ def _assignments_by_mission(operation, *, mission_ids=None):
     }
 
 
-def _validate_nightly_fueler_assignment(gateway, operation, user_id, *, allow_on_break=False):
+def _validate_nightly_fueler_assignment(gateway, operation, user_id, *, allow_on_break=False, allow_on_deice=False):
     selected = (
         db.session.query(NeoScorpionSortFueler, User)
         .join(User, User.id == NeoScorpionSortFueler.user_id)
@@ -8326,6 +8328,8 @@ def _validate_nightly_fueler_assignment(gateway, operation, user_id, *, allow_on
         raise ValueError("That fueler is no longer selected for tonight.")
     if selected[0].on_break and not allow_on_break:
         raise ValueError("That Fueler is ON BREAK. Select an available Fueler or take them OFF BREAK first.")
+    if selected[0].on_deice and not allow_on_deice:
+        raise ValueError("That Fueler is on DEICE. Select an available Fueler or turn DEICE off first.")
     if not eligible_nightly_fueler_users(gateway, active_users=[selected[1]]):
         raise ValueError("That fueler no longer has Fuel Assignments access.")
 

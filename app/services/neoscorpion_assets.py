@@ -152,6 +152,7 @@ def nightly_asset_context(
         "nightly_asset_readiness_label": readiness_label,
         "nightly_fuelers": nightly_fuelers,
         "nightly_on_break_fueler_ids": {selection.user_id for selection, _user in selected_fuelers if selection.on_break},
+        "nightly_on_deice_fueler_ids": {selection.user_id for selection, _user in selected_fuelers if selection.on_deice},
         "eligible_nightly_fuelers": eligible_fuelers,
         "nightly_trucks": nightly_trucks,
         "available_nightly_trucks": available_trucks,
@@ -270,6 +271,7 @@ def _empty_nightly_asset_context():
         "nightly_asset_readiness_label": "ASSETS NOT SET",
         "nightly_fuelers": [],
         "nightly_on_break_fueler_ids": set(),
+        "nightly_on_deice_fueler_ids": set(),
         "eligible_nightly_fuelers": [],
         "nightly_trucks": [],
         "available_nightly_trucks": [],
@@ -335,20 +337,34 @@ def fueler_on_break(operation, user_id):
 
 
 def set_nightly_fueler_break(operation, user, on_break, expected_on_break):
+    return _set_nightly_fueler_availability(operation, user, "on_break", "break", on_break, expected_on_break)
+
+
+def set_nightly_fueler_deice(operation, user, on_deice, expected_on_deice, expected_row_version):
+    return _set_nightly_fueler_availability(
+        operation, user, "on_deice", "DEICE", on_deice, expected_on_deice,
+        expected_row_version=expected_row_version or "",
+    )
+
+
+def _set_nightly_fueler_availability(operation, user, field, label, desired, expected, *, expected_row_version=None):
     """Change availability only; existing physical work and personnel stay intact."""
-    if on_break not in {"0", "1"} or expected_on_break not in {"0", "1"}:
-        raise ValueError("Refresh the Fueler break controls before continuing.")
+    if desired not in {"0", "1"} or expected not in {"0", "1"}:
+        raise ValueError(f"Refresh the Fueler {label} controls before continuing.")
     locked, state = _lock_operation_and_state(operation)
     selected = NeoScorpionSortFueler.query.filter_by(sort_date_operation_id=locked.id,
         user_id=_entity_id(user, "fueler")).populate_existing().first()
     if selected is None:
         raise ValueError("That Fueler is no longer selected for tonight.")
-    requested = on_break == "1"
-    if selected.on_break == requested:
+    requested = desired == "1"
+    current = getattr(selected, field)
+    if current == requested:
         return _unchanged(state)
-    if selected.on_break != (expected_on_break == "1"):
-        raise ValueError("Fueler break status changed. Refresh and try again.")
-    selected.on_break = requested
+    if current != (expected == "1") or (
+        expected_row_version is not None and expected_row_version != selected.availability_version
+    ):
+        raise ValueError(f"Fueler {label} status changed. Refresh and try again.")
+    setattr(selected, field, requested)
     state = _record_change(state, locked.id)
     db.session.flush()
     return _changed(state)

@@ -57,8 +57,12 @@
             <div class="neoscorpion-assets-rows">
                 {% for row in nightly_fuelers %}
                 <div class="neoscorpion-assets-row">
+                    <span>
+                        <strong>{{ row.user.display_name }}</strong>
+                        <small>{{ row.user.username }}{% if not row.user.is_active %} / INACTIVE{% endif %}</small>
+                    </span>
                     {% if can_manage_assets %}
-                    <form method="post" action="{{ url_for('neoscorpion.manage_nightly_assets') }}" data-fueler-break-form>{{ csrf_field() }}
+                    <form method="post" action="{{ url_for('neoscorpion.manage_nightly_assets') }}" data-fueler-break-form data-fueler-availability-form>{{ csrf_field() }}
                         <input type="hidden" name="action" value="set_fueler_break">
                         <input type="hidden" name="operation_id" value="{{ operation.id }}">
                         <input type="hidden" name="user_id" value="{{ row.user.id }}">
@@ -66,19 +70,28 @@
                         <input type="hidden" name="on_break" value="{{ '0' if row.selection.on_break else '1' }}">
                         <button class="action-button secondary" type="submit">{{ 'OFF BREAK' if row.selection.on_break else 'BREAK' }}</button>
                     </form>
+                    <form method="post" action="{{ url_for('neoscorpion.manage_nightly_assets') }}" data-fueler-deice-form data-fueler-availability-form>{{ csrf_field() }}
+                        <input type="hidden" name="action" value="set_fueler_deice">
+                        <input type="hidden" name="operation_id" value="{{ operation.id }}">
+                        <input type="hidden" name="user_id" value="{{ row.user.id }}">
+                        <input type="hidden" name="expected_availability_version" value="{{ row.selection.availability_version }}">
+                        <input type="hidden" name="expected_on_deice" value="{{ '1' if row.selection.on_deice else '0' }}">
+                        <input type="hidden" name="on_deice" value="{{ '0' if row.selection.on_deice else '1' }}">
+                        <button class="action-button secondary" type="submit" aria-label="DEICE for {{ row.user.display_name }}" aria-pressed="{{ 'true' if row.selection.on_deice else 'false' }}"><span aria-hidden="true" class="neoscorpion-assets-switch-track"></span>DEICE</button>
+                        <small data-lifecycle-status role="status"></small>
+                    </form>
                     {% endif %}
-                    <span>
-                        <strong>{{ row.user.display_name }}</strong>
-                        <small>{{ row.user.username }}{% if not row.user.is_active %} / INACTIVE{% endif %}</small>
-                    </span>
+                    {% if row.selection.on_deice %}
+                    <small class="neoscorpion-assets-deice-status{% if can_manage_assets %} neoscorpion-assets-deice-status--mobile{% endif %}">DEICE</small>
+                    {% endif %}
                     {% if can_manage_assets %}
                     <form class="neoscorpion-assets-inline-form neoscorpion-assets-nickname-form" method="post" action="{{ url_for('neoscorpion.manage_nightly_assets') }}">{{ csrf_field() }}
                         <input type="hidden" name="action" value="set_fueler_nickname">
                         <input type="hidden" name="user_id" value="{{ row.user.id }}">
                         <input type="hidden" name="expected_nickname" value="{{ fueler_nicknames.get(row.user.id, '') }}">
                         <label>
-                            Operational Nickname
-                            <input name="nickname" maxlength="80" value="{{ fueler_nicknames.get(row.user.id, '') }}" placeholder="Actual name when blank">
+                            <span class="visually-hidden">Operational Nickname</span>
+                            <input name="nickname" aria-label="Operational nickname for {{ row.user.display_name }}" maxlength="80" value="{{ fueler_nicknames.get(row.user.id, '') }}" placeholder="Actual name when blank">
                         </label>
                         <button class="action-button neoscorpion-save-button" type="submit">SAVE</button>
                     <small data-lifecycle-status role="status"></small></form>
@@ -96,7 +109,7 @@
             {% endif %}
 
             {% if can_manage_assets %}
-            <form class="neoscorpion-assets-inline-form" method="post" action="{{ url_for('neoscorpion.manage_nightly_assets') }}">{{ csrf_field() }}
+            <form class="neoscorpion-assets-inline-form neoscorpion-assets-add-fueler" method="post" action="{{ url_for('neoscorpion.manage_nightly_assets') }}">{{ csrf_field() }}
                 <input type="hidden" name="action" value="add_fueler">
                 <label>
                     Add Eligible Fueler

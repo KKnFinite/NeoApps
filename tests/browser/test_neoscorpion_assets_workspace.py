@@ -305,8 +305,11 @@ class AssetsBrowserTest(unittest.TestCase):
                     vendors.accept_invitation(token, 'BrowserFixture123!', 'BrowserFixture123!')
                     driver_ids.append(vendor.id)
                 db.session.commit()
+            now_ms = int(datetime.now().timestamp() * 1000)
             with patch('app.services.neoscorpion.current_existing_operational_sort_operations',
-                    side_effect=lambda g,now=None:[db.session.get(SortDateOperation,oid)]):
+                       side_effect=lambda g,now=None:[db.session.get(SortDateOperation,oid)]), patch(
+                           'app.services.gateway_matrix.physical_poll_windows',
+                           return_value=[[now_ms-60_000, now_ms+600_000]]):
                 for index,(engine,trucks) in enumerate(zip((F.pw.chromium,F.pw.webkit),cases)):
                     browser=engine.launch();errors=[]
                     try:
@@ -319,7 +322,8 @@ class AssetsBrowserTest(unittest.TestCase):
                         self.assertEqual(workspace.locator('form form').count(),0)
                         def submit(form,name):
                             with page.expect_response(lambda r:r.request.method=='POST' and ('/fuel-dispatch/assets' in r.url or '/driver/manage' in r.url or '/driver/inventory' in r.url)) as response:
-                                form.get_by_role('button',name=name,exact=True).click()
+                                button = form.locator('button[type=submit]') if name is None else form.get_by_role('button',name=name,exact=True)
+                                button.click()
                             payload=response.value.json()
                             self.assertEqual(response.value.status,200,payload);self.assertTrue(payload['ok'],payload)
                             self.assertEqual(page.evaluate('window.assetsContinuity'),'kept')
@@ -338,6 +342,17 @@ class AssetsBrowserTest(unittest.TestCase):
                         nickname=fuelers.locator('form').filter(has=page.locator('[name="action"][value="set_fueler_nickname"]')).first
                         nickname.locator('[name="nickname"]').fill(f'OPS-{index}');submit(nickname,'SAVE')
                         expect(nickname.locator('[name="nickname"]')).to_have_value(f'OPS-{index}')
+                        deice = fuelers.locator('[data-fueler-deice-form]').first
+                        toggle = deice.locator('button[type=submit]')
+                        submit(deice, None)
+                        expect(toggle).to_have_attribute('aria-pressed', 'true')
+                        expect(deice.locator('[data-lifecycle-status]')).to_have_text('')
+                        page.set_viewport_size({'width':390,'height':844})
+                        expect(fuelers.locator('.neoscorpion-assets-deice-status')).to_be_visible()
+                        expect(toggle).to_be_hidden()
+                        page.set_viewport_size({'width':1440,'height':900})
+                        submit(deice, None)
+                        expect(toggle).to_have_attribute('aria-pressed', 'false')
                         addtruck=workspace.locator('[data-assets-unit="add-truck"]')
                         addtruck.locator('select[name="fuel_truck_id"]').select_option(str(trucks[1]))
                         addtruck.locator('[name="current_gallons"]').fill('5000');submit(addtruck,'Add Truck Tonight')
@@ -366,7 +381,7 @@ class AssetsBrowserTest(unittest.TestCase):
                         accounts.locator(':scope > summary').click()
                         person = driver_ids[index]
                         account=workspace.locator(f'[data-assets-unit="account-{person}"]')
-                        expect(account).to_be_visible(timeout=12000);submit(account.locator('form'),'APPROVE TONIGHT')
+                        expect(account).to_be_visible(timeout=12000);submit(account.locator('form'),'APPROVE FOR SORT')
                         expect(account).to_contain_text('APPROVED',timeout=12000)
                         driver=browser.new_context(viewport={'width':390,'height':844}).new_page()
                         F().login(driver,f'assets-vendor-{index}',path='/login')
@@ -381,7 +396,7 @@ class AssetsBrowserTest(unittest.TestCase):
                         expect(pending).to_contain_text(f'ASSET-{index}-2',timeout=15000)
                         expect(manual.locator('[name="name"]')).to_have_value('Protected draft')
                         expect(manual.locator('[name="name"]')).to_be_focused()
-                        submit(pending.locator('form'),'APPROVE CLAIM')
+                        submit(pending.locator('form'),'APPROVE FOR SORT')
                         expect(pending.locator('form')).to_have_count(0,timeout=12000)
                         expect(page.locator(f'#nightly-truck-{trucks[2]}')).to_be_visible(timeout=12000)
                         expect(manual.locator('[name="name"]')).to_have_value('Protected draft')

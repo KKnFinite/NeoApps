@@ -14,7 +14,10 @@ LOCAL_SQLITE_GATEWAY_COLUMNS = {
 LOCAL_SQLITE_OPTIONAL_COLUMNS = {
     "neorain_fuel_review_acknowledgements": {"evidence": "JSON"},
     "fuel_driver_identities": {"account_type": "VARCHAR(24)"},
-    "neoscorpion_sort_fuelers": {"on_break": "BOOLEAN NOT NULL DEFAULT FALSE"},
+    "neoscorpion_sort_fuelers": {
+        "on_break": "BOOLEAN NOT NULL DEFAULT FALSE",
+        "on_deice": "BOOLEAN NOT NULL DEFAULT FALSE",
+    },
     "neorain_operational_settings": {"default_planned_fph": "INTEGER NOT NULL DEFAULT 75000"},
     "neoscorpion_pending_uplifts": {"plan_kind": "VARCHAR(16) NOT NULL DEFAULT 'uplift'", "handoff_snapshot": "JSON"},
     "neoscorpion_dispatch_preferences": {
@@ -355,7 +358,10 @@ LOCAL_SQLITE_OPTIONAL_COLUMNS = {
 POSTGRES_OPTIONAL_COLUMNS = {
     "neorain_fuel_review_acknowledgements": {"evidence": "JSON"},
     "fuel_driver_identities": {"account_type": "VARCHAR(24)"},
-    "neoscorpion_sort_fuelers": {"on_break": "BOOLEAN NOT NULL DEFAULT FALSE"},
+    "neoscorpion_sort_fuelers": {
+        "on_break": "BOOLEAN NOT NULL DEFAULT FALSE",
+        "on_deice": "BOOLEAN NOT NULL DEFAULT FALSE",
+    },
     "neorain_operational_settings": {"default_planned_fph": "INTEGER NOT NULL DEFAULT 75000"},
     "neoscorpion_pending_uplifts": {"plan_kind": "VARCHAR(16) NOT NULL DEFAULT 'uplift'", "handoff_snapshot": "JSON"},
     "neoscorpion_dispatch_preferences": {
