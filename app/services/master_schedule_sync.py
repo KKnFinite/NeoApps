@@ -51,9 +51,10 @@ def _check_value(mission, field, previous, desired, source=None):
     setattr(mission, field, desired)
 
 
-def update_linked_template(mission, master, previous, operation):
+def update_linked_template(mission, master, previous, operation, *, explicit_renumber=False):
     from app.services.sort_date_operations import _planned_datetime_local, _planned_datetime_utc, normalize_wave
     desired = master_template(master)
+    reconciliations = list(previous.get("reconciled_missions", ()))
     history = {tuple(entry) for entry in previous.get("superseded_flights", ())}
     if all(previous.get(key) == value for key, value in desired.items()):
         return False
@@ -64,10 +65,20 @@ def update_linked_template(mission, master, previous, operation):
         if (mission.master_flight_schedule_id != master.id or mission.sort_date_operation_id != operation.id
                 or flight_identity(mission.flight_number) != old_key):
             raise MasterScheduleConflict("The linked mission identity changed. Review the current Sort before renumbering.")
-        others = db.session.query(SortDateMission.flight_number).filter(
+        others = db.session.query(SortDateMission.id, SortDateMission.flight_number).filter(
             SortDateMission.sort_date_operation_id == operation.id, SortDateMission.id != mission.id)
-        if any(flight_identity(number) in (old_key, new_key) for number, in others):
-            raise MasterScheduleConflict("Another mission uses the previous or requested flight number. Review both missions in Planning.")
+        conflicts = [(mid, flight_identity(number)) for mid, number in others
+                     if flight_identity(number) in (old_key, new_key)]
+        if conflicts:
+            if not explicit_renumber or len(conflicts) != 1 or conflicts[0][1] != new_key:
+                raise MasterScheduleConflict("Another mission uses the previous or requested flight number. Review both missions in Planning.")
+            from app.services.master_schedule_replacement import reconcile_google_replacement
+            candidate = SortDateMission.query.filter_by(id=conflicts[0][0], sort_date_operation_id=operation.id
+                ).populate_existing().with_for_update().one_or_none()
+            if candidate is None:
+                raise MasterScheduleConflict("The matching Google mission changed. Reload the board and retry.")
+            mission, receipt = reconcile_google_replacement(mission, candidate, operation, master)
+            reconciliations.append(receipt)
         verified_keys = {old_key, new_key, *(key for key, _ in history)}
         links = db.session.query(SortDateGoogleMissionLink.last_flight_number,
                                  SortDateGoogleMissionLink.mission_type,
@@ -81,6 +92,8 @@ def update_linked_template(mission, master, previous, operation):
         history = {entry for entry in history if entry[0] != new_key}
     if history:
         desired["superseded_flights"] = sorted(history)
+    if reconciliations:
+        desired["reconciled_missions"] = reconciliations
     for field in ("flight_number", "origin", "destination", "wave", "timezone"):
         if desired[field] != previous[field]:
             old, new = previous[field], desired[field]
@@ -172,7 +185,9 @@ def _reconcile_operation(master, previous, operation, *, linked=None):
             mission.master_retirement = None
         elif status == "cancelled":
             return False  # Only the original cancellation authority can restore this mission.
-        updated = update_linked_template(mission, master, mission.master_template or previous, operation)
+        updated = update_linked_template(mission, master, mission.master_template or previous, operation,
+            explicit_renumber=bool(previous and not restoring and flight_identity(previous["flight_number"]) == flight_identity(mission.flight_number)
+                                   and flight_identity(master.flight_number) != flight_identity(mission.flight_number)))
         if not mission.master_template:
             mission.master_template = master_template(master)
         return restoring or updated

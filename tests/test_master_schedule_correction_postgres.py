@@ -1,5 +1,9 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time, timedelta
+from threading import Event
 from unittest import TestCase, skipUnless
+
+from sqlalchemy import event, update
 
 from app.extensions import db
 from app.models import FlightApiReviewItem, NeoErmacBuildingLineup, NeoScorpionFuelAssignment, SortDateGoogleMissionLink, SortDateMission
@@ -123,3 +127,66 @@ class MasterCorrectionTest(TestCase):
         self.assertEqual(self.edit(self.master, "5X819", planned_time_local="04:45").status_code, 409)
         self.assertEqual((self.master.flight_number, self.dep.flight_number), ("UPS0674", "UPS0674"))
         self.assertEqual(self.master.planned_time_local, time(3,38))
+
+    def test_two_worked_departures_or_different_schedule_preserve_both_ids(self):
+        db.session.delete(self.link)
+        db.session.commit()
+        row = dict(sheet_row=33, effective_tail="N989CM", flight_number="GXA0674",
+                   destination="MCI", planned_time="03:39")
+        result = apply_google_motherbrain_live_mission_batch(self.op, "departure", [row])["results"][0]
+        self.assertTrue(result["created"])
+        imported = db.session.get(SortDateMission, result["mission_id"])
+        db.session.commit()
+        def rejected(reason):
+            response = self.edit(self.master, "GXA0674")
+            self.assertEqual(response.status_code, 409)
+            self.assertIn(reason, response.get_data(as_text=True))
+            self.assertEqual(self.dep.flight_number, "UPS0674")
+            self.assertEqual(self.master.flight_number, "UPS0674")
+            self.assertIsNone(imported.master_flight_schedule_id)
+            self.assertEqual(db.session.get(SortDateGoogleMissionLink, result["correlation_id"]).sort_date_mission_id, imported.id)
+        rejected("scheduled times differ")
+        imported.planned_datetime_local = self.dep.planned_datetime_local
+        imported.planned_datetime_utc = self.dep.planned_datetime_utc
+        imported.actual_pure_pull_time_local = time(2, 5)
+        db.session.commit()
+        rejected("both missions carry protected records")
+        self.assertEqual(imported.actual_pure_pull_time_local, time(2, 5))
+
+    def test_concurrent_pull_is_rechecked_before_google_mission_is_removed(self):
+        db.session.delete(self.link)
+        db.session.commit()
+        result = apply_google_motherbrain_live_mission_batch(self.op, "departure", [
+            dict(sheet_row=33, effective_tail="N989CM", flight_number="GXA0674", destination="MCI", planned_time="03:38")
+        ])["results"][0]
+        self.assertTrue(result["created"])
+        db.session.commit()
+        engine, imported_id = db.engine, result["mission_id"]
+        pending, locking = Event(), Event()
+
+        def write_pull():
+            with engine.begin() as connection:
+                connection.execute(update(SortDateMission).where(SortDateMission.id == imported_id)
+                                   .values(actual_pure_pull_time_local=time(2, 5)))
+                pending.set()
+                self.assertTrue(locking.wait(10))
+
+        def observe_candidate_lock(conn, cursor, statement, parameters, context, many):
+            if ("FOR UPDATE" in statement and "WHERE sort_date_missions.id =" in statement
+                    and imported_id in parameters.values()):
+                locking.set()
+
+        with ThreadPoolExecutor(1) as pool:
+            writer = pool.submit(write_pull)
+            self.assertTrue(pending.wait(10))
+            event.listen(engine, "before_cursor_execute", observe_candidate_lock)
+            try:
+                response = self.edit(self.master, "GXA0674")
+            finally:
+                event.remove(engine, "before_cursor_execute", observe_candidate_lock)
+                locking.set()
+            writer.result(timeout=10)
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("both missions carry protected records", response.get_data(as_text=True))
+        self.assertEqual(self.master.flight_number, "UPS0674")
+        self.assertEqual(db.session.get(SortDateMission, imported_id).actual_pure_pull_time_local, time(2, 5))
