@@ -166,7 +166,8 @@ class StaffingWorkspaceBrowserTest(unittest.TestCase):
             active_level = page.locator("[data-scope-level]:visible")
             for level in ("Night", "Ramp", "Shift"):
                 active_level.get_by_role("button", name=level, exact=False).first.tap()
-            active_level.get_by_role("button", name="Select Shift", exact=True).tap()
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                active_level.get_by_role("button", name="Select Shift", exact=True).tap()
 
             for label in ("Attendance", "Board", "People", "Menu", "Home"):
                 with page.expect_navigation(wait_until="domcontentloaded") as received:
