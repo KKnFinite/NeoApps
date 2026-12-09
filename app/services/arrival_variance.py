@@ -27,7 +27,9 @@ def arrival_sort_window(gateway, operation):
 
 
 def utc_instant(value):
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 def overnight_arrival_sta(instant, window):
