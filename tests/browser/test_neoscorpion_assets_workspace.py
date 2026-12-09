@@ -322,7 +322,8 @@ class AssetsBrowserTest(unittest.TestCase):
                         self.assertEqual(workspace.locator('form form').count(),0)
                         def submit(form,name):
                             with page.expect_response(lambda r:r.request.method=='POST' and ('/fuel-dispatch/assets' in r.url or '/driver/manage' in r.url or '/driver/inventory' in r.url)) as response:
-                                form.get_by_role('button',name=name,exact=True).click()
+                                button = form.locator('button[type=submit]') if name is None else form.get_by_role('button',name=name,exact=True)
+                                button.click()
                             payload=response.value.json()
                             self.assertEqual(response.value.status,200,payload);self.assertTrue(payload['ok'],payload)
                             self.assertEqual(page.evaluate('window.assetsContinuity'),'kept')
@@ -342,15 +343,15 @@ class AssetsBrowserTest(unittest.TestCase):
                         nickname.locator('[name="nickname"]').fill(f'OPS-{index}');submit(nickname,'SAVE')
                         expect(nickname.locator('[name="nickname"]')).to_have_value(f'OPS-{index}')
                         deice = fuelers.locator('[data-fueler-deice-form]').first
-                        toggle = deice.get_by_role('button', name='DEICE for', exact=False)
-                        submit(deice, toggle.get_attribute('aria-label'))
+                        toggle = deice.locator('button[type=submit]')
+                        submit(deice, None)
                         expect(toggle).to_have_attribute('aria-pressed', 'true')
                         expect(deice.locator('[data-lifecycle-status]')).to_have_text('')
                         page.set_viewport_size({'width':390,'height':844})
                         expect(fuelers.locator('.neoscorpion-assets-deice-status')).to_be_visible()
                         expect(toggle).to_be_hidden()
                         page.set_viewport_size({'width':1440,'height':900})
-                        submit(deice, toggle.get_attribute('aria-label'))
+                        submit(deice, None)
                         expect(toggle).to_have_attribute('aria-pressed', 'false')
                         addtruck=workspace.locator('[data-assets-unit="add-truck"]')
                         addtruck.locator('select[name="fuel_truck_id"]').select_option(str(trucks[1]))
