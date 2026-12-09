@@ -1,5 +1,5 @@
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
-from collections import Counter
 import re
 
 from app.models import SortDateGoogleMissionLink, SortDateMission
@@ -126,6 +126,7 @@ def departure_tail_presence(mission, arrivals_by_tail=None):
         has_matching_arrival=True,
         has_actual_block_in=has_actual_block_in,
         arrival_mission_id=arrival.get("mission_id"),
+        evidence_mission_id=arrival.get("evidence_mission_id", arrival.get("mission_id")),
     )
 
 
@@ -196,8 +197,10 @@ def _arrival_evidence_before_departure(mission, arrival):
         return None
     # A retired timetable row can share a visit with its live replacement.
     # Keep a cancelled-only visit in the chronology, and retain physical evidence.
-    active_slots = {event["scheduled_at"] for event in candidates
-                    if not event.get("cancelled") and event.get("scheduled_at") is not None}
+    active_slots = defaultdict(list)
+    for event in candidates:
+        if not event.get("cancelled") and event.get("scheduled_at") is not None:
+            active_slots[event["scheduled_at"]].append(event)
     replaced_slots = {event.get("scheduled_at") for event in candidates
                       if event.get("cancelled") and event.get("scheduled_at") in active_slots}
     physical_slots = {event.get("scheduled_at") for event in candidates
@@ -205,7 +208,7 @@ def _arrival_evidence_before_departure(mission, arrival):
     candidates = [event for event in candidates if event.get("scheduled_at") not in replaced_slots
                   or event.get("has_actual_block_in") or event.get("has_google_here")
                   or (not event.get("cancelled") and event.get("scheduled_at") not in physical_slots)]
-    return max(
+    selected = max(
         candidates,
         key=lambda event: (
             event.get("chronology_at") or datetime.min,
@@ -214,6 +217,13 @@ def _arrival_evidence_before_departure(mission, arrival):
             event.get("mission_id") or 0,
         ),
     )
+    # Display the unique active replacement, but keep the physical time on
+    # the mission that actually recorded it.
+    replacements = active_slots.get(selected.get("scheduled_at"), ())
+    if selected.get("cancelled") and len(replacements) == 1:
+        return {**selected, "mission_id": replacements[0]["mission_id"],
+                "evidence_mission_id": selected["mission_id"]}
+    return selected
 
 
 def _mission_chronology_at(mission, *, arrival):
@@ -272,6 +282,7 @@ def _presence_payload(
     has_matching_arrival,
     has_actual_block_in,
     arrival_mission_id=None,
+    evidence_mission_id=None,
 ):
     return {
         "state": state,
@@ -280,5 +291,6 @@ def _presence_payload(
         "has_matching_arrival": has_matching_arrival,
         "has_actual_block_in": has_actual_block_in,
         "arrival_mission_id": arrival_mission_id,
+        "evidence_mission_id": evidence_mission_id,
         "show_door_parking": is_present,
     }
