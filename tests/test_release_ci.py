@@ -1,5 +1,7 @@
 """Focused release routing and fail-closed verification of GitHub's run records."""
 from copy import deepcopy
+import hashlib
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -36,6 +38,26 @@ class ProfilesTest(unittest.TestCase):
         self.assertEqual(self.select([surface], old=old, new=new.replace("x + 2", "db.session.execute(x)"))[0], "full")
         self.assertEqual(self.select([surface], old=old, new="from app import db\n" + new)[0], "full")
         self.assertEqual(self.select([surface, "app/auth/decorators.py"], old=old, new=new)[0], "full")
+
+    def test_manifest_preserves_metadata_and_validates_touched_assets(self):
+        actual = b".example { color: red; }\n"
+        sample = dict(description="cascade", original_sha256_lf="historical", original_bytes_lf=42,
+                      stylesheets=[
+                          dict(file="changed.css", scope="shared", bytes=len(actual),
+                               sha256=hashlib.sha256(actual).hexdigest()),
+                          dict(file="unrelated.css", scope="shared", bytes=7, sha256="pre-existing"),
+                      ])
+        before, after = deepcopy(sample), deepcopy(sample)
+        before["stylesheets"][0]["sha256"] = "old"
+        with patch.object(ci, "git", side_effect=lambda cmd, ref: json.dumps(
+            before if ref.startswith("base:") else after
+        )), patch.object(ci.subprocess, "check_output", return_value=actual) as check:
+            self.assertTrue(ci.asset_manifest("base", "head", {"app/static/css/changed.css"}))
+            check.assert_called_once()
+            after["stylesheets"][0]["sha256"] = "bad"
+            self.assertFalse(ci.asset_manifest("base", "head", {"app/static/css/changed.css"}))
+            after["description"] = "unreviewed"
+            self.assertFalse(ci.asset_manifest("base", "head", {"app/static/css/changed.css"}))
 
     def test_database_and_release_inputs_require_full_verification(self):
         for path in ("app/models/gateway.py", "scripts/database_release.py", "requirements.txt",
