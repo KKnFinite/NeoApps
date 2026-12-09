@@ -10,18 +10,84 @@ concurrency:
   group: neoapps-database-release-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  rehearse:
+  plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      profile: ${{ steps.policy.outputs.profile }}
+      tests: ${{ steps.policy.outputs.tests }}
+      reuse: ${{ steps.policy.outputs.reuse }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select coverage using the pre-existing main policy
+        id: policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ ! "$BASE" =~ ^[0-9a-f]{40}$ ]] || ! git show "$BASE:scripts/release_ci.py" > "$RUNNER_TEMP/policy.py"; then
+            echo 'No established policy at the base. Running full verification.'
+            echo 'profile=full' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CI_IMAGE="ubuntu24-${ImageVersion:-unknown}" python3 -I "$RUNNER_TEMP/policy.py" "$BASE" "$GITHUB_SHA" "$GITHUB_EVENT_NAME"
+  rehearse:
+    needs: plan
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require a successful coverage decision
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          PROFILE: ${{ needs.plan.outputs.profile }}
+        run: |
+          test "$PLAN_RESULT" = success
+          case "$PROFILE" in full|operational|presentation) ;; *) exit 1 ;; esac
+      - name: Record verified coverage reuse
+        if: needs.plan.outputs.reuse != ''
+        env:
+          RUN_ID: ${{ needs.plan.outputs.reuse }}
+        run: echo "Using identical PR coverage from run $RUN_ID"
+      - name: Record runner image
+        id: runner
+        if: needs.plan.outputs.reuse == ''
+        run: echo "identity=ubuntu24-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: needs.plan.outputs.reuse == ''
+        with:
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile != 'presentation'
         with:
           python-version-file: scripts/database-release.python-version
       - run: bash scripts/install_database_release.sh
+        if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile != 'presentation'
+      - name: Verify the permission source contract
+        if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile != 'presentation'
+        run: "$RUNNER_TEMP/release/bin/python" -m tests.permission_gate.source_contract
+      - name: Check presentation changes
+        if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile == 'presentation'
+        run: git diff --check HEAD^ HEAD
+      - name: Run focused operational tests
+        if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile == 'operational'
+        env:
+          SUITES: ${{ needs.plan.outputs.tests }}
+        run: |
+          read -r -a tests <<< "$SUITES"
+          test "${#tests[@]}" -gt 0
+          "$RUNNER_TEMP/release/bin/pip" --isolated install --only-binary=:all: --require-hashes --no-deps -r scripts/database-release-pytest.lock
+          "$RUNNER_TEMP/release/bin/python" -m pytest -q "${tests[@]}"
       - name: Exercise release and rollback with disposable PostgreSQL
+        if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile == 'full'
         env:
           NEOERMAC_TEST_POSTGRES_URL: postgresql://fixture:local-fixture@127.0.0.1/neoermac_test_runner
         run: |
@@ -31,10 +97,19 @@ jobs:
           "$RUNNER_TEMP/release/bin/python" -m unittest discover -s tests -p test_database_release_postgres.py -v
           "$RUNNER_TEMP/release/bin/python" -m unittest -v tests.test_neoermac_commissioning
       - name: Require a disposition for each employee-recovery relationship
+        if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile != 'presentation'
         run: >-
           "$RUNNER_TEMP/release/bin/python" -m unittest -v
           tests.test_neostaffing_employee_recovery.EmployeeRecoveryTest.test_policy_covers_all_current_person_foreign_keys_without_following_shared_parents
+      - name: Test release coverage policy
+        if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile == 'full'
+        run: "$RUNNER_TEMP/release/bin/python" -m unittest -v tests.test_release_ci
+      - name: Covered tree ${{ github.sha }} ${{ needs.plan.outputs.profile }} ${{ steps.runner.outputs.identity }} ${{ github.event.pull_request.number || 0 }}
+        if: needs.plan.outputs.reuse == ''
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
   permission-compatibility:
+    needs: plan
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
@@ -42,27 +117,55 @@ jobs:
       matrix:
         shard: [0, 1, 2, 3]
     steps:
+      - name: Require a successful coverage decision
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          PROFILE: ${{ needs.plan.outputs.profile }}
+        run: |
+          test "$PLAN_RESULT" = success
+          case "$PROFILE" in full|operational|presentation) ;; *) exit 1 ;; esac
+      - name: Record verified coverage reuse
+        if: needs.plan.outputs.reuse != ''
+        env:
+          RUN_ID: ${{ needs.plan.outputs.reuse }}
+        run: echo "Using identical PR coverage from run $RUN_ID"
+      - name: Record runner image
+        id: runner
+        if: needs.plan.outputs.reuse == ''
+        run: echo "identity=ubuntu24-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile != 'presentation'
         with:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile != 'presentation'
         with:
           python-version-file: scripts/database-release.python-version
       - run: bash scripts/install_database_release.sh
+        if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile != 'presentation'
       - name: Exercise both identities on clones of the same disposable fixture
+        if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile != 'presentation'
         env:
           PERMISSION_TEST_OWNER_URL: postgresql://fixture:local-fixture@127.0.0.1/neostaffing_test_gate
           PERMISSION_TEST_WRITER_URL: postgresql://fixture_writer:local-writer@127.0.0.1/neostaffing_test_gate
           SHARD: ${{ matrix.shard }}
+          PROFILE: ${{ needs.plan.outputs.profile }}
         run: |
           sudo systemctl start postgresql
           sudo -u postgres psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE fixture LOGIN SUPERUSER PASSWORD 'local-fixture'"
           sudo -u postgres psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE fixture_writer LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD 'local-writer'"
           sudo -u postgres createdb -O fixture neostaffing_test_gate
-          "$RUNNER_TEMP/release/bin/pip" install --only-binary=:all: pytest==8.4.2
-          "$RUNNER_TEMP/release/bin/python" -m tests.permission_gate.source_contract
-          "$RUNNER_TEMP/release/bin/python" -m tests.permission_gate.run --shards 4 --shard "$SHARD" --jobs 2
+          "$RUNNER_TEMP/release/bin/pip" --isolated install --only-binary=:all: --require-hashes --no-deps -r scripts/database-release-pytest.lock
+          if [ "$PROFILE" = full ]; then
+            "$RUNNER_TEMP/release/bin/python" -m tests.permission_gate.run --shards 4 --shard "$SHARD" --jobs 2
+          fi
           "$RUNNER_TEMP/release/bin/python" -m tests.permission_gate.run --release-schema --shards 4 --shard "$SHARD" --jobs 2
+      - name: Covered tree ${{ github.sha }} ${{ needs.plan.outputs.profile }} ${{ steps.runner.outputs.identity }} ${{ github.event.pull_request.number || 0 }}
+        if: needs.plan.outputs.reuse == ''
+        run: |
+          if [ "${{ needs.plan.outputs.profile }}" != presentation ]; then
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          fi
   migrate:
     needs: [rehearse, permission-compatibility]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'KKnFinite/NeoApps' && vars.NEOAPPS_RELEASE_COMMISSIONED == '1'
