@@ -73,7 +73,7 @@ jobs:
         if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile != 'presentation'
       - name: Verify the permission source contract
         if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile != 'presentation'
-        run: "$RUNNER_TEMP/release/bin/python" -m tests.permission_gate.source_contract
+        run: '"$RUNNER_TEMP/release/bin/python" -m tests.permission_gate.source_contract'
       - name: Check presentation changes
         if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile == 'presentation'
         run: git diff --check HEAD^ HEAD
@@ -103,7 +103,7 @@ jobs:
           tests.test_neostaffing_employee_recovery.EmployeeRecoveryTest.test_policy_covers_all_current_person_foreign_keys_without_following_shared_parents
       - name: Test release coverage policy
         if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile == 'full'
-        run: "$RUNNER_TEMP/release/bin/python" -m unittest -v tests.test_release_ci
+        run: '"$RUNNER_TEMP/release/bin/python" -m unittest -v tests.test_release_ci'
       - name: Covered tree ${{ github.sha }} ${{ needs.plan.outputs.profile }} ${{ steps.runner.outputs.identity }} ${{ github.event.pull_request.number || 0 }}
         if: needs.plan.outputs.reuse == ''
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
