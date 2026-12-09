@@ -23,7 +23,7 @@ from app.models import (
     SortDateTailState,
 )
 from app.services.alp_import import normalize_alp_flight_number
-from app.services.mission_identity import flight_identity
+from app.services.mission_identity import flight_identity, superseded_flights, superseded_source
 from app.services.flight_rules import derive_aircraft_type_from_tail_number
 from app.services.gateway_matrix import gateway_timezone
 from app.services.google_motherbrain_import import GOOGLE_CANCELLATION_MARKERS
@@ -190,7 +190,7 @@ def apply_google_motherbrain_live_mission_batch(
     } if ordered_rows else {}
     operation_missions = SortDateMission.query.filter_by(
         sort_date_operation_id=operation.id,
-    ).all() if ordered_rows else []
+    ).populate_existing().all() if ordered_rows else []
     missions = {mission.id:mission for mission in operation_missions if mission.mission_type == mission_type}
     opposite_flights = {}
     for mission in operation_missions:
@@ -199,6 +199,7 @@ def apply_google_motherbrain_live_mission_batch(
     # Use the same identity as the cross-direction database invariant. An ALP
     # digit extraction would incorrectly identify HOT-N9329UP as flight UPS9329.
     flight_keys = {mission.id: flight_identity(mission.flight_number) for mission in missions.values()}
+    superseded = superseded_flights(missions.values())
     flights = {}
     for mission_id, key in flight_keys.items():
         if key:
@@ -213,6 +214,11 @@ def apply_google_motherbrain_live_mission_batch(
             continue
         flight_key = flight_identity(row["flight_number"])
         airport = row["origin"] if mission_type == "arrival" else ("HOT" if row["destination_mode"] == "hot" else row["destination"])
+        if (superseded_source(superseded, mission_type, flight_key, airport)
+                or (row["proposed_tail"] and superseded_source(superseded, mission_type,
+                    row["swap_flight_number"], row["swap_destination"] or airport))):
+            results.append(_skipped_result(row, "Flight number was superseded in this Sort. Review the source flight before applying."))
+            continue
         if removed_flight(receipts, mission_type, flight_key, airport, google=True):
             # An intentional manual re-add may receive updates for its own route.
             existing = flights.get(flight_key, {}).values()
@@ -309,6 +315,17 @@ def _apply_live_row(
             )
         elif matches:
             mission = matches[0]
+        elif linked is not None and linked.master_flight_schedule_id and not is_hot_placeholder_mission(linked):
+            same_visit = (_normalize_tail(linked.assigned_tail_number) == row["effective_tail"]
+                          and (linked.origin == row["origin"] if mission_type == "arrival"
+                               else linked.destination == row["destination"]))
+            if same_visit:
+                raise GoogleMotherBrainMissionError("Linked Master Schedule flight differs. Correct its number in Master Schedule or add the separate flight in Planning.")
+            # Retain existing inbound correction authority on untouched schedules.
+            # Once a master renumber is committed, a sheet row alone cannot undo it.
+            if ((mission_type == "departure" and row["destination_mode"] != "spare")
+                    or (linked.master_template or {}).get("superseded_flights")):
+                mission = None
         elif (mission_type == "departure" and linked is not None and row["destination_mode"] != "spare"
               and not is_hot_placeholder_mission(linked)):
             # A numbered outbound moving into an occupied sheet row is a separate flight.

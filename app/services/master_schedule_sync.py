@@ -2,7 +2,7 @@
 from datetime import time
 
 from app.extensions import db
-from app.models import Gateway, SortDateMission, SortDateOperation
+from app.models import Gateway, SortDateGoogleMissionLink, SortDateMission, SortDateOperation
 from app.services.gateway_matrix import (
     current_gateway_local_datetime, current_operations_for_gateway, sort_lookup_window_for_operation,
 )
@@ -43,10 +43,10 @@ def _check_value(mission, field, previous, desired, source=None):
     value = getattr(mission, field)
     if value == desired:
         return
-    if value != previous or (source and source not in ("master", "unknown")):
+    if value != previous or (source and source not in ("master", "unknown", "google_motherbrain")):
         raise MasterScheduleConflict(
             f"{mission.flight_number} has a current-Sort override for {field.replace('_', ' ')}. "
-            "The schedule edit was rolled back."
+            "Review the field in Planning before retrying the schedule edit."
         )
     setattr(mission, field, desired)
 
@@ -54,17 +54,40 @@ def _check_value(mission, field, previous, desired, source=None):
 def update_linked_template(mission, master, previous, operation):
     from app.services.sort_date_operations import _planned_datetime_local, _planned_datetime_utc, normalize_wave
     desired = master_template(master)
-    if previous == desired:
+    history = {tuple(entry) for entry in previous.get("superseded_flights", ())}
+    if all(previous.get(key) == value for key, value in desired.items()):
         return False
     if mission.mission_type != master.mission_type:
         raise MasterScheduleConflict(f"{mission.flight_number} already exists as a {mission.mission_type} in this Sort.")
-    if flight_identity(previous["flight_number"]) != flight_identity(desired["flight_number"]):
-        raise MasterScheduleConflict(f"{mission.flight_number} already has a current-Sort mission. Its flight identity is protected.")
+    old_key, new_key = flight_identity(previous["flight_number"]), flight_identity(master.flight_number)
+    if old_key != new_key:
+        if (mission.master_flight_schedule_id != master.id or mission.sort_date_operation_id != operation.id
+                or flight_identity(mission.flight_number) != old_key):
+            raise MasterScheduleConflict("The linked mission identity changed. Review the current Sort before renumbering.")
+        others = db.session.query(SortDateMission.flight_number).filter(
+            SortDateMission.sort_date_operation_id == operation.id, SortDateMission.id != mission.id)
+        if any(flight_identity(number) in (old_key, new_key) for number, in others):
+            raise MasterScheduleConflict("Another mission uses the previous or requested flight number. Review both missions in Planning.")
+        verified_keys = {old_key, new_key, *(key for key, _ in history)}
+        links = db.session.query(SortDateGoogleMissionLink.last_flight_number,
+                                 SortDateGoogleMissionLink.mission_type,
+                                 SortDateGoogleMissionLink.sort_date_operation_id).filter_by(sort_date_mission_id=mission.id)
+        if any(direction != mission.mission_type or operation_id != operation.id
+               or (number and flight_identity(number) not in verified_keys)
+               for number, direction, operation_id in links):
+            raise MasterScheduleConflict("A Google row linked to this mission has a conflicting identity. Review its source association in MotherBrain.")
+        airport = "origin" if mission.mission_type == "arrival" else "destination"
+        history.add((old_key, previous[airport]))
+        history = {entry for entry in history if entry[0] != new_key}
+    if history:
+        desired["superseded_flights"] = sorted(history)
     for field in ("flight_number", "origin", "destination", "wave", "timezone"):
         if desired[field] != previous[field]:
             old, new = previous[field], desired[field]
             if field == "wave":
                 old, new = normalize_wave(old), normalize_wave(new)
+            if field == "flight_number" and flight_identity(mission.flight_number) == old_key:
+                old = mission.flight_number
             _check_value(mission, field, old, new)
     if any(previous[key] != desired[key] for key in ("planned_time_local", "timezone")):
         def planned(template):
@@ -73,7 +96,7 @@ def update_linked_template(mission, master, previous, operation):
         old, new = planned(previous), planned(desired)
         for field, prior, updated in zip(("planned_datetime_local", "planned_datetime_utc"), old, new):
             _check_value(mission, field, prior, updated, mission.planned_source)
-        if mission.planned_source in (None, "unknown"):
+        if mission.planned_source in (None, "unknown", "google_motherbrain"):
             mission.planned_source = "master"
     for field in ("pure_pull_time_local", "mix_pull_time_local"):
         if previous[field] != desired[field]:
@@ -150,7 +173,8 @@ def _reconcile_operation(master, previous, operation, *, linked=None):
         elif status == "cancelled":
             return False  # Only the original cancellation authority can restore this mission.
         updated = update_linked_template(mission, master, mission.master_template or previous, operation)
-        mission.master_template = master_template(master)
+        if not mission.master_template:
+            mission.master_template = master_template(master)
         return restoring or updated
 
     identity = flight_identity(master.flight_number)

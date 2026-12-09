@@ -12,6 +12,31 @@ def flight_identity(value):
     return "UPS" + str(int(match[1])) if match else value
 
 
+def superseded_flights(missions):
+    """Index former numbers and routes of linked missions in this one Sort."""
+    former_routes = {}
+    for mission in missions:
+        for number, airport in (mission.master_template or {}).get("superseded_flights", ()):
+            former_routes.setdefault((mission.mission_type, number), set()).add(airport)
+    if not former_routes:
+        return {}
+    # A separate, explicitly registered flight can subsequently reuse the number
+    # on a distinguishable route. Uncorrelated external rows cannot establish it.
+    independent_routes = {key: set() for key in former_routes}
+    for mission in missions:
+        key = (mission.mission_type, flight_identity(mission.flight_number))
+        if key in former_routes:
+            airport = mission.origin if mission.mission_type == "arrival" else mission.destination
+            if airport not in former_routes[key]:
+                independent_routes[key].add(airport)
+    return independent_routes
+
+
+def superseded_source(index, direction, number, airport):
+    independent_routes = index.get((direction, flight_identity(number)))
+    return independent_routes is not None and (airport or "").upper() not in independent_routes
+
+
 def reject_duplicate_flight(operation, mission):
     # Lock the parent BEFORE checking either direction. Hold through commit.
     with db.session.no_autoflush:

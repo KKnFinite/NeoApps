@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from collections import Counter
 import re
 
 from app.models import SortDateGoogleMissionLink, SortDateMission
@@ -45,6 +46,9 @@ def arrival_presence_by_tail(
         google_links=google_links,
     )
     presence = {}
+    arrivals = list(arrivals)
+    tail_counts = Counter(normalize_tail_number(row.assigned_tail_number) for row in arrivals)
+    arrival_ids = {row.id for row in arrivals}
     for arrival in arrivals:
         tail = normalize_tail_number(arrival.assigned_tail_number)
         if not tail:
@@ -52,7 +56,9 @@ def arrival_presence_by_tail(
         arrival_evidence = _arrival_presence_evidence(
             arrival,
             tail,
-            links_by_tail.get(tail, ()),
+            (link for link in links_by_tail.get(tail, ())
+             if link.sort_date_mission_id == arrival.id or
+             (link.sort_date_mission_id not in arrival_ids and tail_counts[tail] == 1)),
             now_utc,
         )
         evidence = arrival_evidence["presence_evidence"]
@@ -75,6 +81,8 @@ def arrival_presence_by_tail(
             {
                 **arrival_evidence,
                 "chronology_at": _mission_chronology_at(arrival, arrival=True),
+                "scheduled_at": arrival.planned_datetime_utc,
+                "cancelled": arrival.arrival_status == "cancelled",
                 "mission_id": arrival.id,
             }
         )
@@ -186,11 +194,23 @@ def _arrival_evidence_before_departure(mission, arrival):
     ]
     if not candidates:
         return None
+    # A retired timetable row can share a visit with its live replacement.
+    # Keep a cancelled-only visit in the chronology, and retain physical evidence.
+    active_slots = {event["scheduled_at"] for event in candidates
+                    if not event.get("cancelled") and event.get("scheduled_at") is not None}
+    replaced_slots = {event.get("scheduled_at") for event in candidates
+                      if event.get("cancelled") and event.get("scheduled_at") in active_slots}
+    physical_slots = {event.get("scheduled_at") for event in candidates
+                      if event.get("has_actual_block_in") or event.get("has_google_here")}
+    candidates = [event for event in candidates if event.get("scheduled_at") not in replaced_slots
+                  or event.get("has_actual_block_in") or event.get("has_google_here")
+                  or (not event.get("cancelled") and event.get("scheduled_at") not in physical_slots)]
     return max(
         candidates,
         key=lambda event: (
             event.get("chronology_at") or datetime.min,
             _EVIDENCE_PRIORITY.get(event.get("presence_evidence"), 0),
+            not event.get("cancelled"),
             event.get("mission_id") or 0,
         ),
     )

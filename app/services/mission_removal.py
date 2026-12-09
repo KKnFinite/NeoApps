@@ -55,8 +55,11 @@ def removed_flight(receipts, direction, flight_number, airport, *, google=False)
     if not key:
         return False
     airport = (airport or "").strip().upper()
-    return any(r["direction"] == direction and (not airport or airport == r["airport"]) and (
-        key == r["flight_key"] or google and key in r["google_aliases"]
+    return any(r["direction"] == direction and (
+        ((not airport or airport == r["airport"]) and
+         (key == r["flight_key"] or google and key in r["google_aliases"]))
+        or any(key == old and (not airport or airport == route)
+               for old, route in r.get("superseded_flights", ()))
     ) for r in receipts)
 
 
@@ -158,6 +161,8 @@ def remove_unused_mission(operation, mission_id, actor, gateway, *, confirmed_id
                    airport=airport.strip().upper(), tail=mission.assigned_tail_number, actor_id=actor.id,
                    removed_at=datetime.utcnow().isoformat(), google_aliases=sorted({
                        flight_identity(link.last_flight_number) for link in links if link.last_flight_number}))
+    if template.get("superseded_flights"):
+        receipt["superseded_flights"] = template["superseded_flights"]
     operation.mission_removals = [*(operation.mission_removals or ()), receipt]
     for link in links:
         link.sort_date_mission_id = None

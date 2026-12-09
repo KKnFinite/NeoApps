@@ -1132,7 +1132,12 @@ def add_flight_api_review_item(review_item_id):
     conflict = _review_item_conflict(operation, item=review_item)
     if conflict:
         return _flight_api_review_conflict_response(operation, review_item, conflict)
-    accept_review_item(review_item)
+    try:
+        accept_review_item(review_item)
+    except ValueError as error:
+        db.session.rollback()
+        flash_form_feedback("api-review", str(error), "error")
+        return redirect(url_for("neomotherbrain.flight_api_review", operation_id=operation.id))
     db.session.commit()
     flash_form_feedback("api-review", "API flight added to current sort operation.")
     return redirect(
@@ -3305,7 +3310,7 @@ def hot_api_planning_row(operation_id, review_item_id):
         set_tail_hot(operation, mission.assigned_tail_number, True, user=current_user)
         db.session.commit()
         message = "API departure added as HOT."
-    except ParkingPlanError as error:
+    except ValueError as error:
         db.session.rollback()
         _remember_alp_row_action_error(
             operation,
@@ -4295,6 +4300,7 @@ def _review_item_for_planning_action(
     review_item_id,
     mission_type,
 ):
+    db.session.query(SortDateOperation.id).filter_by(id=operation.id).with_for_update().one()
     item = (
         FlightApiReviewItem.query.filter_by(
             id=review_item_id,
