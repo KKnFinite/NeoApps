@@ -1583,6 +1583,8 @@ body.operational-board-view .neoscorpion-screen[data-fuel-dispatch-live] .neosco
 [data-assets-workspace] .neoscorpion-assets-deice-status { padding: 2px 6px; border-radius: 4px; }
 [data-assets-workspace] .neoscorpion-assets-deice-status--mobile { display: none; }
 [data-assets-workspace] .neoscorpion-assets-add-fueler { padding-top: 4px; }
+[data-assets-workspace] [data-assets-unit="islands"] label { flex: 1 1 100px; }
+[data-assets-workspace] .scorpion-assets-truck-identity > details > summary { padding-block: 2px; }
 [data-assets-workspace] .neoscorpion-assets-row > span { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
 [data-assets-workspace] .neoscorpion-assets-nickname-form { flex: 1 1 190px; }
 [data-assets-workspace] .neoscorpion-assets-nickname-form label { flex: 0 1 240px; }
@@ -1633,7 +1635,7 @@ body.operational-board-view [data-assets-workspace] > .neoscorpion-assets-summar
         gap: 3px 12px;
     }
     [data-assets-workspace] .scorpion-assets-truck-facts { gap: 2px 8px; }
-    [data-assets-workspace] .scorpion-assets-truck-inventory { gap: 4px 7px; }
+    [data-assets-workspace] .scorpion-assets-truck-inventory { align-items: end; gap: 4px 7px; }
     [data-assets-workspace] .scorpion-inventory-inline { flex-basis: 155px; }
     [data-assets-workspace] .scorpion-asset-driver-controls {
         display: grid;
@@ -1644,8 +1646,6 @@ body.operational-board-view [data-assets-workspace] > .neoscorpion-assets-summar
     [data-assets-workspace] .scorpion-asset-driver-controls:has(details[open]) > details {
         grid-column: 1 / -1;
     }
-    [data-assets-workspace] .neoscorpion-assets-truck > details { grid-column: 1 / -1; }
-    [data-assets-workspace] .neoscorpion-assets-truck > details > summary { padding-block: 2px; }
 }
 @media (max-width: 1100px) {
     [data-assets-workspace] .neoscorpion-assets-grid { grid-template-columns: minmax(0,1fr); }
