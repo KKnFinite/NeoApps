@@ -41,9 +41,12 @@ def git(*args):
     return subprocess.check_output(["git", *args], text=True, encoding="utf-8").strip("\n")
 
 
-def asset_manifest(base, head):
+def asset_manifest(base, head, changed_files):
     before, after = (json.loads(git("show", f"{sha}:{ASSET_MANIFEST}")) for sha in (base, head))
-    if before.keys() != {"stylesheets"} or after.keys() != before.keys():
+    def metadata(manifest):
+        return {key: value for key, value in manifest.items() if key != "stylesheets"}
+
+    if metadata(before) != metadata(after):
         return False
     def identities(manifest):
         return [{k: v for k, v in row.items() if k not in ("bytes", "sha256")}
@@ -51,10 +54,12 @@ def asset_manifest(base, head):
 
     if identities(before) != identities(after):
         return False
-    for row in after["stylesheets"]:
+    for old, row in zip(before["stylesheets"], after["stylesheets"]):
         file = f"app/static/css/{row['file']}"
         if not CSS_FILE.fullmatch(file):
             return False
+        if row == old and file not in changed_files:
+            continue
         contents = subprocess.check_output(["git", "show", f"{head}:{file}"])
         if row["bytes"] != len(contents) or row["sha256"] != hashlib.sha256(contents).hexdigest():
             return False
@@ -101,7 +106,7 @@ def profile(base, head):
         lines = [line[1:] for line in patch.splitlines()
                  if line.startswith(("+", "-")) and not line.startswith(("+++ ", "--- "))]
         if lines and all(CSS_DECLARATION.fullmatch(line.replace("\t", " ").strip()) for line in lines):
-            if asset_manifest(base, head):
+            if asset_manifest(base, head, css):
                 return "presentation", ()
     sources = paths & OPERATIONAL_TESTS.keys()
     suites = {OPERATIONAL_TESTS[source][0] for source in sources}
