@@ -664,7 +664,7 @@ body.blueprint-neorain [data-neorain-board-page] .neorain-desktop-board tbody
 }
 .neorain-flight-data .operational-data-row :is(th, td) { padding-block: var(--operational-row-padding-block); }
 @media (max-width: 900px) {
-    body.blueprint-neorain .neorain-mobile-board .neorain-mobile-mission-grid.operational-row > * {
+    body.blueprint-neorain .neorain-mobile-board .neorain-mobile-mission-grid:is(.operational-row, .operational-data-row) > * {
         padding-block: var(--operational-row-padding-block);
     }
 }
