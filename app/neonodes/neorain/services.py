@@ -871,6 +871,7 @@ def neorain_load_planner_lineup(gateway, operation=None, *, eligible_planners=No
                     )
                     or mission.planned_datetime_local
                 ),
+                "etd": format_local_hhmm(mission.eta_datetime_utc, mission.timezone or None),
                 "version": entity_version(mission),
             }
             for mission in current_sort_only

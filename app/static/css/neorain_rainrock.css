@@ -97,3 +97,9 @@ body.blueprint-neorain.operational-shell-page:has([data-rainrock]) .content { ma
 .rainrock-staffing-matrix { table-layout:fixed; }
 .rainrock-staffing-matrix :is(th,td) { white-space:normal; overflow-wrap:anywhere; }
 .rainrock-flight-table [data-rainrock-mission-notes] { white-space:pre-wrap; overflow-wrap:anywhere; }
+
+/* Also used by the desktop-width PNG clone. */
+:is(.rainrock-report, .rainrock-export) .operational-data-row > :is(th, td) {
+    padding-block: var(--operational-row-padding-block);
+    vertical-align: middle;
+}

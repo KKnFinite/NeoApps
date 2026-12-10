@@ -145,9 +145,10 @@ class DispatchLoadPlannerBrowserTest(unittest.TestCase):
                     rain.bring_to_front()
                     form = rain.locator(f'form:visible:has(input[name="assignment_scope"][value="{scope}"])'
                                         f':has(input[name="departure_id"][value="{departure_id}"])')
-                    form.locator('select[name="planner_person_id"]').select_option(value)
-                    with rain.expect_navigation(wait_until="domcontentloaded"):
-                        form.get_by_role("button", name="SAVE", exact=True).click()
+                    with rain.expect_response(lambda response: response.url.endswith("/neorain/load-planner-lineup")
+                                               and response.request.method == "POST") as saved:
+                        form.locator('select[name="planner_person_id"]').select_option(value)
+                    self.assertEqual(saved.value.status, 200)
                     dispatch.bring_to_front()
                     expect(detail.locator("[data-dispatch-load-planner]")).to_have_text(
                         f"Load Planner: {expected}", timeout=20000)

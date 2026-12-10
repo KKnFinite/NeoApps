@@ -501,7 +501,7 @@ body.blueprint-neorain [data-neorain-scorpion-fuel] {font:inherit; font-variant-
 @media (min-width:901px) {
     body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] .neorain-desktop-board {display:block;}
     body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] .neorain-mobile-board {display:none;}
-    body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] .neorain-desktop-board tbody > tr:not(.neorain-delay-panel-row) {height:36px;}
+    body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] .neorain-desktop-board tbody > tr.operational-row {height:var(--operational-row-size);}
     body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] .neorain-desktop-board tbody > tr:not(.neorain-delay-panel-row) > td {
         font:12px/1.2 NeoFontPlain,Arial,sans-serif; padding:2px 3px; vertical-align:middle;
         overflow-wrap:normal; word-break:normal;
@@ -654,4 +654,17 @@ body.blueprint-neorain [data-neorain-board-page] :is(.rain-fuel-pending, .rain-f
 body.blueprint-neorain [data-neorain-board-page="inbound"] [data-rain-arrival-tone]:not([data-rain-arrival-tone=""])
 [data-rain-arrival-populated]:not(.neorain-ground-time-warning) {
     color: var(--rain-arrival-data-color);
+}
+
+/* Apply density only to ordinary rows. Delay editors and notes can expand. */
+body.blueprint-neorain [data-neorain-board-page] .neorain-desktop-board tbody
+> :is(.operational-row, .operational-data-row) > td {
+    padding-block: var(--operational-row-padding-block);
+    vertical-align: middle;
+}
+.neorain-flight-data .operational-data-row :is(th, td) { padding-block: var(--operational-row-padding-block); }
+@media (max-width: 900px) {
+    body.blueprint-neorain .neorain-mobile-board .neorain-mobile-mission-grid.operational-row > * {
+        padding-block: var(--operational-row-padding-block);
+    }
 }
