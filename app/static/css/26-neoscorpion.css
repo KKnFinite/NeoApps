@@ -50,21 +50,23 @@
 .neoscorpion-dispatch-board-toggle:hover,.neoscorpion-dispatch-board-toggle:focus-visible { border-color:var(--node-scorpion-primary); outline:0; box-shadow:0 0 0 2px rgba(var(--node-scorpion-primary-rgb),.16); }
 /* External CSS, not inline styles: initial rendering also works under the
    production style-src-attr 'none' policy, including before scripts run. */
-[data-mission-row-height-percent="75"] { --dispatch-row-height-scale: .75; }
-[data-mission-row-height-percent="85"] { --dispatch-row-height-scale: .85; }
-[data-mission-row-height-percent="100"] { --dispatch-row-height-scale: 1; }
-[data-mission-row-height-percent="115"] { --dispatch-row-height-scale: 1.15; }
-[data-mission-row-height-percent="130"] { --dispatch-row-height-scale: 1.3; }
-[data-mission-row-height-percent="150"] { --dispatch-row-height-scale: 1.5; }
+[data-shared-row-height-percent="75"] { --dispatch-shared-row-height-scale: .75; }
+[data-shared-row-height-percent="85"] { --dispatch-shared-row-height-scale: .85; }
+[data-shared-row-height-percent="100"] { --dispatch-shared-row-height-scale: 1; }
+[data-shared-row-height-percent="115"] { --dispatch-shared-row-height-scale: 1.15; }
+[data-shared-row-height-percent="130"] { --dispatch-shared-row-height-scale: 1.3; }
+[data-shared-row-height-percent="150"] { --dispatch-shared-row-height-scale: 1.5; }
 .neoscorpion-dispatch-table--compact {
     min-width: 1120px;
     table-layout: fixed;
     --dispatch-font-large: 1.056rem;
     --dispatch-font-medium: .945rem;
     --dispatch-font-small: .79rem;
-    --dispatch-row-height: calc(98px * var(--dispatch-row-height-scale, 1));
+    --dispatch-row-height: calc(var(--dispatch-row-base, var(--operational-edit-three, 76px)) * var(--dispatch-shared-row-height-scale, 1));
     --dispatch-status-note-width: 88px;
 }
+/* Retain the old rendering until the authorized RFD Settings save. */
+[data-dispatch-density="rfd-legacy"] { --dispatch-row-base: 98px; }
 .neoscorpion-dispatch-table--compact .neoscorpion-dispatch-primary-row .neoscorpion-dispatch-size-large { font-size: var(--dispatch-font-large) !important; }
 .neoscorpion-dispatch-table--compact .neoscorpion-dispatch-primary-row .neoscorpion-dispatch-size-medium { font-size: var(--dispatch-font-medium) !important; }
 .neoscorpion-dispatch-table--compact .neoscorpion-dispatch-primary-row .neoscorpion-dispatch-size-small { font-size: var(--dispatch-font-small) !important; }
@@ -1184,9 +1186,12 @@ body.operational-board-view .neoscorpion-screen[data-fuel-dispatch-live] .neosco
         --dispatch-font-large: .69rem;
         --dispatch-font-medium: .65rem;
         --dispatch-font-small: .57rem;
-        --dispatch-row-height: calc(73px * var(--dispatch-row-height-scale, 1));
+        --dispatch-row-height: calc(var(--dispatch-mobile-row-base, 73px) * var(--dispatch-shared-row-height-scale, 1));
         --dispatch-status-note-width: 76px;
     }
+    /* RFD's old 75% of 73px remains its 100% mobile baseline. */
+    [data-dispatch-density="rfd-compact"] { --dispatch-mobile-row-base: 54.75px; }
+
     /* Positions are the canonical columns: Tail(2), Dest(4), ETD(5),
        Est Gal(13), Status(14). Apply to current and frozen history rows. */
     .neoscorpion-screen[data-fuel-dispatch-live] .neoscorpion-dispatch-table--compact

@@ -1,16 +1,17 @@
 # Operational row density
 
-Use `operational-row` for a single line of data and add `operational-row--two-lines` when a subline or stacked control is needed. The defaults are 36px and 56px. Use the provided block padding and center content vertically. Let errors, receipts, long values, and text enlargement increase the height. Keep mobile control hit areas usable and allow long values to wrap.
+Opt an operational workspace in with `operational-density`. Use `operational-row` for editable rows and `operational-data-row` for read-only data. Add `operational-row--two-lines` or `operational-row--three-lines` only for genuine stacked content. Heights are minima. Let long text, errors and larger text settings expand the row, keep controls usable and center ordinary cells vertically.
 
-| Workspace | Ordinary rows | Adoption |
-| --- | --- | --- |
-| NeoRain Load Planner Lineup | Night Master, current-Sort-only missions, and contact rows | This release |
-| NeoRain Flight Boards | Editable mission rows and compact read-only mission and summary data | Adopted |
-| NeoRain Rainrock | Read-only matrix and flight rows, including PNG | Adopted |
-| NeoRaiden | Compact read-only reference | Existing presentation |
-| NeoErmac and NeoSektor | Lineup, pull, dock, and operational table rows | Review separately |
-| NeoStaffing | Attendance and employee roster rows | Review separately |
-| NeoSubZero | Dispatch lines and treatment cards | Review separately |
-| NeoScorpion | Dispatch, visit, and history rows | Dispatch owns its existing 75–150% setting |
+| View | Editable minimum, 1 / 2 / 3 lines | Editable text | Read-only minimum, 1 / 2 / 3 lines | Read-only text |
+| --- | --- | --- | --- | --- |
+| Desktop Standard | 36 / 56 / 76 px | 12 px | 17 / 30 / 43 px | 12 px |
+| Desktop Board View | 40 / 60 / 80 px | 14 px | 22 / 36 / 50 px | 13 px |
+| General mobile | 36 / 56 / 76 px | Workspace typography | Existing compact layout | Workspace typography |
 
-Read-only tables can opt in to `operational-data-row` for compact padding without an editable height minimum. Expanded details, nested forms, Daily Briefing, and TV layouts use their own presentation rules.
+Editable rows use 3 px block padding and compact data rows use 1 px. Board sizing follows the existing Board View class (including its startup state). Width selects the existing desktop layout, and Board View chooses its density inside that layout.
+
+- NeoRain applies both desktop modes to the Arrival and Departure Flight Boards, their summary tables, and Load Planner Lineup. Rainrock retains its existing report and PNG rules.
+- NeoScorpion Fuel Dispatch uses the three-line desktop minimum and its existing gateway scale. Its fonts, numeric rails and contents still use Dispatch styling. RFD's original 75% remains in the legacy field for older releases and already-open tabs. The authorized Settings save to 100% stores the new preference separately, then applies 76 / 80 px desktop and a nominal 54.75 px mobile baseline. Other gateways retain their percentages and 73 px mobile baseline. Settings uses the signed current-value check before changing either preference.
+- Raiden remains the compact read-only reference. Daily Briefing, TV and report exports, expanded details, specialized personal mobile screens (including Fueler and Truck Driver) and their View As presentations keep their own presentation rules.
+
+For a rollback to a release before #258, leave the additive nullable column in place. The old application and cached Dispatch assets continue reading 75% for RFD with the old 98 px desktop and 73 px mobile baselines. If the old application changes the legacy preference, the restored shared presentation honors that change.

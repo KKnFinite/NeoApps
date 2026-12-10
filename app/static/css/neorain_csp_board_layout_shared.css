@@ -232,7 +232,9 @@
 }
 .neorain-flight-data thead {border-block-end:1px solid var(--rain-board-line);}
 .neorain-flight-data thead th {font-size:.86em;}
-.neorain-flight-data tbody tr {height:calc(1lh + 2px);}
+@media (max-width:900px) {
+    .neorain-flight-data tbody tr {height:calc(1lh + 2px);}
+}
 .neorain-flight-data tbody :is(th,td) {white-space:nowrap;}
 .neorain-flight-data td.neorain-flight-removed-total {color:var(--node-highlight);font-weight:700;}
 .neorain-flight-data {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;}
@@ -396,11 +398,8 @@ body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] textarea
     body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page="outbound"]
     .neorain-outbound-table--flight-board .neorain-service-input {
         width: 88%;
-        min-height: 26px;
-        height: 26px;
         margin-inline: auto;
         padding: 2px 1px;
-        font-size: .68rem;
     }
     body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page="outbound"]
     .neorain-outbound-table--flight-board .neorain-fuel-cell {
@@ -501,9 +500,9 @@ body.blueprint-neorain [data-neorain-scorpion-fuel] {font:inherit; font-variant-
 @media (min-width:901px) {
     body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] .neorain-desktop-board {display:block;}
     body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] .neorain-mobile-board {display:none;}
-    body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] .neorain-desktop-board tbody > tr.operational-row {height:var(--operational-row-size);}
     body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] .neorain-desktop-board tbody > tr:not(.neorain-delay-panel-row) > td {
-        font:12px/1.2 NeoFontPlain,Arial,sans-serif; padding:2px 3px; vertical-align:middle;
+        font:var(--operational-row-font, 12px)/1.2 NeoFontPlain,Arial,sans-serif;
+        padding-inline:3px; vertical-align:middle;
         overflow-wrap:normal; word-break:normal;
     }
     body.blueprint-neorain .neorain-outbound-shell[data-neorain-board-page] .neorain-desktop-board td[data-label="Connecting Outbound"] {
@@ -666,5 +665,17 @@ body.blueprint-neorain [data-neorain-board-page] .neorain-desktop-board tbody
 @media (max-width: 900px) {
     body.blueprint-neorain .neorain-mobile-board .neorain-mobile-mission-grid:is(.operational-row, .operational-data-row) > * {
         padding-block: var(--operational-row-padding-block);
+    }
+}
+
+@media (min-width: 901px) {
+    .operational-density .neorain-flight-data :is(td, tbody th) {
+        font-size: var(--operational-row-font);
+    }
+
+    .neorain-outbound-shell[data-neorain-board-page="outbound"] .neorain-desktop-board .neorain-service-input,
+    .neorain-desktop-board .rain-override input[data-rain-override-time] {
+        min-block-size: var(--operational-control-size);
+        font-size: var(--operational-control-font);
     }
 }

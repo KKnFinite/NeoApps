@@ -4124,13 +4124,56 @@ body.blueprint-neosektor.neosektor-live-counts-page .neosektor-live-shell > .cou
     }
 }
 
-/* Opt-in density for ordinary operational rows. Content can expand the row. */
+/* Operational tables opt in by placing operational-density on their workspace.
+   Mobile keeps its own typography and read-only geometry. */
+.operational-density {
+    --operational-edit-one: 36px;
+    --operational-edit-two: 56px;
+    --operational-edit-three: 76px;
+    --operational-edit-font: 12px;
+    --operational-data-one: 17px;
+    --operational-data-two: 30px;
+    --operational-data-three: 43px;
+    --operational-data-font: 12px;
+    --operational-control-size: 26px;
+    --operational-control-font: 11px;
+}
+
 .operational-row {
-    --operational-row-size: 36px;
+    --operational-row-one: var(--operational-edit-one, 36px);
+    --operational-row-two: var(--operational-edit-two, 56px);
+    --operational-row-three: var(--operational-edit-three, 76px);
     --operational-row-padding-block: 3px;
+    --operational-row-font: var(--operational-edit-font, 12px);
     min-block-size: var(--operational-row-size);
 }
+
+.operational-data-row {
+    --operational-row-one: var(--operational-data-one);
+    --operational-row-two: var(--operational-data-two);
+    --operational-row-three: var(--operational-data-three);
+    --operational-row-padding-block: 1px;
+    --operational-row-font: var(--operational-data-font, 12px);
+}
+
+:is(.operational-row, .operational-data-row) { --operational-row-size: var(--operational-row-one); }
+.operational-row--two-lines { --operational-row-size: var(--operational-row-two); }
+.operational-row--three-lines { --operational-row-size: var(--operational-row-three); }
 tr.operational-row { height: var(--operational-row-size); }
-.operational-row--two-lines { --operational-row-size: 56px; }
-/* Read-only data views stay compact and grow with their content. */
-.operational-data-row { --operational-row-padding-block: 1px; }
+
+@media (min-width: 901px) {
+    :is(body.operational-board-view, html.operational-board-view-boot body) .operational-density {
+        --operational-edit-one: 40px;
+        --operational-edit-two: 60px;
+        --operational-edit-three: 80px;
+        --operational-edit-font: 14px;
+        --operational-data-one: 22px;
+        --operational-data-two: 36px;
+        --operational-data-three: 50px;
+        --operational-data-font: 13px;
+        --operational-control-size: 30px;
+        --operational-control-font: 13px;
+    }
+
+    .operational-density tr.operational-data-row { height: var(--operational-row-size); }
+}

@@ -777,6 +777,7 @@ def _manual_fuel_dispatch_context(gateway, *, include_asset_choices=False, compa
         fuel_trucks=trucks,
         include_choices=include_asset_choices,
     )
+    row_height, row_density = dispatch_row_density(gateway, settings)
     if not operation:
         return {
             "operation": None,
@@ -784,6 +785,8 @@ def _manual_fuel_dispatch_context(gateway, *, include_asset_choices=False, compa
             "fuelers": fuelers,
             "trucks": trucks,
             "settings": settings,
+            "dispatch_row_height_percent": row_height,
+            "dispatch_row_density": row_density,
             "red_assignment_alert_threshold_minutes": (
                 settings.red_assignment_alert_threshold_minutes if settings else 30
             ),
@@ -904,6 +907,8 @@ def _manual_fuel_dispatch_context(gateway, *, include_asset_choices=False, compa
         "operation": operation,
         "rows": rows,
         "tail_revision": _dispatch_presence_revision(missions, arrival_missions),
+        "dispatch_row_height_percent": row_height,
+        "dispatch_row_density": row_density,
         "sort_fuel_totals": _sort_fuel_totals(rows, fueling_events, fuel_density),
         "truck_visuals": truck_visuals,
         "fuelers": fuelers,
@@ -1359,8 +1364,18 @@ def dispatch_neo_fuel_presentation(mission, assignment, work=None):
             "mismatch": dispatch_fuel_load_mismatch(neo_lbs, mission.planned_fuel_load)}
 
 
+def dispatch_row_density(gateway, settings):
+    percent = settings.mission_row_height_percent if settings else 100
+    if gateway.id == 1 and gateway.code == "RFD" and percent == 75:
+        if settings.mission_row_height_shared_percent is not None:
+            return settings.mission_row_height_shared_percent, "rfd-compact"
+        return percent, "rfd-legacy"
+    return percent, "shared"
+
+
 def settings_context(gateway):
     settings = NeoScorpionSettings.query.filter_by(gateway_id=gateway.id).first()
+    row_height, row_density = dispatch_row_density(gateway, settings)
     if settings is None:
         settings = {
             "fuel_density_lbs_per_gallon": DEFAULT_FUEL_DENSITY_LBS_PER_GALLON,
@@ -1396,6 +1411,8 @@ def settings_context(gateway):
     )
     return {
         "settings": settings,
+        "dispatch_row_height_percent": row_height,
+        "dispatch_row_density": row_density,
         "planning_inbound_fallback_display": format_display_thousands(
             planning_inbound_fallback_lbs
         ),
@@ -6214,9 +6231,15 @@ def save_settings(gateway, form):
     old_density = settings.fuel_density_lbs_per_gallon
     old_excess_threshold = settings.neo_fuel_excess_alert_gallons
     old_ready_pulse = settings.ready_assignment_pulse_enabled
-    old_row_height = settings.mission_row_height_percent
-    if row_height is not None:
-        settings.mission_row_height_percent = row_height
+    old_row_height, density = dispatch_row_density(gateway, settings)
+    if row_height is not None and row_height != old_row_height:
+        # This Settings request already holds the gateway lock and verified both
+        # versions of the setting. The live conversion is an explicit 75 → 100.
+        if density == "rfd-compact" or (density == "rfd-legacy" and row_height == 100):
+            settings.mission_row_height_shared_percent = row_height
+        else:
+            settings.mission_row_height_percent = row_height
+            settings.mission_row_height_shared_percent = None
     if "ready_assignment_pulse_enabled" in form:
         settings.ready_assignment_pulse_enabled = form.get("ready_assignment_pulse_enabled") == "1"
     if "neo_fuel_excess_alert_gallons" in form:
@@ -6266,7 +6289,7 @@ def save_settings(gateway, form):
     if (threshold_changed or old_density != settings.fuel_density_lbs_per_gallon
             or old_excess_threshold != settings.neo_fuel_excess_alert_gallons
             or old_ready_pulse != settings.ready_assignment_pulse_enabled
-            or old_row_height != settings.mission_row_height_percent):
+            or (row_height is not None and old_row_height != row_height)):
         operation = current_sort_operation(gateway)
         if operation is not None:
             operation, asset_state = lock_nightly_asset_scope_for_mutation(operation)

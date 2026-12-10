@@ -13,7 +13,8 @@ from app.models import Gateway, NeoScorpionSettings, NeoScorpionAircraftFuelSett
 
 SCOPES = ('save_settings', 'save_assignment_planning_settings', 'save_apu_rates', 'spear')
 MAIN_FIELDS = ('fuel_density_lbs_per_gallon', 'red_assignment_alert_threshold_minutes',
-    'ready_assignment_pulse_enabled', 'mission_row_height_percent', 'neo_fuel_excess_alert_gallons',
+    'ready_assignment_pulse_enabled', 'mission_row_height_percent',
+    'mission_row_height_shared_percent', 'neo_fuel_excess_alert_gallons',
     'truck_fuel_discrepancy_threshold_gallons', 'planning_inbound_fuel_fallback_lbs',
     'fob_difference_threshold_lbs', 'tf_vs_estimated_threshold_lbs')
 PLANNING_FIELDS = ('assignment_setup_minutes', 'advance_setup_window_minutes',
