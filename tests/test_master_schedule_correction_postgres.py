@@ -6,7 +6,10 @@ from unittest import TestCase, skipUnless
 from sqlalchemy import event, update
 
 from app.extensions import db
-from app.models import FlightApiReviewItem, NeoErmacBuildingLineup, NeoScorpionFuelAssignment, SortDateGoogleMissionLink, SortDateMission
+from app.models import (
+    FlightApiReviewItem, NeoErmacBuildingLineup, NeoRainDelayInfo, NeoScorpionFuelAssignment,
+    SortDateGoogleMissionLink, SortDateMission,
+)
 from app.services.flight_api import accept_review_item, pending_review_items_for_operation, process_api_flights_for_operation
 from app.services.google_motherbrain_live_missions import apply_google_motherbrain_live_mission_batch
 from app.services.google_rain_integration_mode import NEO_ONLY, set_rain_integration_mode
@@ -152,6 +155,119 @@ class MasterCorrectionTest(TestCase):
         db.session.commit()
         rejected("both missions carry protected records")
         self.assertEqual(imported.actual_pure_pull_time_local, time(2, 5))
+
+    def _arrival_correction_fixture(self):
+        sort_date = date(2026, 12, 9)
+        _, opening = configure_sort_window(self.gateway, sort_date)
+        self.f.app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = opening + timedelta(hours=4)
+        self.inbound.active = False  # The old master is retired. Its Monday mission remains historical.
+        master = self.f._add_master(mission_type="arrival", flight_number="UPS0674",
+            origin="MCI", planned_time_local=time(23, 15), aircraft_type="757",
+            active_days="tuesday,wednesday,thursday")
+        db.session.commit()
+        operation = generate_sort_date_operation_from_master(sort_date, "RFD", "night")
+        placeholder = SortDateMission.query.filter_by(master_flight_schedule_id=master.id).one()
+        google_row = dict(sheet_row=15, effective_tail="N447UP", flight_number="UPS0673",
+            origin="MCI", planned_time="23:15", operational_time="23:55", status="ARRIVED")
+        result = apply_google_motherbrain_live_mission_batch(operation, "arrival", [google_row])["results"][0]
+        self.assertTrue(result["created"], result)
+        actual = db.session.get(SortDateMission, result["mission_id"])
+        self.assertEqual(actual.actual_block_in_datetime_utc, datetime(2026, 12, 10, 5, 55))
+        actual.mission_source = "manual"  # Arrival Planning changes the source label.
+        actual.wave = "1"
+        delay = NeoRainDelayInfo(sort_date_mission_id=actual.id, notes="Preserve the recorded arrival.")
+        db.session.add(delay)
+        db.session.commit()
+        link = db.session.get(SortDateGoogleMissionLink, result["correlation_id"])
+        return operation, master, placeholder, actual, link, delay
+
+    def _correct_arrival(self, master, **changes):
+        data = dict(active_days=["tuesday", "wednesday", "thursday"], aircraft_type="757")
+        data.update(changes)
+        return self.edit(master, "UPS0673", **data)
+
+    def _assert_retained_arrival(self, operation, master, unused_id, actual, link, delay):
+        self.assertIsNone(db.session.get(SortDateMission, unused_id))
+        self.assertEqual(SortDateMission.query.filter_by(sort_date_operation_id=operation.id).one().id, actual.id)
+        self.assertEqual((actual.master_flight_schedule_id, actual.flight_number, actual.mission_source),
+                         (master.id, "UPS0673", "manual"))
+        self.assertEqual((actual.arrival_status, actual.assigned_tail_number, actual.wave), ("arrived", "N447UP", "1"))
+        self.assertEqual(actual.actual_block_in_datetime_utc, datetime(2026, 12, 10, 5, 55))
+        self.assertEqual(actual.actual_block_in_source, "google_motherbrain")
+        self.assertEqual(actual.planned_source, "google_motherbrain")
+        self.assertEqual(actual.tail_source, "google_motherbrain")
+        self.assertEqual((delay.sort_date_mission_id, link.sort_date_mission_id), (actual.id, actual.id))
+        self.assertEqual(actual.master_template["superseded_flights"], [["UPS674", "MCI"]])
+        self.assertEqual(actual.master_template["reconciled_missions"][-1]["retained_id"], actual.id)
+        self.assertEqual(actual.master_template["reconciled_missions"][-1]["google_link_id"], link.id)
+        self.assertEqual(master.active_days, "tuesday,wednesday,thursday")
+        self.assertEqual(master.flight_number, "UPS0673")
+        stale = dict(sheet_row=16, effective_tail="N447UP", flight_number="UPS0674", origin="MCI",
+                     planned_time="23:15", status="DEP")
+        result = apply_google_motherbrain_live_mission_batch(operation, "arrival", [stale])["results"][0]
+        self.assertEqual(result["status"], "skipped")
+        self.assertIn("superseded", result["reason"])
+        self.assertEqual(SortDateMission.query.filter_by(sort_date_operation_id=operation.id).count(), 1)
+
+    def test_adopts_manually_edited_arrival_when_unused_placeholder_remains(self):
+        operation, master, placeholder, actual, link, delay = self._arrival_correction_fixture()
+        unused_id = placeholder.id
+        crew_ids = sorted(row.id for row in actual.crew_assignments)
+        self.assertEqual(self._correct_arrival(master).status_code, 302)
+        self._assert_retained_arrival(operation, master, unused_id, actual, link, delay)
+        self.assertEqual(sorted(row.id for row in actual.crew_assignments), crew_ids)
+
+    def test_adopts_manually_edited_arrival_after_confirmed_placeholder_removal(self):
+        from app.services.live_collaboration import entity_version
+        operation, master, placeholder, actual, link, delay = self._arrival_correction_fixture()
+        unused_id = placeholder.id
+        self.f._login_motherbrain_role("arrival-reconciler", "master")
+        response = self.f.client.post(f"/motherbrain/operations/{operation.id}/missions/{unused_id}/delete",
+            data={"confirm_mission_id": str(unused_id), "expected_version": entity_version(placeholder)},
+            headers={"Accept": "application/json"})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        receipts = list(operation.mission_removals)
+        self.assertEqual(receipts[0]["mission_id"], unused_id)
+        link.last_flight_number = "UPS0999"
+        db.session.commit()
+        rejected = self._correct_arrival(master)
+        self.assertEqual(rejected.status_code, 409)
+        self.assertIn("does not uniquely confirm", rejected.get_data(as_text=True))
+        self.assertIsNone(actual.master_flight_schedule_id)
+        self.assertEqual(master.flight_number, "UPS0674")
+        link.last_flight_number = "UPS0673"
+        db.session.commit()
+        self.assertEqual(self._correct_arrival(master).status_code, 302)
+        self._assert_retained_arrival(operation, master, unused_id, actual, link, delay)
+        self.assertEqual(operation.mission_removals, receipts)
+        future = generate_sort_date_operation_from_master(operation.sort_date + timedelta(days=1), "RFD", "night")
+        self.assertEqual([(m.flight_number, m.arrival_status) for m in future.missions], [("UPS0673", "scheduled")])
+        self.assertEqual(self.arr.flight_number, "UPS0673")
+
+    def test_conflicting_source_or_independent_work_rolls_back_correction(self):
+        operation, master, placeholder, actual, link, _ = self._arrival_correction_fixture()
+        for field, wrong, message in (
+            ("last_tail_number", "N491UP", "does not uniquely confirm"),
+            ("pending_tail_number", "N491UP", "resolve the pending Google tail swap"),
+        ):
+            with self.subTest(field=field):
+                prev = getattr(link, field)
+                setattr(link, field, wrong)
+                db.session.commit()
+                response = self._correct_arrival(master)
+                self.assertEqual(response.status_code, 409)
+                self.assertIn(message, response.get_data(as_text=True))
+                self.assertEqual(master.flight_number, "UPS0674")
+                self.assertIsNone(actual.master_flight_schedule_id)
+                self.assertEqual(placeholder.master_flight_schedule_id, master.id)
+                setattr(link, field, prev)
+                db.session.commit()
+        placeholder.actual_block_in_datetime_utc = datetime(2026, 12, 10, 5, 10)
+        db.session.commit()
+        response = self._correct_arrival(master)
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("both missions carry protected records", response.get_data(as_text=True))
+        self.assertEqual(SortDateMission.query.filter_by(sort_date_operation_id=operation.id).count(), 2)
 
     def test_concurrent_pull_is_rechecked_before_google_mission_is_removed(self):
         db.session.delete(self.link)
