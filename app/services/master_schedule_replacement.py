@@ -27,6 +27,7 @@ def _retained_work(mission, crew, gateway_id):
     if (mission.eta_source not in (None, "unknown", "google_motherbrain")
             or mission.departure_status_source not in (None, "unknown", "google_motherbrain")
             or mission.planned_source not in ("master", "google_motherbrain")
+            or mission.pull_time_source not in (None, "master", "unknown", "google_motherbrain")
             or mission.tail_source not in ("master", "unknown", "google_motherbrain", None)):
         return "an independent field override"
     if db.session.scalar(select(FlightApiReviewItem.id).filter_by(accepted_mission_id=mission.id).limit(1)):
@@ -34,58 +35,109 @@ def _retained_work(mission, crew, gateway_id):
     return None
 
 
-def reconcile_google_replacement(original, imported, operation, master):
-    from app.services.master_schedule_sync import MasterScheduleConflict
-
-    def conflict(reason):
-        raise MasterScheduleConflict(
-            f"Review missions {original.id} and {imported.id} in Planning: {reason}."
-        )
-
-    # The caller holds the parent operation and both mission row locks. Require
-    # the explicit requested number and independent source evidence for this visit.
-    for row in (original, imported):
+def _verify_replacement(imported, operation, master, conflict, *, original=None):
+    # The scope and both identities are checked after the caller locks the Sort
+    # and missions. Editing a Google-created row can change its mission_source
+    # to manual. Its existing exact-flight-and-tail link is the provenance.
+    missions = (imported, original) if original is not None else (imported,)
+    for row in missions:
         if ((row.sort_date_operation_id, row.gateway_code, row.sort_name, row.sort_date) !=
                 (operation.id, operation.gateway_code, operation.sort_name, operation.sort_date)
                 or row.master_retirement or "cancelled" in (row.arrival_status, row.departure_status)):
             conflict("the Sort or cancellation history differs")
-    if (original.mission_source != "master" or imported.mission_source != "google_motherbrain"
+    if (imported.mission_source not in ("google_motherbrain", "manual")
             or imported.master_flight_schedule_id is not None or imported.master_template
             or flight_identity(imported.flight_number) != flight_identity(master.flight_number)):
         conflict("the other flight has an independent identity")
-    schedule = ("mission_type", "origin", "destination", "planned_datetime_local", "planned_datetime_utc", "timezone")
-    if (not original.planned_datetime_utc or any(getattr(original, f) != getattr(imported, f) for f in schedule)
-            or (master.origin, master.destination) != (original.origin, original.destination)
-            or imported.planned_source != "google_motherbrain"):
-        conflict("the routes or scheduled times differ")
-    if (not imported.assigned_tail_number or imported.tail_source != "google_motherbrain"
-            or original.assigned_tail_number not in (None, "", imported.assigned_tail_number)):
+    if not imported.assigned_tail_number or (original is not None and
+            original.assigned_tail_number not in (None, "", imported.assigned_tail_number)):
         conflict("the aircraft identity is missing or conflicts")
 
-    ids = (original.id, imported.id)
+    ids = (original.id, imported.id) if original is not None else (imported.id,)
     links = SortDateGoogleMissionLink.query.filter(SortDateGoogleMissionLink.sort_date_mission_id.in_(ids)
         ).order_by(SortDateGoogleMissionLink.id).populate_existing().with_for_update().all()
-    sheet = "Outbound" if original.mission_type == "departure" else "Inbound"
+    sheet = "Outbound" if master.mission_type == "departure" else "Inbound"
     if (len(links) != 1 or links[0].sort_date_mission_id != imported.id or links[0].source_sheet != sheet
             or links[0].sort_date_operation_id != operation.id or links[0].mission_type != imported.mission_type
             or flight_identity(links[0].last_flight_number) != flight_identity(master.flight_number)
             or links[0].last_tail_number != imported.assigned_tail_number):
         conflict("the Google row does not uniquely confirm the requested flight and tail")
     link = links[0]
-    if link.pending_tail_number or link.pending_swap_acknowledgment:
+    if any((link.pending_tail_number, link.pending_swap_acknowledgment,
+            link.pending_swap_flight_number, link.pending_swap_destination)):
         conflict("resolve the pending Google tail swap first")
+    return link
 
+
+def _check_schedule_fields(imported, schedule, conflict):
+    for field, value in schedule.items():
+        if getattr(imported, field) not in (None, value):
+            conflict(f"the existing mission has a different {field.replace('_', ' ')}")
+
+
+def adopt_google_replacement(imported, operation, master, previous):
+    """Attach an independently verified visit without recreating the old plan."""
+    from app.services.master_schedule_sync import MasterScheduleConflict, master_template
+    from app.services.sort_date_operations import _planned_datetime_local, _planned_datetime_utc, normalize_wave
+
+    def conflict(reason):
+        raise MasterScheduleConflict(f"Review mission {imported.id} in Planning: {reason}.")
+
+    # This path has no old current-Sort mission to corroborate the schedule.
+    # Require the same durable route, times and direction before and after.
+    schedule = ("sort_name", "mission_type", "origin", "destination", "timezone",
+                "planned_time_local", "pure_pull_time_local", "mix_pull_time_local")
+    proposed = master_template(master)
+    if any(previous[key] != proposed[key] for key in schedule):
+        conflict("keep the original route and scheduled times for the flight-number correction")
+    local = _planned_datetime_local(operation.sort_date, operation.sort_name, master.planned_time_local)
+    expected = (master.mission_type, master.origin, master.destination, master.timezone,
+                local, _planned_datetime_utc(local, master.timezone))
+    actual = (imported.mission_type, imported.origin, imported.destination, imported.timezone,
+              imported.planned_datetime_local, imported.planned_datetime_utc)
+    if actual != expected:
+        conflict("the routes or scheduled times differ")
+    link = _verify_replacement(imported, operation, master, conflict)
+    plan = dict(wave=normalize_wave(master.wave), pure_pull_time_local=master.pure_pull_time_local,
+                mix_pull_time_local=master.mix_pull_time_local)
+    _check_schedule_fields(imported, plan, conflict)
+    imported.master_flight_schedule_id = master.id
+    for field, value in plan.items():
+        if getattr(imported, field) is None and value is not None:
+            setattr(imported, field, value)
+    if not imported.pull_time_source and (master.pure_pull_time_local or master.mix_pull_time_local):
+        imported.pull_time_source = "master"
+    return {"retained_id": imported.id, "google_link_id": link.id}
+
+
+def reconcile_google_replacement(original, imported, operation, master):
+    from app.services.master_schedule_sync import MasterScheduleConflict
+
+    def conflict(reason):
+        raise MasterScheduleConflict(f"Review missions {original.id} and {imported.id} in Planning: {reason}.")
+
+    if original.master_flight_schedule_id != master.id or original.mission_source != "master":
+        conflict("the original mission has an independent identity")
+    schedule = ("mission_type", "origin", "destination", "planned_datetime_local", "planned_datetime_utc", "timezone")
+    if (not original.planned_datetime_utc or any(getattr(original, f) != getattr(imported, f) for f in schedule)
+            or (master.mission_type, master.origin, master.destination) !=
+                (original.mission_type, original.origin, original.destination)):
+        conflict("the routes or scheduled times differ")
+
+    link = _verify_replacement(imported, operation, master, conflict, original=original)
+    ids = (original.id, imported.id)
     crew = SortDateCrewAssignment.query.filter(SortDateCrewAssignment.sort_date_mission_id.in_(ids)
         ).order_by(SortDateCrewAssignment.id).populate_existing().with_for_update().all()
     original_crew = [c for c in crew if c.sort_date_mission_id == original.id]
     imported_crew = [c for c in crew if c.sort_date_mission_id == imported.id]
     imported_work = _retained_work(imported, imported_crew, operation.gateway_id)
+    if imported.mission_source == "manual":
+        imported_work = "authorized mission edits"
     if (link.last_status_raw or "").strip().upper() in {"HERE", "DEP", "ON", "ARR", "ARRIVED", "UNLOADED"}:
         imported_work = "recorded Google flight activity"
     # Schedule fields belong to the durable master. Never discard a separate plan.
-    for field in ("wave", "pure_pull_time_local", "mix_pull_time_local", "pull_time_source"):
-        if getattr(imported, field) not in (None, getattr(original, field)):
-            conflict(f"the Google mission has a different {field.replace('_', ' ')}")
+    plan = {field: getattr(original, field) for field in ("wave", "pure_pull_time_local", "mix_pull_time_local")}
+    _check_schedule_fields(imported, plan, conflict)
 
     if imported_work:
         original_work = _retained_work(original, original_crew, operation.gateway_id)
@@ -93,9 +145,11 @@ def reconcile_google_replacement(original, imported, operation, master):
             conflict(f"both missions carry protected records ({original_work}, {imported_work})")
         keeper, unused = imported, original
         keeper.master_flight_schedule_id = master.id
-        keeper.mission_source = "master"
-        for field in ("wave", "pure_pull_time_local", "mix_pull_time_local", "pull_time_source"):
-            setattr(keeper, field, getattr(original, field))
+        for field, value in plan.items():
+            if getattr(keeper, field) is None and value is not None:
+                setattr(keeper, field, value)
+        if not keeper.pull_time_source:
+            keeper.pull_time_source = original.pull_time_source
         discard_slots = original_crew
     else:
         keeper, unused = original, imported

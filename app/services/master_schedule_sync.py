@@ -193,9 +193,28 @@ def _reconcile_operation(master, previous, operation, *, linked=None):
         return restoring or updated
 
     identity = flight_identity(master.flight_number)
-    numbers = db.session.query(SortDateMission.flight_number).filter_by(sort_date_operation_id=operation.id)
-    if any(flight_identity(number) == identity for (number,) in numbers):
-        raise MasterScheduleConflict(f"{master.flight_number} already belongs to a different mission in this Sort.")
+    numbers = db.session.query(SortDateMission.id, SortDateMission.flight_number).filter_by(sort_date_operation_id=operation.id)
+    previous_identity = flight_identity(previous["flight_number"]) if previous else identity
+    existing = [(mid, flight_identity(number)) for mid, number in numbers
+                if flight_identity(number) in (identity, previous_identity)]
+    if any(key == identity for _, key in existing):
+        # Associating an unlinked visit is an explicit flight-number correction,
+        # never an effect of adding days, generating a Sort, or adding a master.
+        if previous_identity == identity or len(existing) != 1:
+            raise MasterScheduleConflict(f"{master.flight_number} already belongs to a different mission in this Sort.")
+        candidate = SortDateMission.query.filter_by(id=existing[0][0], sort_date_operation_id=operation.id
+            ).populate_existing().with_for_update().one_or_none()
+        if candidate is None or flight_identity(candidate.flight_number) != identity:
+            raise MasterScheduleConflict("The current Sort has a conflicting flight identity. Review both flight numbers in Planning.")
+        from app.services.master_schedule_replacement import adopt_google_replacement
+        receipt = adopt_google_replacement(candidate, operation, master, previous)
+        airport = "origin" if candidate.mission_type == "arrival" else "destination"
+        candidate.master_template = {
+            **master_template(master),
+            "superseded_flights": [[previous_identity, previous[airport]]],
+            "reconciled_missions": [receipt],
+        }
+        return True
     mission = _build_mission_from_master(operation, master, operation.sort_date)
     db.session.add(mission)
     db.session.flush()
