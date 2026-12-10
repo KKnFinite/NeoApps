@@ -1,6 +1,6 @@
 """Authenticated Rain workflows backed by an isolated, loopback PostgreSQL schema."""
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 import os
 from pathlib import Path
 import unittest
@@ -130,6 +130,12 @@ class NeoRainOperationalRefinementsTest(unittest.TestCase):
                     outbound = panels.locator('[data-neorain-flight-value="outbound.combined.with_removed"]')
 
                     def assert_geometry():
+                        expect(panels.locator("tbody tr.operational-data-row")).to_have_count(6)
+                        data_row = page.locator(
+                            ".neorain-mobile-mission-grid.operational-row:visible" if width < 600
+                            else ".neorain-desktop-board tr.operational-row:visible"
+                        ).first
+                        self.assertGreaterEqual(data_row.bounding_box()["height"], 56 if width < 600 else 36)
                         first, second = panels.locator(":scope > div").evaluate_all(
                             'panels => panels.map(panel => [...panel.querySelectorAll("h2,tr")].map(row => {'
                             ' const box = row.getBoundingClientRect();'
@@ -246,79 +252,113 @@ class NeoRainOperationalRefinementsTest(unittest.TestCase):
                             if width in (360, 1600, 3840):
                                 page.screenshot(path=fixture.evidence / f"columns-178-{direction}-{engine}-{width}.png")
 
-    def test_contacts_can_be_edited_with_desktop_keyboard_and_mobile_touch(self):
+    def test_lineup_autosave_and_density_on_desktop_and_phone(self):
+        from app.models import Gateway, MasterFlightSchedule, NeoRainLoadPlannerContact, StaffingPerson
+
+        path = "/neorain/load-planner-lineup"
+        def autosave(response):
+            return response.request.method == "POST" and urlsplit(response.url).path == path
+
         with rain_browser() as host:
             fixture = host.fixture
-            for engine, width in (("chromium", 1440), ("webkit", 360)):
+            with fixture.app.app_context():
+                gateway = Gateway.query.filter_by(code="RFD").one()
+                master = MasterFlightSchedule(gateway_id=gateway.id, gateway_code=gateway.code, sort_name="night",
+                    mission_type="departure", flight_number="UPS777", origin="RFD", destination="MEM",
+                    active=True, active_days="monday,tuesday,wednesday,thursday,friday,saturday,sunday",
+                    planned_time_local=time(1, 37))
+                db.session.add(master)
+                db.session.commit()
+                planner_id = str(StaffingPerson.query.filter_by(employee_id="1700001").one().id)
+            for engine, width in (("chromium", 1440), ("webkit", 320)):
                 with self.subTest(engine=engine), getattr(fixture.pw, engine).launch() as browser:
                     mobile = width < 600
-                    context = browser.new_context(viewport={"width": width, "height": 850},
-                                                  is_mobile=mobile, has_touch=mobile)
-                    page = context.new_page()
+                    page = browser.new_context(viewport={"width": width, "height": 850},
+                                               is_mobile=mobile, has_touch=mobile).new_page()
                     page.clock.install(time=host.sort_time.replace(tzinfo=ZoneInfo("America/Chicago")))
                     fixture().login(page)
-                    fixture().ready(page, "/neorain/load-planner-lineup")
-                    contacts = page.locator(".neorain-load-planner-contacts")
+                    fixture().ready(page, path)
+                    lineup = page.locator("[data-lineup-page]")
+                    missions = lineup.locator(".neorain-load-planner-table")
+                    contacts = lineup.locator(".neorain-load-planner-contacts")
+                    expect(lineup.get_by_role("button", name="SAVE", exact=True)).to_have_count(0)
+                    rows = missions.locator("[data-lineup-scope]")
+                    expect(rows).to_have_count(2)
+                    for row in rows.all():
+                        expect(row.locator("td")).to_have_count(4)
+                        offsets = row.locator("td").evaluate_all("cells => cells.map(c => c.getBoundingClientRect().top)")
+                        self.assertEqual(len(set(offsets)), 1)
+                        self.assertLessEqual(row.bounding_box()["height"], 40)
+                    expect(missions.get_by_label("STD 01:37")).to_be_visible()
+                    master_picker = rows.first.locator("select")
+                    current_picker = rows.last.locator("select")
+                    expect(master_picker).to_have_css("color", "rgb(255, 255, 255)")
+                    expect(master_picker).to_have_css("background-color", "rgb(16, 26, 39)")
 
-                    def fields():
-                        if mobile:
-                            if contacts.locator("details").get_attribute("open") is None:
-                                contacts.locator("summary").tap()
-                            surface = contacts.locator(".neorain-mobile-contact-card")
-                        else:
-                            surface = contacts.locator("tbody tr")
-                        return surface.get_by_role("textbox", name="Extension", exact=False), surface.get_by_role(
-                            "textbox", name="Radio Channel", exact=False), surface.get_by_role("button", name="SAVE")
+                    def edit(set_value):
+                        with page.expect_response(autosave) as response:
+                            set_value()
+                        return response.value
 
-                    extension, radio, save = fields()
-                    expect(extension).to_be_visible()
-                    self.assertNotEqual(extension.evaluate("(el) => getComputedStyle(el).backgroundColor"), "rgba(0, 0, 0, 0)")
-                    self.assertGreater(extension.bounding_box()["width"], 45)
-                    self.assertGreater(radio.bounding_box()["width"], 45)
-                    self.assertTrue(extension.evaluate("(el) => el.form.elements.radio_channel.form === el.form"))
+                    self.assertEqual(edit(lambda: master_picker.select_option(planner_id)).status, 200)
+                    # Hold the first current-Sort submission while the operator clears it.
+                    page.evaluate("""() => {
+                        const fetch = window.fetch;
+                        window.fetch = (...args) => {
+                            window.fetch = fetch;
+                            return new Promise(resolve => { window.releaseLineup = () => resolve(fetch(...args)); });
+                        };
+                    }""")
+                    current_picker.select_option(planner_id)
+                    page.wait_for_function("typeof window.releaseLineup === 'function'")
+                    current_picker.select_option("")
+                    with page.expect_response(lambda response: autosave(response) and
+                            response.json().get("values", {}).get("planner_person_id") == ""):
+                        page.evaluate("window.releaseLineup()")
+                    fixture().ready(page, path)
+                    expect(master_picker).to_have_value(planner_id)
+                    expect(current_picker).to_have_value("")
+                    self.assertEqual(edit(lambda: master_picker.select_option("")).status, 200)
+
+                    if mobile:
+                        contacts.locator("summary").tap()
+                    else:
+                        contact_table = contacts.locator("table")
+                        self.assertGreater(contact_table.bounding_box()["x"], missions.bounding_box()["x"] + 12)
+                        self.assertAlmostEqual(contact_table.bounding_box()["y"], missions.bounding_box()["y"], delta=1)
+                    extension = contacts.get_by_role("textbox", name="Extension", exact=False)
+                    radio = contacts.get_by_role("textbox", name="Radio Channel", exact=False)
+                    expect(extension).to_have_css("color", "rgb(255, 255, 255)")
+                    expect(extension).to_have_css("background-color", "rgb(16, 26, 39)")
                     extension.fill("0705")
-                    if not mobile:
-                        extension.press("Tab")
-                        expect(radio).to_be_focused()
-                    def contact_save(response):
-                        return response.request.method == "POST" and urlsplit(response.url).path == "/neorain/load-planner-lineup"
-
-                    radio.evaluate("input => { input.value = 'X'.repeat(65); }")
-                    with page.expect_response(contact_save) as invalid:
-                        save.click()
-                    self.assertEqual(invalid.value.status, 400)
-                    extension, radio, save = fields()
-                    error = radio.locator("xpath=following-sibling::*[1]")
-                    expect(error).to_have_text("Radio Channel must be 64 characters or fewer.")
-                    expect(error).to_have_css("color", "rgb(255, 176, 184)")
-                    expect(radio).to_be_focused()
-                    self.assertGreaterEqual(error.bounding_box()["y"], radio.bounding_box()["y"] + radio.bounding_box()["height"])
-                    expect(extension).to_have_value("0705")
+                    self.assertEqual(edit(lambda: extension.press("Tab")).status, 200)
+                    invalid = edit(lambda: radio.evaluate("""input => {
+                        input.value = 'X'.repeat(65);
+                        input.dispatchEvent(new Event('change', {bubbles: true}));
+                    }"""))
+                    self.assertEqual(invalid.status, 400)
                     expect(radio).to_have_value("X" * 65)
+                    expect(contacts.get_by_role("alert")).to_contain_text("64 characters or fewer")
                     radio.fill("OPS 7")
-                    with page.expect_response(contact_save) as persisted:
-                        save.click()
-                    self.assertEqual(persisted.value.status, 302)
-                    page.wait_for_load_state("load")
-                    extension, radio, save = fields()
-                    expect(contacts.locator('[data-feedback-state="success"]:visible')).to_have_css(
-                        "color", "rgb(162, 242, 196)"
-                    )
+                    self.assertEqual(edit(lambda: radio.press("Enter")).status, 200)
+                    expect(lineup.locator('[data-feedback-state="success"]')).to_have_count(0)
+                    fixture().ready(page, path + "?open_contacts=1")
                     expect(extension).to_have_value("0705")
                     expect(radio).to_have_value("OPS 7")
-                    contacts.screenshot(path=fixture.evidence / f"contacts-{engine}.png")
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"))
-                    extension.fill("")
-                    radio.fill("")
-                    with page.expect_response(contact_save) as cleared:
-                        save.click()
-                    self.assertEqual(cleared.value.status, 302)
-                    page.wait_for_load_state("load")
-                    extension, radio, _ = fields()
-                    expect(extension).to_have_value("")
-                    expect(radio).to_have_value("")
-                    context.close()
-
+                    with fixture.app.app_context():
+                        contact = NeoRainLoadPlannerContact.query.one()
+                        contact.radio_channel = "OTHER"
+                        db.session.commit()
+                    radio.fill("DRAFT")
+                    self.assertEqual(edit(lambda: radio.press("Tab")).status, 409)
+                    expect(radio).to_have_value("DRAFT")
+                    expect(contacts.get_by_role("alert")).to_contain_text("changed while you were editing")
+                    fixture().ready(page, path + "?open_contacts=1")
+                    expect(radio).to_have_value("OTHER")
+                    for field in (extension, radio):
+                        field.fill("")
+                        self.assertEqual(edit(lambda: field.press("Tab")).status, 200)
 
     def test_concurrent_contact_creation_and_watcher_rejection_on_postgres(self):
         from concurrent.futures import ThreadPoolExecutor

@@ -14,7 +14,7 @@
             <tbody>
                 {% for key, label in waves %}
                 {% set data = flight_data_by_direction[direction][key] %}
-                <tr{% if key == 'combined' %} data-neorain-summary-total{% endif %}>
+                <tr class="operational-data-row"{% if key == 'combined' %} data-neorain-summary-total{% endif %}>
                     <th scope="row"{% if key == 'combined' %} title="Both waves combined"{% endif %}>{{ label }}</th>
                     {% for field in ('aircraft_late', 'late_minutes', 'average', 'with_removed') %}
                     {% set value = data[field] if data else none %}

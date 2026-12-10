@@ -1,246 +1,90 @@
-/* Opt-in density for lineup data and contacts. */
+.neorain-load-planner-page .lineup-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    align-items: start;
+    gap: 12px;
+}
+.neorain-load-planner-page .lineup-workspace > * {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 1px solid rgba(var(--node-rgb), .26);
+    background: #0b1018;
+}
+.neorain-load-planner-page :is(h2, summary) {
+    margin: 0;
+    padding: 6px 8px;
+    color: var(--node-highlight);
+    font-size: .8rem;
+    font-weight: 700;
+}
+.neorain-load-planner-page summary { cursor: pointer; }
+.neorain-load-planner-page .neorain-outbound-table {
+    min-width: 0;
+    table-layout: fixed;
+    color: #fff;
+}
+.neorain-load-planner-page .neorain-outbound-table :is(th, td) {
+    padding-inline: 6px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
 .neorain-load-planner-page .operational-row > td {
     padding-block: var(--operational-row-padding-block);
     vertical-align: middle;
-    overflow-wrap: anywhere;
+    color: #fff;
 }
-.neorain-load-planner-page .neorain-load-planner-form {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    max-width: 26rem;
+.neorain-load-planner-page .lineup-group > th {
+    padding-block: 4px;
+    background: #171329;
+    color: var(--node-highlight);
 }
-.neorain-load-planner-page .neorain-load-planner-form > :not(.lineup-picker, button, input),
-.neorain-load-planner-page .neorain-mobile-contact-card form > :not(label, button, input) {
-    grid-column: 1 / -1;
-}
-.neorain-load-planner-page .lineup-picker select {
-    width: 100%;
+.neorain-load-planner-page .lineup-flight { width: 23%; }
+.neorain-load-planner-page .lineup-destination { width: 16%; }
+.neorain-load-planner-page .lineup-time { width: 19%; }
+.neorain-load-planner-page .lineup-employee { width: 43%; }
+.neorain-load-planner-page .lineup-short-label { display: none; }
+.neorain-load-planner-page [data-lineup-save] {
     min-width: 0;
+    margin: 0;
 }
-.neorain-load-planner-page :is(.neorain-load-planner-readonly small, .neorain-load-planner-contact-summary) {
-    white-space: normal;
+.neorain-load-planner-page [data-lineup-field] {
+    box-sizing: border-box;
+    inline-size: 100%;
+    min-inline-size: 0;
+    min-block-size: calc(var(--operational-row-size) - 2 * var(--operational-row-padding-block));
+    padding: 3px 5px;
+    border: 1px solid rgba(var(--node-rgb), .55);
+    border-radius: 3px;
+    background: #101a27;
+    color: #fff;
+    color-scheme: dark;
+    font: inherit;
+}
+/* Match the shell select rules at this workspace's narrower scope. */
+body.operational-shell-page .neorain-load-planner-page select[data-lineup-field] {
+    color: #fff !important;
+    background-color: #101a27 !important;
+    padding-inline-end: 17px;
+    background-position: calc(100% - 10px) 50%, calc(100% - 6px) 50% !important;
+    background-size: 4px 4px, 4px 4px !important;
+}
+body.operational-shell-page .neorain-load-planner-page select[data-lineup-field] option {
+    color: #fff;
+    background: #101a27;
+}
+.neorain-load-planner-page [data-lineup-field]:focus-visible {
+    outline: 2px solid var(--node-highlight);
+    outline-offset: 1px;
+}
+.neorain-load-planner-page [data-lineup-feedback]:not([hidden]) {
+    display: block;
     overflow-wrap: anywhere;
-}
-.neorain-load-planner-page .lineup-picker { min-width: 0; }
-.neorain-load-planner-page :is(.lineup-picker, .neorain-load-planner-contact-table td) > .form-feedback-field {
-    white-space: normal;
 }
 .neorain-load-planner-page [id^="planner-"] { scroll-margin-top: 95px; }
-.neorain-load-planner-page .neorain-mobile-lineup-cards,
-.neorain-load-planner-page .neorain-mobile-contact-details {
-    display: none;
-}
-@media (max-width: 760px) {
-    .neorain-load-planner-page {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-        box-sizing: border-box;
-        width: 100%;
-        min-width: 0;
-        max-width: 100%;
-        overflow-x: clip;
-    }
-    .neorain-load-planner-page > .neorain-outbound-head { order: 0; }
-    .neorain-load-planner-page > #neorain-master-departures-section { order: 1; }
-    .neorain-load-planner-page > #neorain-current-sort-only-section { order: 2; }
-    .neorain-load-planner-page > .neorain-mobile-contacts-area { order: 3; }
-
-    .neorain-load-planner-page .neorain-load-planner-section,
-    .neorain-load-planner-page .neorain-mobile-contacts-area {
-        box-sizing: border-box;
-        width: 100%;
-        max-width: 100%;
-        min-width: 0;
-        margin: 0;
-    }
-    .neorain-load-planner-page .neorain-load-planner-section > h2 {
-        margin: 0 0 7px;
-        color: var(--node-highlight);
-        font-size: .8rem;
-    }
-    .neorain-load-planner-page .neorain-planner-desktop-table,
-    .neorain-load-planner-page .neorain-mobile-contacts-area > header {
-        display: none;
-    }
-    .neorain-load-planner-page .neorain-mobile-lineup-cards {
-        display: grid;
-        gap: 3px;
-        min-width: 0;
-        max-width: 100%;
-    }
-    .neorain-load-planner-page .neorain-mobile-lineup-card {
-        box-sizing: border-box;
-        min-width: 0;
-        max-width: 100%;
-        border: 1px solid rgba(var(--node-rgb), .32);
-        border-left: 3px solid var(--node-primary);
-        background: #0b1018;
-    }
-    .neorain-load-planner-page .neorain-mobile-lineup-facts {
-        display: grid;
-        grid-template-columns: minmax(0, 1.3fr) minmax(0, .65fr) minmax(0, .82fr) minmax(0, .8fr);
-        gap: 1px;
-        min-width: 0;
-        background: rgba(var(--node-rgb), .15);
-    }
-    .neorain-load-planner-page .neorain-mobile-lineup-facts > div {
-        display: grid;
-        align-content: center;
-        justify-items: center;
-        box-sizing: border-box;
-        min-width: 0;
-        padding: 4px 3px;
-        background: #0b1018;
-        text-align: center;
-    }
-    .neorain-load-planner-page :is(.neorain-mobile-lineup-head, .neorain-mobile-contact-head) {
-        text-align: center;
-        padding-block: 3px;
-        color: var(--node-highlight);
-        font-size: .65rem;
-        font-weight: 800;
-        line-height: 1.2;
-    }
-    .neorain-load-planner-page .neorain-mobile-lineup-facts strong {
-        min-width: 0;
-        max-width: 100%;
-        color: #fff;
-        font-size: .76rem;
-        font-weight: 800;
-        font-variant-numeric: tabular-nums;
-        overflow-wrap: anywhere;
-        line-height: 1.2;
-    }
-    .neorain-load-planner-page .neorain-mobile-lineup-form {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
-        align-items: start;
-        gap: 4px;
-        min-width: 0;
-        margin: 0;
-        padding: 3px 5px;
-        border-top: 1px solid rgba(var(--node-rgb), .18);
-    }
-    .neorain-load-planner-page .neorain-mobile-lineup-form label {
-        display: grid;
-        gap: 4px;
-        min-width: 0;
-        margin: 0;
-    }
-    .neorain-load-planner-page .neorain-mobile-lineup-form select,
-    .neorain-load-planner-page .neorain-mobile-contact-card input {
-        box-sizing: border-box;
-        width: 100%;
-        min-width: 0;
-        max-width: 100%;
-        min-height: 35px;
-        padding: 5px 7px;
-        border: 1px solid rgba(var(--node-rgb), .44);
-        border-radius: 3px;
-        background: #101a27;
-        color: #fff;
-        font-size: .73rem;
-        font-family: inherit;
-        text-overflow: ellipsis;
-        color-scheme: dark;
-    }
-    .neorain-load-planner-page .neorain-mobile-lineup-form button,
-    .neorain-load-planner-page .neorain-mobile-contact-card button {
-        box-sizing: border-box;
-        min-width: 55px;
-        min-height: 35px;
-        margin: 0;
-        padding: 5px 8px;
-        border: 1px solid rgba(var(--node-rgb), .5);
-        border-radius: 3px;
-        background: #101a27;
-        color: var(--node-highlight);
-        font-family: inherit;
-        font-size: .68rem;
-        font-weight: 800;
-        line-height: 1.2;
-        cursor: pointer;
-    }
-    .neorain-load-planner-page .neorain-mobile-lineup-readonly {
-        display: grid;
-        align-content: center;
-        min-height: 35px;
-        min-width: 0;
-        padding: 3px 5px;
-        border-top: 1px solid rgba(var(--node-rgb), .18);
-    }
-    .neorain-load-planner-page .neorain-mobile-lineup-readonly strong {
-        color: #fff;
-        font-size: .74rem;
-        overflow-wrap: anywhere;
-    }
-    .neorain-load-planner-page .neorain-mobile-lineup-empty {
-        margin: 0;
-        padding: 12px;
-        border: 1px solid rgba(var(--node-rgb), .25);
-        color: #fff;
-        font-size: .72rem;
-        background: #0b1018;
-    }
-    .neorain-load-planner-page .neorain-mobile-contacts-area {
-        padding: 0;
-        border: 0;
-        background: transparent;
-    }
-    .neorain-load-planner-page .neorain-mobile-contact-details {
-        display: block;
-        min-width: 0;
-        border: 1px solid rgba(var(--node-rgb), .3);
-        background: #0b1018;
-    }
-    .neorain-load-planner-page .neorain-mobile-contact-details > summary {
-        padding: 11px;
-        color: var(--node-highlight);
-        font-size: .72rem;
-        font-weight: 800;
-        letter-spacing: .06em;
-        cursor: pointer;
-    }
-    .neorain-load-planner-page .neorain-mobile-contact-cards {
-        display: grid;
-        gap: 4px;
-        min-width: 0;
-        padding: 4px;
-        border-top: 1px solid rgba(var(--node-rgb), .24);
-    }
-    .neorain-load-planner-page .neorain-mobile-contact-card {
-        display: grid;
-        align-content: center;
-        gap: 3px;
-        min-width: 0;
-        padding: 3px 5px;
-        border: 1px solid rgba(var(--node-rgb), .2);
-    }
-    .neorain-load-planner-page .neorain-mobile-contact-card > strong {
-        color: #fff;
-        font-size: .73rem;
-        overflow-wrap: anywhere;
-    }
-    .neorain-load-planner-page :is(.neorain-mobile-contact-card form, .neorain-mobile-contact-head) {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(55px, auto);
-        align-items: start;
-        gap: 4px;
-        min-width: 0;
-    }
-    .neorain-load-planner-page .neorain-mobile-contact-card label {
-        display: grid;
-        gap: 4px;
-        min-width: 0;
-    }
-    .neorain-load-planner-page .neorain-mobile-contact-card > p {
-        margin: 0;
-        color: #fff;
-        font-size: .7rem;
-    }
-    .neorain-load-planner-page :is(select, input, button, summary):focus-visible {
-        outline: 2px solid var(--node-highlight);
-        outline-offset: 2px;
-    }
+@media (max-width: 900px) {
+    .neorain-load-planner-page .lineup-workspace { grid-template-columns: minmax(0, 1fr); }
+    .neorain-load-planner-page .lineup-wide-label { display: none; }
+    .neorain-load-planner-page .lineup-short-label { display: inline; }
+    .neorain-load-planner-page .neorain-outbound-table :is(th, td) { padding-inline: 4px; }
 }

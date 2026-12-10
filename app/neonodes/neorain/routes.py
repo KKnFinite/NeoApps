@@ -1066,77 +1066,61 @@ def outbound_late_inclusion():
 def load_planner_lineup():
     page = _neorain_page("neorain.load_planner_lineup")
     access = permission_access(page[2], page[3])
+    autosave = request.method == "POST" and request.accept_mimetypes.best == "application/json"
     if not access["can_view"]:
+        if autosave:
+            return jsonify(ok=False, error="Access denied."), 403
         flash("Access denied.", "error")
         return redirect(url_for("neorain.index"))
 
     gateway = get_current_gateway()
     operation = current_neorain_outbound_operation(gateway)
+
+    def save_error(message, status):
+        if autosave:
+            return jsonify(ok=False, error=str(message), field=getattr(message, "field", None)), status
+        return _render_load_planner_lineup(gateway, operation, access, status_code=status, message=message)
+
     if request.method == "POST":
         if not access["can_edit"]:
             db.session.rollback()
-            return _render_load_planner_lineup(
-                gateway,
-                operation,
-                access,
-                status_code=403,
-                message="Edit access denied.",
-            )
+            return save_error("Edit access denied.", 403)
         is_planner_contact = request.form.get("action") == "save_planner_contact"
+        scope, record_id = _load_planner_feedback_target()
+        if autosave and (
+            request.form.get("gateway_id") != str(gateway.id)
+            or (scope == "current_sort" and request.form.get("operation_id") != str(operation.id if operation else ""))
+        ):
+            return save_error("The Gateway or current Sort changed. Reopen the Lineup before saving.", 409)
         try:
-            if is_planner_contact:
-                saved = _save_neorain_load_planner_contact(gateway)
-            else:
-                saved = _save_load_planner_assignment(gateway, operation)
+            saved = (_save_neorain_load_planner_contact(gateway) if is_planner_contact
+                     else _save_load_planner_assignment(gateway, operation))
+            if autosave:
+                db.session.flush()
+                values = (neorain_load_planner_contact_values(saved) if is_planner_contact
+                          else {"planner_person_id": str(saved.load_planner_person_id or "")})
+                version = entity_version(saved)
             db.session.commit()
         except _LoadPlannerStaleError as exc:
             db.session.rollback()
-            return _render_load_planner_lineup(
-                gateway,
-                operation,
-                access,
-                status_code=409,
-                message=str(exc),
-            )
+            return save_error(exc, 409)
         except (LoadPlannerAssignmentError, ValueError) as exc:
             db.session.rollback()
-            return _render_load_planner_lineup(
-                gateway,
-                operation,
-                access,
-                status_code=400,
-                message=exc,
-            )
+            return save_error(exc, 400)
         except IntegrityError:
             db.session.rollback()
-            return _render_load_planner_lineup(
-                gateway,
-                operation,
-                access,
-                status_code=409,
-                message="The Load Planner assignment or contact changed. Refresh and try again.",
-            )
+            return save_error("The Load Planner assignment or contact changed. Refresh and try again.", 409)
         except Exception as exc:
             db.session.rollback()
             current_app.logger.exception(
                 "NeoRain Load Planner save failed safely: error=%s",
                 type(exc).__name__,
             )
-            return _render_load_planner_lineup(
-                gateway,
-                operation,
-                access,
-                status_code=500,
-                message="The save could not be confirmed. Check the current assignment or contact before retrying.",
-            )
-        scope, record_id = _load_planner_feedback_target()
-        message = ("LOAD PLANNER CONTACT SAVED." if is_planner_contact else
-                   f"LOAD PLANNER ASSIGNMENT SAVED FOR {saved.flight_number}.")
-        flash_form_feedback(f"load-planner:{scope}:{record_id}", message)
-        view = "mobile" if request.form.get("return_view") == "mobile" else "desktop"
+            return save_error("The save could not be confirmed. Check the current assignment or contact before retrying.", 500)
+        if autosave:
+            return jsonify(ok=True, version=version, values=values)
         return redirect(url_for("neorain.load_planner_lineup",
-            open_contacts=1 if is_planner_contact and view == "mobile" else None,
-            _anchor=f"planner-{view}-{scope}-{record_id}"))
+            open_contacts=1 if is_planner_contact else None, _anchor=f"planner-{scope}-{record_id}"))
 
     return _render_load_planner_lineup(gateway, operation, access)
 

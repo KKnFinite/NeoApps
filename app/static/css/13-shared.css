@@ -4132,3 +4132,5 @@ body.blueprint-neosektor.neosektor-live-counts-page .neosektor-live-shell > .cou
 }
 tr.operational-row { height: var(--operational-row-size); }
 .operational-row--two-lines { --operational-row-size: 56px; }
+/* Read-only data views stay compact and grow with their content. */
+.operational-data-row { --operational-row-padding-block: 1px; }

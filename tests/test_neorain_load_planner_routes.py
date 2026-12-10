@@ -100,56 +100,60 @@ class NeoRainLoadPlannerRoutesTest(unittest.TestCase):
                 self.assertEqual(response.status_code, 302)
                 self.assertEqual(NeoScorpionSortAssetState.query.one().revision, revision)
 
-    def test_mobile_lineup_renders_five_requested_facts_and_preserves_save_forms(self):
+    def test_lineup_renders_shared_rows_and_separate_contacts(self):
         self.master.load_planner_person_id = self.eligible.id
         self.manual.load_planner_person_id = self.eligible.id
-        db.session.add(
-            NeoRainLoadPlannerContact(
-                gateway_id=self.gateway.id,
-                staffing_person_id=self.eligible.id,
-                extension="4101",
-                radio_channel="OPS",
-            )
-        )
+        self.manual.eta_datetime_utc = datetime(2026, 8, 18, 7, 45)
+        self.manual.timezone = "America/Chicago"
+        db.session.add(NeoRainLoadPlannerContact(
+            gateway_id=self.gateway.id, staffing_person_id=self.eligible.id, extension="4101", radio_channel="OPS"))
         db.session.commit()
         self._login(self._user("mobile_lineup_editor", "operator"))
         with self._current_operation(self.operation):
             response = self.client.get("/neorain/load-planner-lineup")
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
-        self.assertIn('class="neorain-outbound-shell neorain-load-planner-page"', html)
-        self.assertIn("neorain-mobile-lineup-facts", html)
-        self.assertIn("<span>FLIGHT #</span>", html)
-        self.assertIn("<span>DEST</span>", html)
-        self.assertIn("<span>STD/ETD</span>", html)
-        self.assertIn("<span>EXT / RADIO</span>", html)
-        self.assertIn("<strong>4101 / OPS</strong>", html)
-        self.assertIn('data-lineup-scope="master"', html)
-        self.assertIn('data-lineup-scope="current_sort"', html)
-        self.assertIn('id="mobile-load-planner-master-', html)
-        self.assertIn('id="mobile-load-planner-current_sort-', html)
+        self.assertEqual(html.count('data-lineup-scope="master"'), 1)
+        self.assertEqual(html.count('data-lineup-scope="current_sort"'), 1)
+        self.assertIn('aria-label="ETD 02:45"', html)
+        self.assertIn('aria-label="STD ', html)
         self.assertIn('name="assignment_scope" value="master"', html)
         self.assertIn('name="assignment_scope" value="current_sort"', html)
         self.assertIn('name="expected_version"', html)
-        self.assertIn('name="planner_person_id"', html)
-        self.assertIn("neorain-mobile-contact-details", html)
-        self.assertIn('id="mobile-load-planner-extension-', html)
-        self.assertIn('name="radio_channel"', html)
-        from tests.presentation_contracts import asset_source
-        css=asset_source(self,response,'css/neorain_csp_load_planner_lineup.css',tag='link')
-        self.assertIn('overflow-x: clip;',css)
-        self.assertIn('grid-template-columns: minmax(0, 1.3fr)',css)
+        self.assertIn('data-lineup-field data-saved-value="4101"', html)
+        self.assertIn('data-lineup-field data-saved-value="OPS"', html)
+        self.assertNotIn(">SAVE</button>", html)
+        self.assertNotIn("EXT / RADIO", html)
 
         self.client.get("/logout")
         self._login(self._user("mobile_lineup_viewer", "watcher"))
         with self._current_operation(self.operation):
             readonly = self.client.get("/neorain/load-planner-lineup")
         self.assertEqual(readonly.status_code, 200)
-        viewer_html = readonly.get_data(as_text=True)
-        self.assertIn("neorain-mobile-lineup-readonly", viewer_html)
-        self.assertNotIn('id="mobile-load-planner-master-', viewer_html)
-        self.assertNotIn('name="assignment_scope"', viewer_html)
-        self.assertNotIn('name="action" value="save_planner_contact"', viewer_html)
+        self.assertNotIn(b"data-lineup-field", readonly.data)
+        self.assertNotIn(b"name=\"assignment_scope\"", readonly.data)
+
+    def test_autosave_uses_committed_versions_and_rejects_other_gateway_or_sort(self):
+        self._login(self._user("lineup_autosave", "operator"))
+        url = "/neorain/load-planner-lineup"
+        headers = {"Accept": "application/json"}
+        form = dict(gateway_id=self.gateway.id, operation_id=self.operation.id,
+                    assignment_scope="current_sort", departure_id=self.manual.id,
+                    planner_person_id=self.eligible.id, expected_version=entity_version(self.manual))
+        with self._current_operation(self.operation):
+            for scope in (dict(gateway_id=0), dict(operation_id=0)):
+                rejected = self.client.post(url, headers=headers, data=dict(form, **scope))
+                self.assertEqual(rejected.status_code, 409)
+            saved = self.client.post(url, headers=headers, data=form)
+            self.assertEqual(saved.status_code, 200)
+            self.assertEqual(saved.json["values"], {"planner_person_id": str(self.eligible.id)})
+            self.assertNotEqual(saved.json["version"], form["expected_version"])
+            self.assertEqual(self.client.post(url, headers=headers, data=form).status_code, 409)
+            cleared = self.client.post(url, headers=headers, data=dict(
+                form, expected_version=saved.json["version"], planner_person_id=""))
+            self.assertEqual(cleared.json["values"], {"planner_person_id": ""})
+        db.session.expire_all()
+        self.assertIsNone(self.manual.load_planner_person_id)
 
     def test_master_section_renders_and_saves_without_a_current_sort(self):
         editor = self._user("load_planner_editor", "operator")
@@ -164,9 +168,9 @@ class NeoRainLoadPlannerRoutesTest(unittest.TestCase):
             )
 
         self.assertEqual(initial.status_code, 200)
-        self.assertIn(b"MASTER DEPARTURES", initial.data)
+        self.assertIn(b"Master Departures", initial.data)
         self.assertIn(b"5X100", initial.data)
-        self.assertIn(b"CURRENT SORT ONLY", initial.data)
+        self.assertIn(b"Current Sort Only", initial.data)
         self.assertEqual(response.status_code, 302)
         db.session.expire_all()
         self.assertEqual(
@@ -218,7 +222,7 @@ class NeoRainLoadPlannerRoutesTest(unittest.TestCase):
 
         self.assertEqual(page.status_code, 200)
         self.assertIn(b"UNASSIGNED", page.data)
-        self.assertNotIn(b"neorain-load-planner-form", page.data)
+        self.assertNotIn(b"data-lineup-save", page.data)
         self.assertEqual(denied.status_code, 403)
         db.session.expire_all()
         self.assertIsNone(db.session.get(SortDateMission, self.manual.id).load_planner_person_id)
