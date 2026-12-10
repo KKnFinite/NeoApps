@@ -9,10 +9,16 @@
     function initializeDispatchRowHeight(scope) {
         const panel = scope.matches?.('[data-mission-row-height-percent]')
             ? scope : scope.querySelector('[data-mission-row-height-percent]');
-        const value = Number(panel?.dataset.missionRowHeightPercent || 100);
-        if (panel && Number.isInteger(value) && value >= 75 && value <= 150) {
-            // CSSOM updates are allowed by CSP; HTML style attributes are not.
-            panel.style.setProperty('--dispatch-row-height-scale', String(value / 100));
+        if (!panel) return;
+        const legacy = Number(panel.dataset.missionRowHeightPercent || 100);
+        const shared = Number(panel.dataset.sharedRowHeightPercent || legacy);
+        // Keep the legacy CSS value available to tabs that predate the release.
+        for (const [property, value] of [
+            ['--dispatch-row-height-scale', legacy],
+            ['--dispatch-shared-row-height-scale', shared],
+        ]) {
+            const percent = Number.isInteger(value) && value >= 75 && value <= 150 ? value : 100;
+            panel.style.setProperty(property, String(percent / 100));
         }
     }
 
@@ -1003,12 +1009,17 @@
                 });
             }
             currentPreferences.dataset.readyAssignmentPulse = nextPreferences.dataset.readyAssignmentPulse;
-            const percent = Number(nextPreferences.dataset.missionRowHeightPercent || 100);
-            const height = Number.isInteger(percent) && percent >= 75 && percent <= 150 ? percent : 100;
-            rowHeightChanged = currentPreferences.dataset.missionRowHeightPercent !== String(height);
+            const legacy = nextPreferences.dataset.missionRowHeightPercent || "100";
+            const shared = nextPreferences.dataset.sharedRowHeightPercent || legacy;
+            const density = nextPreferences.dataset.dispatchDensity || "shared";
+            rowHeightChanged = currentPreferences.dataset.missionRowHeightPercent !== legacy
+                || currentPreferences.dataset.sharedRowHeightPercent !== shared
+                || currentPreferences.dataset.dispatchDensity !== density;
             if (rowHeightChanged) {
-                currentPreferences.dataset.missionRowHeightPercent = String(height);
-                currentPreferences.style.setProperty('--dispatch-row-height-scale', String(height / 100));
+                currentPreferences.dataset.dispatchDensity = density;
+                currentPreferences.dataset.missionRowHeightPercent = legacy;
+                currentPreferences.dataset.sharedRowHeightPercent = shared;
+                initializeDispatchRowHeight(currentPreferences);
             }
         }
         let regrouped = false;

@@ -165,6 +165,34 @@ class NeoRainOperationalRefinementsTest(unittest.TestCase):
                     assert_geometry()
                     panels.screenshot(path=fixture.evidence / f"flight-data-178-{engine}.png")
 
+                    if width >= 901:
+                        for path in ("/neorain/inbound", "/neorain/outbound", "/neorain/load-planner-lineup"):
+                            fixture().ready(page, path)
+                            row = page.locator(".operational-density tr.operational-row:visible").first
+                            summary = page.locator(".neorain-flight-data tbody tr").first
+                            for viewport in (1280, 1440, 1920):
+                                page.set_viewport_size({"width": viewport, "height": 900})
+                                expect(row.locator("td").first).to_have_css("font-size", "12px")
+                                self.assertGreaterEqual(row.bounding_box()["height"], 36)
+                                has_summary = bool(summary.count())
+                                if has_summary:
+                                    self.assertGreaterEqual(summary.bounding_box()["height"], 17)
+                                page.locator("[data-operational-board-toggle]:visible").click()
+                                expect(row.locator("td").first).to_have_css("font-size", "14px")
+                                self.assertGreaterEqual(row.bounding_box()["height"], 40)
+                                if has_summary:
+                                    self.assertGreaterEqual(summary.bounding_box()["height"], 22)
+                                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"))
+                                page.locator("[aria-label='Exit Board View']").click()
+                            row.evaluate("r => r.classList.add('operational-row--three-lines')")
+                            self.assertGreaterEqual(row.bounding_box()["height"], 76)
+                            page.locator("[data-operational-board-toggle]:visible").click()
+                            self.assertGreaterEqual(row.bounding_box()["height"], 80)
+                            page.locator("[aria-label='Exit Board View']").click()
+                    else:
+                        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"))
+
+
     def test_board_columns_share_center_axes_at_monitor_and_tv_widths(self):
         from app.services.neorain_delay_info import add_neorain_delay_info
 

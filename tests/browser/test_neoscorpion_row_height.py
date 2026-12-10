@@ -1,5 +1,6 @@
 """Real shared sizing changes, unchanged secondary rows and natural expansion."""
 from datetime import date, datetime, timedelta
+from time import time as epoch_time
 import unittest
 from unittest.mock import patch
 from playwright.sync_api import expect
@@ -9,6 +10,7 @@ from app.models import (User, SortDateOperation, SortDateMission, SortDateParkin
 from app.services.access_control import ensure_default_gateway_and_nodes, backfill_default_gateway_node_roles
 from app.services.password_policy import set_user_password
 from tests.browser import test_mobile_drawer as fixtures
+from tests.browser.test_neoscorpion_number_alignment import MEASURE
 
 
 class RowHeightBrowserTest(unittest.TestCase):
@@ -29,7 +31,7 @@ class RowHeightBrowserTest(unittest.TestCase):
                 op=SortDateOperation(gateway_id=g.id,gateway_code=g.code,generated_by_user_id=admin.id,
                     sort_date=date.today(),sort_name='night',window_minutes=60)
                 db.session.add(op);db.session.flush();oid=op.id;ids=[]
-                db.session.add(NeoScorpionSettings(gateway_id=g.id))
+                db.session.add(NeoScorpionSettings(gateway_id=g.id, mission_row_height_percent=75))
                 for i in range(6):
                     tail=f'N{491+i}UP';state=('arrived','on_ground','scheduled')[i%3]
                     m=SortDateMission(sort_date_operation_id=oid,sort_date=op.sort_date,gateway_code=g.code,
@@ -53,8 +55,11 @@ class RowHeightBrowserTest(unittest.TestCase):
                         eta_datetime_utc=datetime.utcnow()-timedelta(hours=1),
                         actual_block_in_datetime_utc=datetime.utcnow()-timedelta(minutes=30) if state=='arrived' else None))
                 db.session.commit()
+            now_ms = int(epoch_time() * 1000)
             with patch('app.services.neoscorpion.current_existing_operational_sort_operations',
-                       side_effect=lambda gateway,now=None:[db.session.get(SortDateOperation,oid)]):
+                       side_effect=lambda gateway,now=None:[db.session.get(SortDateOperation,oid)]), patch(
+                           'app.services.gateway_matrix.physical_poll_windows',
+                           return_value=[[now_ms - 60_000, now_ms + 600_000]]):
                 browser=getattr(F.pw,engine).launch();errors=[]
                 normal=browser.new_context(viewport={'width':1440,'height':900})
                 board=browser.new_context(viewport={'width':1920,'height':1080})
@@ -68,37 +73,52 @@ class RowHeightBrowserTest(unittest.TestCase):
                 row=lambda i,p=page:p.locator(f'.neoscorpion-dispatch-primary-row[data-dispatch-mission-id="{ids[i]}"]')
                 row(0).locator('[data-neoscorpion-dispatch-details]').click()
                 detail=page.locator('#'+row(0).locator('[data-neoscorpion-dispatch-details]').get_attribute('aria-controls'))
+                detail.locator('details[data-console-section="tail-notes"] summary').click()
+                history = detail.locator('details[data-console-section="history"]')
+                expect(history).to_be_visible()
                 draft=detail.locator('[data-tail-note-form] textarea');draft.fill('Preserve the Dispatcher draft during shared sizing changes')
                 F().ready(settings,'/neoscorpion/settings')
                 control=settings.locator('[name="mission_row_height_percent"]')
-                expect(control).to_have_value('100')
-                expect(control.locator('option[value="100"]')).to_contain_text('Restore Default')
-                for value in ('75','115','150','85','100'):
+                expect(control).to_have_value('75')
+                expect(control.locator('option[value="100"]')).to_contain_text('76 / 80 / 55 px')
+                fonts = []
+                for p in (page, other):
+                    fonts.append(row(0, p).locator('.neoscorpion-dispatch-flight > strong').evaluate(
+                        'e => [getComputedStyle(e).fontSize, getComputedStyle(e).fontWeight]'))
+                    self.assertAlmostEqual(row(0, p).bounding_box()['height'], 73.5, delta=1)
+                page.set_viewport_size({'width':390,'height':844})
+                mobile_before = row(0).bounding_box()['height']
+                mobile_font = row(0).locator('.neoscorpion-dispatch-flight > strong').evaluate(
+                    'e => [getComputedStyle(e).fontSize, getComputedStyle(e).fontWeight]')
+                for value in ('100','75','115','150','130','85','100'):
                     page.set_viewport_size({'width':1440,'height':900})
                     other.set_viewport_size({'width':1920,'height':1080})
                     draft.focus()
                     detail_height=detail.bounding_box()['height']
-                    history_height=page.locator('[data-cycle-history]').bounding_box()['height']
+                    history_height=history.bounding_box()['height']
                     control.select_option(value)
                     control.locator('xpath=ancestor::form').get_by_role('button',name='Save Settings',exact=True).click()
                     expect(control).to_have_value(value)
                     for p in (page,other):
-                        expect(p.locator('[data-dispatch-preferences]')).to_have_attribute('data-mission-row-height-percent',value,timeout=12000)
+                        expect(p.locator('[data-dispatch-preferences]')).to_have_attribute('data-shared-row-height-percent',value,timeout=12000)
                         expect(p.locator('[data-dispatch-preferences]')).to_have_attribute('data-ready-assignment-pulse','1')
                     if value=='150':
                         other.reload()
-                        expect(other.locator('[data-dispatch-preferences]')).to_have_attribute('data-mission-row-height-percent','150')
+                        expect(other.locator('[data-dispatch-preferences]')).to_have_attribute('data-shared-row-height-percent','150')
                     expect(draft).to_have_value('Preserve the Dispatcher draft during shared sizing changes')
                     expect(draft).to_be_focused()
                     self.assertAlmostEqual(detail.bounding_box()['height'],detail_height,delta=1)
-                    self.assertAlmostEqual(page.locator('[data-cycle-history]').bounding_box()['height'],history_height,delta=1)
-                    for p,desktop_width in ((page,1440),(other,1920)):
+                    self.assertAlmostEqual(history.bounding_box()['height'],history_height,delta=1)
+                    for index, (p,desktop_width) in enumerate(((page,1440),(other,1920))):
                         for width,height in ((desktop_width,900),(390,844),(375,568)):
                             p.set_viewport_size({'width':width,'height':height})
-                            target=(73 if width<761 else 98)*int(value)/100
+                            target=(54.75 if width<761 else (80 if index else 76))*int(value)/100
                             heights=[row(i,p).bounding_box()['height'] for i in range(3)]
                             self.assertTrue(all(h>=target-1 for h in heights),(value,width,heights,target))
-                            self.assertLessEqual(max(heights)-min(heights),1,(value,width,heights))
+                            if width >= 761:
+                                numeric = p.locator('.neoscorpion-dispatch-primary-row').evaluate_all(MEASURE)
+                                for cells in (result['values'] for result in numeric):
+                                    self.assertAlmostEqual(cells[0]['baseline'], cells[1]['baseline'], delta=1)
                             self.assertFalse(p.evaluate('document.documentElement.scrollWidth>innerWidth+1'))
                             for i,color in ((0,'rgb(143, 255, 168)'),(1,'rgb(255, 240, 176)')):
                                 self.assertEqual(row(i,p).locator('.neoscorpion-dispatch-flight > strong').evaluate('e=>getComputedStyle(e).color'),color)
@@ -109,13 +129,23 @@ class RowHeightBrowserTest(unittest.TestCase):
                                 return [...r.querySelectorAll('td > strong,td > small,input,select,button')].filter(e=>e.getClientRects().length)
                                     .every(e=>{const b=e.getBoundingClientRect();return b.top>=box.top-1&&b.bottom<=box.bottom+1;});
                             }"""),(value,width))
-                            if value=='100':self.assertAlmostEqual(heights[0],73 if width<761 else 98,delta=1)
+                            font = row(0, p).locator('.neoscorpion-dispatch-flight > strong').evaluate(
+                                'e => [getComputedStyle(e).fontSize, getComputedStyle(e).fontWeight]')
+                            self.assertEqual(font, mobile_font if width < 761 else fonts[index])
+                            if value == '100':
+                                if width == 390:
+                                    self.assertAlmostEqual(heights[0], mobile_before, delta=1)
+                                elif width >= 761:
+                                    self.assertAlmostEqual(heights[0], target, delta=1)
                             if value in ('75','150'):
                                 row(0,p).scroll_into_view_if_needed()
                                 p.screenshot(path=str(F.evidence/f'row-height-{engine}-{"board" if p==other else "normal"}-{value}-{width}.png'))
                 page.set_viewport_size({'width':1440,'height':900})
                 # Native table sizing is a minimum: genuine longer operational
                 # information may grow a row instead of being clipped/hidden.
+                with F.app.app_context():
+                    stored = NeoScorpionSettings.query.one()
+                    self.assertEqual((stored.mission_row_height_percent, stored.mission_row_height_shared_percent), (75, 100))
                 note=row(1).locator('[data-fuel-status-secondary]');before=row(1).bounding_box()['height']
                 previous=note.inner_text()
                 note.evaluate("e=>e.textContent='HOLD — REQUIRED AIRCRAFT FUEL VERIFICATION AND DISPATCHER REVIEW BEFORE RESUMING THIS PHYSICAL VISIT'")
@@ -123,7 +153,14 @@ class RowHeightBrowserTest(unittest.TestCase):
                 self.assertLessEqual(note.bounding_box()['y']+note.bounding_box()['height'],row(1).bounding_box()['y']+row(1).bounding_box()['height'])
                 note.evaluate('(e,text)=>e.textContent=text',previous)
                 other.reload()
-                expect(other.locator('[data-dispatch-preferences]')).to_have_attribute('data-mission-row-height-percent','100')
+                expect(other.locator('[data-dispatch-preferences]')).to_have_attribute('data-shared-row-height-percent','100')
+                personal = normal.new_page()
+                personal.set_viewport_size({'width':390,'height':844})
+                for path, marker in (('/neoscorpion/fueler', '.neoscorpion-fueler-screen'),
+                                     ('/neoscorpion/truck-driver', '[data-truck-driver]')):
+                    F().ready(personal, path)
+                    expect(personal.locator(marker)).to_be_visible()
+                    expect(personal.locator('.operational-density, [data-shared-row-height-percent]')).to_have_count(0)
                 self.assertEqual(errors,[])
         finally:
             if browser:browser.close()

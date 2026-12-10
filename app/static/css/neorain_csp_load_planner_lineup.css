@@ -88,3 +88,9 @@ body.operational-shell-page .neorain-load-planner-page select[data-lineup-field]
     .neorain-load-planner-page .lineup-short-label { display: inline; }
     .neorain-load-planner-page .neorain-outbound-table :is(th, td) { padding-inline: 4px; }
 }
+
+@media (min-width: 901px) {
+    .neorain-load-planner-page .operational-row > td {
+        font-size: var(--operational-row-font);
+    }
+}

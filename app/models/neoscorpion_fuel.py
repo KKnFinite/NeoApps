@@ -830,6 +830,8 @@ class NeoScorpionSettings(db.Model):
     mission_row_height_percent = db.Column(
         db.Integer, nullable=False, default=100, server_default="100"
     )
+    # The converted RFD preference is separate so a rollback reads its original 75%.
+    mission_row_height_shared_percent = db.Column(db.Integer, nullable=True)
     fob_difference_threshold_lbs = db.Column(db.Integer, nullable=True)
     tf_vs_estimated_threshold_lbs = db.Column(db.Integer, nullable=True)
     assignment_setup_minutes = db.Column(db.Numeric(8, 2), nullable=True)
