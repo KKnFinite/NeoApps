@@ -28,7 +28,7 @@ def serializer():
 
 def mission_state(operation, mission):
     from app.services import neoscorpion as fuel
-    aircraft = fuel.detailed_aircraft_type_for_tail(mission.assigned_tail_number)
+    aircraft = fuel.mission_aircraft_model(mission)
     limits = fuel._effective_aircraft_fuel_configuration(operation.gateway_id)[1]
     return dict(operation_id=operation.id, mission_id=mission.id, gateway_id=operation.gateway_id,
         tail=fuel._normalize_tail(mission.assigned_tail_number), version=entity_version(mission),
@@ -70,7 +70,8 @@ def _locked_scope(gateway, mission_id):
         raise DirectEntryConflict('No current sort is available. Draft retained.')
     operation, state = lock_nightly_asset_scope_for_mutation(operation)
     mission = SortDateMission.query.filter_by(id=mission_id, sort_date_operation_id=operation.id,
-        mission_type='departure', master_retirement=None).populate_existing().with_for_update().first()
+        mission_type='departure', master_retirement=None).options(fuel.mission_aircraft_state_option()
+        ).populate_existing().with_for_update(of=SortDateMission).first()
     if not mission:
         raise DirectEntryConflict('Mission is not in the current gateway/sort. Draft retained.')
     return operation, state, mission
@@ -94,8 +95,8 @@ def history_assignment_ids(assignments):
 def parse_entry(gateway, operation, mission, form, now):
     transfer = parse_transfer_fuel_gallons(form.get('transfer_fuel_gallons'))
     from app.services import neoscorpion as fuel
-    layout = fuel.tank_layout_for_tail(mission.assigned_tail_number)
-    aircraft = fuel.detailed_aircraft_type_for_tail(mission.assigned_tail_number)
+    layout = fuel.mission_tank_layout(mission)
+    aircraft = fuel.mission_aircraft_model(mission)
     if not mission.assigned_tail_number or not layout:
         raise ValueError('A real aircraft tail with a configured tank layout is required.')
     codes = {code for code, _ in layout}

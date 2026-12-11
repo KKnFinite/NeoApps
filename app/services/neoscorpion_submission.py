@@ -44,7 +44,7 @@ def invalidate(work, _seen=None):
 def state(assignment, mission, work, tanks, *, on_trusted):
     from app.services import neoscorpion as fuel
     problem=''
-    layout=fuel.tank_layout_for_tail(mission.assigned_tail_number)
+    layout=fuel.mission_tank_layout(mission, work)
     by_code={t.tank_code:t for t in tanks}
     if not assignment or not assignment.assigned_fueler_user_id:
         problem='Assign a Fueler first.'

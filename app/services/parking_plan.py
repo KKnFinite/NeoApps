@@ -13,7 +13,7 @@ from app.models import (
     SortDateTailState,
     SortTimelineSettings,
 )
-from app.services.flight_rules import derive_aircraft_type_from_tail_number
+from app.services.flight_rules import aircraft_family, classify_tail_state, resolve_aircraft_type_for_tail_state
 from app.services.gateway_matrix import (
     current_gateway_local_datetime,
     current_operations_for_gateway,
@@ -211,19 +211,16 @@ class ParkingPlanOperationalStateBundle:
         tail = _normalize_tail(tail_number)
         tail_state = self.tail_states_by_tail.get(tail)
         if tail_state is None and create:
-            tail_state = SortDateTailState(
-                sort_date=self.operation.sort_date,
-                gateway_code=self.operation.gateway_code,
-                sort_name=self.operation.sort_name,
-                tail_number=tail,
-                aircraft_type_source="unknown",
-                operational_status=TAIL_STATUS_NORMAL,
-                is_out_of_service=False,
-            )
-            db.session.add(tail_state)
+            from app.services.sort_date_operations import new_sort_tail_state
+            tail_state = new_sort_tail_state(self.operation, tail)
             self.tail_states.append(tail_state)
             self.tail_states_by_tail[tail] = tail_state
             self._tail_rows = None
+        elif create and not (self.operation.archived_at_utc or self.operation.locked_at_utc):
+            previous = tail_state.aircraft_type
+            classify_tail_state(tail_state)
+            if previous != tail_state.aircraft_type:
+                self._tail_rows = None
         return tail_state
 
     def current_tail_assets(self):
@@ -483,7 +480,7 @@ def _tail_rows_from_bundle(bundle):
         )
         departure_local = _departure_local(departure)
         ground_minutes = _ground_minutes(block_in_local, departure_local)
-        aircraft_type = _aircraft_type_for_tail(tail, arrival, departure, tail_state)
+        aircraft_type = _aircraft_type_for_tail(tail_state)
         quick_turn = _is_quick_turn(aircraft_type, ground_minutes)
         operational_status = tail_operational_status(
             tail_state,
@@ -612,6 +609,8 @@ def assign_tail_to_lane(
     if tail_number not in bundle.current_tail_assets():
         raise ParkingPlanError(f"{tail_number or 'Tail'} is not in the current sort.")
 
+    if not (operation.archived_at_utc or operation.locked_at_utc):
+        bundle.tail_state_for_tail(tail_number, create=True)
     assignment = (
         source_assignment
         if source_assignment is not None
@@ -933,7 +932,7 @@ def ensure_hot_departure_mission(
 
     from app.services.sort_date_operations import create_default_crew_assignments_for_mission
 
-    aircraft_type = derive_aircraft_type_from_tail_number(tail_number)
+    aircraft_type = resolve_aircraft_type_for_tail_state(bundle.tail_state_for_tail(tail_number, create=True))
     create_default_crew_assignments_for_mission(mission, aircraft_type)
     bundle.missions.append(mission)
     bundle.reindex()
@@ -1056,7 +1055,7 @@ def create_standalone_spare(
     if _mission_count_for_tail(operation, tail_number, "departure"):
         raise ParkingPlanError("A tail with a departure mission cannot be marked SPARE.")
 
-    tail_state = _tail_state_for_operation(operation, tail_number, create=True)
+    tail_state = _tail_state_for_operation(operation, tail_number, create=True, manual_type=aircraft_type)
     tail_state.aircraft_type = aircraft_type
     tail_state.aircraft_type_source = "manual"
     tail_state.operational_status = TAIL_STATUS_SPARE
@@ -1095,9 +1094,10 @@ def clear_tail_spare(operation, tail_number, user=None):
     return tail_state
 
 
-def clear_spare_for_departure(operation, tail_number, user=None):
+def clear_spare_for_departure(operation, tail_number, user=None, *, tail_state=None):
     tail_number = _normalize_tail(tail_number)
-    tail_state = _tail_state_for_operation(operation, tail_number)
+    if tail_state is None:
+        tail_state = _tail_state_for_operation(operation, tail_number)
     if not tail_state or normalize_tail_operational_status(
         getattr(tail_state, "operational_status", None)
     ) != TAIL_STATUS_SPARE:
@@ -1533,7 +1533,7 @@ def _spare_tail_state_numbers(operation):
     }
 
 
-def _tail_state_for_operation(operation, tail_number, create=False):
+def _tail_state_for_operation(operation, tail_number, create=False, *, manual_type=None):
     tail_number = _normalize_tail(tail_number)
     tail_state = SortDateTailState.query.filter_by(
         sort_date=operation.sort_date,
@@ -1542,16 +1542,8 @@ def _tail_state_for_operation(operation, tail_number, create=False):
         tail_number=tail_number,
     ).first()
     if not tail_state and create:
-        tail_state = SortDateTailState(
-            sort_date=operation.sort_date,
-            gateway_code=operation.gateway_code,
-            sort_name=operation.sort_name,
-            tail_number=tail_number,
-            aircraft_type_source="unknown",
-            operational_status=TAIL_STATUS_NORMAL,
-            is_out_of_service=False,
-        )
-        db.session.add(tail_state)
+        from app.services.sort_date_operations import new_sort_tail_state
+        tail_state = new_sort_tail_state(operation, tail_number, manual_type=manual_type)
     return tail_state
 
 
@@ -1748,18 +1740,8 @@ def _ground_minutes(block_in_local, departure_local):
     return int((departure - block_in_local).total_seconds() // 60)
 
 
-def _aircraft_type_for_tail(tail, arrival, departure, tail_state):
-    for value in (
-        getattr(departure, "api_aircraft_model", None),
-        getattr(arrival, "api_aircraft_model", None),
-        getattr(tail_state, "aircraft_type", None),
-        derive_aircraft_type_from_tail_number(tail),
-    ):
-        normalized = _normalize_aircraft_type(value)
-        if normalized:
-            return normalized
-    return ""
-
+def _aircraft_type_for_tail(tail_state):
+    return _normalize_aircraft_type(aircraft_family(resolve_aircraft_type_for_tail_state(tail_state)))
 
 def _normalize_aircraft_type(value):
     text = str(value or "").strip().upper()

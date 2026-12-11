@@ -218,8 +218,8 @@ def _reconcile_operation(master, previous, operation, *, linked=None):
     mission = _build_mission_from_master(operation, master, operation.sort_date)
     db.session.add(mission)
     db.session.flush()
-    tail = ensure_tail_state_for_mission(mission)
-    create_default_crew_assignments_for_mission(mission, tail.aircraft_type if tail else "unknown")
+    tail = ensure_tail_state_for_mission(mission, operation=operation)
+    create_default_crew_assignments_for_mission(mission, tail.aircraft_type if tail else master.aircraft_type)
     return True
 
 

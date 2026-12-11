@@ -15,7 +15,7 @@ from app.models import (
 )
 from app.services.flight_rules import (
     default_required_crew_sections,
-    derive_aircraft_type_from_tail_number,
+    classify_tail_state,
 )
 from app.services.mission_identity import flight_identity
 from app.services.night_sorting import sort_datetime_for_local_time
@@ -102,8 +102,8 @@ def generate_sort_date_operation_from_master(
         db.session.add(mission)
         db.session.flush()
 
-        tail_state = ensure_tail_state_for_mission(mission)
-        aircraft_type = tail_state.aircraft_type if tail_state else "unknown"
+        tail_state = ensure_tail_state_for_mission(mission, operation=operation)
+        aircraft_type = tail_state.aircraft_type if tail_state else master_row.aircraft_type
         create_default_crew_assignments_for_mission(mission, aircraft_type)
 
     db.session.commit()
@@ -165,8 +165,8 @@ def sync_sort_operation_with_master(operation):
         db.session.add(mission)
         db.session.flush()
 
-        tail_state = ensure_tail_state_for_mission(mission)
-        aircraft_type = tail_state.aircraft_type if tail_state else "unknown"
+        tail_state = ensure_tail_state_for_mission(mission, operation=operation)
+        aircraft_type = tail_state.aircraft_type if tail_state else master_row.aircraft_type
         create_default_crew_assignments_for_mission(mission, aircraft_type)
         existing_flight_numbers.add(flight_identity(mission.flight_number))
         added.append(mission)
@@ -207,51 +207,75 @@ def parse_active_days(active_days):
     }
 
 
-def ensure_tail_state_for_mission(mission, parking_position=None, *, state_cache=None, flush=True):
-    if not mission.assigned_tail_number:
-        return None
+def new_sort_tail_state(scope, tail_number, *, api_model=None, manual_type=None):
+    tail_state = SortDateTailState(
+        sort_date=scope.sort_date, gateway_code=scope.gateway_code, sort_name=scope.sort_name,
+        tail_number=tail_number, operational_status="normal",
+    )
+    db.session.add(tail_state)
+    if manual_type:
+        tail_state.aircraft_type = manual_type
+        tail_state.aircraft_type_source = "manual"
+        return tail_state
+    return classify_tail_state(tail_state, api_model=api_model)
 
-    mission.assigned_tail_number = mission.assigned_tail_number.strip().upper()
-    key = (mission.sort_date, mission.gateway_code, mission.sort_name, mission.assigned_tail_number)
+
+def ensure_tail_state_for_mission(mission, parking_position=None, *, state_cache=None, flush=True,
+                                  api_model=None, operation=None):
+    tail = str(mission.assigned_tail_number or "").strip().upper()
+    if not tail:
+        return None
+    if mission.assigned_tail_number != tail:
+        mission.assigned_tail_number = tail
+    key = (mission.sort_date, mission.gateway_code, mission.sort_name, tail)
     if state_cache is None:
         tail_state = SortDateTailState.query.filter_by(
-            sort_date=mission.sort_date,
-            gateway_code=mission.gateway_code,
-            sort_name=mission.sort_name,
-            tail_number=mission.assigned_tail_number,
+            sort_date=mission.sort_date, gateway_code=mission.gateway_code, sort_name=mission.sort_name,
+            tail_number=tail,
         ).first()
     else:
         tail_state = state_cache.get(key)
 
-    if not tail_state:
-        tail_state = SortDateTailState(
-            sort_date=mission.sort_date,
-            gateway_code=mission.gateway_code,
-            sort_name=mission.sort_name,
-            tail_number=mission.assigned_tail_number,
-            operational_status="normal",
-        )
-        db.session.add(tail_state)
+    if operation is not None and (operation.archived_at_utc or operation.locked_at_utc):
+        return tail_state
+
+    if tail_state is None:
+        tail_state = new_sort_tail_state(mission, tail, api_model=api_model)
         if state_cache is not None:
             state_cache[key] = tail_state
+    else:
+        # Existing callers already fence their write scopes. Only repair legacy
+        # classification when the live operation is available to confirm it.
+        repair = operation is not None
+        classify_tail_state(tail_state, api_model=api_model, repair_legacy=repair)
 
-    if tail_state.aircraft_type_source != "manual":
-        aircraft_type = derive_aircraft_type_from_tail_number(mission.assigned_tail_number)
-        if aircraft_type == "unknown":
-            tail_state.aircraft_type = None
-            tail_state.aircraft_type_source = "unknown"
-        else:
-            tail_state.aircraft_type = aircraft_type
-            tail_state.aircraft_type_source = "derived"
-
-    if tail_state.parking_position:
-        tail_state.parking_position = tail_state.parking_position.strip().upper()
-    if parking_position and not tail_state.parking_position:
-        tail_state.parking_position = parking_position.strip().upper()
-
+    position = (tail_state.parking_position or parking_position or "").strip().upper()
+    if position and position != tail_state.parking_position:
+        tail_state.parking_position = position
     if flush:
         db.session.flush()
     return tail_state
+
+
+def sync_crew_sections_for_aircraft(mission, aircraft_type):
+    from app.services.form_feedback import FormFieldError
+
+    required = default_required_crew_sections(aircraft_type)
+    existing = {slot.aircraft_section: slot for slot in mission.crew_assignments}
+    removing = [slot for section, slot in existing.items() if section not in required]
+    if any(slot.crew_id or slot.assigned_at_utc or slot.marked_not_required_at_utc or not slot.required
+           for slot in removing):
+        raise FormFieldError("assigned_tail_number",
+                             "The aircraft change conflicts with recorded crew assignments. Resolve them in Crew Planning first.")
+    for slot in removing:
+        mission.crew_assignments.remove(slot)
+        if slot.id is not None:
+            db.session.delete(slot)
+        elif slot in db.session:
+            db.session.expunge(slot)
+    for section in required:
+        if section not in existing:
+            mission.crew_assignments.append(SortDateCrewAssignment(aircraft_section=section, required=True))
 
 
 def create_default_crew_assignments_for_mission(mission, aircraft_type="unknown"):

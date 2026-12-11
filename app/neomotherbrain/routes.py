@@ -41,9 +41,9 @@ from app.services.master_schedule_sync import (
     MasterScheduleConflict, lock_master_editor, master_template, reconcile_board_changes, reconcile_current_sort,
 )
 from app.services.flight_rules import (
-    crew_sections_for_tail_swap,
     default_required_crew_sections,
-    derive_aircraft_type_from_tail_number,
+    aircraft_family,
+    resolve_aircraft_type_for_tail_state,
     is_mission_crew_covered,
 )
 from app.services.flight_api import (
@@ -94,6 +94,7 @@ from app.services.alp_preview_state import (
 )
 from app.services.sort_date_operations import (
     ensure_tail_state_for_mission,
+    sync_crew_sections_for_aircraft,
     generate_sort_date_operation_from_master,
     mission_display_timing_data,
     normalize_optional_window_minutes,
@@ -3633,20 +3634,11 @@ def edit_mission(operation_id, mission_id):
                 409,
             )
 
-        old_tail_number = mission.assigned_tail_number
-        old_aircraft_type = _aircraft_type_for_tail(
-            operation,
-            old_tail_number,
-        )
         try:
             _apply_mission_form(mission, operation, form)
             _raise_for_duplicate_operation_flight_number(operation, mission)
             db.session.flush()
-            _sync_tail_state_and_crew_slots(
-                mission,
-                old_tail_number=old_tail_number,
-                old_aircraft_type=old_aircraft_type,
-            )
+            _sync_tail_state_and_crew_slots(mission)
             db.session.commit()
         except ValueError as error:
             db.session.rollback()
@@ -3848,37 +3840,26 @@ def tail_swap_mission(operation_id, mission_id):
             "tail and finish Tail Swap.",
         )
 
-    old_tail_number = mission.assigned_tail_number
-    old_aircraft_type = _aircraft_type_for_tail(operation, old_tail_number)
-    now = datetime.utcnow()
-    replacement_needed_conflicts = []
-    for conflict in conflicts:
-        conflict_old_tail_number = conflict.assigned_tail_number
-        conflict_old_aircraft_type = _aircraft_type_for_tail(
-            operation,
-            conflict_old_tail_number,
-        )
-        conflict.assigned_tail_number = None
-        conflict.tail_source = "unknown"
-        conflict.tail_updated_at = now
-        db.session.flush()
-        _sync_tail_state_and_crew_slots(
-            conflict,
-            old_tail_number=conflict_old_tail_number,
-            old_aircraft_type=conflict_old_aircraft_type,
-        )
-        replacement_needed_conflicts.append(conflict)
+    try:
+        now = datetime.utcnow()
+        replacement_needed_conflicts = []
+        for conflict in conflicts:
+            conflict.assigned_tail_number = None
+            conflict.tail_source = "unknown"
+            conflict.tail_updated_at = now
+            db.session.flush()
+            _sync_tail_state_and_crew_slots(conflict)
+            replacement_needed_conflicts.append(conflict)
 
-    mission.assigned_tail_number = replacement_tail
-    mission.tail_source = "manual"
-    mission.tail_updated_at = now
-    db.session.flush()
-    _sync_tail_state_and_crew_slots(
-        mission,
-        old_tail_number=old_tail_number,
-        old_aircraft_type=old_aircraft_type,
-    )
-    db.session.commit()
+        mission.assigned_tail_number = replacement_tail
+        mission.tail_source = "manual"
+        mission.tail_updated_at = now
+        db.session.flush()
+        _sync_tail_state_and_crew_slots(mission)
+        db.session.commit()
+    except FormFieldError as error:
+        db.session.rollback()
+        return _planning_action_error(operation, mission.mission_type, error)
 
     if conflicts:
         conflict_list = ", ".join(
@@ -5135,8 +5116,6 @@ def _create_or_update_mission_from_alp_planning_row(operation, row):
     if not existing:
         return _create_mission_from_alp_planning_row(operation, row)
 
-    old_tail_number = existing.assigned_tail_number
-    old_aircraft_type = _aircraft_type_for_tail(operation, old_tail_number)
     existing.assigned_tail_number = row["tail_number"]
     existing.tail_source = "alp"
     existing.tail_updated_at = datetime.utcnow()
@@ -5149,11 +5128,7 @@ def _create_or_update_mission_from_alp_planning_row(operation, row):
         existing.actual_block_out_datetime_utc = row["utc_datetime"]
         existing.actual_block_out_source = "alp"
     db.session.flush()
-    _sync_tail_state_and_crew_slots(
-        existing,
-        old_tail_number=old_tail_number,
-        old_aircraft_type=old_aircraft_type,
-    )
+    _sync_tail_state_and_crew_slots(existing)
     db.session.flush()
     return existing
 
@@ -6184,85 +6159,14 @@ def _assign_new_departure_parking(gateway, mission, position):
     )
 
 
-def _sync_tail_state_and_crew_slots(
-    mission,
-    old_tail_number=None,
-    old_aircraft_type="unknown",
-):
-    tail_state = ensure_tail_state_for_mission(mission)
-    if mission.mission_type == "departure" and mission.assigned_tail_number:
-        tail_state = clear_spare_for_departure(
-            mission.sort_date_operation,
-            mission.assigned_tail_number,
+def _sync_tail_state_and_crew_slots(mission):
+    operation = mission.sort_date_operation
+    tail_state = ensure_tail_state_for_mission(mission, operation=operation)
+    if mission.mission_type == "departure" and tail_state and tail_state.operational_status == "spare":
+        clear_spare_for_departure(operation, mission.assigned_tail_number,
             user=current_user if current_user and not current_user.is_anonymous else None,
-        ) or tail_state
-    new_aircraft_type = _aircraft_type_from_tail_state_or_number(
-        tail_state,
-        mission.assigned_tail_number,
-    )
-
-    current_assignments = list(mission.crew_assignments)
-    current_sections = tuple(assignment.aircraft_section for assignment in current_assignments)
-    required_sections = tuple(default_required_crew_sections(new_aircraft_type))
-
-    if old_tail_number is not None and old_tail_number != mission.assigned_tail_number:
-        keep_sections = set(
-            crew_sections_for_tail_swap(
-                current_sections,
-                old_aircraft_type,
-                new_aircraft_type,
-            )["keep"]
-        )
-    else:
-        keep_sections = set(current_sections)
-
-    for assignment in current_assignments:
-        if (
-            assignment.aircraft_section not in required_sections
-            or assignment.aircraft_section not in keep_sections
-        ):
-            db.session.delete(assignment)
-
-    db.session.flush()
-    existing_sections = {
-        assignment.aircraft_section
-        for assignment in SortDateCrewAssignment.query.filter_by(
-            sort_date_mission_id=mission.id
-        ).all()
-    }
-    for section in required_sections:
-        if section in existing_sections:
-            continue
-        db.session.add(
-            SortDateCrewAssignment(
-                sort_date_mission_id=mission.id,
-                aircraft_section=section,
-                required=True,
-            )
-        )
-
-
-def _aircraft_type_for_tail(operation, tail_number):
-    if not tail_number:
-        return "unknown"
-
-    tail_state = SortDateTailState.query.filter_by(
-        sort_date=operation.sort_date,
-        gateway_code=operation.gateway_code,
-        sort_name=operation.sort_name,
-        tail_number=tail_number,
-    ).first()
-    return _aircraft_type_from_tail_state_or_number(tail_state, tail_number)
-
-
-def _aircraft_type_from_tail_state_or_number(tail_state, tail_number):
-    if tail_state:
-        if tail_state.aircraft_type_source == "manual":
-            return tail_state.aircraft_type or "unknown"
-        if tail_state.aircraft_type:
-            return tail_state.aircraft_type
-
-    return derive_aircraft_type_from_tail_number(tail_number)
+            tail_state=tail_state)
+    sync_crew_sections_for_aircraft(mission, resolve_aircraft_type_for_tail_state(tail_state))
 
 
 def _choice_or_none(value, allowed_values, label, *, field=None):
@@ -6910,10 +6814,7 @@ def _arrival_spare_candidate_rows(
             include_parking_context=True,
             tail_states=tail_states,
         )
-        row["aircraft_type"] = _aircraft_type_from_tail_state_or_number(
-            tail_states.get(tail_number),
-            tail_number,
-        )
+        row["aircraft_type"] = aircraft_family(resolve_aircraft_type_for_tail_state(tail_states.get(tail_number)))
         rows.append(row)
     return rows
 

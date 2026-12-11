@@ -20,7 +20,6 @@ from app.services.parking_physical_validator import (
 from app.services.parking_aircraft import (
     UNKNOWN_PARKING_AIRCRAFT_TYPE,
     normalize_parking_aircraft_type,
-    resolve_parking_aircraft_type_from_tail,
 )
 from app.services.parking_plan import (
     parking_position_options,
@@ -3176,8 +3175,7 @@ def _normalize_aircraft_type(value):
 
 
 def _parking_aircraft_type_for_row(row):
-    tail = row.get("tail") if row else ""
-    return resolve_parking_aircraft_type_from_tail(tail)
+    return normalize_parking_aircraft_type((row or {}).get("aircraft_type")) or UNKNOWN_PARKING_AIRCRAFT_TYPE
 
 
 def _unresolved_reason(

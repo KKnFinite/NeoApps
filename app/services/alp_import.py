@@ -3,11 +3,13 @@ from datetime import datetime
 import re
 
 from sqlalchemy import func
+from sqlalchemy.orm import joinedload
 
 from app.extensions import db
 from app.models import SortDateMission, SortDateTailState
 from app.services.flight_api import _utc_to_local_naive as utc_to_local_naive
-from app.services.sort_date_operations import ensure_tail_state_for_mission
+from app.services.flight_rules import resolve_aircraft_type_for_tail_state
+from app.services.sort_date_operations import ensure_tail_state_for_mission, sync_crew_sections_for_aircraft
 
 
 ALP_MISSION_TYPES = {"arrival", "departure"}
@@ -162,6 +164,7 @@ def apply_alp_paste(operation, mission_type, paste_text, user=None, timezone_nam
             if mission.mission_type != preview["mission_type"]:
                 continue
 
+            previous_tail = mission.assigned_tail_number
             mission.assigned_tail_number = row["tail_number"]
             mission.tail_source = "alp"
             mission.tail_updated_at = now_utc
@@ -179,7 +182,9 @@ def apply_alp_paste(operation, mission_type, paste_text, user=None, timezone_nam
                     mission.actual_block_out_datetime_utc = row["utc_datetime"]
                     mission.actual_block_out_source = "alp"
 
-            ensure_tail_state_for_mission(mission, state_cache=state_cache, flush=False)
+            state = ensure_tail_state_for_mission(mission, state_cache=state_cache, flush=False, operation=operation)
+            if previous_tail != mission.assigned_tail_number:
+                sync_crew_sections_for_aircraft(mission, resolve_aircraft_type_for_tail_state(state))
             applied_rows.append(row)
     db.session.commit()
     preview["applied_rows"] = applied_rows
@@ -195,7 +200,8 @@ def _lock_matched_missions(operation, mission_type, matched_ids):
         SortDateMission.id.in_(matched_ids),
         SortDateMission.sort_date_operation_id == operation.id,
         SortDateMission.mission_type == mission_type,
-    ).order_by(SortDateMission.id).populate_existing().with_for_update().all()
+    ).options(joinedload(SortDateMission.crew_assignments)).order_by(SortDateMission.id
+    ).populate_existing().with_for_update(of=SortDateMission).all()
 
 
 def _validate_mission_type(mission_type):

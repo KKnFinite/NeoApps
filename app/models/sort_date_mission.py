@@ -139,6 +139,16 @@ class SortDateMission(db.Model):
 
     sort_date_operation = db.relationship("SortDateOperation", back_populates="missions")
     master_flight_schedule = db.relationship("MasterFlightSchedule")
+    # Fuel writes can join the physical tail in their existing locked mission
+    # read. Live boards already have a bulk tail-state index.
+    aircraft_tail_state = db.relationship(
+        "SortDateTailState",
+        primaryjoin="and_(foreign(SortDateMission.sort_date) == SortDateTailState.sort_date, "
+                    "foreign(SortDateMission.gateway_code) == SortDateTailState.gateway_code, "
+                    "foreign(SortDateMission.sort_name) == SortDateTailState.sort_name, "
+                    "foreign(SortDateMission.assigned_tail_number) == SortDateTailState.tail_number)",
+        viewonly=True, uselist=False, lazy="noload",
+    )
     load_planner_person = db.relationship("StaffingPerson")
     crew_assignments = db.relationship(
         "SortDateCrewAssignment",

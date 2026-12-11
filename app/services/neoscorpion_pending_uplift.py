@@ -117,7 +117,7 @@ def target_changed(gateway,user,op,a,m,old,target,now):
         p.required_fuel_lbs=target;p.version+=1;p.updated_at_utc=now;p.updated_by_user_id=user.id
         _audit(op,a,p,user,'Reconciled changed requirement with the existing planned visit.',now)
         if work:
-            net=fuel._fuel_work_calculation(fuel.tank_layout_for_tail(work.tail_number),
+            net=fuel._fuel_work_calculation(fuel.mission_tank_layout(m, work),
                 {t.tank_code:t for t in work.tank_states},work.apu_running,fuel._effective_apu_allowance_lbs(work))[4]
             if net is not None and net>=target:
                 p.status='review';p.review_reason='PLANNED TRUCK NOT REQUIRED — DISPATCHER REVIEW'
@@ -139,7 +139,7 @@ def activate_after_submission(gateway,user,op,a,m,now):
     view,mission=fuel._segment_views(a,m,work)
     tanks=fuel._locked_tank_states(work)
     if work.fueler_submission_evidence!=evidence(view,mission,work,tanks):return
-    neo=fuel._fuel_work_calculation(fuel.tank_layout_for_tail(work.tail_number),{t.tank_code:t for t in tanks},
+    neo=fuel._fuel_work_calculation(fuel.mission_tank_layout(m, work),{t.tank_code:t for t in tanks},
         work.apu_running,fuel._effective_apu_allowance_lbs(work))[4]
     if reason is None and (neo is None or neo>=p.required_fuel_lbs):reason='PLANNED TRUCK NOT REQUIRED — DISPATCHER REVIEW'
     if reason is None and not p.proposed_truck_id:reason='SELECT NEXT TRUCK — DISPATCHER REVIEW'
@@ -232,7 +232,7 @@ def review_handoff(gateway,user,form,*,now_utc=None):
             reconcile_completion(op,a,m,user,now)
         else:
             if form.get('confirm_remaining_verified')!='1':raise ValueError('Explicitly confirm the next visit Remaining readings were physically reviewed.')
-            layout=fuel.tank_layout_for_tail(child.tail_number);values={t.tank_code:t.remaining_lbs for t in child.tank_states}
+            layout=fuel.mission_tank_layout(m, child);values={t.tank_code:t.remaining_lbs for t in child.tank_states}
             if not layout or any(values.get(code) is None for code,_ in layout):raise ValueError('Save all measured Remaining readings on the affected visit first.')
             # An explicit attestation accepts the shown physical readings. Never
             # replace a started child's baseline from a later source correction.
@@ -437,7 +437,7 @@ def _promote(gateway,user,operation,assignment,mission,p,now):
         raise ValueError('Trusted finalized physical work and TRUCK OFF are required.')
     if p.parent_work_state_id is not None and p.parent_work_state_id!=work.id:
         raise ValueError('The parent physical visit changed; review the saved pending uplift identity.')
-    layout=fuel.tank_layout_for_tail(p.tail_number)
+    layout=fuel.mission_tank_layout(mission)
     tanks=fuel._locked_tank_states(work);actual={t.tank_code:t.actual_lbs for t in tanks}
     if not layout or any(code not in actual or actual[code] is None for code,_ in layout):
         raise ValueError('Verified final Actual readings are missing for this aircraft layout.')

@@ -1,5 +1,6 @@
 from datetime import date, datetime, time
 import unittest
+from unittest.mock import patch
 
 from app import create_app
 from app.extensions import db
@@ -273,6 +274,49 @@ class SortDateGenerationTest(unittest.TestCase):
         self.assertEqual(tail_state.aircraft_type, "A330")
         self.assertEqual(tail_state.aircraft_type_source, "manual")
         self.assertEqual(tail_state.parking_position, "MANUAL")
+
+    def test_state_classifies_only_once_and_preserves_manual_api_evidence(self):
+        from app.services import flight_rules
+        from app.services.neoscorpion import mission_aircraft_model
+        from app.services.sort_date_operations import new_sort_tail_state
+
+        scope = SortDateOperation(sort_date=date(2026, 8, 17), gateway_code="RFD", sort_name="night")
+        with patch.object(flight_rules, "resolve_ups_aircraft_type", wraps=flight_rules.resolve_ups_aircraft_type) as classify:
+            a300 = new_sort_tail_state(scope, "N123UP")
+            unknown = new_sort_tail_state(scope, "N989CM")
+            leased = new_sort_tail_state(scope, "N447CM", api_model="Boeing 767-300")
+            manual = new_sort_tail_state(scope, "N570UP", manual_type="757")
+            unclassified = SortDateTailState(tail_number="N605UP", aircraft_type_source="manual")
+            flight_rules.classify_tail_state(unclassified)
+            for row in (a300, unknown, leased, manual, unclassified):
+                flight_rules.classify_tail_state(row)
+            flight_rules.classify_tail_state(manual, api_model="B747-400")
+            self.assertEqual(classify.call_count, 3)
+
+        self.assertEqual((unclassified.aircraft_type, unclassified.aircraft_type_source), ("747-8", "derived"))
+
+        self.assertEqual((a300.aircraft_type, a300.aircraft_type_source), ("A300", "derived"))
+        self.assertEqual((unknown.aircraft_type, unknown.aircraft_type_source), ("unknown", "unknown"))
+        self.assertEqual((leased.aircraft_type, leased.aircraft_type_source), ("Boeing 767-300", "api"))
+        self.assertEqual((manual.aircraft_type, manual.aircraft_type_source), ("757", "manual"))
+        for row, expected in ((leased, "B767ER"), (manual, "B757")):
+            mission = SortDateMission(assigned_tail_number=row.tail_number)
+            self.assertEqual(mission_aircraft_model(mission, tail_state=row), expected)
+
+    def test_stale_derived_747_repairs_only_in_mutable_sort(self):
+        row = SortDateTailState(sort_date=date(2026, 8, 17), gateway_code="RFD", sort_name="night",
+                               tail_number="N570UP", aircraft_type="757", aircraft_type_source="derived")
+        db.session.add(row)
+        db.session.commit()
+        scope = SortDateOperation(sort_date=row.sort_date, gateway_code="RFD", sort_name="night",
+                                  archived_at_utc=datetime(2026, 8, 18))
+        mission = SortDateMission(sort_date=row.sort_date, gateway_code="RFD", sort_name="night",
+                                  assigned_tail_number="N570UP")
+        ensure_tail_state_for_mission(mission, operation=scope)
+        self.assertEqual(row.aircraft_type, "757")
+        scope.archived_at_utc = None
+        ensure_tail_state_for_mission(mission, operation=scope)
+        self.assertEqual((row.aircraft_type, row.aircraft_type_source), ("747-400", "derived"))
 
     def test_default_crew_assignment_slots_are_created(self):
         self._add_master(flight_number="5X123")

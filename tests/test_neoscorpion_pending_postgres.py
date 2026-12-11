@@ -133,7 +133,7 @@ class PendingPostgresTest(unittest.TestCase):
         self.assertEqual((self.work.id,self.work.manual_on_at_utc,self.assignment.current_cycle_number),identity)
     def test_concurrent_dispatch_complete_promotes_once_and_inventory_once(self):
         self.queue();self.save(self.start+timedelta(minutes=10),**self.final_data());self.off();self.submit()
-        aid=self.assignment.id
+        aid, truck_id = self.assignment.id, self.truck.id
         def complete(i,g,f,d):
             try:return fuel.complete_fueled_assignment(g,d,aid).changed
             except ValueError:return 'stale'
@@ -141,7 +141,7 @@ class PendingPostgresTest(unittest.TestCase):
         self.assertEqual(results.count(True),1);self.assertEqual(results.count('stale'),1)
         self.assertEqual(NeoScorpionFuelingEvent.query.count(),1);self.assertEqual(NeoScorpionFuelCycleHistory.query.count(),1)
         self.assertEqual(db.session.get(NeoScorpionFuelAssignment,aid).current_cycle_number,2)
-        self.assertEqual(NeoScorpionSortTruck.query.filter_by(fuel_truck_id=self.truck.id).one().current_gallons,7000)
+        self.assertEqual(NeoScorpionSortTruck.query.filter_by(fuel_truck_id=truck_id).one().current_gallons,7000)
     def test_savepoint_failure_after_new_cycle_allocation_preserves_parent(self):
         self.queue()
         with patch.object(fuel,'new_work',side_effect=ValueError('Failure after cycle allocation')):self.complete_parent()

@@ -5,6 +5,8 @@ from app.services.flight_rules import (
     crew_sections_for_tail_swap,
     default_required_crew_sections,
     derive_aircraft_type_from_tail_number,
+    detailed_aircraft_type,
+    resolve_ups_aircraft_type,
     is_deice_complete,
     is_mission_crew_covered,
     match_api_flight_number,
@@ -20,6 +22,20 @@ class FlightRulesTest(unittest.TestCase):
         self.assertEqual(derive_aircraft_type_from_tail_number("N654UP"), "747")
         self.assertEqual(derive_aircraft_type_from_tail_number("N254UP"), "unknown")
         self.assertEqual(derive_aircraft_type_from_tail_number("LEASED1"), "unknown")
+
+    def test_ups_variants_and_strict_registration(self):
+        for tail, aircraft, fuel in (
+            ("N570UP", "747-400", "B747-400"), ("N605UP", "747-8", "B747-8"),
+            ("N423UP", "757", "B757"), ("N989CM", "unknown", "UNCONFIGURED"),
+            ("N1234UP", "unknown", "UNCONFIGURED"), ("NABC1UP", "unknown", "UNCONFIGURED"),
+        ):
+            with self.subTest(tail=tail):
+                self.assertEqual(resolve_ups_aircraft_type(tail), aircraft)
+                self.assertEqual(detailed_aircraft_type(aircraft), fuel)
+        self.assertEqual(derive_aircraft_type_from_tail_number("N570UP"), "747")
+        self.assertEqual(detailed_aircraft_type("Boeing 747-44AF"), "B747-400")
+        self.assertEqual(detailed_aircraft_type("Boeing 747-8F"), "B747-8")
+        self.assertEqual(detailed_aircraft_type("747"), "UNCONFIGURED")
 
     def test_manual_aircraft_type_is_preserved(self):
         tail_state = SortDateTailState(
