@@ -229,6 +229,8 @@ class AccountsWorkspaceBrowserTest(TestCase):
             page.goto(origin+"/my-account")
             logout = page.locator('form[action="/logout"] button').first
             if logout.count():
+                if not logout.is_visible():
+                    page.locator(".neo-header-account:visible > summary").click()
                 logout.click()
                 page.wait_for_url("**/login")
         page.goto(origin+"/login")

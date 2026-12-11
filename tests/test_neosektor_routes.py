@@ -790,20 +790,22 @@ class NeoSektorRoutesTest(unittest.TestCase):
         self.assertEqual([t.attrs['data-node-dashboard-tile'] for t in tiles],
                          ['ebm','wbm','tunnel','driver-routing','discharge','stats','live-counts','settings'])
 
-    def test_sektor_desktop_shell_keeps_portal_return_and_character_switcher(self):
+    def test_sektor_desktop_shell_uses_header_apps_and_character_switcher(self):
         self._login_approved_user(role='operator')
         response=self.client.get('/neosektor/live-counts')
         self.assertEqual(response.status_code,200)
         root=document(response)
         bar=root.one('header', **{'data-operational-topbar':None})
         self.assertEqual(bar.one('a', 'operational-node-identity').attrs['href'], '/neosektor')
-        self.assertEqual([link.attrs['href'] for link in bar.one('details', 'operational-account-menu').findall('a', role='menuitem')],
-                         ['/portal', '/my-account'])
+        self.assertEqual([link.attrs['href'] for link in bar.one('details', 'neo-header-account').findall('a')],
+                         ['/my-account'])
+        self.assertTrue(bar.one('details', 'neo-app-switcher').findall('a', href='/portal'))
         self.assertEqual(len(bar.findall(**{'data-character-switcher':None})),1)
         self.assertEqual(bar.one('form', action='/logout').attrs['method'],'post')
         sidebar=root.one(**{'data-operational-sidebar':None})
-        self.assertTrue(sidebar.findall('a',href='/portal'))
-        self.assertTrue(sidebar.findall('a',href='/rfd'))
+        self.assertFalse(sidebar.findall('a',href='/portal'))
+        self.assertFalse(sidebar.findall('a',href='/rfd'))
+        self.assertTrue(sidebar.findall(**{'data-operational-board-toggle': None}))
 
     def test_all_sektor_desktop_pages_share_dashboard_identity_and_keep_shell_controls(self):
         self._login_approved_user(role='grandmaster')
@@ -822,6 +824,11 @@ class NeoSektorRoutesTest(unittest.TestCase):
             with self.subTest(path=path):
                 response = self.client.get(path)
                 root, _, _ = assert_mobile_drawer(self, response)
+                if '?tv=1' in path:
+                    self.assertEqual(root.one('html').attrs['id'], 'sektor-tv')
+                    self.assertFalse(root.findall(**{'data-operational-topbar': None}))
+                    self.assertFalse(root.findall(**{'data-operational-board-toggle': None}))
+                    continue
                 bar = root.one('header', 'operational-node-topbar')
                 self.assertIn('data-operational-topbar', bar.attrs)
                 identity = bar.one('a', 'operational-node-identity')
@@ -832,11 +839,11 @@ class NeoSektorRoutesTest(unittest.TestCase):
                 self.assertEqual(len(bar.findall(**{'data-character-switcher': None})), 1)
                 self.assertEqual(len(bar.findall(**{'data-my-alerts-tray': None})), 1)
                 self.assertEqual(bar.one('form', action='/logout').attrs['method'], 'post')
-                self.assertTrue(bar.one(cls='operational-account-menu').findall('a', href='/portal'))
-                mobile = root.one('header', **{'data-operational-mobile-header': None})
+                self.assertFalse(bar.one(cls='neo-header-account').findall('a', href='/portal'))
+                self.assertEqual(len(root.findall(**{'data-my-alerts-tray': None})), 1)
+                mobile = bar.one(cls='operational-mobile-identity')
                 self.assertEqual(mobile.one('small').text, title)
                 self.assertEqual(mobile.one('img').attrs['width'], '34')
-                self.assertEqual(len(mobile.findall(**{'data-my-alerts-tray': None})), 1)
                 links = [link.attrs['href'] for link in root.findall('link', rel='stylesheet')]
                 self.assertEqual(sum('/css/operational_node_shell.css?' in link for link in links), 1)
                 self.assertTrue(any('/css/neofontlite.css?' in link for link in links))
@@ -847,17 +854,13 @@ class NeoSektorRoutesTest(unittest.TestCase):
                     self.assertEqual(logo.attrs['href'], '/neosektor')
                     self.assertEqual(logo.text.strip(), '')
                     self.assertEqual(len(logo.findall('img')), 1)
-                    context = sidebar.one(cls='node-desktop-side-context')
-                    self.assertEqual(context.one('strong').text, title)
-                    self.assertEqual(context.one('span').text, 'Current page')
+                    self.assertFalse(sidebar.findall(cls='node-desktop-side-context'))
                     menu = sidebar.one('nav', 'node-desktop-side-menu')
                     self.assertEqual([link.attrs['href'] for link in menu.findall('a')],
                                      ['/neosektor/tunnel-conductor', '/neosektor/driver-routing',
                                       '/neosektor/ebm', '/neosektor/wbm', '/neosektor/live-counts',
                                       '/neosektor/discharge', '/neosektor/stats', '/neosektor/settings'])
                     self.assertTrue(sidebar.findall(**{'data-operational-sidebar-toggle': None}))
-                if '?tv=1' in path:
-                    self.assertEqual(root.one('html').attrs['id'], 'sektor-tv')
 
     def test_shared_sektor_topbar_styles_preserve_dashboard_design_and_hidden_modes(self):
         css_dir = Path(self.app.root_path, 'static', 'css')
