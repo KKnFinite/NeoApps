@@ -12,7 +12,7 @@ from app.services.motherbrain_alerts import (
     MOTHERBRAIN_ALERT_SCOPE,
     PARKING_CONFLICT_ALERT_PERMISSION,
 )
-from app.services.parking_aircraft import resolve_parking_aircraft_type_from_tail
+from app.services.parking_aircraft import UNKNOWN_PARKING_AIRCRAFT_TYPE, normalize_parking_aircraft_type
 from app.services.parking_rules import (
     BLOCKED_PARKING_POSITION,
     normalize_parking_position_code,
@@ -295,7 +295,7 @@ def _active_assignments_from_preview(assignments):
 
 def _aircraft_type_by_tail(tail_rows):
     return {
-        _normalize_tail(row.get("tail")): resolve_parking_aircraft_type_from_tail(row.get("tail"))
+        _normalize_tail(row.get("tail")): normalize_parking_aircraft_type(row.get("aircraft_type")) or UNKNOWN_PARKING_AIRCRAFT_TYPE
         for row in (tail_rows or [])
         if _normalize_tail(row.get("tail"))
     }

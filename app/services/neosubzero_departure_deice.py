@@ -890,13 +890,8 @@ def _sync_tail_deice_status(operation, mission, event):
 
 def _apply_tail_deice_status(operation, tail, row, event):
     if row is None:
-        row = SortDateTailState(
-            sort_date=operation.sort_date,
-            gateway_code=operation.gateway_code,
-            sort_name=operation.sort_name,
-            tail_number=tail,
-        )
-        db.session.add(row)
+        from app.services.sort_date_operations import new_sort_tail_state
+        row = new_sort_tail_state(operation, tail)
     row.deice_status = 'unknown' if event is None else {
         "deice_planned": "required",
         "configured": "configured",

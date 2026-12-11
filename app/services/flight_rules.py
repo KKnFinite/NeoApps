@@ -1,3 +1,5 @@
+import re
+
 WIDEBODY_AIRCRAFT_TYPES = {"A300", "767", "747"}
 NARROWBODY_AIRCRAFT_TYPES = {"757", "727"}
 
@@ -6,43 +8,97 @@ NARROWBODY_CREW_SECTIONS = ("topside", "belly_31", "belly_34")
 UNKNOWN_CREW_SECTIONS = ("topside", "other")
 
 
+# Store the operational family unless the subtype changes a configured layout.
+_UPS_AIRCRAFT_BY_SERIES = {
+    "1": "A300", "3": "767", "4": "757", "5": "747-400", "6": "747-8", "9": "767",
+}
+_UPS_REGISTRATION = re.compile(
+    r"N([" + "".join(_UPS_AIRCRAFT_BY_SERIES) + r"])[0-9]{2}UP"
+)
+_DERIVED_TYPE_REGISTRATIONS = {
+    aircraft: re.compile(r"N([" + "".join(
+        series for series, value in _UPS_AIRCRAFT_BY_SERIES.items() if value == aircraft
+    ) + r"])[0-9]{2}UP")
+    for aircraft in set(_UPS_AIRCRAFT_BY_SERIES.values())
+}
+
+
+def resolve_ups_aircraft_type(tail_number):
+    match = _UPS_REGISTRATION.fullmatch(str(tail_number or "").strip().upper())
+    return _UPS_AIRCRAFT_BY_SERIES[match[1]] if match else "unknown"
+
+
+def aircraft_family(value):
+    """Adapt stored API/manual models and canonical types to operational families."""
+    model = re.sub(r"[^A-Z0-9]", "", str(value or "").upper())
+    if model in ("", "UNKNOWN", "UNCONFIGURED"):
+        return "unknown"
+    for family, aliases in (
+        ("A300", ("A300", "A306")), ("747", ("747", "B744", "B748")),
+        ("757", ("757", "B752", "B753")), ("767", ("767", "B762", "B763", "B764")),
+        ("727", ("727", "B721", "B722")),
+    ):
+        if any(alias in model for alias in aliases):
+            return family
+    return str(value).strip()
+
+
+def detailed_aircraft_type(value):
+    family = aircraft_family(value)
+    if family == "747":
+        model = re.sub(r"[^A-Z0-9]", "", str(value).upper())
+        if "7474" in model or "B744" in model:
+            return "B747-400"
+        if "7478" in model or "B748" in model:
+            return "B747-8"
+    return {"A300": "A300", "757": "B757", "767": "B767ER"}.get(family, "UNCONFIGURED")
+
+
 def derive_aircraft_type_from_tail_number(tail_number):
-    if not tail_number:
-        return "unknown"
+    """Registration-only callers without a Sort use the same classifier."""
+    return aircraft_family(resolve_ups_aircraft_type(tail_number))
 
-    normalized_tail = str(tail_number).strip().upper()
-    if not (normalized_tail.startswith("N") and normalized_tail.endswith("UP")):
-        return "unknown"
 
-    first_digit = next((char for char in normalized_tail if char.isdigit()), None)
-
-    if first_digit == "1":
-        return "A300"
-    if first_digit in {"3", "9"}:
-        return "767"
-    if first_digit in {"4", "5"}:
-        return "757"
-    if first_digit == "6":
-        return "747"
-
-    return "unknown"
+def _legacy_derived_type(tail_state):
+    if tail_state and tail_state.aircraft_type_source == "derived" and tail_state.aircraft_type:
+        expected = _DERIVED_TYPE_REGISTRATIONS.get(tail_state.aircraft_type)
+        tail = str(tail_state.tail_number or "").strip().upper()
+        # Known valid classifications never go through the registration resolver.
+        if expected is None or not expected.fullmatch(tail):
+            return resolve_ups_aircraft_type(tail)
+    return None
 
 
 def resolve_aircraft_type_for_tail_state(tail_state):
-    source = getattr(tail_state, "aircraft_type_source", None)
-    aircraft_type = getattr(tail_state, "aircraft_type", None)
+    """Read canonical evidence, including corrections to legacy derived values."""
+    return _legacy_derived_type(tail_state) or getattr(tail_state, "aircraft_type", None) or "unknown"
 
-    if source == "manual":
-        return aircraft_type or "unknown"
 
-    if source == "api" and aircraft_type:
-        return aircraft_type
-
-    return derive_aircraft_type_from_tail_number(getattr(tail_state, "tail_number", None))
+def classify_tail_state(tail_state, *, api_model=None, repair_legacy=True):
+    """Initialize once, or apply authoritative evidence to the same physical tail."""
+    if tail_state.aircraft_type_source == "manual":
+        return tail_state
+    model = str(api_model or "").strip()
+    if model and aircraft_family(model) != "unknown":
+        if len(model) > 32:
+            detail = detailed_aircraft_type(model)
+            model = detail if detail != "UNCONFIGURED" else aircraft_family(model)
+        if len(model) <= 32 and (tail_state.aircraft_type, tail_state.aircraft_type_source) != (model, "api"):
+            tail_state.aircraft_type = model
+            tail_state.aircraft_type_source = "api"
+        return tail_state
+    if tail_state.aircraft_type_source == "api" and tail_state.aircraft_type:
+        return tail_state
+    legacy = _legacy_derived_type(tail_state) if repair_legacy else None
+    if legacy or not tail_state.aircraft_type:
+        aircraft = legacy or resolve_ups_aircraft_type(tail_state.tail_number)
+        tail_state.aircraft_type = aircraft
+        tail_state.aircraft_type_source = "derived" if aircraft != "unknown" else "unknown"
+    return tail_state
 
 
 def default_required_crew_sections(aircraft_type):
-    normalized_type = str(aircraft_type or "").upper()
+    normalized_type = aircraft_family(aircraft_type).upper()
 
     if normalized_type in WIDEBODY_AIRCRAFT_TYPES:
         return WIDEBODY_CREW_SECTIONS
@@ -105,7 +161,7 @@ def match_api_flight_number(api_flight_number, stored_flight_numbers):
 
 
 def _aircraft_group(aircraft_type):
-    normalized_type = str(aircraft_type or "").upper()
+    normalized_type = aircraft_family(aircraft_type).upper()
 
     if normalized_type in WIDEBODY_AIRCRAFT_TYPES:
         return "widebody"

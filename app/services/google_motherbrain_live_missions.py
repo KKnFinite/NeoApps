@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import current_app
 from sqlalchemy import func
+from sqlalchemy.orm import joinedload
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.extensions import db
@@ -24,7 +25,8 @@ from app.models import (
 )
 from app.services.alp_import import normalize_alp_flight_number
 from app.services.mission_identity import flight_identity, superseded_flights, superseded_source
-from app.services.flight_rules import derive_aircraft_type_from_tail_number
+from app.services.form_feedback import FormFieldError
+from app.services.flight_rules import resolve_aircraft_type_for_tail_state
 from app.services.gateway_matrix import gateway_timezone
 from app.services.google_motherbrain_import import GOOGLE_CANCELLATION_MARKERS
 from app.services.google_motherbrain_parking import (
@@ -43,6 +45,8 @@ from app.services.sort_date_operations import (
     _planned_datetime_utc,
     create_default_crew_assignments_for_mission,
     ensure_tail_state_for_mission,
+    new_sort_tail_state,
+    sync_crew_sections_for_aircraft,
 )
 
 
@@ -190,7 +194,7 @@ def apply_google_motherbrain_live_mission_batch(
     } if ordered_rows else {}
     operation_missions = SortDateMission.query.filter_by(
         sort_date_operation_id=operation.id,
-    ).populate_existing().all() if ordered_rows else []
+    ).options(joinedload(SortDateMission.crew_assignments)).populate_existing().all() if ordered_rows else []
     missions = {mission.id:mission for mission in operation_missions if mission.mission_type == mission_type}
     opposite_flights = {}
     for mission in operation_missions:
@@ -245,7 +249,7 @@ def apply_google_motherbrain_live_mission_batch(
                     apply_parking=apply_parking,
                 )
                 db.session.flush()
-        except (GoogleMotherBrainMissionError, ParkingPlanError, SQLAlchemyError) as error:
+        except (GoogleMotherBrainMissionError, ParkingPlanError, FormFieldError, SQLAlchemyError) as error:
             if isinstance(error, IntegrityError):
                 origin = getattr(error, "orig", None)
                 diagnostic = getattr(origin, "diag", None)
@@ -438,6 +442,7 @@ def _apply_live_row(
             mission.mission_source = GOOGLE_MOTHERBRAIN_MISSION_SOURCE
         mission.flight_number = row["flight_number"]
 
+    previous_tail = mission.assigned_tail_number
     link = link or _new_link(operation, mission_type, row)
     link.sort_date_mission = mission
     _update_link_snapshot(link, row, applied_at)
@@ -451,6 +456,19 @@ def _apply_live_row(
             mission.planned_datetime_local = planned_local
             mission.planned_datetime_utc = planned_utc
             mission.planned_source = GOOGLE_MOTHERBRAIN_MISSION_SOURCE
+
+    if mission_type == "departure" and previous_tail and previous_tail != row["effective_tail"]:
+        try:
+            set_tail_hot(operation, previous_tail, False, user=user, preserve_unchanged=True)
+        except ParkingPlanError:
+            pass
+    _apply_effective_tail(mission, row["effective_tail"], applied_at)
+    tail_state = ensure_tail_state_for_mission(mission, operation=operation)
+    aircraft = resolve_aircraft_type_for_tail_state(tail_state)
+    if created:
+        create_default_crew_assignments_for_mission(mission, aircraft)
+    elif previous_tail != mission.assigned_tail_number:
+        sync_crew_sections_for_aircraft(mission, aircraft)
 
     if mission_type == "arrival":
         warnings = _apply_inbound_state(
@@ -623,11 +641,6 @@ def _create_google_mission(
     )
     db.session.add(mission)
     db.session.flush()
-    tail_state = ensure_tail_state_for_mission(mission)
-    create_default_crew_assignments_for_mission(
-        mission,
-        getattr(tail_state, "aircraft_type", None) or "unknown",
-    )
     return mission
 
 
@@ -644,9 +657,6 @@ def _apply_inbound_state(
     warnings = []
     if row["origin"]:
         mission.origin = row["origin"]
-    _apply_effective_tail(mission, row["effective_tail"], applied_at)
-    ensure_tail_state_for_mission(mission)
-
     raw_status = row["status_raw"]
     if raw_status in GOOGLE_SPECIAL_ARRIVAL_STATUSES:
         if raw_status == "HOT":
@@ -706,18 +716,7 @@ def _apply_outbound_state(
     applied_at,
 ):
     warnings = []
-    old_tail = _normalize_tail(mission.assigned_tail_number)
     new_tail = row["effective_tail"]
-    if old_tail and old_tail != new_tail:
-        try:
-            set_tail_hot(operation, old_tail, False, user=user, preserve_unchanged=True)
-        except ParkingPlanError:
-            pass
-
-    _apply_effective_tail(mission, new_tail, applied_at)
-    ensure_tail_state_for_mission(mission)
-    db.session.flush()
-
     if row["destination_mode"] == "hot":
         mission.destination = "HOT"
         set_tail_hot(
@@ -850,16 +849,7 @@ def _ensure_standalone_google_spare(operation, tail_number):
         tail_number=tail_number,
     ).first()
     if state is None:
-        derived_type = derive_aircraft_type_from_tail_number(tail_number)
-        state = SortDateTailState(
-            sort_date=operation.sort_date,
-            gateway_code=operation.gateway_code,
-            sort_name=operation.sort_name,
-            tail_number=tail_number,
-            aircraft_type=(None if derived_type == "unknown" else derived_type),
-            aircraft_type_source=("unknown" if derived_type == "unknown" else "derived"),
-        )
-        db.session.add(state)
+        state = new_sort_tail_state(operation, tail_number)
     state.operational_status = TAIL_STATUS_SPARE
     state.is_out_of_service = False
     assignment = SortDateParkingAssignment.query.filter_by(

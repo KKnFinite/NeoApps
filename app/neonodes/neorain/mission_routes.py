@@ -52,7 +52,7 @@ def mission_edit(board, mission_id):
 def mission_form(board, mission_id=None):
     from app.neomotherbrain.routes import (_mission_form_from_request,
         _mission_form_from_model, _apply_mission_form, _render_mission_form,
-        _sync_tail_state_and_crew_slots, _aircraft_type_for_tail)
+        _sync_tail_state_and_crew_slots)
     operation = scope(board, write=request.method == 'POST')
     direction = 'arrival' if board == 'inbound' else 'departure'
     mission = None
@@ -72,15 +72,13 @@ def mission_form(board, mission_id=None):
             db.session.rollback()
             return _render_mission_form(operation, form, 'edit', mission,
                 conflict={'message': 'Mission changed. Open the latest version before editing.'}), 409
-        old_tail = mission.assigned_tail_number if mission else None
-        old_type = _aircraft_type_for_tail(operation, old_tail) if old_tail else 'unknown'
         candidate = mission or SortDateMission(sort_date_operation=operation)
         try:
             _apply_mission_form(candidate, operation, form)
             reject_duplicate_flight(operation, candidate)
             db.session.add(candidate)
             db.session.flush()
-            _sync_tail_state_and_crew_slots(candidate, old_tail_number=old_tail, old_aircraft_type=old_type)
+            _sync_tail_state_and_crew_slots(candidate)
             parking = request.form.get('parking_position', '').strip().upper()
             if parking:
                 if not candidate.assigned_tail_number:

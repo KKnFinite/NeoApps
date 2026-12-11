@@ -12,6 +12,7 @@ from app.services.mission_removal import lock_removals, removed_flight
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import and_, or_
+from sqlalchemy.orm import joinedload
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.extensions import db
@@ -28,9 +29,11 @@ from app.services.gateway_matrix import (
     current_operations_for_gateway,
     gateway_timezone,
 )
+from app.services.flight_rules import resolve_aircraft_type_for_tail_state
 from app.services.sort_date_operations import (
     create_default_crew_assignments_for_mission,
     ensure_tail_state_for_mission,
+    sync_crew_sections_for_aircraft,
 )
 from app.services.sort_timeline import (
     api_schedule_for_gateway,
@@ -475,7 +478,10 @@ def process_api_flights_for_operation(
     settings = settings or ensure_sort_timeline_settings(gateway)
     now_utc = _utc_naive(now)
     receipts = lock_removals(operation) if apply else operation.mission_removals or ()
-    missions = SortDateMission.query.filter_by(sort_date_operation_id=operation.id).populate_existing().all()
+    missions_query = SortDateMission.query.filter_by(sort_date_operation_id=operation.id)
+    if apply:
+        missions_query = missions_query.options(joinedload(SortDateMission.crew_assignments))
+    missions = missions_query.populate_existing().all()
     superseded = superseded_flights(missions)
     matched = []
     review_items = []
@@ -538,7 +544,7 @@ def process_api_flights_for_operation(
                 )
                 _annotate_departure_time_diagnostics(normalized, mission)
             if apply:
-                apply_api_data_to_mission(mission, normalized, settings, now=now_utc)
+                apply_api_data_to_mission(mission, normalized, settings, now=now_utc, operation=operation)
             matched.append(
                 {
                     "mission": mission,
@@ -868,14 +874,10 @@ def accept_review_item(review_item, settings=None, now=None):
     db.session.add(mission)
     db.session.flush()
     if settings:
-        apply_api_data_to_mission(mission, normalized, settings, now=now)
-    tail_state = ensure_tail_state_for_mission(mission)
-    aircraft_type = (
-        getattr(tail_state, "aircraft_type", None)
-        or normalized.get("aircraft_model")
-        or "unknown"
-    )
-    create_default_crew_assignments_for_mission(mission, aircraft_type)
+        apply_api_data_to_mission(mission, normalized, settings, now=now, operation=operation, initialize_crew=True)
+    else:
+        tail_state = ensure_tail_state_for_mission(mission, api_model=normalized.get("aircraft_model"), operation=operation)
+        create_default_crew_assignments_for_mission(mission, resolve_aircraft_type_for_tail_state(tail_state))
     review_item.review_status = "accepted"
     review_item.accepted_mission_id = mission.id
     db.session.flush()
@@ -2011,7 +2013,8 @@ def departure_audit_reason(normalized):
     return reason
 
 
-def apply_api_data_to_mission(mission, normalized, settings, now=None):
+def apply_api_data_to_mission(mission, normalized, settings, now=None, *, operation=None, initialize_crew=False):
+    previous_tail = mission.assigned_tail_number
     now_utc = _utc_naive(now)
     mission.api_status = map_api_status(normalized, settings, now=now_utc)
     mission.api_status_raw = normalized.get("api_status_raw") or mission.api_status_raw
@@ -2032,10 +2035,15 @@ def apply_api_data_to_mission(mission, normalized, settings, now=None):
         mission.tail_source = "api"
         mission.tail_updated_at = now_utc
 
-    tail_state = ensure_tail_state_for_mission(mission)
-    if tail_state and normalized["aircraft_model"] and tail_state.aircraft_type_source != "manual":
-        tail_state.aircraft_type = normalized["aircraft_model"]
-        tail_state.aircraft_type_source = "api"
+    current_tail = str(mission.assigned_tail_number or "").strip().upper()
+    evidence_tail = str(normalized["tail_number"] or "").strip().upper()
+    model = normalized["aircraft_model"] if current_tail and current_tail == evidence_tail else None
+    tail_state = ensure_tail_state_for_mission(mission, api_model=model, operation=operation)
+    aircraft = resolve_aircraft_type_for_tail_state(tail_state)
+    if initialize_crew:
+        create_default_crew_assignments_for_mission(mission, aircraft)
+    elif previous_tail != mission.assigned_tail_number or model:
+        sync_crew_sections_for_aircraft(mission, aircraft)
 
     return mission
 

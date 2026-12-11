@@ -861,6 +861,38 @@ class GoogleMotherBrainLiveMissionTest(unittest.TestCase):
         self.assertEqual(self._tail_state("N967UP").operational_status, "hot")
         self.assertEqual(SortDateMission.query.count(), 1)
 
+    def test_accepted_757_a300_swaps_reuse_known_aircraft_types_and_update_crew(self):
+        from app.services import flight_rules
+        from app.services.neoscorpion import mission_aircraft_model, mission_tank_layout
+
+        initial = self._apply_departures(self._outbound(4, "755", "N457UP", destination="SDF"))
+        self._apply_arrivals(self._inbound(5, "856", "N123UP", planned="23:00"))
+        db.session.commit()
+        mission_id = initial["results"][0]["mission_id"]
+        narrow = self._tail_state("N457UP")
+        wide = self._tail_state("N123UP")
+        narrow_id, wide_id = narrow.id, wide.id
+        original_types = {narrow_id: (narrow.aircraft_type, narrow.aircraft_type_source, narrow.updated_at),
+                          wide_id: (wide.aircraft_type, wide.aircraft_type_source, wide.updated_at)}
+        with patch.object(flight_rules, "resolve_ups_aircraft_type", wraps=flight_rules.resolve_ups_aircraft_type) as classify:
+            for tail, expected, sections, tanks in (
+                ("N123UP", "A300", {"topside", "front_p", "rear_p", "ab"}, 6),
+                ("N457UP", "B757", {"topside", "belly_31", "belly_34"}, 3),
+            ):
+                result = self._apply_departures(self._outbound(4, "755", tail, destination="SDF"))
+                self.assertEqual(result["results"][0]["status"], "applied", result)
+                self.assertEqual(result["results"][0]["mission_id"], mission_id)
+                db.session.commit()
+                mission = db.session.get(SortDateMission, mission_id)
+                state = self._tail_state(tail)
+                self.assertEqual({c.aircraft_section for c in mission.crew_assignments}, sections)
+                self.assertEqual(mission_aircraft_model(mission, tail_state=state), expected)
+                self.assertEqual(len(mission_tank_layout(mission, tail_state=state)), tanks)
+            classify.assert_not_called()
+        for state_id, aircraft in original_types.items():
+            state = db.session.get(SortDateTailState, state_id)
+            self.assertEqual((state.aircraft_type, state.aircraft_type_source, state.updated_at), aircraft)
+
     def test_spare_row_creates_no_departure_and_uses_existing_spare_state(self):
         result = self._apply_departures(
             self._outbound(4, "", "N457UP", destination="SPARE", parking="E4")

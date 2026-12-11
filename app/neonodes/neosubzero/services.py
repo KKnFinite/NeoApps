@@ -304,8 +304,8 @@ def _sync_completion(operation, tail, state):
     row = SortDateTailState.query.filter_by(sort_date=operation.sort_date, gateway_code=operation.gateway_code, sort_name=operation.sort_name, tail_number=tail).one_or_none()
     completed = pretreat_complete(state)
     if row is None and completed:
-        row = SortDateTailState(sort_date=operation.sort_date, gateway_code=operation.gateway_code, sort_name=operation.sort_name, tail_number=tail)
-        db.session.add(row)
+        from app.services.sort_date_operations import new_sort_tail_state
+        row = new_sort_tail_state(operation, tail)
     if row is not None:
         row.pretreat_status = completed
 
