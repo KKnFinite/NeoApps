@@ -185,3 +185,55 @@
     .v11-top .v11-scope { grid-column: 1 / -1; grid-row: 2; }
     .v11-top .neo-header-controls { grid-column: 2; grid-row: 1; }
 }
+
+/* Desktop chrome reserves just one edge gutter. A docked shell accounts for
+   its fixed sidebar here; a flow workspace already sits in its layout column. */
+:root { --neo-workspace-edge: 8px; }
+
+@media screen and (min-width: 901px) {
+    html:not(.operational-board-view-boot) body[data-operational-shell]:not(.operational-board-view)
+        > .shell > main.content[data-workspace-shell="sidebar"] {
+        width: 100%;
+        min-width: 0;
+        max-width: none;
+        margin: 0;
+        box-sizing: border-box;
+        padding: calc(var(--operational-topbar-height) + var(--neo-workspace-edge))
+                 var(--neo-workspace-edge) var(--neo-workspace-edge)
+                 calc(var(--operational-sidebar-width) + var(--neo-workspace-edge));
+    }
+
+    /* Remove viewport caps from operational regions. Compact forms, report
+       sheets and presentation markup keep their own dimensions. */
+    body[data-operational-shell] main[data-workspace-shell="sidebar"] > :is(
+        .operational-density, .manage-sort-sidebar-page, .master-schedule-panel,
+        .neosektor-standalone-page:not(.neosektor-settings-shell),
+        .neoermac-shell:not(.neoermac-placeholder),
+        .neoscorpion-shell:not(.neoscorpion-admin-settings, .neoscorpion-quick-fuel, .neoscorpion-spear-settings),
+        .neosubzero-shell, [data-sektor-employees], [data-raiden]
+    ) {
+        box-sizing: border-box;
+        width: 100%;
+        min-width: 0;
+        max-width: none;
+        margin-inline: 0;
+    }
+
+    body[data-operational-shell] main[data-workspace-shell="sidebar"] > :is(
+        .manage-sort-page, .manage-sort-operation-page, .neoermac-outbound-shell,
+        .neosektor-ballmat-shell, .neosubzero-operations, [data-raiden]
+    ) { padding-inline: 0; }
+    body[data-operational-shell] main[data-workspace-shell="sidebar"] .neosektor-tunnel-shell > .tunnel-wrap {
+        width: 100%;
+        margin-inline: 0;
+    }
+    body[data-operational-shell] main[data-workspace-shell="sidebar"] > .neosektor-live-shell {
+        --neosektor-live-board-width: 100%;
+        padding-inline: 0;
+    }
+
+    body .content [data-workspace-shell="flow"] {
+        min-width: 0;
+        padding: var(--neo-workspace-edge);
+    }
+}

@@ -38,7 +38,7 @@
     height: auto;
     margin: 0;
     /* Only the existing 28px exit control needs top clearance. */
-    padding: 40px 12px 12px;
+    padding: calc(32px + var(--neo-workspace-edge, 8px)) var(--neo-workspace-edge, 8px) var(--neo-workspace-edge, 8px);
     gap: 0;
     box-sizing: border-box;
 }

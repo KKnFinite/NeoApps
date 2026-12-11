@@ -154,7 +154,7 @@ body.operational-shell-page .shell > :is(.operational-node-topbar,.operational-m
         max-width: none;
         min-height: 100dvh;
         margin: 0;
-        padding: 40px 8px 8px;
+        padding: calc(32px + var(--neo-workspace-edge, 8px)) var(--neo-workspace-edge, 8px) var(--neo-workspace-edge, 8px);
     }
     body.operational-board-view > .shell > .content > :is(section, article, .panel) {
         width: 100%;

@@ -97,7 +97,7 @@
             </form>
             {% include "_header_controls.html" %}
         </header>
-        <div class="v11-page">{% block workspace_content %}{% endblock %}</div>
+        <div class="v11-page" data-workspace-shell="flow">{% block workspace_content %}{% endblock %}</div>
     </div>
     <nav class="v11-dock" aria-label="Mobile Staffing workspaces">
         {% for label, endpoint, icon, short in workspace_primary if short %}{{ nav_link(label, endpoint, icon, short) }}{% endfor %}

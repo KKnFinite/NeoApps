@@ -36,6 +36,7 @@ class SharedNavigationBrowserTest(unittest.TestCase):
         for engine in ("chromium", "webkit"):
             with getattr(fixture.pw, engine).launch() as browser:
                 desktop = browser.new_page(viewport={"width": 1280, "height": 800})
+                desktop.add_init_script("localStorage.setItem('neoapps.neoscorpion.spear-splash.v1', 'seen')")
                 fixture.login(desktop)
                 fixture.ready(desktop, "/neosektor/live-counts")
                 header = self.check_header(desktop, ["My Alerts", "App Switcher", "Change Characters", "Account menu"])
@@ -66,6 +67,7 @@ class SharedNavigationBrowserTest(unittest.TestCase):
                 expect(desktop).to_have_url(fixture.origin + "/neostaffing/board")
                 fixture.ready(desktop, "/portal")
                 self.check_header(desktop, ["My Alerts", "App Switcher", "Account menu"])
+                self.check_desktop_workspaces(fixture, desktop)
                 desktop.close()
 
                 mobile = browser.new_page(viewport={"width": 320, "height": 780}, is_mobile=True, has_touch=True)
@@ -107,6 +109,49 @@ class SharedNavigationBrowserTest(unittest.TestCase):
                 self.assertEqual(single.request.get(fixture.origin + "/account/open-app/neostaffing").status, 403)
                 self.assertEqual(single.request.get(fixture.origin + "/neorain/permissions").status, 403)
                 single.close()
+
+    def check_desktop_workspaces(self, fixture, page):
+        routes = {
+            "/neorain/load-planner-lineup": "[data-lineup-page]",
+            "/neoermac/view-outbound": ".neoermac-outbound-shell",
+            "/neosektor/live-counts": "#sektor-live-display",
+            "/neoscorpion/fuel-dispatch": "main.content > section",
+            "/neosubzero/outbound": "[data-ops-workspace]",
+            "/motherbrain/manage-sort": ".manage-sort-page",
+            "/neostaffing/board": ".v11-page .v11-panel",
+        }
+        for path, region_selector in routes.items():
+            with self.subTest(workspace=path):
+                fixture.ready(page, path)
+                sidebar = page.locator("[data-operational-sidebar]")
+                collapse = sidebar.locator("[data-operational-sidebar-toggle]")
+                if collapse.get_attribute("aria-expanded") == "false":
+                    collapse.click()
+                region = page.locator(region_selector).first
+                for width in (1280, 1920, 2560):
+                    page.set_viewport_size({"width": width, "height": 900})
+                    self.check_edge(page, sidebar, region)
+                collapse.click()
+                self.check_edge(page, sidebar, region)
+                if path.endswith("/load-planner-lineup"):
+                    self.assertAlmostEqual(page.locator(".neorain-load-planner-table").first.bounding_box()["x"],
+                                           sidebar.bounding_box()["width"] + 9, delta=1)
+                    sidebar.get_by_role("button", name="Board View").click()
+                    expect(sidebar).to_be_hidden()
+                    box = region.bounding_box()
+                    exit_board = page.get_by_role("button", name="Exit Board View")
+                    self.assertAlmostEqual(box["x"], 8, delta=1)
+                    self.assertAlmostEqual(box["x"] + box["width"], 2552, delta=1)
+                    self.assertLessEqual(exit_board.bounding_box()["y"] + exit_board.bounding_box()["height"], box["y"])
+                    exit_board.click()
+                    self.check_edge(page, sidebar, region)
+
+    def check_edge(self, page, sidebar, region):
+        bounds, nav = region.bounding_box(), sidebar.bounding_box()
+        width = page.evaluate("document.documentElement.clientWidth")
+        self.assertAlmostEqual(bounds["x"] - (nav["x"] + nav["width"]), 8, delta=1)
+        self.assertAlmostEqual(width - (bounds["x"] + bounds["width"]), 8, delta=1)
+        self.assertFalse(page.evaluate("document.documentElement.scrollWidth > innerWidth + 1"))
 
     def check_header(self, page, labels):
         header = page.locator("[data-header-controls]:visible")
