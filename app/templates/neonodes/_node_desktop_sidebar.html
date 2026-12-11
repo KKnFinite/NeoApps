@@ -1,63 +1,11 @@
-{% macro desktop_link(label, endpoint, active) %}
-<a class="motherbrain-desktop-side-link{% if active %} is-active{% endif %}" href="{{ url_for(endpoint) }}"{% if active %} aria-current="page"{% endif %}><span class="operational-side-link-icon" aria-hidden="true">{{ label[0] }}</span><span class="operational-side-link-label">{{ label }}</span></a>
-{% endmacro %}
+{% from "_sidebar_navigation.html" import collapse %}
 <aside class="motherbrain-desktop-side-nav node-desktop-side-nav operational-desktop-sidebar node-{{ node_header_key }}" aria-label="{{ node_header_name }} navigation" data-node-desktop-side-nav data-operational-sidebar data-node-desktop-shell="{{ node_header_key }}">
     <div class="operational-sidebar-primary">
-    <div class="operational-sidebar-topline">
-        <button class="operational-sidebar-collapse" type="button" data-operational-sidebar-toggle aria-expanded="true" aria-label="Collapse {{ node_header_name }} menu"><span aria-hidden="true">‹</span></button>
-    </div>
-    {% include "neonodes/_operational_sidebar_logo.html" %}
-    <div class="motherbrain-desktop-side-context node-desktop-side-context">
-        <span class="eyebrow">Current page</span>
-        <strong>{{ node_current_label }}</strong>
-        <small>{{ gateway.code if is_neoraiden_page else (default_gateway.code if default_gateway is defined else "RFD") }} OPERATIONS</small>
-    </div>
-    <nav class="motherbrain-desktop-side-menu node-desktop-side-menu" aria-label="{{ node_header_name }} menu">
-        {% if is_neostaffing_page %}
-        {% set staffing_nav_class = 'motherbrain-desktop-side-link' %}
-        {% set staffing_desktop = true %}
-        {% include "neostaffing/_navigation_items.html" %}
-        {% elif is_neoermac_page %}
-        {% for label, screen in [('View Outbound','view_outbound'), ('Upcoming Pulls','upcoming_pulls'), ('Door View','door_view'), ('Building Lineup','building_lineup'), ('Settings','settings')] %}
-            {% set endpoint = 'neoermac.' ~ screen %}
-            {% if user_can(endpoint ~ '.view') or (screen in ('door_view', 'building_lineup') and user_can(endpoint ~ '.edit')) %}
-                {{ desktop_link(label, endpoint, request.endpoint == endpoint) }}
-            {% endif %}
-        {% endfor %}
-        {% if user_can('neoermac.tug_assignments.view') %}
-        <details class="node-secondary-tools"{% if request.endpoint == 'neoermac.tug_assignments' %} open{% endif %}>
-            <summary>UNDER CONSTRUCTION</summary>
-            {{ desktop_link('Tug Assignments', 'neoermac.tug_assignments', request.endpoint == 'neoermac.tug_assignments') }}
-        </details>
-        {% endif %}
-        {% elif is_neosektor_page %}
-        {% set visible = neosektor_internal_menu_items() %}
-        {% for screen in ('tunnel_conductor','driver_routing','ebm','wbm','live_counts','discharge','manage_employees','staffing_stats','settings') %}
-            {% for item in visible if item.endpoint == 'neosektor.' ~ screen %}{{ desktop_link(item.label, item.endpoint, item.active) }}{% endfor %}
-        {% endfor %}
-        {% elif is_neoscorpion_page %}
-        {% set primary = ('dispatch','fueling-board','fueler','truck-driver','settings') %}
-        {% set visible = neoscorpion_internal_menu_items() %}
-        {% for key in primary %}
-            {% for item in visible if item.key == key %}{{ desktop_link(item.label, item.endpoint, item.active) }}{% endfor %}
-        {% endfor %}
-        {% set secondary = visible|rejectattr('key','in',primary + ('dashboard',))|list %}
-        {% if secondary %}
-        <details class="node-secondary-tools"{% if secondary|selectattr('active')|list %} open{% endif %}>
-            <summary>More Tools</summary>
-            {% for item in secondary %}{{ desktop_link(item.label, item.endpoint, item.active) }}{% endfor %}
-        </details>
-        {% endif %}
-        {% elif is_neorain_page %}
-        {% for item in neorain_menu_items() %}<a class="motherbrain-desktop-side-link{% if item.active %} is-active{% endif %}" href="{{ url_for(item.endpoint) }}"><span class="operational-side-link-icon">{{ item.label[0] }}</span><span class="operational-side-link-label">{{ item.label }}</span></a>{% endfor %}
-        {% elif is_neosubzero_page %}
-        {% with subzero_nav_mode='desktop' %}{% include 'neonodes/neosubzero/_navigation_items.html' %}{% endwith %}
-        {% elif is_neoraiden_page %}
-        <a class="motherbrain-desktop-side-link is-active" aria-current="page" href="{{ url_for('neoraiden.index', gateway=gateway.code, operation_id=selected_id) }}"><span class="operational-side-link-icon">R</span><span class="operational-side-link-label">NeoRaiden</span></a>
-        {% elif is_neoreptile_page %}
-        <a class="motherbrain-desktop-side-link is-active" href="{{ url_for('neoreptile.index') }}"><span class="operational-side-link-icon">D</span><span class="operational-side-link-label">Dashboard</span></a>
-        {% endif %}
-    </nav>
+        {{ collapse(node_header_name) }}
+        {% include "neonodes/_operational_sidebar_logo.html" %}
+        <nav class="motherbrain-desktop-side-menu node-desktop-side-menu" aria-label="{{ node_header_name }} menu">
+            {% with local_navigation_desktop=true %}{% include "neonodes/_node_navigation_items.html" %}{% endwith %}
+        </nav>
     </div>
     {% include 'neonodes/_sidebar_utilities.html' %}
 </aside>

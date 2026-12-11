@@ -12,7 +12,9 @@
 {% endif %}
 {% if is_accounts_workspace %}{% set uses_mobile_chrome = false %}{% set show_mobile_bottom_nav = false %}{% endif %}
 {% set raiden_home_url = url_for('neoraiden.index', gateway=gateway.code, operation_id=selected_id) if is_neoraiden_page else none %}
+{% set is_driver_tv = request.endpoint == "neosektor.driver_routing" and request.args.get("tv") == "1" %}
 {% set is_sektor_dashboard = request.endpoint == 'neosektor.index' %}
+{% if is_driver_tv or is_sektor_dashboard %}{% set operational_shell_supports_board_view = false %}{% endif %}
 {% set uses_shared_mobile_drawer = not staffing_v11|default(false) and (uses_operational_shell or is_rfd_hub_page or is_portal_page or is_neostaffing_page) %}
 {% set is_gateway_typography_page = uses_operational_shell or is_rfd_hub_page or request.blueprint == 'neonodes' or (request.blueprint == 'auth' and request.path.startswith('/motherbrain/')) %}
 {% set is_gateway_dock_page = uses_operational_shell or is_rfd_hub_page or request.blueprint == 'neonodes' or (uses_motherbrain_header and not is_portal_page) or (request.blueprint == 'auth' and request.path.startswith('/admin/')) %}
@@ -33,7 +35,7 @@
     <link rel="apple-touch-icon-precomposed" sizes="180x180" href="{{ url_for('apple_touch_icon_precomposed') }}">
     <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('favicon_32') }}">
     <link rel="icon" type="image/png" sizes="16x16" href="{{ url_for('favicon_16') }}">
-    {% if is_gateway_typography_page %}
+    {% if is_gateway_typography_page or is_authenticated_app %}
     <link rel="preload" href="{{ url_for('static', filename='fonts/neofontplain/NeoFontPlain-Regular.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="{{ url_for('static', filename='fonts/neofontplain/NeoFontPlain-SemiBold.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/neofontplain.css', v=config.STATIC_ASSET_VERSION, typography='20261006-open-zero-v1') }}">
@@ -42,7 +44,7 @@
     <link rel="preload" href="{{ url_for('static', filename='fonts/neofontlite/NeoFontLite.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/neofontlite.css', v=config.STATIC_ASSET_VERSION, tracking='20261001-no-fout-v1') }}"{% if not (is_rfd_hub_page or is_neosektor_page) %} media="(min-width: 901px)"{% endif %}>
     {% endif %}
-    {% set chrome_revisions = {'css/base.css': '20ca1b8170c9', 'css/15-shared.css': 'e31e46691234', 'css/13-shared.css': 'operational-density-258', 'css/26-neoscorpion.css': 'dispatch-density-258'} %}
+    {% set chrome_revisions = {'css/base.css': '20ca1b8170c9', 'css/15-shared.css': 'navigation-267', 'css/13-shared.css': 'operational-density-258', 'css/26-neoscorpion.css': 'dispatch-density-258'} %}
     {% for stylesheet in page_stylesheets %}
     <link rel="stylesheet" href="{{ url_for('static', filename=stylesheet, rev=chrome_revisions.get(stylesheet), staffing='20261123-settings' if stylesheet in ['css/20-neostaffing.css', 'css/21-shared.css'] else none, subzero='deicer-tabs-195' if stylesheet == 'css/23-neosubzero.css' else none, rain='hide-cancelled-224' if stylesheet == 'css/22-neorain.css' else none, discharge='20260911-controls-v1' if stylesheet == 'css/16-neosektor.css' else none, v=config.STATIC_ASSET_VERSION, ucc='20261103-palette-v1' if stylesheet == 'css/25-neosubzero.css' else none, ermac='20260910-cleanup-v1' if stylesheet in ['css/01-neoermac.css', 'css/03-neoermac.css', 'css/05-neoermac.css', 'css/11-neoermac.css'] else none, sektor='20260907-shared-geometry-v2' if is_sektor_dashboard and stylesheet == 'css/17-shared.css' else none, feedback='sektor-feedback-191' if stylesheet == 'css/13-shared.css' else none, dock='20260907-viewport-v1' if stylesheet in ['css/13-shared.css', 'css/23-neosubzero.css', 'css/28-shared.css'] else none, viewport='20260907-shared-v1' if stylesheet in ['css/13-shared.css', 'css/17-shared.css'] else none, desktop='20260909-gateway-fade-v3' if stylesheet == 'css/28-shared.css' else '20260909-hero-v1' if stylesheet == 'css/06-shared.css' else none, scorpion='20261021-responsive-v1' if stylesheet == 'css/14-neoscorpion.css' else 'feedback-191-dispatch' if stylesheet == 'css/26-neoscorpion.css' else none, shiftflow='20261007-editor-rail-v1' if stylesheet == 'css/18-neostaffing.css' else none, attendance='20261111-scope-here-v1' if request.endpoint == 'neostaffing.attendance' and stylesheet in ['css/18-neostaffing.css', 'css/20-neostaffing.css'] else none) }}">
     {% endfor %}
@@ -57,7 +59,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/gateway_launcher.css', v=config.STATIC_ASSET_VERSION, rev='8b2cce74bdbe') }}">
     {% endif %}
     {% if request.endpoint == 'auth.portal_dashboard' %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/portal_navigation.css', v=config.STATIC_ASSET_VERSION) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/portal_navigation.css', v=config.STATIC_ASSET_VERSION, rev='267') }}">
     {% endif %}
     {% if request.endpoint == 'neostaffing.shift_flow' %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/neostaffing_shift_map.css', v='20261119-v11-desktop') }}">
@@ -172,32 +174,24 @@
           data-ttl="{{ config.CSRF_TOKEN_TTL_SECONDS }}">
     <script src="{{ url_for('static', filename='js/csrf.js', v='ermac-scope-1' if g.ermac_physical_scope else '153-tv-host') }}"></script>
     <script src="{{ url_for('static', filename='js/form_actions.js', v='20261031-csp-v1') }}"></script>
+    {% if is_authenticated_app %}<link rel="stylesheet" href="{{ url_for('static', filename='css/shared_navigation.css', v=config.STATIC_ASSET_VERSION, rev='267') }}">{% endif %}
 </head>
 <body class="{% if is_accounts_workspace %}accounts-workspace-page {% endif %}{% if is_neostaffing_page and request.endpoint == "neostaffing.index" %}staffing-dashboard {% endif %}blueprint-{{ request.blueprint or 'public' }}{% if uses_mobile_chrome %} mobile-app-chrome has-mobile-topbar{% endif %}{% if show_mobile_bottom_nav and not uses_operational_shell %} has-mobile-bottom-nav{% endif %}{% if uses_operational_shell %} operational-shell-page{% endif %}{% if is_portal_dashboard_page %} portal-shell-page{% endif %}{% if is_rfd_hub_page %} rfd-hub-page gateway-shell-page{% endif %}{% if uses_node_header %} motherbrain-fixed-header node-fixed-header{% endif %}{% if uses_motherbrain_header %} motherbrain-desktop-nav-page{% endif %}{% if uses_node_desktop_shell %} node-desktop-nav-page{% endif %}{% if is_neoscorpion_page %} neoscorpion-node-page{% endif %}{% if is_neoermac_page %} neoermac-fixed-header{% endif %}{% if is_neosektor_page and not is_neosektor_driver_page %} neosektor-fixed-header{% endif %}{% if is_neosektor_ballmat_operator_page %} neosektor-ballmat-operator-page{% endif %}{% if is_neosektor_tunnel_operator_page %} neosektor-tunnel-operator-page{% endif %}{% if is_neosektor_live_counts_page %} neosektor-live-counts-page{% endif %}{% if is_neosektor_driver_page %} neosektor-driver-page{% endif %}{% if is_motherbrain_landing %} motherbrain-home-page{% endif %}{% if is_motherbrain_mobile_tile_landing %} motherbrain-mobile-landing-shell{% endif %}{% if is_motherbrain_manage_sort_detail %} motherbrain-mobile-manage-sort-shell{% endif %}{% if is_parking_plan_page %} motherbrain-parking-plan-page{% endif %}{% if is_parking_plan_page and optimizer_defaults is defined and not optimizer_defaults.include_throat %} motherbrain-parking-throat-disabled{% endif %}{% if is_parking_rules_page %} motherbrain-parking-rules-page{% endif %}{% if is_permission_management_page %} motherbrain-permission-rules-page{% endif %}{% if is_gateway_matrix_page %} motherbrain-gateway-matrix-page{% endif %}"{% if uses_operational_shell %} data-operational-shell data-operational-board-supported="{{ 'true' if operational_shell_supports_board_view else 'false' }}"{% endif %}{% if is_rfd_hub_page %} data-gateway-shell{% endif %}>
     <div class="shell"{% if is_gateway_dock_page %} data-gateway-dock{% endif %}{% if is_gateway_typography_page %} data-gateway-typography{% endif %}>
         {% if is_accounts_workspace %}
-        <header class="aa-platform-header"><a class="aa-platform-brand" href="{{ url_for('auth.portal_dashboard') if not current_user.scorpion_vendor else url_for('scorpion_vendor.my_truck') }}">{{ neo_brand('Apps','apps') }}</a><nav aria-label="Account navigation">{% include "auth/_account_links.html" %}<form method="post" action="{{ url_for('auth.logout') }}">{{ csrf_field() }}<button type="submit">Sign out</button></form></nav></header>
+        <header class="aa-platform-header"><a class="aa-platform-brand" href="{{ url_for('auth.portal_dashboard') if not current_user.scorpion_vendor else url_for('scorpion_vendor.my_truck') }}">{{ neo_brand('Apps','apps') }}</a>{% include "_header_controls.html" %}</header>
         {% elif staffing_v11|default(false) %}
-        {% elif uses_operational_shell %}
-        <header class="operational-node-topbar" data-operational-topbar>
-            {% if is_neostaffing_page %}<span class="operational-node-identity" aria-label="NeoStaffing">{% else %}<a class="operational-node-identity" href="{{ raiden_home_url or url_for(node_home_endpoint) }}" aria-label="{{ node_header_name }} home">{% endif %}
+        {% elif uses_operational_shell and not is_driver_tv %}
+        <header class="operational-node-topbar operational-mobile-header neo-responsive-node-header" data-operational-topbar data-operational-mobile-header>
+            {% if is_neostaffing_page %}<span class="operational-node-identity neo-nav-desktop-only" aria-label="NeoStaffing">{% else %}<a class="operational-node-identity neo-nav-desktop-only" href="{{ raiden_home_url or url_for(node_home_endpoint) }}" aria-label="{{ node_header_name }} home">{% endif %}
                 <span>{{ neo_brand_name(node_header_name, node_header_key) }}{% if not is_neoraiden_page %}<small>{{ node_current_label }}</small>{% endif %}</span>
             {% if is_neostaffing_page %}</span>{% else %}</a>{% endif %}
-            {% if my_alert_tray %}{% include "_my_alert_tray.html" %}{% endif %}
-            {% with character_switcher_modifier="character-switcher-header operational-character-switcher", character_switcher_use_neofont=true, character_switcher_current=true %}
-                {% include "_change_characters.html" %}
-            {% endwith %}
-            <details class="operational-account-menu">
-                <summary aria-label="Account menu"><span>{{ current_user.header_display_name|upper }}</span></summary>
-                <div role="menu">
-                    <a href="{{ url_for('auth.portal_dashboard') }}" role="menuitem">NeoPortal</a>
-                    {% include "auth/_account_links.html" %}<form method="post" action="{{ url_for('auth.logout') }}"><button type="submit" role="menuitem">Logout</button></form>
-                </div>
-            </details>
+            {% include "neonodes/_operational_mobile_shell.html" %}
+            {% include "_header_controls.html" %}
         </header>
         {% elif is_rfd_hub_page %}
         {% include "neomotherbrain/_gateway_shell.html" %}
-        {% elif request.endpoint == 'auth.portal_dashboard' %}
+        {% elif is_portal_page %}
         {% include "auth/_portal_header.html" %}
         {% elif not public_landing|default(false) and not is_neosektor_driver_page %}
         <header class="topbar">
@@ -371,36 +365,13 @@
                 </div>
                 {% endif %}
                 {% endif %}
-                {% if not is_rfd_hub_page and not is_neosektor_standalone_operator_page and not is_neostaffing_page %}
-                {% if is_portal_page and current_user.role == "grandmaster" %}
-                <a class="portal-header-management-link neo-menu-text" href="{{ url_for('auth.accounts_people') }}">Accounts &amp; Access</a>
-                {% endif %}
-                {% set character_switcher_modifier = "character-switcher-header" %}
-                {% set character_switcher_use_neofont = is_portal_page %}
-                {% include "_change_characters.html" %}
-                {% endif %}
-                {% if my_alert_tray %}
-                {% include "_my_alert_tray.html" %}
-                {% endif %}
-                <div class="user-chip{% if is_rfd_hub_page %} desktop-shell-user-chip{% endif %}" aria-label="Logged in user">
-                    <span>{% if is_rfd_hub_page %}Logged In{% else %}Logged in{% endif %}</span>
-                    <strong>{% if is_rfd_hub_page %}{{ current_user.header_display_name|upper }}{% else %}{{ current_user.header_display_name }}{% endif %}</strong>
-                </div>
-                <nav class="nav" aria-label="Primary">
-                    {% include "auth/_account_links.html" %}<form class="logout-form mobile-banner-logout" method="post" action="{{ url_for('auth.logout') }}">
-                        <button class="logout-link{% if is_rfd_hub_page %} neo-menu-text{% endif %}" type="submit">Logout</button>
-                    </form>
-                </nav>
+                {% include "_header_controls.html" %}
                 {% endif %}
                 {% endif %}
             </div>
         </header>
         {% endif %}
-        {% if uses_operational_shell %}
-        {% include "neonodes/_operational_mobile_shell.html" %}
-        {% elif is_rfd_hub_page %}
-        {# The Gateway shell emits its compact mobile header and utility drawer above. #}
-        {% elif uses_mobile_chrome %}
+        {% if uses_mobile_chrome and not (uses_operational_shell or is_rfd_hub_page or is_portal_page) %}
         {% set mobile_switch_targets = change_character_targets() %}
         {% set mobile_show_back = is_neosektor_page or request.endpoint != mobile_home_endpoint %}
         <header class="mobile-topbar node-{{ mobile_shell_key }}" data-mobile-topbar>
@@ -451,40 +422,19 @@
                 {% if is_neostaffing_page %}</span>{% else %}</a>{% endif %}
                 {% endif %}
             </div>
-            <div class="mobile-topbar-actions">
-                {% if is_neostaffing_page %}
-                <a class="neostaffing-mobile-portal-link" href="{{ url_for('auth.portal_dashboard') }}">PORTAL</a>
-                {% endif %}
-                {% if my_alert_tray %}
-                {% include "_my_alert_tray.html" %}
-                {% endif %}
-                {% if not uses_shared_mobile_drawer %}<details class="mobile-account-menu" data-mobile-account-menu>
-                    <summary class="mobile-account-trigger" aria-label="Account menu">
-                        <span class="mobile-account-fallback" aria-hidden="true">{{ mobile_account_initial }}</span>
-                    </summary>
-                    <div class="mobile-account-panel" role="menu" aria-label="Account actions">
-                        <span class="mobile-account-name">{{ current_user.header_display_name }}</span>
-                        {% if not is_portal_page %}
-                        <a href="{{ url_for('auth.portal_dashboard') }}" role="menuitem">Back to {{ neo_brand("Apps", "apps") }} Portal</a>
-                        {% endif %}
-                        {% include "auth/_account_links.html" %}<form class="logout-form" method="post" action="{{ url_for('auth.logout') }}">
-                            <button type="submit" role="menuitem">Logout</button>
-                        </form>
-                    </div>
-                </details>{% endif %}
-            </div>
+            <div class="mobile-topbar-actions">{% include "_header_controls.html" %}</div>
         </header>
         {% endif %}
 
         {% if uses_operational_shell and is_motherbrain_page %}
         {% include "neomotherbrain/_motherbrain_desktop_sidebar.html" %}
-        {% elif uses_operational_shell and not is_sektor_dashboard and not (is_neostaffing_page and request.endpoint == "neostaffing.index") %}
+        {% elif uses_operational_shell and not (is_driver_tv or is_sektor_dashboard) and not (is_neostaffing_page and request.endpoint == "neostaffing.index") %}
         {% include "neonodes/_node_desktop_sidebar.html" %}
         {% elif uses_motherbrain_header %}
         {% include "neomotherbrain/_motherbrain_desktop_sidebar.html" %}
         {% endif %}
 
-        {% if uses_operational_shell and operational_shell_supports_board_view %}<button class="operational-board-exit" type="button" data-operational-board-toggle hidden aria-label="Exit Board View">{{ 'GO BACK' if request.endpoint == 'neosubzero.ucc' else '☰' }}</button>{% endif %}
+        {% if uses_operational_shell and operational_shell_supports_board_view and not is_driver_tv %}<button class="operational-board-exit" type="button" data-operational-board-toggle hidden aria-label="Exit Board View">{{ 'GO BACK' if request.endpoint == 'neosubzero.ucc' else '☰' }}</button>{% endif %}
         <main class="content"{% if request.endpoint == 'neoermac.view_outbound' %} data-mobile-page-scroll tabindex="0"{% endif %}>
             {% with messages = get_flashed_messages(with_categories=true) %}
                 {% if public_landing|default(false) %}
@@ -529,12 +479,6 @@
                     <span>Switch</span>
                 </summary>
                 <div class="mobile-bottom-switcher-panel mobile-bottom-popover mobile-bottom-popover--switch" role="menu" aria-label="Accessible NeoNodes" aria-hidden="true" data-mobile-popover-anchor="switch">
-                    {% if not is_portal_page %}
-                    <a class="mobile-bottom-switcher-link node-portal" href="{{ url_for('auth.portal_dashboard') }}" role="menuitem">
-                        <img class="mobile-bottom-switcher-icon" src="{{ url_for('static', filename='images/icons/neoapps/inapp/neoapps-inapp-128.png') }}" alt="" loading="lazy" width="26" height="26">
-                        <span class="mobile-bottom-switcher-label neo-menu-text">{{ neo_brand("Apps", "apps") }}</span>
-                    </a>
-                    {% endif %}
                     {% for target in mobile_switch_targets %}
                     <a class="mobile-bottom-switcher-link node-{{ target.key }}{% if target.is_current %} is-active{% endif %}" href="{{ target.href }}" role="menuitem" {% if target.is_current %}aria-current="page"{% endif %}>
                         {% set target_icon_src = target.icon_src|default("images/icons/" ~ target.key ~ "/icon_192.png") %}
@@ -590,12 +534,6 @@
                         {% include "neomotherbrain/_motherbrain_mobile_nav_items.html" %}
                     {% elif is_neostaffing_page %}
                         {% set staffing_nav_class = 'mobile-shell-menu-link' %}{% set staffing_nav_role = 'menuitem' %}{% include "neostaffing/_navigation_items.html" %}
-                        {% set mobile_node_utility_class = 'mobile-shell-menu-link' %}{% include "_mobile_node_utilities.html" %}
-                    {% else %}
-                        <a class="mobile-shell-menu-link" href="{{ url_for('auth.my_account') }}" role="menuitem">My Account</a><a class="mobile-shell-menu-link" href="{{ url_for('auth.portal_dashboard') }}" role="menuitem">{{ neo_brand("Apps", "apps") }}</a>
-                        {% if not is_rfd_hub_page %}
-                        <a class="mobile-shell-menu-link" href="{{ url_for('neomotherbrain.rfd_hub') }}" role="menuitem">{{ neo_brand("Gateway", "gateway") }}</a>
-                        {% endif %}
                     {% endif %}
                 </div>
             </div>
@@ -655,7 +593,7 @@
     </script>
     {% endif %}
     {% if is_authenticated_app %}
-    <script defer src="{{ url_for('static', filename='js/character_switcher.js', v=config.STATIC_ASSET_VERSION, rev='0d1800cadd3b') }}"></script>
+    <script defer src="{{ url_for('static', filename='js/character_switcher.js', v=config.STATIC_ASSET_VERSION, rev='shared-navigation-267') }}"></script>
     {% endif %}
     {% if uses_mobile_chrome and not uses_shared_mobile_drawer %}
     <script nonce="{{ csp_nonce() }}">
@@ -896,9 +834,9 @@
     <script defer src="{{ url_for('static', filename='js/mobile_drawer.js', v=config.STATIC_ASSET_VERSION, dock='20261110-page-scroll-v1' if request.endpoint == 'neoermac.view_outbound' else none) }}"></script>
     {% endif %}
     {% set visit = operational_visit_token(current_user, gateway|default(none)) %}
-    {% if visit %}<script defer src="{{ url_for('static', filename='js/operational_visit.js', v=config.STATIC_ASSET_VERSION) }}" data-visit="{{ visit }}" data-visit-url="{{ url_for('auth.remember_operational_screen') }}"></script>{% endif %}
-    {% if uses_operational_shell %}
-    <script defer src="{{ url_for('static', filename='js/operational_shell.js', v=config.STATIC_ASSET_VERSION, rev='37d7717e8c0d') }}"></script>
+    {% if visit %}<script defer src="{{ url_for('static', filename='js/operational_visit.js', v=config.STATIC_ASSET_VERSION, rev='267') }}" data-visit="{{ visit }}" data-visit-app="{{ app_for_operational_screen(request.endpoint) }}" data-visit-user="{{ current_user.id }}" data-visit-url="{{ url_for('auth.remember_operational_screen') }}"></script>{% endif %}
+    {% if uses_operational_shell or uses_motherbrain_header or staffing_v11|default(false) %}
+    <script defer src="{{ url_for('static', filename='js/operational_shell.js', v=config.STATIC_ASSET_VERSION, rev='shared-navigation-267') }}"></script>
     {% endif %}
     {% set page_sort_end_ms = neorain_heartbeat_sort_end_ms|default(google_live_poll_sort_end_ms) %}
     {% if uses_google_live_poll_heartbeat and google_live_poll_sort_end_ms and page_sort_end_ms %}

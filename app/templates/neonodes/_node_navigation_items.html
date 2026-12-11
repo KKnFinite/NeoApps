@@ -1,0 +1,40 @@
+{% from "_sidebar_navigation.html" import link %}
+{% set desktop = local_navigation_desktop|default(false) %}
+{% if is_neostaffing_page %}
+    {% set staffing_nav_class = 'motherbrain-desktop-side-link' if desktop else 'neo-local-nav-link' %}
+    {% set staffing_desktop = desktop %}
+    {% include "neostaffing/_navigation_items.html" %}
+{% elif is_motherbrain_page %}
+    {% include "neomotherbrain/_motherbrain_mobile_nav_items.html" %}
+{% elif is_neoermac_page %}
+    {% for label, endpoint in neoermac_menu_items() %}
+        {{ link(label, url_for(endpoint), request.endpoint == endpoint, desktop=desktop) }}
+    {% endfor %}
+{% elif is_neosektor_page %}
+    {% set visible = neosektor_internal_menu_items() %}
+    {% for screen in ('tunnel_conductor','driver_routing','ebm','wbm','live_counts','discharge','manage_employees','staffing_stats','settings') %}
+        {% for item in visible if item.endpoint == 'neosektor.' ~ screen %}
+            {{ link(item.label, url_for(item.endpoint), item.active, desktop=desktop) }}
+        {% endfor %}
+    {% endfor %}
+{% elif is_neoscorpion_page %}
+    {% set visible = neoscorpion_internal_menu_items() %}
+    {% set primary = ('dispatch','fueling-board','fueler','truck-driver') %}
+    {% for key in primary %}
+        {% for item in visible if item.key == key %}{{ link(item.label, url_for(item.endpoint), item.active, desktop=desktop) }}{% endfor %}
+    {% endfor %}
+    {% for item in visible if item.key not in primary + ('settings','dashboard') %}
+        {{ link(item.label, url_for(item.endpoint), item.active, desktop=desktop) }}
+    {% endfor %}
+    {% for item in visible if item.key == 'settings' %}{{ link(item.label, url_for(item.endpoint), item.active, desktop=desktop) }}{% endfor %}
+{% elif is_neorain_page %}
+    {% for item in neorain_menu_items() if item.endpoint != node_home_endpoint %}
+        {{ link(item.label, url_for(item.endpoint), item.active, desktop=desktop) }}
+    {% endfor %}
+{% elif is_neosubzero_page %}
+    {% with subzero_nav_mode='desktop' if desktop else 'mobile' %}{% include 'neonodes/neosubzero/_navigation_items.html' %}{% endwith %}
+{% elif is_neoraiden_page %}
+    {{ link("NeoRaiden", raiden_home_url, true, desktop=desktop) }}
+{% elif is_neoreptile_page %}
+    {{ link("Dashboard", url_for('neoreptile.index'), request.endpoint == 'neoreptile.index', desktop=desktop) }}
+{% endif %}

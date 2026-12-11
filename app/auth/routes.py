@@ -285,6 +285,19 @@ def remember_operational_screen():
     return ("", 204) if store_visit(current_user, request.form.get("visit", "")) else ("", 403)
 
 
+@bp.get("/account/open-app/<app_code>")
+@login_required
+def open_application(app_code):
+    from app.services.accounts_workspace import authorized_applications
+    from app.services.operational_navigation import restored_url
+
+    app = next((item for item in authorized_applications(current_user) if item["code"] == app_code), None)
+    if app is None:
+        abort(403)
+    return redirect(restored_url(current_user, app_code=app_code, visit=request.args.get("visit"))
+                    or url_for(app["endpoint"]))
+
+
 def _authenticated_landing_url(user):
     from app.services.operational_navigation import restored_url
     return restored_url(user) or url_for(_authenticated_landing_endpoint(user))

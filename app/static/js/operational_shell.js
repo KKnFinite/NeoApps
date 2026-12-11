@@ -2,7 +2,7 @@
     "use strict";
 
     const body = document.body;
-    if (!body?.matches("[data-operational-shell]")) return;
+    if (!body) return;
 
     const storage = {
         get(key) {
@@ -20,7 +20,8 @@
         body.classList.toggle("operational-sidebar-collapsed", collapsed);
         sidebarToggle?.setAttribute("aria-expanded", String(!collapsed));
         if (sidebarToggle) {
-            sidebarToggle.setAttribute("aria-label", `${collapsed ? "Expand" : "Collapse"} node menu`);
+            const label = sidebar.getAttribute("aria-label")?.replace(/ navigation$/, "") || "sidebar";
+            sidebarToggle.setAttribute("aria-label", `${collapsed ? "Expand" : "Collapse"} ${label} menu`);
         }
     };
     if (sidebar && sidebarToggle) {
@@ -31,6 +32,10 @@
             storage.set(sidebarKey, collapsed ? "collapsed" : "expanded");
         });
     }
+
+    window.addEventListener("storage", event => {
+        if (sidebar && event.key === sidebarKey) setSidebarCollapsed(event.newValue === "collapsed");
+    });
 
     const boardSupported = body.dataset.operationalBoardSupported === "true";
     const mobile = window.matchMedia("(max-width: 900px)");

@@ -1,0 +1,187 @@
+/* Shared navigation chrome. Screen contents and scope controls retain their own layouts. */
+.neo-header-controls,
+[data-operational-sidebar],
+.neo-drawer-links {
+    --neo-nav-border: var(--shell-chrome-border, var(--v11-border, #435063));
+    --neo-nav-surface: var(--v11-sidebar, #121923);
+    --neo-nav-copy: #e4e9f0;
+    --neo-nav-accent: var(--v11-teal, var(--node-highlight, #b4cdf5));
+    --neo-nav-hover: var(--shell-chrome-hover, rgba(179, 200, 223, .13));
+    --neo-nav-font: 500 .82rem/1.24 "NeoFontPlain", system-ui, sans-serif;
+}
+.neo-header-controls {
+    display: flex;
+    flex: 0 0 auto;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+    margin-inline-start: auto;
+    min-width: 0;
+}
+.neo-header-controls > details {
+    position: relative;
+    flex: 0 0 auto;
+    margin: 0;
+}
+.neo-header-controls > details > summary {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0 10px;
+    border: 1px solid var(--neo-nav-border);
+    border-radius: 7px;
+    color: var(--neo-nav-copy);
+    background: var(--neo-nav-surface);
+    font: var(--neo-nav-font);
+    letter-spacing: normal;
+    text-transform: none;
+    white-space: nowrap;
+    cursor: pointer;
+    list-style: none;
+}
+.neo-header-controls summary::-webkit-details-marker { display: none; }
+.neo-header-controls > details:is([open], :hover) > summary { background: var(--neo-nav-hover); }
+.neo-header-trigger svg {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.65;
+    stroke-linejoin: round;
+}
+.neo-header-account .neo-header-trigger { padding: 0; }
+.neo-header-panel,
+.aa-platform-header .neo-header-panel {
+    position: absolute;
+    z-index: 5;
+    top: calc(100% + 7px);
+    right: 0;
+    display: grid;
+    align-items: stretch;
+    gap: 3px;
+    width: min(224px, calc(100vw - 16px));
+    max-height: var(--neo-header-max-height, 70dvh);
+    padding: 6px;
+    overflow: auto;
+    transform: translateX(var(--neo-header-shift, 0px));
+    border: 1px solid var(--neo-nav-border);
+    border-radius: 8px;
+    background: var(--neo-nav-surface);
+    box-shadow: 0 12px 24px #0007;
+    box-sizing: border-box;
+}
+.neo-header-controls details:not([open]) > .neo-header-panel { display: none; }
+.neo-header-controls .motherbrain-alert-panel { transform: translateX(var(--neo-header-shift, 0px)); }
+.neo-header-panel > form { margin: 0; }
+.neo-header-controls .neo-header-panel :is(a, button),
+.neo-header-controls .character-switcher-panel :is(.character-switcher-link, .character-switcher-label) {
+    font: var(--neo-nav-font);
+    letter-spacing: normal;
+    text-transform: none;
+}
+.neo-header-controls .neo-header-panel :is(a, button) {
+    display: flex;
+    width: 100%;
+    min-height: 38px;
+    align-items: center;
+    justify-content: start;
+    padding: 7px 9px;
+    margin: 0;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--neo-nav-copy);
+    text-decoration: none;
+    box-sizing: border-box;
+    cursor: pointer;
+}
+.neo-header-panel :is(a, button):hover { background: var(--neo-nav-hover); }
+.neo-header-controls .neo-header-panel [aria-current] {
+    background: var(--neo-nav-hover);
+    border-color: var(--neo-nav-border);
+    box-shadow: inset 3px 0 var(--neo-nav-accent);
+    color: #fff;
+}
+.neo-header-user {
+    padding: 5px 9px;
+    color: var(--neo-nav-copy);
+    font: var(--neo-nav-font);
+    overflow-wrap: anywhere;
+}
+:is(.neo-header-controls, .neo-shared-sidebar, .neo-drawer-links) :is(a, button, summary):focus-visible {
+    outline: 2px solid var(--neo-nav-accent);
+    outline-offset: -2px;
+}
+
+[data-operational-sidebar] .neo-local-nav-link,
+[data-operational-sidebar] .operational-sidebar-utility,
+.neo-drawer-links .neo-local-nav-link,
+.v11-menu-list .neo-local-nav-link { font: var(--neo-nav-font, 500 .82rem/1.24 "NeoFontPlain", system-ui, sans-serif); }
+:is([data-operational-sidebar], .neo-drawer-links, .v11-menu-list) a.neo-local-nav-link[aria-current="page"] {
+    background: var(--neo-nav-hover, #173532);
+    box-shadow: inset 3px 0 var(--neo-nav-accent, var(--v11-teal));
+    color: #f6f4f7;
+}
+
+@media (min-width: 901px) {
+    .neo-nav-mobile-only { display: none !important; }
+    body.operational-shell-page .neo-responsive-node-header { display: flex; }
+    body.operational-shell-page.operational-board-view .neo-responsive-node-header { display: none; }
+    body .neo-responsive-gateway-header { display: flex; }
+    body .neo-responsive-portal-header { display: flex; }
+    .neo-responsive-portal-header .neo-header-controls { margin-inline-start: auto; }
+    .v11-top .v11-scope { margin-inline-start: auto; }
+    .v11-top > .neo-header-controls { margin-inline-start: 0; }
+    .v11-sidebar.neo-shared-sidebar { gap: 10px; }
+    .v11-sidebar .neo-local-nav-link { min-height: 36px; }
+    body.operational-sidebar-collapsed .v11-app { grid-template-columns: 68px minmax(0, 1fr); }
+    body.operational-sidebar-collapsed .v11-sidebar :is(.v11-brand > span, .operational-side-link-label) { display: none; }
+    body.operational-sidebar-collapsed .v11-sidebar .operational-sidebar-collapse span { transform: rotate(180deg); }
+    body.operational-sidebar-collapsed .v11-sidebar .neo-local-nav-link { justify-content: center; padding-inline: 4px; }
+}
+@media (max-width: 900px) {
+    .neo-nav-desktop-only { display: none !important; }
+    body.operational-shell-page .neo-responsive-node-header {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        height: auto;
+        min-height: var(--operational-mobile-header-height);
+        gap: 6px;
+    }
+    body .neo-responsive-gateway-header { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; }
+
+    body.mobile-app-chrome.has-mobile-topbar .shell > .neo-responsive-portal-header {
+        display: flex;
+        width: 100%;
+        grid-template-columns: none;
+        min-height: 54px;
+        padding: 6px 10px;
+        box-sizing: border-box;
+        gap: 6px;
+    }
+    #sektor-tv .neo-responsive-node-header,
+    body.operational-shell-page.operational-board-view .neo-responsive-node-header { display: none; }
+    .neo-header-controls { gap: 4px; }
+    .neo-header-controls > details > summary {
+        min-width: 42px;
+        width: 42px;
+        min-height: 42px;
+        height: 42px;
+        padding: 0;
+    }
+    .neo-header-controls .motherbrain-alert-button .motherbrain-alert-button-label { display: none; }
+    .neo-header-controls .motherbrain-alert-button::before { content: "!"; color: var(--neo-nav-accent); font-weight: 750; }
+    .neo-header-controls .motherbrain-alert-count { position: absolute; right: -2px; bottom: -2px; }
+    .neo-header-controls .neo-header-panel :is(a, button) { min-height: 44px; }
+    .aa-platform-header .aa-platform-brand { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    .v11-app header.v11-top { grid-template-columns: minmax(0, 1fr) auto; }
+    .v11-top .v11-phone-brand { gap: 4px; min-width: 0; }
+    .v11-top .v11-phone-brand img { width: 35px; }
+    .v11-top .v11-scope { grid-column: 1 / -1; grid-row: 2; }
+    .v11-top .neo-header-controls { grid-column: 2; grid-row: 1; }
+}

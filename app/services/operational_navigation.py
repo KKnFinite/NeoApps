@@ -21,6 +21,7 @@ SCREENS = {
     "neomotherbrain.motherbrain": "neomotherbrain.dashboard.view",
     "neomotherbrain.manage_sort": "neomotherbrain.manage_sort.view",
     "neomotherbrain.operations": "neomotherbrain.manage_sort.view",
+    "neomotherbrain.operation_detail": "neomotherbrain.manage_sort.view",
     "neomotherbrain.parking_plan": "motherbrain.parking_plan.view",
     "neosektor.index": "neosektor.dashboard.view",
     "neosektor.ebm": "neosektor.ebm.view",
@@ -65,7 +66,7 @@ def visit_token(user, gateway=None):
             or request.headers.get("X-Requested-With") == "XMLHttpRequest"):
         return None
     code = getattr(gateway, "code", None) or current_app.config["DEFAULT_GATEWAY_CODE"]
-    op_id = request.args.get("operation_id", type=int)
+    op_id = (request.view_args or {}).get("operation_id") or request.args.get("operation_id", type=int)
     mode = request.args.get("mode") if endpoint == "neosubzero.operations" else None
     return _signer().dumps([user.id, endpoint, code, op_id, mode, time.time_ns() // 1000])
 
@@ -110,6 +111,8 @@ def _authorized_url(user, endpoint, code, operation_id, mode):
             if not any(op.id == operation_id for op in current_existing_operational_sort_operations(gateway)):
                 return None
         args["operation_id"] = operation_id
+    if endpoint == "neomotherbrain.operation_detail" and operation_id is None:
+        return None
     return url_for(endpoint, **args)
 
 
@@ -132,10 +135,24 @@ def store_visit(user, token):
     return True
 
 
-def restored_url(user):
+def screen_application(endpoint):
+    return "neostaffing" if endpoint.startswith("neostaffing.") else "neogateway"
+
+
+def restored_url(user, *, app_code=None, visit=None):
     if not user.is_active or user.scorpion_vendor:
         return None
+    if app_code and visit and len(visit) <= 1024:
+        try:
+            user_id, endpoint, code, operation_id, mode, _ = _signer().loads(visit)
+        except (BadSignature, TypeError, ValueError):
+            pass
+        else:
+            if user_id == user.id and screen_application(endpoint) == app_code:
+                restored = _authorized_url(user, endpoint, code, operation_id, mode)
+                if restored:
+                    return restored
     row = db.session.get(AccountOperationalScreen, user.id)
-    if row:
+    if row and (app_code is None or screen_application(row.endpoint) == app_code):
         return _authorized_url(user, row.endpoint, row.gateway_code, row.operation_id, row.mode)
     return None

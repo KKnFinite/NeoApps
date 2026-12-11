@@ -202,7 +202,8 @@ class AccessControlTest(unittest.TestCase):
         self.assertEqual(len(launcher.one(cls='gateway-node-grid').findall(cls='gateway-node-card')), 6)
         self.assertFalse(root.findall(**{'data-operational-sidebar': None}))
         menu = root.one(**{'data-drawer-view':'menu'})
-        self.assertEqual(menu.one('form', action='/logout').attrs['method'], 'post')
+        self.assertFalse(menu.findall('form', action='/logout'))
+        self.assertEqual(root.one('form', action='/logout').attrs['method'], 'post')
         for forbidden in ('Master Schedule', 'User Management', 'Access Requests'):
             self.assertNotIn(forbidden, menu.text)
         self.assertEqual(motherbrain.status_code, 302)

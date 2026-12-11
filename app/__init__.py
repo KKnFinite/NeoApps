@@ -271,6 +271,10 @@ def register_template_helpers(app):
         return "neoapps"
 
     def change_character_targets():
+        from app.services.request_cache import request_cached
+        return request_cached("navigation.characters", (), load_character_targets)
+
+    def load_character_targets():
         if not current_user.is_authenticated:
             return []
 
@@ -384,7 +388,8 @@ def register_template_helpers(app):
         return targets
 
     app.jinja_env.filters["local_datetime"] = format_local_datetime
-    from app.services.operational_navigation import visit_token
+    from app.services.accounts_workspace import authorized_applications
+    from app.services.operational_navigation import screen_application, visit_token
     from app.services.tv_destinations import tv_destinations
     app.jinja_env.globals["operational_visit_token"] = visit_token
     app.jinja_env.globals["tv_destinations"] = tv_destinations
@@ -436,6 +441,8 @@ def register_template_helpers(app):
             "user_can": user_can,
             "permission_access": permission_access,
             "change_character_targets": change_character_targets,
+            "navigation_applications": authorized_applications,
+            "app_for_operational_screen": screen_application,
             "current_pwa_manifest_key": current_pwa_manifest_key,
             "browser_tab_title": browser_tab_title(request),
             "google_live_poll_heartbeat_client_version": (

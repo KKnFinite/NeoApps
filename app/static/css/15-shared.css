@@ -940,10 +940,6 @@ a.neoscorpion-spear-indicator:focus-visible {
         height: 48px;
     }
 
-    body.blueprint-neosektor.node-desktop-nav-page .node-desktop-side-nav {
-        grid-template-rows: auto minmax(0, 1fr);
-    }
-
     body.blueprint-neosektor.node-desktop-nav-page .neosektor-dashboard-shell {
         height: calc(100vh - 140px);
         min-height: 0;

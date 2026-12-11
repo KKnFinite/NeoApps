@@ -502,13 +502,19 @@ def get_user_node_role(user, gateway_code, node_code):
         if not user_has_app_access(user, "neogateway"):
             return None
 
-        node = _get_active_node(node_code)
-        if not node:
+        node = get_request_cached("access.active_node", node_code)
+        if node is MISSING:
+            record = db.session.query(NeoNode, GatewayNodeRole).outerjoin(
+                GatewayNodeRole,
+                and_(GatewayNodeRole.node_id == NeoNode.id,
+                     GatewayNodeRole.gateway_membership_id == membership.id),
+            ).filter(NeoNode.code == node_code, NeoNode.is_active.is_(True)).first()
+            set_request_cached("access.active_node", node_code, record[0] if record else None)
+            return effective_node_role(record[1]) if record else None
+        if node is None:
             return None
-
         node_role = GatewayNodeRole.query.filter_by(
-            gateway_membership_id=membership.id,
-            node_id=node.id,
+            gateway_membership_id=membership.id, node_id=node.id,
         ).first()
         return effective_node_role(node_role)
 
@@ -771,10 +777,16 @@ def get_user_app_access(user, app_code):
     def resolve():
         if is_restricted_driver(user):
             return None
-        access = PortalAppAccess.query.filter_by(
-            user_id=user.id,
-            app_code=normalized,
-        ).first()
+        if (has_request_context() and request.method == "GET"
+                and normalized in {"neogateway", "neostaffing"}
+                and not _is_lightweight_live_state_request()):
+            grants = request_cached("access.application_grants", (user.id,), lambda: {
+                row.app_code: row for row in PortalAppAccess.query.filter_by(user_id=user.id)
+                .filter(PortalAppAccess.app_code.in_(("neogateway", "neostaffing"))).all()
+            })
+            access = grants.get(normalized)
+        else:
+            access = PortalAppAccess.query.filter_by(user_id=user.id, app_code=normalized).first()
         if access or normalized != "neogateway":
             return access
 

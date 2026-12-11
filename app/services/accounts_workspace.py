@@ -37,10 +37,17 @@ def require_available_app(code):
 def authorized_applications(user):
     if not user.is_active or user.scorpion_vendor:
         return []
-    permissions = {"neogateway": "neogateway.landing.view", "neostaffing": "neostaffing.board.view"}
-    return [app for app in available_applications()
-            if user_has_app_access(user, app["code"]) and user_can(permissions[app["code"]], user=user)
-            and (app["code"] != "neogateway" or user_has_gateway_access(user, get_current_gateway().code))]
+    from app.services.request_cache import request_cached
+
+    def read():
+        from app.services.permission_rules import preload_permission_rules
+        permissions = {"neogateway": "neogateway.landing.view", "neostaffing": "neostaffing.board.view"}
+        preload_permission_rules((*permissions.values(), "neoapps.portal.view", "neoapps.user_management.view"))
+        return [app for app in available_applications()
+                if user_has_app_access(user, app["code"]) and user_can(permissions[app["code"]], user=user)
+                and (app["code"] != "neogateway" or user_has_gateway_access(user, get_current_gateway().code))]
+
+    return request_cached("navigation.authorized_applications", (user.id,), read)
 
 
 def preference(user):

@@ -53,10 +53,12 @@ class PortalNavigationTest(TestCase):
         self.assertEqual(len(by_class(html,'topbar')),1)
         self.assertEqual(len(header.findall('.//a[@href="/my-account"]')),1)
         self.assertEqual(len(header.findall('.//a[@href="/accounts"]')),1)
-        self.assertNotIn('App switcher',' '.join(header.itertext()))
+        self.assertEqual(len(header.findall('.//summary[@aria-label="App Switcher"]')), 1)
+        self.assertEqual(len(header.findall('.//*[@data-my-alerts-tray]')), 1)
+        self.assertEqual(header.findall('.//*[@data-character-switcher]'), [])
         drawer=html.find('.//*[@data-drawer-view="menu"]')
-        self.assertEqual(len(drawer.findall('.//a[@href="/my-account"]')),1)
-        self.assertEqual(len(drawer.findall('.//a[@href="/accounts"]')),1)
+        self.assertEqual(drawer.findall('.//a[@href="/my-account"]'), [])
+        self.assertEqual(drawer.findall('.//a[@href="/accounts"]'), [])
         self.assertTrue(any('portal_navigation.css' in link.get('href','') for link in html.iter('link')))
 
     def test_regular_account_does_not_gain_administration_or_unauthorized_staffing(self):
@@ -87,7 +89,7 @@ class PortalNavigationTest(TestCase):
         response=self.client.get('/my-account')
         html=RenderedTree(response.get_data(as_text=True)).root
         self.assertIsNotNone(html.find('.//*[@id="app-access"]'))
-        self.assertIn('App switcher',' '.join(html.itertext()))
+        self.assertEqual(len(html.findall('.//summary[@aria-label="App Switcher"]')), 1)
         self.assertEqual(AccountAuthorizationState.query.count(),0)
         self.assertEqual(AccountScopedRole.query.count(),0)
         self.assertEqual(AccountSecurityEvent.query.count(),0)

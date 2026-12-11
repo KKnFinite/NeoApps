@@ -1,21 +1,28 @@
-{% set motherbrain_mobile_operation = motherbrain_mobile_operation if motherbrain_mobile_operation is defined else (selected_operation if selected_operation is defined else (motherbrain_shell_operation if motherbrain_shell_operation is defined else none)) %}
-{% set motherbrain_mobile_item_class = motherbrain_mobile_item_class if motherbrain_mobile_item_class is defined else "mobile-shell-menu-link" %}
-
-{% if not hide_mobile_manage_sort|default(false) and user_can("neomotherbrain.manage_sort.view") %}<a class="{{ motherbrain_mobile_item_class }}{% if is_manage_sort_page %} is-active{% endif %}" href="{{ url_for('neomotherbrain.operation_detail', operation_id=motherbrain_mobile_operation.id) if motherbrain_mobile_operation else url_for('neomotherbrain.manage_sort') }}" role="menuitem" {% if is_manage_sort_page %}aria-current="page"{% endif %}>Manage Sort</a>{% endif %}
+{% from "_sidebar_navigation.html" import link %}
+{% set operation = motherbrain_mobile_operation if motherbrain_mobile_operation is defined else (selected_operation if selected_operation is defined else motherbrain_shell_operation|default(none)) %}
+{% set desktop = local_navigation_desktop|default(false) %}
+{% set manage_sort = url_for('neomotherbrain.operation_detail', operation_id=operation.id) if operation else url_for('neomotherbrain.manage_sort') %}
+{% if user_can("neomotherbrain.manage_sort.view") %}
+    {{ link("Manage Sort", manage_sort, is_manage_sort_page and not (is_parking_plan_page or is_parking_rules_page or is_master_schedule_page or is_flight_api_review_page), desktop=desktop) }}
+{% endif %}
 {% if user_can("neomotherbrain.arrival_planning.view") %}
-<a class="{{ motherbrain_mobile_item_class }}{% if is_arrival_planning_page %} is-active{% endif %}" href="{{ url_for('neomotherbrain.alp_import', operation_id=motherbrain_mobile_operation.id, mission_type='arrival') if motherbrain_mobile_operation else url_for('neomotherbrain.manage_sort') }}" role="menuitem" {% if is_arrival_planning_page %}aria-current="page"{% endif %}>Arrival Planning</a>
+    {{ link("Arrival Planning", url_for('neomotherbrain.alp_import', operation_id=operation.id, mission_type='arrival') if operation else manage_sort, is_arrival_planning_page, desktop=desktop) }}
 {% endif %}
 {% if user_can("neomotherbrain.departure_planning.view") %}
-<a class="{{ motherbrain_mobile_item_class }}{% if is_departure_planning_page %} is-active{% endif %}" href="{{ url_for('neomotherbrain.alp_import', operation_id=motherbrain_mobile_operation.id, mission_type='departure') if motherbrain_mobile_operation else url_for('neomotherbrain.manage_sort') }}" role="menuitem" {% if is_departure_planning_page %}aria-current="page"{% endif %}>Departure Planning</a>
+    {{ link("Departure Planning", url_for('neomotherbrain.alp_import', operation_id=operation.id, mission_type='departure') if operation else manage_sort, is_departure_planning_page, desktop=desktop) }}
 {% endif %}
 {% if user_can("motherbrain.parking_plan.view") %}
-<a class="{{ motherbrain_mobile_item_class }}{% if is_parking_plan_page %} is-active{% endif %}" href="{{ url_for('neomotherbrain.parking_plan_operation', operation_id=motherbrain_mobile_operation.id) if motherbrain_mobile_operation else url_for('neomotherbrain.parking_plan') }}" role="menuitem" {% if is_parking_plan_page %}aria-current="page"{% endif %}>Parking Plan</a>
+    {{ link("Parking Plan", url_for('neomotherbrain.parking_plan_operation', operation_id=operation.id) if operation else url_for('neomotherbrain.parking_plan'), is_parking_plan_page, desktop=desktop) }}
 {% endif %}
 {% if user_can("motherbrain.parking_rules.view") %}
-<a class="{{ motherbrain_mobile_item_class }}{% if is_parking_rules_page %} is-active{% endif %}" href="{{ url_for('neomotherbrain.parking_rules', operation_id=motherbrain_mobile_operation.id) if motherbrain_mobile_operation else url_for('neomotherbrain.parking_rules') }}" role="menuitem" {% if is_parking_rules_page %}aria-current="page"{% endif %}>Parking Rules</a>
+    {{ link("Parking Rules", url_for('neomotherbrain.parking_rules', operation_id=operation.id) if operation else url_for('neomotherbrain.parking_rules'), is_parking_rules_page, desktop=desktop) }}
 {% endif %}
-{% if user_can("neomotherbrain.master_schedule.view") %}<a class="{{ motherbrain_mobile_item_class }}{% if is_master_schedule_page %} is-active{% endif %}" href="{{ url_for('neomotherbrain.master_schedule', operation_id=motherbrain_mobile_operation.id) if motherbrain_mobile_operation else url_for('neomotherbrain.master_schedule') }}" role="menuitem" {% if is_master_schedule_page %}aria-current="page"{% endif %}>Master Schedule</a>{% endif %}
-{% if can_access_system_settings() %}<a class="{{ motherbrain_mobile_item_class }}{% if is_system_settings_page %} is-active{% endif %}" href="{{ url_for('neomotherbrain.system_settings') }}" role="menuitem" {% if is_system_settings_page %}aria-current="page"{% endif %}>System Settings</a>{% endif %}
+{% if user_can("neomotherbrain.master_schedule.view") %}
+    {{ link("Master Schedule", url_for('neomotherbrain.master_schedule', operation_id=operation.id) if operation else url_for('neomotherbrain.master_schedule'), is_master_schedule_page, desktop=desktop) }}
+{% endif %}
 {% if user_can("neomotherbrain.flight_api_review.view") %}
-<a class="{{ motherbrain_mobile_item_class }}{% if is_flight_api_review_page %} is-active{% endif %}" href="{{ url_for('neomotherbrain.flight_api_review', operation_id=motherbrain_mobile_operation.id) if motherbrain_mobile_operation else url_for('neomotherbrain.flight_api_review') }}" role="menuitem" {% if is_flight_api_review_page %}aria-current="page"{% endif %}>Unmatched Queue</a>
+    {{ link("Unmatched Queue", url_for('neomotherbrain.flight_api_review', operation_id=operation.id) if operation else url_for('neomotherbrain.flight_api_review'), is_flight_api_review_page, desktop=desktop) }}
+{% endif %}
+{% if can_access_system_settings() %}
+    {{ link("System Settings", url_for('neomotherbrain.system_settings'), is_system_settings_page, desktop=desktop) }}
 {% endif %}
