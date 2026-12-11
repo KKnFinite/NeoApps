@@ -31,6 +31,7 @@ from app.auth.permissions import (
 from app.config import Config, configure_runtime_database_options, configure_secret_key, env_flag
 from app.extensions import db, login_manager
 from app.services.access_control import (
+    is_restricted_driver,
     prime_user_node_roles_for_request,
     user_can_access_node,
     user_has_gateway_access,
@@ -441,7 +442,8 @@ def register_template_helpers(app):
             "user_can": user_can,
             "permission_access": permission_access,
             "change_character_targets": change_character_targets,
-            "navigation_applications": authorized_applications,
+            "is_restricted_driver": is_restricted_driver,
+            "navigation_applications": lambda user: authorized_applications(user, read_only=True),
             "app_for_operational_screen": screen_application,
             "current_pwa_manifest_key": current_pwa_manifest_key,
             "browser_tab_title": browser_tab_title(request),

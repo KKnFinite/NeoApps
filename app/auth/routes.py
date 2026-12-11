@@ -291,7 +291,7 @@ def open_application(app_code):
     from app.services.accounts_workspace import authorized_applications
     from app.services.operational_navigation import restored_url
 
-    app = next((item for item in authorized_applications(current_user) if item["code"] == app_code), None)
+    app = next((item for item in authorized_applications(current_user, read_only=True) if item["code"] == app_code), None)
     if app is None:
         abort(403)
     return redirect(restored_url(current_user, app_code=app_code, visit=request.args.get("visit"))

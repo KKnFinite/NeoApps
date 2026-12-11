@@ -18,7 +18,9 @@ from app.models import AccountAccessDecision, AccountAccessRequest, AccountSecur
 from app.models.account_preference import AccountPreference
 from app.services.account_foundation import AccountConflict, atomic_account_change
 from app.services.account_security import lock_administration, record_security_change
-from app.services.access_control import get_current_gateway, portal_app_definitions, user_has_app_access, user_has_gateway_access
+from app.services.access_control import (
+    get_current_gateway, is_restricted_driver, portal_app_definitions, user_has_app_access, user_has_gateway_access,
+)
 from app.services.permission_rules import user_can
 
 
@@ -34,20 +36,23 @@ def require_available_app(code):
         raise ValueError("This application is not available for requests or approvals.")
 
 
-def authorized_applications(user):
-    if not user.is_active or user.scorpion_vendor:
+def authorized_applications(user, *, read_only=False):
+    if not user.is_active or is_restricted_driver(user):
         return []
     from app.services.request_cache import request_cached
 
     def read():
         from app.services.permission_rules import preload_permission_rules
         permissions = {"neogateway": "neogateway.landing.view", "neostaffing": "neostaffing.board.view"}
-        preload_permission_rules((*permissions.values(), "neoapps.portal.view", "neoapps.user_management.view"))
+        if read_only:
+            preload_permission_rules(("neoapps.portal.view", "neoapps.user_management.view"))
+        gateway_code = current_app.config["DEFAULT_GATEWAY_CODE"]
         return [app for app in available_applications()
-                if user_has_app_access(user, app["code"]) and user_can(permissions[app["code"]], user=user)
-                and (app["code"] != "neogateway" or user_has_gateway_access(user, get_current_gateway().code))]
+                if user_has_app_access(user, app["code"], read_only=read_only)
+                and user_can(permissions[app["code"]], user=user)
+                and (app["code"] != "neogateway" or user_has_gateway_access(user, gateway_code))]
 
-    return request_cached("navigation.authorized_applications", (user.id,), read)
+    return request_cached("navigation.authorized_applications", (user.id, read_only), read)
 
 
 def preference(user):

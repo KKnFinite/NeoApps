@@ -24,8 +24,10 @@ def protected_policy_threshold(key):
 
 
 def platform_grandmaster(user):
+    from app.services.access_control import is_restricted_driver
+
     return bool(user and user.is_authenticated and user.is_active
-                and user.role == "grandmaster" and not getattr(user, "scorpion_vendor", None))
+                and user.role == "grandmaster" and not is_restricted_driver(user))
 
 
 def lock_administration():

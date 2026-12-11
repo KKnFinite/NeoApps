@@ -19,6 +19,7 @@ from app.models import (
     PortalAppAccess,
     SortDateOperation,
     SortTimelineSortSetting,
+    User,
 )
 from app.models.user import ROLE_LEVELS
 from app.services.account_authority import effective_node_role
@@ -767,7 +768,7 @@ def ensure_user_app_access(user, app_code):
     return access
 
 
-def get_user_app_access(user, app_code):
+def get_user_app_access(user, app_code, *, read_only=False):
     if not _is_real_user(user):
         return None
 
@@ -777,13 +778,9 @@ def get_user_app_access(user, app_code):
     def resolve():
         if is_restricted_driver(user):
             return None
-        if (has_request_context() and request.method == "GET"
-                and normalized in {"neogateway", "neostaffing"}
-                and not _is_lightweight_live_state_request()):
-            grants = request_cached("access.application_grants", (user.id,), lambda: {
-                row.app_code: row for row in PortalAppAccess.query.filter_by(user_id=user.id)
-                .filter(PortalAppAccess.app_code.in_(("neogateway", "neostaffing"))).all()
-            })
+        if (has_request_context() and normalized in {"neogateway", "neostaffing"}
+                and (read_only or not _is_lightweight_live_state_request())):
+            grants = request_cached("access.navigation_grants", (user.id,), lambda: _navigation_grants(user))
             access = grants.get(normalized)
         else:
             access = PortalAppAccess.query.filter_by(user_id=user.id, app_code=normalized).first()
@@ -793,7 +790,7 @@ def get_user_app_access(user, app_code):
         from app.services.account_scope_runtime import scoped_active
         if scoped_active():
             return None
-        if _is_lightweight_live_state_request():
+        if read_only or _is_lightweight_live_state_request():
             membership = get_user_gateway_membership(user, _default_gateway_code())
             return _legacy_neogateway_app_access(user, membership)
 
@@ -802,8 +799,32 @@ def get_user_app_access(user, app_code):
     return request_cached("access.app_access", cache_key, resolve)
 
 
-def user_has_app_access(user, app_code):
-    access = get_user_app_access(user, app_code)
+def _navigation_grants(user):
+    """Use one scope read for the app grants and default Gateway membership."""
+    code = _default_gateway_code()
+    rows = (
+        db.session.query(PortalAppAccess, GatewayMembership, Gateway)
+        .select_from(User)
+        .outerjoin(PortalAppAccess, and_(PortalAppAccess.user_id == User.id,
+                                        PortalAppAccess.app_code.in_(("neogateway", "neostaffing"))))
+        .outerjoin(Gateway, and_(Gateway.code == code, Gateway.is_active.is_(True)))
+        .outerjoin(GatewayMembership, and_(GatewayMembership.user_id == User.id,
+                                         GatewayMembership.gateway_id == Gateway.id))
+        .filter(User.id == user.id)
+        .all()
+    )
+    if rows:
+        _, membership, gateway = rows[0]
+        if membership is not None:
+            set_committed_value(membership, "gateway", gateway)
+        set_request_cached("access.gateway_membership", (user.id, code), membership)
+        if gateway is not None:
+            remember_default_gateway(gateway)
+    return {grant.app_code: grant for grant, _, _ in rows if grant is not None}
+
+
+def user_has_app_access(user, app_code, *, read_only=False):
+    access = get_user_app_access(user, app_code, read_only=read_only)
     return _app_access_is_approved_active(access)
 
 

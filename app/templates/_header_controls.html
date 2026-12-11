@@ -1,8 +1,9 @@
 {# Common disclosure controls. Host headers retain their identity and scope. #}
 {% if current_user.is_authenticated %}
-<div class="neo-header-controls" data-header-controls{% if not current_user.scorpion_vendor %} data-navigation-user="{{ current_user.id }}"{% endif %}>
+{% set restricted_driver = is_restricted_driver(current_user) %}
+<div class="neo-header-controls" data-header-controls{% if not restricted_driver %} data-navigation-user="{{ current_user.id }}"{% endif %}>
     {% if my_alert_tray %}{% include "_my_alert_tray.html" %}{% endif %}
-    {% if not current_user.scorpion_vendor %}
+    {% if not restricted_driver %}
     {% set apps = authorized_apps if authorized_apps is defined else navigation_applications(current_user) %}
     {% set app_context = 'neostaffing' if is_neostaffing_page else 'neogateway' if (is_rfd_hub_page or uses_operational_shell) else 'portal' if is_portal_page else none %}
     {% set portal_allowed = user_can('neoapps.portal.view') %}
@@ -33,7 +34,7 @@
         <nav class="neo-header-panel" aria-label="Account actions">
             <span class="neo-header-user">{{ current_user.header_display_name }}</span>
             {% include "auth/_account_links.html" %}
-            {% if not current_user.scorpion_vendor and user_can('neoapps.user_management.view') and request.endpoint != 'auth.accounts_people' %}
+            {% if not restricted_driver and user_can('neoapps.user_management.view') and request.endpoint != 'auth.accounts_people' %}
                 <a href="{{ url_for('auth.accounts_people') }}">Accounts &amp; Access</a>
             {% endif %}
             <form method="post" action="{{ url_for('auth.logout') }}">{{ csrf_field() }}<button type="submit">Logout</button></form>

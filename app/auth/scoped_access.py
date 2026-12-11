@@ -8,7 +8,7 @@ from app.extensions import db
 from app.models import NeoNode,User,AccountAuthorizationState
 from app.services.account_authority import Scope
 from app.services.account_scope_runtime import PATH_NODES,scoped_active,can_administer,can_configure
-from app.services.access_control import get_current_gateway
+from app.services.access_control import get_current_gateway, is_restricted_driver
 from app.services import scoped_access_management as management
 from app.services.accounts_workspace import review_token
 from app.services.account_foundation import AccountConflict,FoundationNotActivated
@@ -96,7 +96,7 @@ def _subjects(scope):
 @bp.app_context_processor
 def scoped_navigation():
     def local_admin_link():
-        if (not current_user.is_authenticated or current_user.scorpion_vendor
+        if (not current_user.is_authenticated or is_restricted_driver(current_user)
                 or not (scoped_active() or platform_grandmaster(current_user))):
             return None
         owner = request.path.strip('/').split('/')[0]
