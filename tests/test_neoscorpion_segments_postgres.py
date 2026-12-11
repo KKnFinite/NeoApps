@@ -371,9 +371,9 @@ class PhysicalSegmentPostgresTest(unittest.TestCase):
         expected=service.fueler_context(self.gateway,self.fueler)["rows"][0]["edit_baseline"]
         service.begin_physical_visit(self.gateway,self.fueler,self.assignment.id,expected=expected,separate_visit_confirmed=True)
         db.session.commit()
-        work_id=self.assignment.active_work_state_id
+        work_id, truck_id = self.assignment.active_work_state_id, self.truck.id
         result=self.concurrent(lambda i,g,f,d: service.confirm_fueler_truck_on(g,f,self.ids[3],
-            expected_cycle=1,expected_tail="N491UP",expected_truck_id=self.truck.id,
+            expected_cycle=1,expected_tail="N491UP",expected_truck_id=truck_id,
             expected_work_ref=work_id,require_work_ref=True)[0])
         self.assertEqual(sorted(result),[False,True])
         self.assertEqual(NeoScorpionFuelWorkState.query.count(),2)

@@ -10,7 +10,6 @@ from app.models import (
     SortDateMission,
     SortDateOperation,
     SortDateParkingAssignment,
-    SortDateTailState,
 )
 from app.services.google_motherbrain_live_polling import (
     google_motherbrain_live_polling_enabled,
@@ -342,6 +341,8 @@ class GoogleMotherBrainParkingTest(unittest.TestCase):
         )
 
     def _add_tail(self, tail_number):
+        from app.services.sort_date_operations import new_sort_tail_state
+
         mission = SortDateMission(
             sort_date_operation=self.operation,
             sort_date=self.operation.sort_date,
@@ -356,14 +357,8 @@ class GoogleMotherBrainParkingTest(unittest.TestCase):
             planned_datetime_utc=datetime(2026, 8, 8, 6, 0),
             assigned_tail_number=tail_number,
         )
-        state = SortDateTailState(
-            sort_date=self.operation.sort_date,
-            gateway_code=self.operation.gateway_code,
-            sort_name=self.operation.sort_name,
-            tail_number=tail_number,
-            aircraft_type_source="manual",
-        )
-        db.session.add_all([mission, state])
+        new_sort_tail_state(self.operation, tail_number)
+        db.session.add(mission)
         db.session.flush()
 
     def _park(self, tail_number, position_code, lane=1):

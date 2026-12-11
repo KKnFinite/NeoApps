@@ -286,10 +286,14 @@ class SortDateGenerationTest(unittest.TestCase):
             unknown = new_sort_tail_state(scope, "N989CM")
             leased = new_sort_tail_state(scope, "N447CM", api_model="Boeing 767-300")
             manual = new_sort_tail_state(scope, "N570UP", manual_type="757")
-            for row in (a300, unknown, leased, manual):
+            unclassified = SortDateTailState(tail_number="N605UP", aircraft_type_source="manual")
+            flight_rules.classify_tail_state(unclassified)
+            for row in (a300, unknown, leased, manual, unclassified):
                 flight_rules.classify_tail_state(row)
             flight_rules.classify_tail_state(manual, api_model="B747-400")
-            self.assertEqual(classify.call_count, 2)
+            self.assertEqual(classify.call_count, 3)
+
+        self.assertEqual((unclassified.aircraft_type, unclassified.aircraft_type_source), ("747-8", "derived"))
 
         self.assertEqual((a300.aircraft_type, a300.aircraft_type_source), ("A300", "derived"))
         self.assertEqual((unknown.aircraft_type, unknown.aircraft_type_source), ("unknown", "unknown"))

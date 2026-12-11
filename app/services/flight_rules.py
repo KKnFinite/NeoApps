@@ -76,7 +76,7 @@ def resolve_aircraft_type_for_tail_state(tail_state):
 
 def classify_tail_state(tail_state, *, api_model=None, repair_legacy=True):
     """Initialize once, or apply authoritative evidence to the same physical tail."""
-    if tail_state.aircraft_type_source == "manual":
+    if tail_state.aircraft_type_source == "manual" and tail_state.aircraft_type:
         return tail_state
     model = str(api_model or "").strip()
     if model and aircraft_family(model) != "unknown":
