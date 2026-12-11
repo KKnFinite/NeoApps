@@ -18,19 +18,13 @@ from tests.browser import test_accounts_workspace as workspace
 
 def check_node_navigation(page, origin, width, *, administrator):
     assert page.goto(origin + '/neoscorpion').status == 200
-    if width == 1280:
-        account = page.locator('.operational-account-menu')
-        # The desktop landing screen shows the one-time SPEAR introduction.
-        if page.locator('[data-spear-splash-close]:visible').count():
-            page.locator('[data-spear-splash-close]').click()
-        account.locator('summary').click()
-        switcher = page.locator('[data-operational-topbar] [data-character-switcher]')
-    else:
-        page.locator('[data-drawer-toggle]').click()
-        account = page.locator('[data-drawer-view="menu"]')
-        switcher = page.locator('[data-drawer-view="nodes"]')
+    account = page.locator('.neo-header-account:visible')
+    # The desktop landing screen shows the one-time SPEAR introduction.
+    if page.locator('[data-spear-splash-close]:visible').count():
+        page.locator('[data-spear-splash-close]').click()
+    account.locator('summary').click()
     expect(account.get_by_text('My Account', exact=True)).to_be_visible()
-    expect(account.get_by_text('NeoPortal', exact=True)).to_be_visible()
+    expect(account.get_by_text('NeoPortal', exact=True)).to_have_count(0)
     expect(account.get_by_text('App switcher', exact=True)).to_have_count(0)
     permissions = account.get_by_text('Roles & Permissions', exact=True)
     if administrator:
@@ -38,11 +32,12 @@ def check_node_navigation(page, origin, width, *, administrator):
         expect(permissions).to_have_attribute('href', '/neoscorpion/permissions')
     else:
         expect(permissions).to_have_count(0)
+    account.locator('summary').click()
     if width == 1280:
-        account.locator('summary').click()
+        switcher = page.locator('[data-operational-topbar] [data-character-switcher]')
         switcher.get_by_text('Change Characters', exact=True).click()
     else:
-        page.locator('[data-drawer-close]').click()
+        switcher = page.locator('[data-drawer-view="nodes"]')
         page.locator('[data-drawer-nodes]').click()
     destination = switcher.locator('a[href="/neosektor"]')
     expect(destination).to_be_visible()

@@ -1,25 +1,12 @@
 {% from "neomotherbrain/_gateway_sort_control.html" import sort_control with context %}
 {% from "_neo_brand.html" import neo_brand %}
 
-<header class="gateway-shell-topbar" data-gateway-shell-header>
-    <a class="gateway-shell-app-logo" href="{{ url_for('auth.portal_dashboard') }}" aria-label="NeoApps Portal">
-        <img src="{{ url_for('static', filename='images/icons/neoapps/inapp/neoapps-inapp-128.png') }}" alt="NeoApps" width="48" height="48" decoding="async">
+<header class="gateway-shell-topbar gateway-mobile-header neo-responsive-gateway-header" data-gateway-shell-header data-gateway-mobile-header>
+    <a class="gateway-shell-app-logo gateway-mobile-app-logo" href="{{ url_for('neomotherbrain.rfd_hub') }}" aria-label="NeoGateway">
+        <img src="{{ url_for('static', filename='images/icons/neoapps/inapp/neoapps-inapp-128.png') }}" alt="NeoApps" width="38" height="38" decoding="async">
     </a>
-    <a class="gateway-context-control" href="{{ url_for('neomotherbrain.rfd_hub') }}" aria-label="Current Gateway"><span>Gateway</span><strong>{{ gateway.code }}</strong></a>
-    {{ sort_control() }}
-    <div class="gateway-shell-spacer" aria-hidden="true"></div>
-    {% if my_alert_tray %}{% include "_my_alert_tray.html" %}{% endif %}
-    {% set character_switcher_modifier = "character-switcher-header gateway-character-switcher" %}
-    {% set character_switcher_use_neofont = true %}
-    {% include "_change_characters.html" %}
-    <details class="gateway-shell-account-menu">
-        <summary aria-label="Account menu">{{ current_user.header_display_name|upper }}</summary>
-        <div role="menu">{% include "auth/_account_links.html" %}<a href="{{ url_for('auth.portal_dashboard') }}" role="menuitem">NeoPortal</a><form method="post" action="{{ url_for('auth.logout') }}"><button type="submit" role="menuitem">Logout</button></form></div>
-    </details>
-</header>
-
-<header class="gateway-mobile-header" data-gateway-mobile-header>
-    <a class="gateway-mobile-app-logo" href="{{ url_for('auth.portal_dashboard') }}" aria-label="NeoApps Portal"><img src="{{ url_for('static', filename='images/icons/neoapps/inapp/neoapps-inapp-128.png') }}" alt="NeoApps" width="32" height="32" decoding="async"></a>
-    <span class="gateway-mobile-title"><strong class="neo-mobile-product-name">{{ neo_brand('Gateway', 'gateway') }}</strong><small>{{ gateway.code }} Operations</small></span>
-    <div class="gateway-mobile-actions">{% if my_alert_tray %}{% include "_my_alert_tray.html" %}{% endif %}</div>
+    <a class="gateway-context-control neo-nav-desktop-only" href="{{ url_for('neomotherbrain.rfd_hub') }}" aria-label="Current Gateway"><span>Gateway</span><strong>{{ gateway.code }}</strong></a>
+    <div class="neo-nav-desktop-only">{{ sort_control() }}</div>
+    <span class="gateway-mobile-title neo-nav-mobile-only"><strong class="neo-mobile-product-name">{{ neo_brand('Gateway', 'gateway') }}</strong><small>{{ gateway.code }} Operations</small></span>
+    {% include "_header_controls.html" %}
 </header>

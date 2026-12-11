@@ -1,18 +1,14 @@
 {% extends "base.html" %}
+{% from "_sidebar_navigation.html" import collapse %}
 {% macro nav_link(label, endpoint, icon="", short="") %}
 <a href="{{ url_for('neostaffing.shift_flow', from_board='1') if short and endpoint == 'neostaffing.board' and mobile_shift_board and 'neostaffing.people' in workspace_primary|map(attribute=1)|list else url_for(endpoint) }}" {% if request.endpoint == endpoint or (request.endpoint == 'neostaffing.shift_flow' and endpoint == 'neostaffing.board') %}aria-current="page"{% endif %}>
     {% if icon %}<span aria-hidden="true">{{ icon }}</span>{% endif %}{{ short or label }}
 </a>
 {% endmacro %}
-{% macro secondary_nav(label="More Tools") %}
-{% if workspace_secondary %}
-<details class="v11-more">
-    <summary>{{ label }}</summary>
-    <nav aria-label="{{ label }}">
-        {% for item in workspace_secondary %}{{ nav_link(item.label, item.endpoint) }}{% endfor %}
-    </nav>
-</details>
-{% endif %}
+{% macro workspace_links(desktop=false) %}
+    {% with staffing_nav_class='motherbrain-desktop-side-link' if desktop else '', staffing_desktop=desktop %}
+        {% include "neostaffing/_navigation_items.html" %}
+    {% endwith %}
 {% endmacro %}
 {% macro heading(section, title, description="") %}
 <header class="v11-heading">
@@ -55,34 +51,17 @@
 </a>
 {% endmacro %}
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/neostaffing_v11.css', v=config.STATIC_ASSET_VERSION, rev='dock-223') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/neostaffing_v11.css', v=config.STATIC_ASSET_VERSION, rev='navigation-267') }}">
 <div class="v11-app" data-staffing-v11>
-    <aside class="v11-sidebar">
+    <aside class="v11-sidebar neo-shared-sidebar" aria-label="NeoStaffing navigation" data-operational-sidebar>
+        {{ collapse("NeoStaffing") }}
         {{ workspace_brand() }}
-        <nav aria-label="Staffing workspaces">
-            {% for title, endpoints in [
-                ('Operations', ('neostaffing.index','neostaffing.attendance','neostaffing.board')),
-                ('Workforce', ('neostaffing.people','neostaffing.org_chart')),
-                ('Analysis', ('neostaffing.reports',))] %}
-                {% set links = workspace_primary|selectattr('1', 'in', endpoints)|list %}
-                {% if links %}<small class="v11-nav-group">{{ title }}</small>{% endif %}
-                {% for label, endpoint, icon, short in links %}{{ nav_link(label, endpoint, icon) }}{% endfor %}
-            {% endfor %}
-        </nav>
-        {{ secondary_nav("UNDER CONSTRUCTION") }}
-        <div class="v11-sidebar-account">
-            <a href="{{ url_for('auth.portal_dashboard') }}">NeoApps Portal</a>
-            {% include "auth/_account_links.html" %}
-            <form method="post" action="{{ url_for('auth.logout') }}">{{ csrf_field() }}<button type="submit">Sign out</button></form>
-        </div>
+        <nav aria-label="Staffing workspaces">{{ workspace_links(desktop=true) }}</nav>
     </aside>
     <div class="v11-body">
         <header class="v11-top">
             {{ workspace_brand(mobile=true) }}
-            <div class="v11-breadcrumb"><a href="{{ url_for('auth.portal_dashboard') }}">NeoApps</a><span aria-hidden="true">›</span><a href="{{ url_for('neostaffing.index') }}">NeoStaffing</a><span aria-hidden="true">›</span><strong>{{ workspace_titles.get(request.endpoint, 'Menu') }}</strong></div>
-            {% with character_switcher_modifier="character-switcher-header operational-character-switcher", character_switcher_use_neofont=true, character_switcher_current=true %}
-                {% include "_change_characters.html" %}
-            {% endwith %}
+            <div class="v11-breadcrumb"><a href="{{ url_for('neostaffing.index') }}">NeoStaffing</a><span aria-hidden="true">›</span><strong>{{ workspace_titles.get(request.endpoint, 'Menu') }}</strong></div>
             <form class="v11-scope" id="staffing-workspace-scope" method="post" action="{{ url_for('neostaffing.save_workspace_scope') }}">
                 {% if workspace_scope.operation %}<span class="v11-sort-chip">{{ workspace_scope.operation.sort_date.strftime('%a %b %d') }} · {{ workspace_scope.operation.sort_name|title }} Sort</span>{% endif %}
                 {{ csrf_field() }}<input type="hidden" name="endpoint" value="{{ request.endpoint }}">
@@ -116,8 +95,9 @@
                     </div>
                 </details>
             </form>
+            {% include "_header_controls.html" %}
         </header>
-        <div class="v11-page">{% block workspace_content %}{% endblock %}</div>
+        <div class="v11-page" data-workspace-shell="flow">{% block workspace_content %}{% endblock %}</div>
     </div>
     <nav class="v11-dock" aria-label="Mobile Staffing workspaces">
         {% for label, endpoint, icon, short in workspace_primary if short %}{{ nav_link(label, endpoint, icon, short) }}{% endfor %}

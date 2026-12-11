@@ -8,7 +8,7 @@ from app.extensions import db
 from app.models import NeoNode,User,AccountAuthorizationState
 from app.services.account_authority import Scope
 from app.services.account_scope_runtime import PATH_NODES,scoped_active,can_administer,can_configure
-from app.services.access_control import get_current_gateway
+from app.services.access_control import get_current_gateway, is_restricted_driver
 from app.services import scoped_access_management as management
 from app.services.accounts_workspace import review_token
 from app.services.account_foundation import AccountConflict,FoundationNotActivated
@@ -17,6 +17,7 @@ from app.services.account_security import platform_grandmaster
 from app.services.auth_rate_limits import client_ip_for_request,login_is_limited,record_login_failure
 from app.services.grandmaster_commissioning import ReauthenticationFailed,may_initiate_commissioning
 from app.services.form_feedback import contextual_form_error, flash_form_feedback
+from app.services.request_cache import request_cached
 
 
 def _resolve_scope(owner, *, application=False):
@@ -31,8 +32,9 @@ def _resolve_scope(owner, *, application=False):
         return None
     if owner == 'neogateway':
         return Scope('gateway', 'neogateway', gateway.id)
-    node = NeoNode.query.filter_by(code=PATH_NODES[owner], is_active=True).first()
-    return Scope('node', 'neogateway', gateway.id, node.id) if node else None
+    node_id = request_cached('navigation.admin_node', (owner,), lambda: db.session.query(NeoNode.id)
+                             .filter_by(code=PATH_NODES[owner], is_active=True).scalar())
+    return Scope('node', 'neogateway', gateway.id, node_id) if node_id else None
 
 
 def scope_for(owner, *, application=False):
@@ -94,9 +96,16 @@ def _subjects(scope):
 @bp.app_context_processor
 def scoped_navigation():
     def local_admin_link():
-        if not current_user.is_authenticated or not scoped_active():return None
-        owner=request.path.strip('/').split('/')[0]
-        if owner=='rfd':owner='neogateway'
+        if (not current_user.is_authenticated or is_restricted_driver(current_user)
+                or not (scoped_active() or platform_grandmaster(current_user))):
+            return None
+        owner = request.path.strip('/').split('/')[0]
+        if request.endpoint == 'auth.scoped_permissions' or request.endpoint == 'auth.scoped_roles':
+            owner = request.view_args['owner']
+        if owner == 'rfd':
+            owner = 'neogateway'
+        if owner not in {'neoapps', 'neogateway', 'neostaffing', *PATH_NODES}:
+            return None
         return url_for('auth.scoped_permissions', owner=owner) if _can_open_scope(_resolve_scope(owner)) else None
 
     return dict(local_scope_admin_link=local_admin_link,scoped_authorization_active=scoped_active,

@@ -1,0 +1,9 @@
+{% macro link(label, href, active=false, icon=none, desktop=true, external=false) %}
+<a class="{% if desktop %}motherbrain-desktop-side-link {% endif %}neo-local-nav-link{% if active %} is-active{% endif %}" href="{{ href }}" aria-label="{{ label }}"{% if desktop %} title="{{ label }}"{% endif %}{% if active %} aria-current="page"{% endif %}{% if external %} target="_blank" rel="noopener noreferrer"{% endif %}>{% if desktop %}<span class="operational-side-link-icon" aria-hidden="true">{{ icon or label[0] }}</span><span class="operational-side-link-label">{{ label }}</span>{% else %}{{ label }}{% endif %}</a>
+{% endmacro %}
+
+{% macro collapse(name) %}
+<div class="operational-sidebar-topline">
+    <button class="operational-sidebar-collapse" type="button" data-operational-sidebar-toggle aria-expanded="true" aria-label="Collapse {{ name }} menu"><span aria-hidden="true">‹</span></button>
+</div>
+{% endmacro %}

@@ -2,14 +2,21 @@
 {% from "_neo_brand.html" import neo_brand %}
 {% set drawer_name = node_header_name if uses_operational_shell else ("NeoStaffing" if is_neostaffing_page else ("NeoGateway" if is_rfd_hub_page else "NeoPortal")) %}
 {% set drawer_home = node_home_endpoint if uses_operational_shell else ("neomotherbrain.rfd_hub" if is_rfd_hub_page else "auth.portal_dashboard") %}
+{% set drawer_is_gateway = is_rfd_hub_page or (uses_operational_shell and not is_neostaffing_page) %}
 {# Bottom controls belong to this same modal region, never to an inert background. #}
 <div class="neo-mobile-navigation" data-mobile-navigation data-menu-title="{{ drawer_name }} menu" aria-label="{{ drawer_name }} navigation">
     <div class="neo-mobile-backdrop" data-drawer-backdrop hidden></div>
     <aside id="neo-mobile-drawer" class="neo-mobile-drawer" data-mobile-drawer aria-label="{{ drawer_name }} menu" hidden inert>
         <button class="neo-drawer-close" type="button" data-drawer-close aria-label="Close menu">Close <span aria-hidden="true">×</span></button>
-        <section data-drawer-view="nodes" hidden inert aria-label="Nodes">
+        {% if drawer_is_gateway %}<section data-drawer-view="nodes" hidden inert aria-label="Nodes">
             <h2 class="neo-drawer-view-title">Nodes</h2>
             <nav class="neo-drawer-links neo-drawer-node-links" aria-label="Accessible NeoNodes">
+                {% if uses_operational_shell and not is_neostaffing_page %}
+                    <span class="neo-drawer-node-link is-active" aria-current="true">
+                        {% if node_header_logo %}<img src="{{ url_for('static', filename=node_header_logo) }}" alt="" width="28" height="28">{% endif %}
+                        {{ neo_brand(node_header_word, node_header_key) }}
+                    </span>
+                {% endif %}
                 {% for target in change_character_targets() %}
                 <a class="neo-drawer-node-link node-{{ target.key }}{% if target.is_current %} is-active{% endif %}" href="{{ target.href }}" {% if target.is_current %}aria-current="page"{% endif %}>
                     {% if target.icon_src is not none %}<img src="{{ url_for('static', filename=target.icon_src|default('images/icons/' ~ target.key ~ '/icon_192.png')) }}" alt="" width="28" height="28">{% endif %}
@@ -18,57 +25,29 @@
                 </a>
                 {% endfor %}
             </nav>
-        </section>
+        </section>{% endif %}
         <section data-drawer-view="menu" hidden inert>
         <header class="neo-drawer-identity">
             <strong>{{ drawer_name }}</strong>
-            {% if uses_operational_shell %}{% if node_header_logo %}<img src="{{ url_for('static', filename=node_header_logo) }}" alt="" width="48" height="48">{% endif %}<span>{{ node_current_label }}</span>{% endif %}
+            {% if uses_operational_shell %}{% if node_header_logo %}<img src="{{ url_for('static', filename=node_header_logo) }}" alt="" width="48" height="48">{% endif %}{% endif %}
         </header>
-        {% if uses_operational_shell and (is_neostaffing_page or request.endpoint != node_home_endpoint) %}
+        {% if uses_operational_shell %}
         <nav class="neo-drawer-links" aria-label="{{ node_header_name }} screens">
-        {% if is_neostaffing_page %}
-        {% include "neostaffing/_navigation_items.html" %}
-        {% elif is_neoermac_page %}
-        {% for label, endpoint in [('Door View','neoermac.door_view'), ('Building Lineup','neoermac.building_lineup'), ('View Outbound','neoermac.view_outbound'), ('Upcoming Pulls','neoermac.upcoming_pulls'), ('Tug Assignments','neoermac.tug_assignments'), ('Settings','neoermac.settings')] %}
-            {% if endpoint != 'neoermac.settings' or user_can('neoermac.settings.view') %}<a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ label }}</a>{% endif %}
-        {% endfor %}
-        {% elif is_neosektor_page %}
-        {% for item in neosektor_internal_menu_items() if item.endpoint != node_home_endpoint %}<a href="{{ url_for(item.endpoint) }}"{% if item.active %} aria-current="page"{% endif %}>{{ item.label }}</a>{% endfor %}
-        {% elif is_neoscorpion_page %}
-        {% for item in neoscorpion_internal_menu_items() if item.endpoint != node_home_endpoint %}<a href="{{ url_for(item.endpoint) }}"{% if item.active %} aria-current="page"{% endif %}>{{ item.label }}</a>{% endfor %}
-        {% elif is_neorain_page %}
-        {% for item in neorain_menu_items() if item.endpoint != node_home_endpoint %}<a href="{{ url_for(item.endpoint) }}"{% if item.active %} aria-current="page"{% endif %}>{{ item.label }}</a>{% endfor %}
-        {% elif is_neosubzero_page %}
-        {% with subzero_nav_mode='mobile' %}{% include 'neonodes/neosubzero/_navigation_items.html' %}{% endwith %}
-        {% elif is_motherbrain_page %}
-        {% set motherbrain_mobile_item_class = "" %}{% set hide_mobile_manage_sort = true %}{% include "neomotherbrain/_motherbrain_mobile_nav_items.html" %}
-        {% endif %}
-
+            {% include "neonodes/_node_navigation_items.html" %}
         </nav>
         {% elif is_rfd_hub_page %}
         <section class="neo-drawer-links" aria-label="Operational context">{{ sort_control() }}</section>
-        {% endif %}
-        {% if uses_operational_shell or is_neostaffing_page %}
-        {% include "_mobile_node_utilities.html" %}
-        {% else %}
-        <section class="neo-drawer-links" aria-label="Utilities">
-            <a href="{{ url_for('auth.my_account') }}">My Account</a>
-            {% if is_rfd_hub_page %}{% set scoped_link = local_scope_admin_link() %}{% if scoped_link %}<a href="{{ scoped_link }}">Roles &amp; Permissions</a>{% endif %}{% endif %}
-            {% if not is_portal_page %}<a href="{{ url_for('auth.portal_dashboard') }}">NeoPortal</a>{% endif %}
-            {% if is_portal_page and user_can('neoapps.user_management.view') %}<a href="{{ url_for('auth.accounts_people') }}">Accounts &amp; Access</a>{% endif %}
+        {% elif is_portal_page %}
+        <section class="neo-drawer-links" aria-label="Portal tools">
             {% if request.endpoint == 'auth.portal_dashboard' and account_preference and account_preference.show_cryocheck %}<a href="{{ cryocheck_url }}" target="_blank" rel="noopener noreferrer">CryoCheck ↗ · External</a>{% endif %}
-            {% if is_portal_page %}
-            <details class="neo-drawer-share"><summary>Share NeoApps</summary><p>Scan to request access or sign in</p><img src="{{ url_for('auth.neoapps_share_qr') }}" alt="QR code for the NeoApps portal" width="180" height="180"><button type="button" data-drawer-copy-link data-share-url="{{ url_for('neonodes.index', _external=True) }}">Copy Link</button><span data-drawer-copy-status aria-live="polite"></span></details>
-            {% endif %}
-            <span class="neo-drawer-user">{{ current_user.header_display_name }}</span>
-            <form method="post" action="{{ url_for('auth.logout') }}">{{ csrf_field() }}<button type="submit">Logout</button></form>
+            <details class="neo-drawer-share"><summary>Share NeoApps</summary><p>Scan to request access or sign in</p><img src="{{ url_for('auth.neoapps_share_qr') }}" alt="QR code for the NeoApps portal" width="180" height="180" loading="lazy"><button type="button" data-drawer-copy-link data-share-url="{{ url_for('neonodes.index', _external=True) }}">Copy Link</button><span data-drawer-copy-status aria-live="polite"></span></details>
         </section>
         {% endif %}
         </section>
     </aside>
     <nav class="neo-mobile-bottom {% if uses_operational_shell %}operational-mobile-bottom-nav{% elif is_rfd_hub_page %}gateway-mobile-bottom-nav{% endif %}" aria-label="{{ drawer_name }} mobile navigation">
-        {% if is_neostaffing_page %}<a href="{{ url_for('auth.portal_dashboard') }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v11h-7v-7h-4v7H3Z"/></svg><span>NeoPortal</span></a>{% else %}<a href="{{ raiden_home_url or url_for(drawer_home) }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v11h-7v-7h-4v7H3Z"/></svg><span>Home</span></a>{% endif %}
-        <button type="button" data-drawer-nodes aria-controls="neo-mobile-drawer" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z"/></svg><span data-drawer-nodes-label>Nodes</span></button>
+        <a href="{{ raiden_home_url or url_for(drawer_home) }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v11h-7v-7h-4v7H3Z"/></svg><span>Home</span></a>
+        {% if drawer_is_gateway %}<button type="button" data-drawer-nodes aria-controls="neo-mobile-drawer" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z"/></svg><span data-drawer-nodes-label>Nodes</span></button>{% endif %}
         <button type="button" data-drawer-toggle aria-controls="neo-mobile-drawer" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg><span data-drawer-toggle-label>Menu</span></button>
     </nav>
 </div>

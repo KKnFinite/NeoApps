@@ -24,9 +24,9 @@
         mode = next;
         views.forEach(view => { view.hidden = view.dataset.drawerView !== mode; view.inert = view.hidden; });
         toggle.setAttribute("aria-expanded", String(mode === "menu"));
-        nodes.setAttribute("aria-expanded", String(mode === "nodes"));
+        nodes?.setAttribute("aria-expanded", String(mode === "nodes"));
         toggle.querySelector("[data-drawer-toggle-label]").textContent = mode === "menu" ? "Close" : "Menu";
-        nodes.querySelector("[data-drawer-nodes-label]").textContent = mode === "nodes" ? "Close" : "Nodes";
+        if (nodes) nodes.querySelector("[data-drawer-nodes-label]").textContent = mode === "nodes" ? "Close" : "Nodes";
         root.setAttribute("aria-label", mode === "nodes" ? "Nodes" : root.dataset.menuTitle);
         panel.setAttribute("aria-label", root.getAttribute("aria-label"));
         panel.scrollTop = 0;
@@ -81,7 +81,7 @@
     toggle.addEventListener("click", () => show(toggle, "menu"));
     root.querySelector("[data-drawer-close]").addEventListener("click", () => close());
     backdrop.addEventListener("click", () => close());
-    nodes.addEventListener("click", () => show(nodes, "nodes"));
+    nodes?.addEventListener("click", () => show(nodes, "nodes"));
     /* Lock only while this drawer is active. Never move the body/fixed dock.
        Boundary guards also prevent rubber-band scroll chaining on iOS. */
     document.addEventListener("touchstart", event => {

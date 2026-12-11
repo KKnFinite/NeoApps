@@ -1,0 +1,44 @@
+{# Common disclosure controls. Host headers retain their identity and scope. #}
+{% if current_user.is_authenticated %}
+{% set restricted_driver = is_restricted_driver(current_user) %}
+<div class="neo-header-controls" data-header-controls{% if not restricted_driver %} data-navigation-user="{{ current_user.id }}"{% endif %}>
+    {% if my_alert_tray %}{% include "_my_alert_tray.html" %}{% endif %}
+    {% if not restricted_driver %}
+    {% set apps = authorized_apps if authorized_apps is defined else navigation_applications(current_user) %}
+    {% set app_context = 'neostaffing' if is_neostaffing_page else 'neogateway' if (is_rfd_hub_page or uses_operational_shell) else 'portal' if is_portal_page else none %}
+    {% set portal_allowed = user_can('neoapps.portal.view') %}
+    {% if apps and (apps|length > 1 or portal_allowed or app_context != apps[0].code) %}
+    <details class="neo-header-disclosure neo-app-switcher{% if apps|length == 1 %} neo-nav-desktop-only{% endif %}" data-header-disclosure>
+        <summary class="neo-header-trigger" aria-label="App Switcher">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 0h6v6h-6z"/></svg>
+            <span class="neo-nav-desktop-only">App Switcher</span>
+        </summary>
+        <nav class="neo-header-panel" aria-label="Authorized applications">
+            {% if portal_allowed %}<a href="{{ url_for('auth.portal_dashboard') }}"{% if app_context == 'portal' %} aria-current="true"{% endif %}>NeoPortal</a>{% endif %}
+            {% for app in apps %}
+            <a href="{{ url_for('auth.open_application', app_code=app.code) }}" data-app-destination="{{ app.code }}"{% if app_context == app.code %} aria-current="true"{% endif %}>{{ app.name }}</a>
+            {% endfor %}
+        </nav>
+    </details>
+    {% endif %}
+    {% if (is_rfd_hub_page or uses_operational_shell) and not is_neostaffing_page %}
+        {% with character_switcher_modifier="character-switcher-header operational-character-switcher neo-nav-desktop-only", character_switcher_use_neofont=true, character_switcher_current=not is_rfd_hub_page %}
+            {% include "_change_characters.html" %}
+        {% endwith %}
+    {% endif %}
+    {% endif %}
+    <details class="neo-header-disclosure neo-header-account" data-header-disclosure>
+        <summary class="neo-header-trigger" aria-label="Account menu">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.25"/><path d="M5 20v-1a7 7 0 0 1 14 0v1z"/></svg>
+        </summary>
+        <nav class="neo-header-panel" aria-label="Account actions">
+            <span class="neo-header-user">{{ current_user.header_display_name }}</span>
+            {% include "auth/_account_links.html" %}
+            {% if not restricted_driver and user_can('neoapps.user_management.view') and request.endpoint != 'auth.accounts_people' %}
+                <a href="{{ url_for('auth.accounts_people') }}">Accounts &amp; Access</a>
+            {% endif %}
+            <form method="post" action="{{ url_for('auth.logout') }}">{{ csrf_field() }}<button type="submit">Logout</button></form>
+        </nav>
+    </details>
+</div>
+{% endif %}

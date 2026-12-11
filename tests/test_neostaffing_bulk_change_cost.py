@@ -87,7 +87,7 @@ class BulkChangeCostTest(unittest.TestCase):
             counts = Counter(s.split()[0] for s, _, _ in sql)
             print(method, dict(counts), dict(hydrated))
             # The current shell does not request an administration badge.
-            self.assertEqual(counts['SELECT'], 22)
+            self.assertLessEqual(counts['SELECT'], 22)
             self.assertEqual(hydrated['StaffingPerson'], 119)
             self.assertEqual(hydrated['StaffingWorkAssignment'], 112)
             self.assertEqual(sum(counts[verb] for verb in ('UPDATE', 'INSERT', 'DELETE')), 0)

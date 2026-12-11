@@ -115,6 +115,26 @@ NEOERMAC_PAGES = (
 )
 
 
+NEOERMAC_NAVIGATION = (
+    ("View Outbound", "view_outbound", (VIEW_OUTBOUND_VIEW_PERMISSION,)),
+    ("Upcoming Pulls", "upcoming_pulls", (UPCOMING_PULLS_VIEW_PERMISSION,)),
+    ("Door View", "door_view", (DOOR_VIEW_VIEW_PERMISSION, DOOR_VIEW_EDIT_PERMISSION)),
+    ("Building Lineup", "building_lineup", (BUILDING_LINEUP_VIEW_PERMISSION, BUILDING_LINEUP_EDIT_PERMISSION)),
+    ("Tug Assignments", "tug_assignments", (TUG_ASSIGNMENTS_VIEW_PERMISSION,)),
+    ("Stats", "staffing_stats", (NEOERMAC_DASHBOARD_VIEW_PERMISSION,)),
+    ("Settings", "settings", (SETTINGS_VIEW_PERMISSION,)),
+)
+
+
+@bp.context_processor
+def inject_ermac_navigation():
+    def menu_items():
+        return [(label, f"neoermac.{screen}") for label, screen, keys in NEOERMAC_NAVIGATION
+                if any(user_can(permission) for permission in keys)]
+
+    return {"neoermac_menu_items": menu_items}
+
+
 @bp.route("")
 @gateway_node_required("ermac")
 def index():
