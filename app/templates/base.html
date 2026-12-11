@@ -831,7 +831,7 @@
     </script>
     {% endif %}
     {% if uses_shared_mobile_drawer %}
-    <script defer src="{{ url_for('static', filename='js/mobile_drawer.js', v=config.STATIC_ASSET_VERSION, dock='20261110-page-scroll-v1' if request.endpoint == 'neoermac.view_outbound' else none) }}"></script>
+    <script defer src="{{ url_for('static', filename='js/mobile_drawer.js', v=config.STATIC_ASSET_VERSION, rev='267', dock='20261110-page-scroll-v1' if request.endpoint == 'neoermac.view_outbound' else none) }}"></script>
     {% endif %}
     {% set visit = operational_visit_token(current_user, gateway|default(none)) %}
     {% if visit %}<script defer src="{{ url_for('static', filename='js/operational_visit.js', v=config.STATIC_ASSET_VERSION, rev='267') }}" data-visit="{{ visit }}" data-visit-app="{{ app_for_operational_screen(request.endpoint) }}" data-visit-user="{{ current_user.id }}" data-visit-url="{{ url_for('auth.remember_operational_screen') }}"></script>{% endif %}

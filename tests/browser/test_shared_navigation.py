@@ -77,8 +77,7 @@ class SharedNavigationBrowserTest(unittest.TestCase):
                         fixture.ready(mobile, path)
                         header = self.check_header(mobile, ["My Alerts", "App Switcher", "Account menu"])
                         self.assertTrue(header.evaluate("(e) => e.getBoundingClientRect().right <= innerWidth"))
-                        if path != "/my-account":
-                            self.assertFalse(mobile.evaluate("document.documentElement.scrollWidth > innerWidth + 1"))
+                        self.assertFalse(mobile.evaluate("document.documentElement.scrollWidth > innerWidth + 1"))
                         menu = header.get_by_label("Account menu")
                         menu.click()
                         panel = header.get_by_role("navigation", name="Account actions")
