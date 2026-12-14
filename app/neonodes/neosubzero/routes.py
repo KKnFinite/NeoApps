@@ -885,9 +885,10 @@ def deice_log_revision():
 
 @bp.after_request
 def schedule_subzero_archive(response):
-    # Reuse the existing bounded Vault retry worker, never remote I/O in a mutation.
+    from flask import current_app
+    if not current_app.config["SUBZERO_ARCHIVE_ENABLED"]:
+        return response
     if response.status_code < 400 and current_user.is_authenticated:
-        from flask import current_app
         try:
             gateway=get_current_gateway()
             if gateway:

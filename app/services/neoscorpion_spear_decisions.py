@@ -647,6 +647,7 @@ def initialize_delivery_heartbeat(app, *, startup_delay=10):
     app.extensions[EXTENSION] = ArchiveDeadlines(app, threading.Timer, startup_only=startup_only, startup_delay=startup_delay)
     if startup_only:
         return
+    print("SubZero archive enabled=%s" % app.config["SUBZERO_ARCHIVE_ENABLED"], flush=True)
     app.logger.info('Archive deadline scheduling initialized: safety_seconds=600 SPEAR_processing=%s FROST_processing=%s hourly_FROST=%s',
         app.config["SPEAR_PROCESSING_ENABLED"], app.config["FROST_PROCESSING_ENABLED"],
         app.config["FROST_PROCESSING_ENABLED"] and app.config.get('FROST_AUTO_COLLECTION',True) is True)
