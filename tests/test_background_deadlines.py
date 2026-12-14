@@ -355,6 +355,39 @@ class DeadlineTest(unittest.TestCase):
         self.assertEqual(Task.query.filter_by(kind='auto_capture',status='ready').count(),1)
         self.assertGreaterEqual(result['longest_database_free_seconds'],600)
 
+    def test_subzero_pause_skips_discovery_retries_and_direct_calls(self):
+        self.app.config.update(SUBZERO_ARCHIVE_ENABLED=False, FROST_PROCESSING_ENABLED=False,
+                               SPEAR_PROCESSING_ENABLED=False, NEOSTAFFING_HISTORY_ENABLED=True)
+        op = SortDateOperation(gateway_id=self.gateway_id, gateway_code='RFD',
+                               sort_name='night', sort_date=self.at.date())
+        db.session.add(op)
+        db.session.flush()
+        row = Delivery(gateway_id=self.gateway_id, operation_id=op.id, source_id='synthetic',
+                       content_checksum='a'*64, retry_at=self.naive())
+        db.session.add(row)
+        db.session.commit()
+        key = row.id
+        statements = []
+        def record(_conn, _cursor, sql, *_args):
+            statements.append(sql.lower())
+        engine = db.engine
+        event.listen(engine, 'before_cursor_execute', record)
+        try:
+            kinds = scheduling.plan(self.naive(), safety=True, hinted=True)[0][self.gateway_id]
+            blocked = {'subzero_delivery', 'subzero_discovery'}
+            self.assertFalse(kinds & blocked)
+            self.assertIn('staffing_history', kinds)
+            self.assertFalse(any('neosubzero' in sql for sql in statements))
+            statements.clear()
+            scheduling.perform(self.gateway_id, blocked)
+            self.assertEqual(subzero.drain(self.gateway_id), 0)
+            self.assertEqual(subzero.reconcile(self.gateway_id)['examined'], 0)
+            self.assertEqual(statements, [])
+        finally:
+            event.remove(engine, 'before_cursor_execute', record)
+        db.session.expire_all()
+        self.assertEqual(db.session.get(Delivery, key).attempts, 0)
+
     def test_subzero_delivery_uses_receipt_retry_without_unnecessary_history_scan(self):
         self.seed_capture()
         op=SortDateOperation(gateway_id=self.gateway_id,gateway_code='RFD',sort_name='night',sort_date=self.at.date())

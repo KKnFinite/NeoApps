@@ -64,6 +64,8 @@ def _audit_version(operation_id):
 
 
 def drain(gateway_id, *, limit=3, reconcile_first=True):
+    if not current_app.config["SUBZERO_ARCHIVE_ENABLED"]:
+        return 0
     from app.services.neoscorpion_learning_vault import export_subzero_pair, export_subzero_record
     if reconcile_first:
         reconcile(gateway_id)

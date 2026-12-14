@@ -61,7 +61,9 @@ def plan(at=None, *, safety=False, hinted=False, expedite=()):
             google_ramp_staffing.queued_payroll_expression(Gateway.id, at).label("payroll_queued"),
         )
     gateways = db.session.execute(gateway_query).all()
-    latest_audit = db.session.scalar(select(func.max(Audit.id))) or 0
+    archive_enabled = current_app.config["SUBZERO_ARCHIVE_ENABLED"]
+    if archive_enabled:
+        latest_audit = db.session.scalar(select(func.max(Audit.id))) or 0
     def add(gateway, kind, deadline):
         if deadline is None:
             return
@@ -108,19 +110,20 @@ def plan(at=None, *, safety=False, hinted=False, expedite=()):
                                 or_(Observation.attempts == 0, Observation.verified_at.is_not(None)))
                             if due_at is not None and due_at < close:
                                 add(gateway_id, 'spear', due_at)
-        add(gateway_id, 'subzero_delivery', minimum(Delivery.retry_at,
-            Delivery.gateway_id == gateway_id, *subzero.delivery_filters(), or_(Delivery.delivered_checksum.is_(None),
-                Delivery.delivered_checksum != Delivery.content_checksum)))
-        add(gateway_id, 'subzero_discovery', minimum(Checkpoint.retry_at,
-            Checkpoint.gateway_id == gateway_id, Checkpoint.last_error.is_not(None)))
-        cursor = db.session.get(Cursor, gateway_id)
-        unfinished = cursor is not None and (cursor.audit_after < latest_audit
-            or gateway_id in expedite and cursor.operation_after < cursor.sweep_until)
-        if unfinished or safety or hinted:
-            owns = or_(Operation.gateway_id == gateway_id,
-                Operation.gateway_id.is_(None) & (func.upper(Operation.gateway_code) == code.upper()))
-            if db.session.scalar(select(Operation.id).where(owns).limit(1)) is not None:
-                add(gateway_id, 'subzero_discovery', at)
+        if archive_enabled:
+            add(gateway_id, 'subzero_delivery', minimum(Delivery.retry_at,
+                Delivery.gateway_id == gateway_id, *subzero.delivery_filters(), or_(Delivery.delivered_checksum.is_(None),
+                    Delivery.delivered_checksum != Delivery.content_checksum)))
+            add(gateway_id, 'subzero_discovery', minimum(Checkpoint.retry_at,
+                Checkpoint.gateway_id == gateway_id, Checkpoint.last_error.is_not(None)))
+            cursor = db.session.get(Cursor, gateway_id)
+            unfinished = cursor is not None and (cursor.audit_after < latest_audit
+                or gateway_id in expedite and cursor.operation_after < cursor.sweep_until)
+            if unfinished or safety or hinted:
+                owns = or_(Operation.gateway_id == gateway_id,
+                    Operation.gateway_id.is_(None) & (func.upper(Operation.gateway_code) == code.upper()))
+                if db.session.scalar(select(Operation.id).where(owns).limit(1)) is not None:
+                    add(gateway_id, 'subzero_discovery', at)
         if frost_processing:
             add(gateway_id, 'documents', minimum(Document.retry_at,
                 Document.gateway_id == gateway_id, Document.archived_at_utc.is_(None)))
@@ -205,7 +208,7 @@ def perform(gateway_id, kinds):
             stats = subzero.reconcile(gateway)
             progress = bool(stats['reconstructed'] or stats['failed'])
         return subzero.drain(gateway, reconcile_first=False)
-    if kinds & {'subzero_delivery', 'subzero_discovery'}:
+    if current_app.config["SUBZERO_ARCHIVE_ENABLED"] and kinds & {'subzero_delivery', 'subzero_discovery'}:
         jobs.append(('subzero', subzero_job))
     for name, job in jobs:
         if name not in kinds and name != 'subzero':
@@ -482,6 +485,9 @@ def _changed(session, _context):
     names = {type(row).__name__ for row in changed}
     if 'StaffingEmployeeRecovery' in names:
         session.info['recovery_deadline_hint'] = True
+    if not current_app.config["SUBZERO_ARCHIVE_ENABLED"]:
+        names.difference_update({'NeoSubZeroAuditEntry', 'NeoSubZeroSprayRecord',
+                                 'NeoSubZeroDepartureDeiceEvent', 'NeoSubZeroPretreatState'})
     if names & _ARCHIVE_MODELS:
         session.info['archive_deadline_hint'] = True
     if names & {'GatewaySortMatrix', 'SortTimelineSettings', 'SortTimelineSortSetting', 'Gateway'}:

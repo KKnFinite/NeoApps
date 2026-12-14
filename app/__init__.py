@@ -71,6 +71,8 @@ def create_app(config_class=Config, auto_bootstrap=False):
     # Issue #244: pause production intelligence without changing saved settings.
     for key in ("SPEAR_PROCESSING_ENABLED", "FROST_PROCESSING_ENABLED"):
         app.config.setdefault(key, env_flag(key, not _is_production_environment(app)))
+    # SubZero is pre-operational. Reopening requires explicit review of test receipts.
+    app.config["SUBZERO_ARCHIVE_ENABLED"] = bool(app.testing and not _is_production_environment(app))
     configure_secret_key(app.config)
     configure_runtime_database_options(app.config)
 

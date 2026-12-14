@@ -80,6 +80,8 @@ def _cursor(gateway_id):
 
 def reconcile(gateway_id, payloads_for_operation, digest):
     stats = dict(examined=0, reconstructed=0, receipts_changed=0, failed=0)
+    if not current_app.config["SUBZERO_ARCHIVE_ENABLED"]:
+        return stats
     gateway = db.session.get(Gateway, gateway_id)
     if gateway is None:
         return stats
