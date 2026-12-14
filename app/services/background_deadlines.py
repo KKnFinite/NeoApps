@@ -1,7 +1,7 @@
 """Deadlines for the existing archive heartbeat, not a second queue or worker.
 
 Receipts remain authoritative. Local commit hints only shorten the next scan;
-ten-minute safety discovery recovers missed hints, other processes and restarts.
+startup and physical Sort discovery recover missed hints without idle scans.
 Sleeping timers hold no SQLAlchemy sessions or PostgreSQL LISTEN connections.
 """
 from datetime import datetime, timedelta, timezone
@@ -25,13 +25,34 @@ def utcnow():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def safety_deadline(at):
-    """Coalesce both systems/processes onto UTC ten-minute boundaries.
+def safety_deadline(at, schedules=None):
+    """Scan on the UTC grid inside physical Sorts and at their boundaries.
 
-    Independent relative delays can drift five minutes apart and accidentally
-    keep a 300-second autosuspend timer awake despite each using 600 seconds.
+    Outside a Sort, wait for the next actual opening or a commit notification.
+    A missing schedule parks the timer. The timer checks wall time in memory.
     """
-    return at.replace(minute=at.minute//10*10,second=0,microsecond=0)+timedelta(seconds=SAFETY_SECONDS)
+    from app.models import Gateway
+    from app.services.frost_schedule import Schedule
+    if schedules is None:
+        gateways = db.session.execute(select(Gateway.id, Gateway.code, Gateway.is_active)
+                                      .where(Gateway.is_active.is_(True))).all()
+        schedules = [Schedule.load(gateway) for gateway in gateways]
+    now = at.replace(tzinfo=timezone.utc)
+    grid = at.replace(minute=at.minute//10*10, second=0, microsecond=0) + timedelta(seconds=SAFETY_SECONDS)
+    deadline = datetime.max
+    for schedule in schedules:
+        if not schedule.zone or not schedule.rows:
+            continue
+        day = now.astimezone(schedule.zone).date()
+        # Include yesterday's overnight window and a second week if a DST
+        # transition makes the next scheduled opening nonexistent.
+        for offset in range(-1, 15):
+            for start, end in schedule.windows(day + timedelta(days=offset)):
+                if start <= now < end:
+                    deadline = min(deadline, grid, end.replace(tzinfo=None))
+                elif start > now:
+                    deadline = min(deadline, start.replace(tzinfo=None))
+    return deadline
 
 
 def plan(at=None, *, safety=False, hinted=False, expedite=()):
@@ -44,7 +65,7 @@ def plan(at=None, *, safety=False, hinted=False, expedite=()):
     from app.services import frost_auto as auto, frost_departures as departures, neosubzero_archive as subzero
     from app.services import neoscorpion_spear_expiry as expiry
     at = at or utcnow()
-    due, deadlines = {}, [safety_deadline(at)]
+    due, deadlines = {}, []
     next_frost_capture = None
     metar_enabled = krfd_observations.enabled()
     frost_processing = current_app.config["FROST_PROCESSING_ENABLED"]
@@ -61,6 +82,9 @@ def plan(at=None, *, safety=False, hinted=False, expedite=()):
             google_ramp_staffing.queued_payroll_expression(Gateway.id, at).label("payroll_queued"),
         )
     gateways = db.session.execute(gateway_query).all()
+    schedules = {row.id: auto.Schedule.load(row) for row in gateways}
+    g.archive_scan_at = safety_deadline(at, schedules.values())
+    deadlines.append(g.archive_scan_at)
     archive_enabled = current_app.config["SUBZERO_ARCHIVE_ENABLED"]
     if archive_enabled:
         latest_audit = db.session.scalar(select(func.max(Audit.id))) or 0
@@ -130,7 +154,7 @@ def plan(at=None, *, safety=False, hinted=False, expedite=()):
         if code.upper() != 'RFD':
             continue
         if frost_enabled or metar_enabled:
-            schedule = auto.Schedule.load(gateway)
+            schedule = schedules[gateway_id]
             if metar_enabled:
                 g.krfd_metar_schedule = schedule
         if not frost_processing:
@@ -366,8 +390,10 @@ class ArchiveDeadlines:
                         self.weather_revision = g.get("krfd_schedule_revision")
                         if remaining:
                             next_due = min(next_due, after + timedelta(seconds=BUSY_SECONDS))
-                    if safety:
-                        self.safety = safety_deadline(after)
+                    # A schedule edit can move the opening in either direction.
+                    # Keep a boundary crossed during a drain due for one final scan.
+                    if safety or self.safety > after:
+                        self.safety = g.get("archive_scan_at", next_due)
                     next_due = min(next_due, self.safety)
                     next_frost = g.get('frost_next_capture_at')
                     frost_hour = next_frost.isoformat() if next_frost else 'not scheduled'
@@ -483,7 +509,8 @@ def _changed(session, _context):
     changed = chain(session.new, session.deleted,
         (row for row in session.dirty if session.is_modified(row, include_collections=False)))
     names = {type(row).__name__ for row in changed}
-    if 'StaffingEmployeeRecovery' in names:
+    if names & {'StaffingEmployeeRecovery', 'GatewaySortMatrix', 'SortTimelineSettings',
+                'SortTimelineSortSetting', 'Gateway'}:
         session.info['recovery_deadline_hint'] = True
     if not current_app.config["SUBZERO_ARCHIVE_ENABLED"]:
         names.difference_update({'NeoSubZeroAuditEntry', 'NeoSubZeroSprayRecord',
