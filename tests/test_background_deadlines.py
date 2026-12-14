@@ -158,6 +158,44 @@ class DeadlineTest(unittest.TestCase):
         return dict(sql=dict(counts), longest_database_free_seconds=max(b-a for a,b in zip(timeline,timeline[1:])),
             captures=[(at-start).total_seconds() for at in self.captures])
 
+    def park_outside_sort(self):
+        self.app.config.update(FROST_PROCESSING_ENABLED=False, SPEAR_PROCESSING_ENABLED=False,
+                               SUBZERO_ARCHIVE_ENABLED=False)
+        self.at += timedelta(hours=9)
+
+    def test_both_workers_park_until_physical_opening(self):
+        self.park_outside_sort()
+        opening = self.naive() + timedelta(hours=15)
+        self.assertEqual(expiry.recovery_cycle(), opening)
+        self.assertEqual(scheduling.plan()[1], opening)
+        result = self.simulate(seconds=12*3600)
+        self.assertEqual(result['sql']['database_wakes'], 2)  # startup only
+        self.assertEqual(result['longest_database_free_seconds'], 12*3600-10)
+
+    def test_no_active_days_parks_until_schedule_commit(self):
+        from tests.frost_schedule_fixture import configure
+        self.park_outside_sort()
+        gateway = db.session.get(Gateway, self.gateway_id)
+        configure(gateway, days=(), at=self.at)
+        self.assertEqual(expiry.recovery_cycle(), datetime.max)
+        self.assertEqual(scheduling.plan()[1], datetime.max)
+        opening = self.at + timedelta(hours=2)
+        with patch.object(expiry, 'notify_recovery_worker') as recovery_hint, \
+                patch.object(scheduling, 'notify_archive_worker') as archive_hint:
+            configure(gateway, at=opening)
+        recovery_hint.assert_called_once()
+        archive_hint.assert_called_once()
+        self.assertEqual(expiry.recovery_cycle(), opening.replace(tzinfo=None))
+        self.assertEqual(scheduling.plan()[1], opening.replace(tzinfo=None))
+
+    def test_off_hours_expiry_preempts_sleep_then_parks(self):
+        self.park_outside_sort()
+        deadline = self.naive() + timedelta(seconds=1807)
+        identifier = self.backup(deadline)
+        result = self.simulate()
+        self.assertEqual(db.session.get(Backup, identifier).purged_at, deadline)
+        self.assertEqual(result['sql']['database_wakes'], 3)
+
     def test_idle_hour_has_real_database_free_intervals_over_suspend_threshold(self):
         self.seed_capture()
         result = self.simulate()
@@ -417,7 +455,7 @@ class DeadlineTest(unittest.TestCase):
     def test_backward_clock_step_recomputes_instead_of_waiting_for_old_wall_time(self):
         worker=self.start_worker()
         self.at-=timedelta(hours=1)
-        with patch.object(scheduling,'plan',return_value=({},self.naive()+timedelta(seconds=600))) as planner:
+        with patch.object(scheduling, 'plan', wraps=scheduling.plan) as planner:
             worker.wake(worker.generation)
         self.assertEqual(planner.call_count,1)
         self.assertEqual(worker.deadline,scheduling.safety_deadline(self.naive()))
