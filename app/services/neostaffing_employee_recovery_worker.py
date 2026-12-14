@@ -43,7 +43,10 @@ def start_recovery_worker(app, *, startup_delay=10):
         deadline=None
         observed=None
         while True:
-            notified=wake.wait(min(delay,60));wake.clear()
+            notified = wake.wait(min(delay, 60))
+            # A commit racing a timeout must remain signaled for the next wait.
+            if notified:
+                wake.clear()
             from app.services.background_deadlines import repair_failed_timer
             repair_failed_timer(app)  # Pure memory; no query on idle clock wakes.
             from app.services.neostaffing_employee_recovery import now_utc
