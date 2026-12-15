@@ -76,7 +76,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile_drawer.css', v=config.STATIC_ASSET_VERSION, dock='20260907-viewport-v1') }}">
     {% endif %}
     {% if uses_operational_shell %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/operational_node_shell.css', v=config.STATIC_ASSET_VERSION, rev='mobile-insets-1') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/operational_node_shell.css', v=config.STATIC_ASSET_VERSION, rev='aae81daaef83') }}">
     {% endif %}
     {% if is_sektor_dashboard %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/neosektor_dashboard.css', v=config.STATIC_ASSET_VERSION, sektor='20260913-employees-v7') }}">
@@ -836,7 +836,7 @@
     {% set visit = operational_visit_token(current_user, gateway|default(none)) %}
     {% if visit %}<script defer src="{{ url_for('static', filename='js/operational_visit.js', v=config.STATIC_ASSET_VERSION, rev='267') }}" data-visit="{{ visit }}" data-visit-app="{{ app_for_operational_screen(request.endpoint) }}" data-visit-user="{{ current_user.id }}" data-visit-url="{{ url_for('auth.remember_operational_screen') }}"></script>{% endif %}
     {% if uses_operational_shell or uses_motherbrain_header or staffing_v11|default(false) %}
-    <script defer src="{{ url_for('static', filename='js/operational_shell.js', v=config.STATIC_ASSET_VERSION, rev='shared-navigation-267') }}"></script>
+    <script defer src="{{ url_for('static', filename='js/operational_shell.js', v=config.STATIC_ASSET_VERSION, rev='426f3c50978e') }}"></script>
     {% endif %}
     {% set page_sort_end_ms = neorain_heartbeat_sort_end_ms|default(google_live_poll_sort_end_ms) %}
     {% if uses_google_live_poll_heartbeat and google_live_poll_sort_end_ms and page_sort_end_ms %}
