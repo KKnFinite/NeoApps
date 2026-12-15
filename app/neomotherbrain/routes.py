@@ -3677,12 +3677,9 @@ def delete_mission(operation_id, mission_id):
     if not current_removal_scope(operation, gateway):
         abort(409, description="Missions can only be removed from the current unlocked Sort.")
     if request.method == "GET":
-        if _is_cancelled_mission(mission):
-            return render_template("neomotherbrain/confirm_mission_removal.html", operation=operation,
-                error="This planned mission was cancelled and is retained in Sort history.",
-                planning_url=_planning_url(operation.id, direction)), 409
         return render_template("neomotherbrain/confirm_mission_removal.html", operation=operation,
-            mission=mission, expected_version=entity_version(mission), planning_url=_planning_url(operation.id, direction))
+            mission=mission, cancelled=_is_cancelled_mission(mission), expected_version=entity_version(mission),
+            planning_url=_planning_url(operation.id, direction))
 
     flight = mission.flight_number
     confirmation = {
