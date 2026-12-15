@@ -22,6 +22,32 @@ class NeoScorpionBandwidthTest(unittest.TestCase):
             query_string=query,
             headers={'X-Neo-Spear-Fingerprints':json.dumps(fingerprints or {})})
 
+    def test_live_reads_omit_provider_history_and_reuse_the_ordered_mission_join(self):
+        case = self.case
+        app = case.client.application
+        case.operation.flight_api_last_poll_snapshot_json = '{"unrelated":"history"}'
+        db.session.commit()
+        with patch.dict(app.config, SPEAR_PROCESSING_ENABLED=False):
+            for path in ('fuel-dispatch/revision', 'fuel-dispatch/live-panel',
+                         'fueling-board/live-panel', 'fueler/live-panel'):
+                if path.startswith('fueler/'):
+                    case.login(case.fueler)
+                with self.subTest(path=path), app.app_context():
+                    statements = []
+                    def record(conn, cursor, sql, *args):
+                        statements.append(' '.join(sql.lower().split()))
+                    event.listen(db.engine, 'before_cursor_execute', record)
+                    try:
+                        response = case.client.get('/neoscorpion/' + path)
+                    finally:
+                        event.remove(db.engine, 'before_cursor_execute', record)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertNotIn('flight_api_last_poll_snapshot_json', ' '.join(statements))
+                    for sql in statements:
+                        self.assertLessEqual(sql.count('join sort_date_missions '), 1)
+                        if 'from sort_date_missions ' in sql and 'assigned_tail_number is not null' in sql:
+                            self.assertNotIn('planned_fuel_load', sql)
+
     def test_spear_recalculates_without_operational_forms_or_history(self):
         writes=[]
         def record(c,cur,sql,*args):

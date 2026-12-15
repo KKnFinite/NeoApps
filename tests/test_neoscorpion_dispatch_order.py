@@ -124,11 +124,15 @@ class DispatchReactivationTest(unittest.TestCase):
         db.session.commit()
         self.assertEqual(event_snapshot(event),original)
         self.assertEqual(NeoScorpionFuelingEvent.query.count(),1)
+        # An aircraft without an inbound is assumed present. Give it a later
+        # ETD so reactivation (rather than an earlier ETD) decides this order.
         other=self.fixture._mission("UPS902","N492UP",25000,2)
+        other.planned_datetime_utc=self.mission.planned_datetime_utc+timedelta(hours=1)
+        other.planned_datetime_local=self.mission.planned_datetime_local+timedelta(hours=1)
         db.session.commit()
         finished=_dispatch_presentation_context(self.gateway)["rows"]
         self.assertEqual([r["mission"].id for r in finished],[other.id,self.mission.id])
-        service.start_follow_up_fuel_cycle(self.gateway,self.dispatcher,self.assignment.id,"uplift","35",None,None,
+        service.start_follow_up_fuel_cycle(self.gateway,self.dispatcher,self.assignment.id,"uplift","35.0",None,None,
             now_utc=self.start+timedelta(minutes=20),expected_cycle=1,expected_tail="N491UP")
         db.session.commit()
         fresh=db.session.get(NeoScorpionFuelWorkState,self.assignment.active_work_state_id)
