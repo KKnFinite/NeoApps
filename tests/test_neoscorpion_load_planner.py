@@ -94,7 +94,7 @@ class DispatchLoadPlannerTest(unittest.TestCase):
                 missions = _departure_missions(type("Scope", (), {"id": operation_id})(),
                                                 include_load_planners=True)
                 rows = [{"mission": mission} for mission in missions]
-                _attach_dispatch_load_planners(rows)
+                _attach_dispatch_load_planners(rows, missions)
                 self.assertTrue(all(row["load_planner_name"] != "UNASSIGNED" for row in rows))
                 return len(statements)
             finally:
@@ -106,16 +106,18 @@ class DispatchLoadPlannerTest(unittest.TestCase):
                           planner=person if not index % 2 else None)
         db.session.commit()
         self.assertEqual(project(), initial_count)
-        self.assertEqual(initial_count, 3, "One joined mission query plus Rain's two eligibility queries")
+        self.assertEqual(initial_count, 2, "One joined mission query plus Rain's batched eligibility query")
 
     def test_name_renders_after_unchanged_copy_and_with_incomplete_calculation(self):
         assigned = self._mission(1, master=self._master(self.alex))
         self._mission(2)
         assignment = self.fixture._assignment(assigned)
         work = NeoScorpionFuelWorkState(fuel_assignment_id=assignment.id, tail_number="N4LP1",
+                                       performance_context={"aircraft_type": "B757"},
                                        apu_running=False, apu_allowance_lbs=0)
         db.session.add(work)
         db.session.flush()
+        assignment.active_work_state_id = work.id
         for code, lbs in (("left", 8000), ("ctr", 9000), ("right", 8000)):
             db.session.add(NeoScorpionFuelTankState(fuel_work_state_id=work.id, tank_code=code,
                                                     remaining_lbs=lbs, actual_lbs=lbs))

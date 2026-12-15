@@ -87,7 +87,7 @@ class SektorPerformanceTest(unittest.TestCase):
         c.operation.flight_api_last_poll_snapshot_json='original historical provider evidence';db.session.commit()
         db.session.remove()
         self.assertEqual(operation_read_options(),())
-        for path,method in (('/neoscorpion/fueler','GET'),('/neosektor/ballmat/state','POST'),('/neoermac/building-lineup','POST')):
+        for path,method in (('/neoscorpion/settings','GET'),('/neosektor/ballmat/state','POST'),('/neoermac/building-lineup','POST')):
             with f.app.test_request_context(path,method=method):self.assertEqual(operation_read_options(),())
         with f.app.test_request_context('/neosektor/driver-routing/state'):
             operation=db.session.query(SortDateOperation).options(*operation_read_options()).filter_by(id=opid).one()

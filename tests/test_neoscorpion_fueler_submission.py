@@ -73,7 +73,7 @@ class SubmissionTest(unittest.TestCase):
         self.assertFalse(self.row()['fueler_submitted'])
     def test_required_target_increase_and_revert_preserves_submitted_source_for_review(self):
         self.prepare();self.save(self.start+timedelta(minutes=10),**self.final_data());self.off();self.submit()
-        for value,old in (('26','25'),('25','26')):
+        for value,old in (('26.0','25.0'),('25.0','26.0')):
             service.autosave_dispatch_field(self.gateway,self.mission.id,'required_fuel',value,expected_value=old,user=self.dispatcher)
             db.session.commit()
         self.assertTrue(self.row()['fueler_submitted']);self.assertTrue(self.row()['normal_completion_ready'])
