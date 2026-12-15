@@ -19,6 +19,80 @@ class MasterQueueRaceTest(TestCase):
         pg.postgres_setup(self, fixtures, self.case.setUp)
         self.addCleanup(self.case.tearDown)
 
+    def test_create_master_links_current_google_and_manual_flights_in_place(self):
+        from app.models import SortDateGoogleMissionLink, NeoScorpionFuelAssignment
+        case = self.case
+        case.app.config['CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE'] = datetime(2026, 11, 24, 1)
+        case._set_sort_window('night', time(21), time(5))
+        op = case._operation(sort_date=date(2026, 11, 23))
+        inbound = case._mission(op, 'arrival', 'UPS0123', arrival_status='arrived')
+        outbound = case._mission(op, 'departure', 'UPS0456', mission_source='google_motherbrain',
+                                 assigned_tail_number='N989CM', departure_status='loading',
+                                 planned_source='google_motherbrain', wave=None,
+                                 actual_pure_pull_time_local=time(1, 50))
+        db.session.add_all([op, inbound, outbound])
+        db.session.flush()
+        link = SortDateGoogleMissionLink(sort_date_operation_id=op.id, sort_date_mission_id=outbound.id,
+            source_sheet='Outbound', source_row=33, mission_type='departure', last_flight_number='UPS0456',
+            last_tail_number='N989CM')
+        asset = NeoScorpionFuelAssignment(sort_date_operation_id=op.id, sort_date_mission_id=outbound.id)
+        db.session.add_all([link, asset])
+        db.session.commit()
+        ids = inbound.id, outbound.id
+        original_time = outbound.planned_datetime_local
+
+        def save(**changes):
+            row = dict(flight_number='UPS456', planned_time_local='03:15', pure_pull_time_local='02:00')
+            row.update(changes)
+            data = case._bulk_master_schedule_form_data(row)
+            data.update(board_mission_type='mixed', master_save_row='0', queue_save='1')
+            return case.client.post('/motherbrain/master-schedule', data=data, headers={'Accept':'application/json'})
+
+        self.assertEqual(save(destination='MCI').status_code, 409)
+        self.assertIsNone(outbound.master_flight_schedule_id)
+        result = save()
+        self.assertEqual(result.status_code, 200, result.get_json())
+        db.session.expire_all()
+        self.assertEqual(outbound.master_flight_schedule.planned_time_local, time(3, 15))
+        self.assertEqual(outbound.master_template['planned_time_local'], '03:15:00')
+        self.assertEqual((outbound.planned_datetime_local, outbound.actual_pure_pull_time_local,
+                          outbound.assigned_tail_number, outbound.departure_status, outbound.mission_source),
+                         (original_time, time(1, 50), 'N989CM', 'loading', 'google_motherbrain'))
+        self.assertEqual((link.sort_date_mission_id, asset.sort_date_mission_id), (ids[1], ids[1]))
+        self.assertEqual(outbound.pure_pull_time_local, time(2))
+        self.assertEqual(save(flight_number='UPS0123').status_code, 409)
+        result = save(flight_number='UPS0123', mission_type='arrival', origin='SDF', destination='RFD')
+        self.assertEqual(result.status_code, 200, result.get_json())
+        db.session.expire_all()
+        self.assertIsNotNone(inbound.master_flight_schedule_id)
+        self.assertEqual(inbound.arrival_status, 'arrived')
+        self.assertEqual(sorted(m.id for m in op.missions), sorted(ids))
+
+    def test_new_master_respects_cancellation_and_existing_master(self):
+        case = self.case
+        case.app.config['CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE'] = datetime(2026, 11, 23, 22)
+        case._set_sort_window('night', time(21), time(5))
+        op = case._operation(sort_date=date(2026, 11, 23))
+        flight = case._mission(op, 'departure', 'UPS9997', mission_source='api',
+                               api_added_current_sort_only=True, departure_status='cancelled',
+                               pull_time_source='manual', pure_pull_time_local=time(1, 20))
+        db.session.add_all([op, flight])
+        db.session.commit()
+        data = case._master_schedule_form_data(flight_number='UPS9997', pure_pull_time_local='02:00')
+        url = '/motherbrain/master-schedule/new'
+        self.assertEqual(case.client.post(url, data=data).status_code, 409)
+        self.assertIsNone(flight.master_flight_schedule_id)
+        flight.departure_status = 'scheduled'
+        db.session.commit()
+        self.assertEqual(case.client.post(url, data=data).status_code, 302)
+        db.session.expire_all()
+        self.assertIsNotNone(flight.master_flight_schedule_id)
+        self.assertEqual((flight.mission_source, flight.pull_time_source, flight.pure_pull_time_local),
+                         ('api', 'manual', time(1, 20)))
+        case.client.post(url, data=data)
+        self.assertEqual(MasterFlightSchedule.query.filter_by(flight_number='UPS9997').count(), 1)
+        self.assertEqual(len(op.missions), 1)
+
     def test_bulk_current_sort_create_retire_restore_and_deleted_row_conflict(self):
         case = self.case
         case.app.config['CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE'] = datetime(2026,11,23,22)
