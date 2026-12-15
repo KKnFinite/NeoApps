@@ -163,6 +163,9 @@ class NeoErmacReadBudgetTest(unittest.TestCase):
                     self.assertEqual(tables.get('account_authorization_states'), 1)
                     extras += 1
                 if path == 'Attendance GET':
+                    # One current candidate read for both scope and roster,
+                    # plus the separate current-week correction choices.
+                    self.assertEqual(tables['sort_date_operations'], 2)
                     for table in ('gateway_sort_matrix', 'motherbrain_google_integration_settings'):
                         self.assertEqual(tables.get(table), 1)
                         extras += 1

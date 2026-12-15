@@ -5323,13 +5323,14 @@ def current_night_attendance_operation(gateway=None):
 def node_attendance_operations(gateway=None, *, current=None):
     """Active Night first, then completed Nights in this local Sunday–Saturday week."""
     from app.services.gateway_matrix import current_gateway_local_datetime, sort_lookup_window_for_operation
+    from app.services.operational_request_policy import operation_read_options
     from app.services.neostaffing_timecards import week_start
     gateway = gateway or _attendance_gateway()
     if not gateway:
         return []
     now = current_gateway_local_datetime(gateway)
     today = now.date()
-    completed = SortDateOperation.query.filter(
+    completed = SortDateOperation.query.options(*operation_read_options()).filter(
         SortDateOperation.gateway_code == gateway.code,
         func.lower(SortDateOperation.sort_name) == ATTENDANCE_OPERATION_SORT_NAME.lower(),
         SortDateOperation.sort_date.between(week_start(today), today),

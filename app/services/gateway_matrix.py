@@ -253,10 +253,11 @@ def current_operations_for_gateway(gateway, now=None):
         and request.method == "GET"
         and request.endpoint in {
             "neosektor.tunnel_conductor", "neosektor.ebm", "neosektor.wbm",
-            "neosektor.driver_routing",
+            "neosektor.driver_routing", "neoermac.manage_employees",
         }
     ):
-        # Initial refresh eligibility and state loading read identical candidates.
+        # Initial state and, in Ermac, the door scope and attendance roster
+        # read identical candidates.
         # Share only these code-scoped rows, not the time-dependent selection or
         # the lifecycle resolver's broader ID-or-code candidates. Commit/rollback
         # invalidates the existing request cache; nothing survives the request.
