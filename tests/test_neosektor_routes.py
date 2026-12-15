@@ -73,7 +73,13 @@ class NeoSektorRoutesTest(unittest.TestCase):
             finally:
                 self.context.push()
             self.assertEqual(response.status_code, 200)
-            self._assert_read_budget(sql, budget)
+            if url.startswith('/neosektor/driver-routing/version?'):
+                reads = [s for s in sql if s.startswith(('select', 'with'))]
+                self.assertEqual(len(reads), budget)
+                self.assertEqual(sum('from users left outer join neoscorpion_vendor_accounts' in s
+                                     for s in reads), 1)
+            else:
+                self._assert_read_budget(sql, budget)
             self.assertEqual(commits, 0)
             self.assertFalse(any(s.startswith(("insert", "update", "delete")) for s in sql))
             return response.json, sql

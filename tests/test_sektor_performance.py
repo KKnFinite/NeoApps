@@ -94,6 +94,21 @@ class SektorPerformanceTest(unittest.TestCase):
             self.assertNotIn('flight_api_last_poll_snapshot_json',operation.__dict__)
             self.assertEqual(operation.flight_api_last_poll_snapshot_json,'original historical provider evidence')
 
+    def test_routing_hint_rechecks_driver_isolation_on_each_request(self):
+        from app.models import NeoScorpionVendorAccount, User
+        fixture = self.case.fixture
+        url = f'/neosektor/driver-routing/version?sort_date={self.case.day}&sort_name=night'
+        user = User.query.filter_by(username='sektor_simulator_user').one()
+        with fixture.app.app_context():
+            self.assertEqual(fixture.client.get(url).status_code, 200)
+        db.session.add(NeoScorpionVendorAccount(user_id=user.id, gateway_id=fixture.gateway.id,
+                                                enabled=False, invited_by_user_id=user.id))
+        db.session.commit()
+        with fixture.app.app_context():
+            denied = fixture.client.get(url)
+            self.assertEqual(denied.status_code, 403)
+            self.assertNotIn('X-Neo-Live-Scope', denied.headers)
+
     def test_only_authorized_successful_routing_hints_advertise_the_session_partition(self):
         c=self.case;f=c.fixture
         path='/neosektor/driver-routing/version?sort_date='+str(c.day)+'&sort_name=night'
