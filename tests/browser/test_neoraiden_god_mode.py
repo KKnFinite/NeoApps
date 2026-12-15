@@ -384,7 +384,7 @@ class GodModeBrowser(unittest.TestCase):
                 page = browser.new_page(viewport={"width":390, "height":844}, service_workers="block")
                 fixture().login(page)
                 fixture().ready(page, f"/neoraiden?gateway=RFD&operation_id={op_id}")
-                expect(page.locator(".operational-mobile-header .node-word")).to_have_css("color", RAIDEN_BLUE)
+                expect(page.locator(".operational-mobile-header .neo-mobile-product-name .node-word")).to_have_css("color", RAIDEN_BLUE)
                 mobile_fonts = {}
                 mobile_metrics = {}
                 for width in (320, 375, 390, 430):

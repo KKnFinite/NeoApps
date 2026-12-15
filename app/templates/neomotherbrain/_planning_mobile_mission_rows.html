@@ -27,7 +27,7 @@
     <span class="planning-mobile-arrival-origin">{{ mission.origin|upper if mission.origin else "-" }}</span>
     <time class="planning-mobile-arrival-eta" datetime="{{ row.eta_time.isoformat() if row.eta_time else '' }}">{{ row.eta_time.strftime("%H:%M") if row.eta_time else "-" }}</time>
     <span class="planning-mobile-arrival-variance">{{ row.eta_delta_display }}</span>
-    {% if can_delete and not row.is_cancelled and not mission.master_retirement %}{{ delete_mission_link(operation, mission) }}{% endif %}
+    {% if can_delete and not mission.master_retirement %}{{ delete_mission_link(operation, mission) }}{% endif %}
 </article>
 {% else %}
 <article
@@ -67,7 +67,7 @@
         <span class="planning-mobile-tail-swap-note">View</span>
         {% endif %}
     </div>
-    {% if can_delete and not row.is_cancelled and not mission.master_retirement %}{{ delete_mission_link(operation, mission) }}{% endif %}
+    {% if can_delete and not mission.master_retirement %}{{ delete_mission_link(operation, mission) }}{% endif %}
 </article>
 {% endif %}
 {% else %}

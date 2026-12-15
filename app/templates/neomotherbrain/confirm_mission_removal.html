@@ -11,7 +11,11 @@
     {% if error %}
     {{ feedback(error, 'error') }}
     {% else %}
+    {% if cancelled %}
+    <p>This flight is cancelled. Deleting it removes it from this Sort and prevents automatic reimport. The Master Schedule stays unchanged.</p>
+    {% else %}
     <p>Confirm that this mission was entered in error. Deleting it removes it from this Sort and prevents automatic reimport. Use Cancel for a planned flight that was called off.</p>
+    {% endif %}
     <form method="post">
         {{ csrf_field() }}
         <input type="hidden" name="expected_version" value="{{ expected_version }}">

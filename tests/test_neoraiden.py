@@ -403,6 +403,64 @@ class RaidenTest(unittest.TestCase):
             self.assertNotIn('>45.6</span>', updated.json["html"])
             self.assertEqual(updated.json["html"].count('data-value-color="gray">Pending</span>'), 2)
 
+    def test_board_fuel_readiness_uses_actual_parking_evidence(self):
+        from app.models import NeoScorpionTailFuelState
+
+        op = seed_sort(self.gateway)
+        departure = SortDateMission.query.filter_by(flight_number="FX202").one()
+        departure.planned_fuel_load = 40000
+        db.session.add(NeoScorpionTailFuelState(
+            sort_date_operation_id=op.id, tail_number="N202", inbound_fuel_lbs=12000,
+        ))
+        db.session.add(SortDateMission(
+            sort_date_operation_id=op.id, gateway_code=op.gateway_code, sort_date=op.sort_date,
+            sort_name=op.sort_name, mission_type="arrival", flight_number="FX102", origin="SDF",
+            destination="RFD", assigned_tail_number="N202", arrival_status="arrived",
+            actual_block_in_datetime_utc=datetime(2026, 4, 13, 2),
+        ))
+        db.session.commit()
+
+        def fuel():
+            rows = snapshot(self.user, self.gateway, op)["departures"]
+            return next(r["neo_fuel"] for r in rows if r["flight"] == "FX202")
+
+        self.assertEqual(fuel(), "READY")
+        db.session.delete(SortDateParkingAssignment.query.filter_by(sort_date_operation_id=op.id).one())
+        db.session.commit()
+        self.assertEqual(fuel(), "PENDING")
+
+    def test_live_board_reuses_positions_and_ranks_and_skips_dispatch_history(self):
+        from tests.neoraiden_fixtures import busy_sort, record_departure_milestones
+        from tests.test_neorain_sort_refresh import configure_sort_window
+
+        op = busy_sort(self.gateway)
+        record_departure_milestones(op)
+        configure_sort_window(self.gateway, op.sort_date)
+        self.app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = datetime(2026, 4, 12, 23)
+        statements = []
+
+        def capture(conn, cursor, statement, parameters, context, many):
+            statements.append(" ".join(statement.lower().split()))
+
+        with self.app.app_context():
+            event.listen(db.engine, "before_cursor_execute", capture)
+            try:
+                response = self.client.get("/neoraiden/state?gateway=RFD")
+            finally:
+                event.remove(db.engine, "before_cursor_execute", capture)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("FX101", response.json["html"])
+        self.assertIn("45.6", response.json["html"])
+        self.assertEqual(sum(" from sort_date_parking_assignments " in sql for sql in statements), 1)
+        self.assertFalse(any("neoscorpion_tail_notes" in sql or "flight_api_last_poll_snapshot_json" in sql
+                             for sql in statements))
+        # The second read retains Scorpion's broader arrival evidence, without
+        # reloading full missions or looking up separate departure occurrences.
+        reads = [sql for sql in statements if " from sort_date_missions " in sql]
+        self.assertEqual(len(reads), 2)
+        self.assertIn("api_assumed_arrived_time_utc", reads[1])
+        self.assertNotIn("planned_fuel_load", reads[1])
+
     def test_explicit_selection_loads_archive_status_without_a_second_select(self):
         from sqlalchemy import inspect
         from app.neonodes.neoraiden.services import gateway_operations
@@ -859,6 +917,12 @@ class RaidenTest(unittest.TestCase):
         self.assertEqual(SortDateOperation.query.count(),1)
 
     def test_returning_browsers_fetch_current_shell_assets(self):
+        # Shared navigation uses named release revisions. Pin each to its
+        # content so a changed asset still requires a fresh URL.
+        named = {
+            ("css/operational_node_shell.css", "e046943aa085"): "267-workspace",
+            ("js/operational_shell.js", "426f3c50978e"): "shared-navigation-267",
+        }
         for page, files in (("/rfd", ["css/gateway_launcher.css"]),
                             ("/neoraiden", ["css/operational_node_shell.css", "js/operational_shell.js"])):
             html = self.client.get(page).text
@@ -866,7 +930,8 @@ class RaidenTest(unittest.TestCase):
                 with self.subTest(asset=asset):
                     content = (Path(self.app.static_folder) / asset).read_bytes().replace(b"\r\n", b"\n")
                     url = re.search(r'/static/' + re.escape(asset) + r'\?[^"]+', html).group(0)
-                    self.assertIn("rev=" + sha256(content).hexdigest()[:12], url)
+                    digest = sha256(content).hexdigest()[:12]
+                    self.assertIn("rev=" + named.get((asset, digest), digest), url)
 
     def test_last_screen_on_staffing_and_standalone_routing(self):
         from app.models import NeoSektorOperationalSetting
