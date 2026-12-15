@@ -497,6 +497,15 @@ def get_user_node_role(user, gateway_code, node_code):
     def resolve():
         if is_restricted_driver(user):
             return None
+        # Ordinary node navigation needs both grants. The existing joined
+        # read also seeds the exact default-Gateway membership (even a miss).
+        # Keep the separate lightweight, write and foreign-Gateway paths.
+        if (has_request_context() and request.method in {"GET", "HEAD"}
+                and gateway_code == _default_gateway_code()
+                and not _is_lightweight_live_state_request()
+                and get_request_cached("access.gateway_membership", (user.id, gateway_code)) is MISSING
+                and get_request_cached("access.app_access", (user.id, "neogateway")) is MISSING):
+            _request_navigation_grants(user)
         membership = get_user_gateway_membership(user, gateway_code)
         if not _membership_is_approved_active(membership):
             return None
@@ -780,7 +789,7 @@ def get_user_app_access(user, app_code, *, read_only=False):
             return None
         if (has_request_context() and normalized in {"neogateway", "neostaffing"}
                 and (read_only or not _is_lightweight_live_state_request())):
-            grants = request_cached("access.navigation_grants", (user.id,), lambda: _navigation_grants(user))
+            grants = _request_navigation_grants(user)
             access = grants.get(normalized)
         else:
             access = PortalAppAccess.query.filter_by(user_id=user.id, app_code=normalized).first()
@@ -797,6 +806,10 @@ def get_user_app_access(user, app_code, *, read_only=False):
         return _sync_neogateway_app_access_from_gateway_membership(user)
 
     return request_cached("access.app_access", cache_key, resolve)
+
+
+def _request_navigation_grants(user):
+    return request_cached("access.navigation_grants", (user.id,), lambda: _navigation_grants(user))
 
 
 def _navigation_grants(user):

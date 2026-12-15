@@ -269,6 +269,25 @@ class RequestAccessCacheTest(unittest.TestCase):
                 )
             )
 
+    def test_ordinary_node_navigation_rechecks_app_and_gateway_after_transaction(self):
+        gateway = get_current_gateway()
+        code = gateway.code
+        membership = get_user_gateway_membership(self.user, code)
+        access = get_user_app_access(self.user, "neogateway")
+
+        with self.app.test_request_context("/_node"):
+            self.assertEqual(get_user_node_role(self.user, code, "ermac"), "simulator")
+            membership.status = "denied"
+            db.session.commit()
+            self.assertIsNone(get_user_node_role(self.user, code, "ermac"))
+            membership.status = "approved"
+            access.status = "denied"
+            db.session.commit()
+            self.assertIsNone(get_user_node_role(self.user, code, "ermac"))
+            access.status = "approved"
+            db.session.commit()
+            self.assertEqual(get_user_node_role(self.user, code, "ermac"), "simulator")
+
     def test_lightweight_scope_is_fresh_per_request_and_after_commit(self):
         gateway = get_current_gateway()
         membership = GatewayMembership.query.filter_by(
