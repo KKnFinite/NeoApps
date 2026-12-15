@@ -63,16 +63,16 @@ def removed_flight(receipts, direction, flight_number, airport, *, google=False)
     ) for r in receipts)
 
 
-def _protect_history(mission, gateway_id):
+def _protect_history(mission, gateway_id, *, allow_cancelled=False):
     status = mission.arrival_status if mission.mission_type == "arrival" else mission.departure_status
-    if status == "cancelled":
-        raise MissionRemovalConflict("A cancelled planned mission is retained in Sort history.")
+    # Only explicit, confirmed removal may discard an unused cancelled plan.
+    allowed = (None, "scheduled", "cancelled") if allow_cancelled else (None, "scheduled")
     actuals = (mission.actual_block_in_datetime_utc, mission.actual_block_out_datetime_utc,
                mission.api_runway_time_utc, mission.api_assumed_arrived_time_utc,
                mission.actual_pure_pull_time_local, mission.actual_mix_pull_time_local,
                mission.fuel_completed_at_utc, mission.last_uld_enroute_at_utc, mission.elmac_completed_at_utc,
                mission.ramp_load_completed_at_utc, mission.crew_load_completed_at_utc)
-    if (mission.master_retirement or status not in (None, "scheduled") or any(actuals)
+    if (mission.master_retirement or status not in allowed or any(actuals)
             or mission.fuel_status not in (None, "waiting")
             or (mission.api_status or "").lower() not in ("", "scheduled")
             or mission.load_planner_person_id is not None or mission.planned_fuel_load is not None
@@ -139,7 +139,7 @@ def remove_unused_mission(operation, mission_id, actor, gateway, *, confirmed_id
         raise MissionRemovalConflict("Missions can only be removed from the current unlocked Sort.")
     if confirmed_id != str(mission.id) or not expected_version or expected_version != entity_version(mission):
         raise MissionRemovalConflict("Review the current mission and Sort and confirm removal again.")
-    _protect_history(mission, gateway.id)
+    _protect_history(mission, gateway.id, allow_cancelled=True)
     crew = SortDateCrewAssignment.query.filter_by(sort_date_mission_id=mission.id).populate_existing().with_for_update().all()
     if any(c.crew_id or c.assigned_at_utc or c.marked_not_required_at_utc for c in crew):
         raise MissionRemovalConflict("This mission has recorded crew assignments. Review them in Crew Planning.")
@@ -161,6 +161,8 @@ def remove_unused_mission(operation, mission_id, actor, gateway, *, confirmed_id
                    airport=airport.strip().upper(), tail=mission.assigned_tail_number, actor_id=actor.id,
                    removed_at=datetime.utcnow().isoformat(), google_aliases=sorted({
                        flight_identity(link.last_flight_number) for link in links if link.last_flight_number}))
+    if (mission.arrival_status if mission.mission_type == "arrival" else mission.departure_status) == "cancelled":
+        receipt["was_cancelled"] = True
     if template.get("superseded_flights"):
         receipt["superseded_flights"] = template["superseded_flights"]
     operation.mission_removals = [*(operation.mission_removals or ()), receipt]

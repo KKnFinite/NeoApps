@@ -12,7 +12,7 @@
         {% if user_can('neomotherbrain.manage_sort.edit') %}
         <a class="action-button" href="{{ url_for('neomotherbrain.edit_mission', operation_id=operation.id, mission_id=mission.id) }}">EDIT MISSION</a>
         {% endif %}
-        {% if can_delete and not mission.master_retirement and mission.arrival_status != "cancelled" and mission.departure_status != "cancelled" %}
+        {% if can_delete and not mission.master_retirement %}
         <a class="action-button destructive-action" href="{{ url_for('neomotherbrain.delete_mission', operation_id=operation.id, mission_id=mission.id) }}">DELETE MISSION</a>
         {% endif %}
         <a class="action-button action-button-secondary" href="{{ url_for('neomotherbrain.operation_detail', operation_id=operation.id) }}">BACK TO OPERATION</a>
