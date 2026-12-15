@@ -23,7 +23,7 @@ def operation_read_options(gateway_id=None):
                 'neosektor.driver_routing_state', 'neosektor.tunnel_conductor_state',
                 'neosektor.ballmat_state', 'neosektor.live_counts_state', 'neosektor.discharge_state',
                 'neoraiden.index', 'neoraiden.state',
-                'neoermac.door_view', 'neoermac.building_lineup',
+                'neoermac.door_view', 'neoermac.building_lineup', 'neoermac.manage_employees',
                 'neoermac.upcoming_pulls', 'neoermac.view_outbound',
                 'neoermac.door_view_state', 'neoermac.building_lineup_state',
                 'neoermac.upcoming_pulls_state', 'neoermac.view_outbound_state',
@@ -94,7 +94,8 @@ OPERATION_ID_LIVE_STATE_ENDPOINTS = frozenset(
 
 CURRENT_ERMAC_OPERATION_ENDPOINTS = frozenset(
     {
-        "neoermac.door_view_state",
+        # Door View and ULD requests resolve current_operations_for_gateway
+        # together. They never consume this speculative lifecycle selection.
         "neoermac.building_lineup_state",
         "neoermac.upcoming_pulls_state",
         "neoermac.view_outbound_state",

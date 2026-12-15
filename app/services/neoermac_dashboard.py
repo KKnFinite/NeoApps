@@ -12,6 +12,8 @@ from app.models import (
     SortDateMission,
     SortDateParkingAssignment,
 )
+from app.services.departure_labels import departure_occurrences, destination_label
+from app.services.neoermac_board_missions import board_missions
 from app.services.neoermac_building_lineup import (
     get_building_lineup_assignments,
     load_building_lineup_rows,
@@ -61,7 +63,8 @@ def neoermac_dashboard_context(
         initialize=initialize_lineup,
         lineup_rows=lineup_load.rows,
     )
-    missions = _departure_missions(operation)
+    missions = board_missions(operation)
+    ranks = departure_occurrences((m for m in missions if m.master_retirement is None), operation)
     door_pulls_by_mission = _door_pulls_by_mission(gateway, operation, missions)
     parking_by_tail = _parking_assignments_by_tail(operation)
     rows = {"east": [], "west": []}
@@ -106,7 +109,7 @@ def neoermac_dashboard_context(
                         "pull_type": pull_field["label"],
                         "pull_order": pull_order,
                         "destination": destination,
-                        "destination_label": mission.display_destination,
+                        "destination_label": destination_label(mission.destination, ranks.get(mission.id)),
                         "tail": tail or "-",
                         "parking": parking or "-",
                         "location": assignment["location"],
@@ -303,17 +306,6 @@ def _door_pulls_by_mission(gateway, operation, missions):
         if len(candidates) == 1:
             door_pulls_by_mission.setdefault(candidates[0].id, []).append(row)
     return door_pulls_by_mission
-
-
-def _departure_missions(operation):
-    return (
-        SortDateMission.query.filter_by(
-            sort_date_operation_id=operation.id,
-            mission_type="departure",
-        )
-        .order_by(SortDateMission.planned_datetime_utc.asc(), SortDateMission.id.asc())
-        .all()
-    )
 
 
 def _parking_assignments_by_tail(operation):

@@ -34,9 +34,10 @@ class NeoErmacEmployeesRosterTest(unittest.TestCase):
         self.outside = self._person("Outside Employee", self.other_door, self.other_door)
         self.inactive = self._person("Inactive Employee", self.door, self.door)
         self.inactive.active = False
-        self.user.employee_id = "ERMAC-SUP"
+        self.user.employee_id = "7000123"
+        self.user.first_name, self.user.last_name = "Supervisor", "Fixture"
         self.manager = staffing.create_person({
-            'employee_id': 'ERMAC-SUP', 'first_name': 'Supervisor', 'last_name': 'Fixture',
+            'employee_id': '7000123', 'first_name': 'Supervisor', 'last_name': 'Fixture',
             'seniority_date': '2020-01-01', 'classification': 'part_time_supervisor',
         })
         db.session.add(StaffingLeadershipAssignment(person=self.manager, unit=self.door, leadership_level='work_area'))
