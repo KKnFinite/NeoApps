@@ -223,12 +223,13 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None, ramp_staff
             columns.extend((m.pure_pull_time_local, m.mix_pull_time_local))
         query = query.options(load_only(*columns))
     missions = db.session.scalars(query).all()
+    parking = db.session.query(
+        SortDateParkingAssignment.tail_number, SortDateParkingAssignment.ramp_code,
+        SortDateParkingAssignment.position_code, SortDateParkingAssignment.lane_number,
+    ).filter_by(sort_date_operation_id=op_id).all()
     positions = {normalized_tail(tail): (position if str(position).startswith(str(ramp)) else f"{ramp or ''}{position}")
                  + (f" · Lane {lane}" if lane and lane != 1 else "")
-        for tail, ramp, position, lane in db.session.query(SortDateParkingAssignment.tail_number,
-            SortDateParkingAssignment.ramp_code, SortDateParkingAssignment.position_code,
-            SortDateParkingAssignment.lane_number).filter_by(sort_date_operation_id=op_id)
-        if tail and position}
+        for tail, ramp, position, lane in parking if tail and position}
     inbound_missions = [m for m in missions if m.mission_type == "arrival"]
     departures = [m for m in missions if m.mission_type == "departure"]
     window = arrival_sort_window(gateway, operation)
@@ -246,7 +247,7 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None, ramp_staff
             .filter(SortDateTailState.deice_status != "unknown")}
     ranks = departure_occurrences(departures, operation)
     fuel = scorpion_board_fuel_by_mission(
-        operation, departures, departure_ranks=ranks, status_only=True,
+        operation, departures, departure_ranks=ranks, parking_assignments=parking, status_only=True,
     ) if "scorpion" in access else {}
     departures.sort(key=lambda m: departure_order(m, operation))
     tails = Counter(normalized_tail(m.assigned_tail_number) for m in departures)

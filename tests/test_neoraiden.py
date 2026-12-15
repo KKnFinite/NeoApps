@@ -403,6 +403,32 @@ class RaidenTest(unittest.TestCase):
             self.assertNotIn('>45.6</span>', updated.json["html"])
             self.assertEqual(updated.json["html"].count('data-value-color="gray">Pending</span>'), 2)
 
+    def test_board_fuel_readiness_uses_actual_parking_evidence(self):
+        from app.models import NeoScorpionTailFuelState
+
+        op = seed_sort(self.gateway)
+        departure = SortDateMission.query.filter_by(flight_number="FX202").one()
+        departure.planned_fuel_load = 40000
+        db.session.add(NeoScorpionTailFuelState(
+            sort_date_operation_id=op.id, tail_number="N202", inbound_fuel_lbs=12000,
+        ))
+        db.session.add(SortDateMission(
+            sort_date_operation_id=op.id, gateway_code=op.gateway_code, sort_date=op.sort_date,
+            sort_name=op.sort_name, mission_type="arrival", flight_number="FX102", origin="SDF",
+            destination="RFD", assigned_tail_number="N202", arrival_status="arrived",
+            actual_block_in_datetime_utc=datetime(2026, 4, 13, 2),
+        ))
+        db.session.commit()
+
+        def fuel():
+            rows = snapshot(self.user, self.gateway, op)["departures"]
+            return next(r["neo_fuel"] for r in rows if r["flight"] == "FX202")
+
+        self.assertEqual(fuel(), "READY")
+        db.session.delete(SortDateParkingAssignment.query.filter_by(sort_date_operation_id=op.id).one())
+        db.session.commit()
+        self.assertEqual(fuel(), "PENDING")
+
     def test_live_board_reuses_positions_and_ranks_and_skips_dispatch_history(self):
         from tests.neoraiden_fixtures import busy_sort, record_departure_milestones
         from tests.test_neorain_sort_refresh import configure_sort_window

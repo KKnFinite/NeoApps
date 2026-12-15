@@ -8340,9 +8340,10 @@ def _parking_assignment_rows(operation):
         SortDateParkingAssignment.query.filter_by(sort_date_operation_id=operation.id).all())
 
 
-def _parking_by_tail(operation):
+def _parking_by_tail(operation, *, assignments=None):
     positions = {}
-    assignments = _parking_assignment_rows(operation)
+    if assignments is None:
+        assignments = _parking_assignment_rows(operation)
     for assignment in assignments:
         tail_number = _normalize_tail(assignment.tail_number)
         lane_suffix = f" / S{assignment.lane_number}" if assignment.lane_number == 2 else ""

@@ -150,7 +150,7 @@ def completed_scorpion_fuel_by_mission(operation, *, include_identity=False, mis
 
 
 def scorpion_board_fuel_by_mission(operation, missions, *, finals=None, include_evidence=False,
-                                  departure_ranks=None, status_only=False):
+                                  departure_ranks=None, parking_assignments=None, status_only=False):
     """Read-only board display; canonical Scorpion states, never tail-only joins.
 
     Keep Rain's source-selected Center, review/publication and reporting data
@@ -173,7 +173,9 @@ def scorpion_board_fuel_by_mission(operation, missions, *, finals=None, include_
     # Raiden already has its own positions and occurrence labels. Keep Scorpion's
     # wider arrival evidence (including retired rows), but only its timing fields.
     rows = scorpion._fuel_rows(operation, missions, assignments_by_mission=assignments,
-        departure_ranks=departure_ranks, parking_by_tail={} if status_only else None,
+        departure_ranks=departure_ranks,
+        parking_by_tail=(scorpion._parking_by_tail(operation, assignments=parking_assignments)
+                         if parking_assignments is not None else None),
         include_tail_notes=not status_only,
         arrival_missions=scorpion._fuel_arrival_missions(operation, compact=True) if status_only else None,
         fuel_work_states_by_assignment_tail=works, status_settings=settings,
