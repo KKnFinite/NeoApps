@@ -891,6 +891,12 @@ class RaidenTest(unittest.TestCase):
         self.assertEqual(SortDateOperation.query.count(),1)
 
     def test_returning_browsers_fetch_current_shell_assets(self):
+        # Shared navigation uses named release revisions. Pin each to its
+        # content so a changed asset still requires a fresh URL.
+        named = {
+            ("css/operational_node_shell.css", "e046943aa085"): "267-workspace",
+            ("js/operational_shell.js", "426f3c50978e"): "shared-navigation-267",
+        }
         for page, files in (("/rfd", ["css/gateway_launcher.css"]),
                             ("/neoraiden", ["css/operational_node_shell.css", "js/operational_shell.js"])):
             html = self.client.get(page).text
@@ -898,7 +904,8 @@ class RaidenTest(unittest.TestCase):
                 with self.subTest(asset=asset):
                     content = (Path(self.app.static_folder) / asset).read_bytes().replace(b"\r\n", b"\n")
                     url = re.search(r'/static/' + re.escape(asset) + r'\?[^"]+', html).group(0)
-                    self.assertIn("rev=" + sha256(content).hexdigest()[:12], url)
+                    digest = sha256(content).hexdigest()[:12]
+                    self.assertIn("rev=" + named.get((asset, digest), digest), url)
 
     def test_last_screen_on_staffing_and_standalone_routing(self):
         from app.models import NeoSektorOperationalSetting
