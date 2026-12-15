@@ -2239,7 +2239,7 @@ class NeoErmacRoutesTest(unittest.TestCase):
         self.assertEqual(sum("from neoscorpion_vendor_accounts" in row for row in selects), 1)
         policy_reads = [row for row in selects if "from account_authorization_states" in row]
         self.assertEqual(len(policy_reads), 1)
-        self.assertEqual(len(selects) - len(policy_reads), 20)
+        self.assertLessEqual(len(selects) - len(policy_reads), 19)
         self.assertEqual(sum("from gateway_sort_matrix" in row for row in selects), 0)
         self.assertEqual(sum("from neoermac_door_pulls" in row for row in selects), 1)
         self.assertEqual(commits[0], 1)
@@ -2890,9 +2890,7 @@ class NeoErmacRoutesTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"neoermac-door-mobile-tight", response.data)
         self.assertIn(b"data-uld-request-form", response.data)
-        self.assertIn(b'name="uld_a2_count" min="0" step="1" inputmode="numeric" value="0"', response.data)
-        self.assertIn(b'name="uld_a1_count" min="0" step="1" inputmode="numeric" value="0"', response.data)
-        self.assertIn(b'name="uld_amp_count" min="0" step="1" inputmode="numeric" value="0"', response.data)
+        self._assert_empty_request_inputs(response)
         self.assertIn(b'class="neoermac-label-mobile">PURE</span>', response.data)
         self.assertIn(b'class="neoermac-label-mobile">MIX</span>', response.data)
         self.assertNotIn(b'class="neoermac-label-mobile">1ST</span>', response.data)
@@ -2964,12 +2962,15 @@ class NeoErmacRoutesTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"SETUP", response.data)
-        self.assertIn(b"name=\"uld_a2_count\" min=\"0\" step=\"1\" inputmode=\"numeric\" value=\"0\"", response.data)
-        self.assertIn(b"name=\"uld_a1_count\" min=\"0\" step=\"1\" inputmode=\"numeric\" value=\"0\"", response.data)
-        self.assertIn(b"name=\"uld_amp_count\" min=\"0\" step=\"1\" inputmode=\"numeric\" value=\"0\"", response.data)
+        self._assert_empty_request_inputs(response)
         form_html = self._element_html(response.data, b"neoermac-uld-form")
         self.assertIn(b"name=\"setup_needed\"", form_html)
         self.assertNotIn(b"checked", form_html)
+
+    def _assert_empty_request_inputs(self, response):
+        form = b" ".join(self._element_html(response.data, b"neoermac-uld-form").split())
+        for kind in ("a2", "a1", "amp"):
+            self.assertIn(f'name="uld_{kind}_count" min="0" step="1" inputmode="numeric" value="0"'.encode(), form)
 
     def test_door_view_displays_setup_and_respot_requests_for_same_door(self):
         setup_time = datetime(2026, 6, 24, 19, 5)

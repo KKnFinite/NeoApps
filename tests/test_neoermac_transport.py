@@ -71,7 +71,7 @@ class NeoErmacTransportTest(unittest.TestCase):
         # The shared navigation has grown since the original 53 KB budget.
         # Bound board markup separately and guard the complete page against
         # growth from the 57,586 byte shared-shell baseline on 0a1ac5ad.
-        self.assertLess(result['door_content_bytes'], 53000)
+        self.assertLess(result['door_content_bytes'], 26000)  # 25,771 on the board
         self.assertLess(result['door_html_bytes'], 58000)
 
     def test_outbound_transport_budgets(self):
