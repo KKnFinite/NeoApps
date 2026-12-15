@@ -88,6 +88,7 @@ class DispatchParts:
     """
     def __init__(self, context, gateway, access, *, supplied='', critical_supplied='', settings_view=False):
         self.previous, self.critical_previous = _previous(supplied), _previous(critical_supplied)
+        self.compact_reuse = bool(self.previous) and request.headers.get('X-Neo-Dispatch-Reuse') == 'keys'
         self.scope = _scope(context, gateway, access, settings_view)
         critical = context.get('_dispatch_critical_context', context)
         self.arguments = dict(critical, gateway=gateway, can_view=access['can_view'],
@@ -110,6 +111,10 @@ class DispatchParts:
                     **dict(template_context.get_all(), **dict(self.arguments, **values)))
                 critical = _digest(body, self.scope, old_critical_key)
         if reuse:
+            # A capable client already holds this exact digest in its frozen
+            # request map. Older tabs still verify the echoed digest as before.
+            if self.compact_reuse:
+                return Markup(f'<template data-dispatch-reuse="{key}"></template>')
             return Markup(f'<template data-dispatch-reuse="{key}" data-part-digest="{digest}"></template>')
         return Markup(f'<!--neo-dispatch:{key}:{digest}:{critical}-->' + html + f'<!--/neo-dispatch:{key}-->')
 

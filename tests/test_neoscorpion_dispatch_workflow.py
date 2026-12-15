@@ -472,14 +472,10 @@ class NeoScorpionDispatchWorkflowTest(unittest.TestCase):
         cycle.save(datetime(2026,8,20,1),apu_running='no',remaining_left='6')
         self.assertIsNone(cycle.work.on_at_utc)
 
-        page = self.client.get("/neoscorpion/fuel-dispatch").get_data(as_text=True)
-        primary_row = page.split(
-            '<tr class="neoscorpion-dispatch-primary-row"',
-            1,
-        )[1].split("</tr>", 1)[0]
         from tests.html_contracts import document
         root=document(self.client.get('/neoscorpion/fuel-dispatch'))
-        choice=root.one('select',name='assigned_truck_id')
+        primary_row = root.one('tr', cls='neoscorpion-dispatch-primary-row')
+        choice=primary_row.one('select',name='assigned_truck_id')
         self.assertEqual(choice.attrs['form'],f'neoscorpion-dispatch-assignment-{mission.id}')
         self.assertTrue(choice.findall('option',value=str(truck_a.id)))
         self.assertEqual(root.one('select',name='assigned_fueler_user_id').one('option',selected=None).attrs['value'],str(fueler.id))

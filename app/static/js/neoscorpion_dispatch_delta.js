@@ -45,11 +45,14 @@
         });
         return {full: bounded(full), critical: bounded(critical)};
     }
-    function prepare(nextPanel, root) {
+    function prepare(nextPanel, root, requested) {
         const current = scan(root), transfers = [], seen = new Set();
         nextPanel.querySelectorAll('template[data-dispatch-reuse]').forEach(placeholder => {
             const key = placeholder.dataset.dispatchReuse, part = current.get(key);
-            if (seen.has(key) || !part || part.digest !== placeholder.dataset.partDigest) {
+            // The server emits a key alone only on an exact match. Validate
+            // against the request snapshot, never a later mutable fingerprint.
+            const expected = placeholder.dataset.partDigest ?? requested?.[key];
+            if (seen.has(key) || !part || part.digest !== expected) {
                 throw new Error('Dispatch fragment unavailable; retrying a complete snapshot.');
             }
             seen.add(key);
@@ -113,5 +116,5 @@
         node.focus({preventScroll:true});
         if (saved.selection && node.setSelectionRange) node.setSelectionRange(...saved.selection);
     }
-    window.NeoScorpionDispatchDelta = Object.freeze({fingerprints, prepare, keyFor, applyRanks, saveFocus, restoreFocus, bounded});
+    window.NeoScorpionDispatchDelta = Object.freeze({fingerprints, prepare, keyFor, applyRanks, saveFocus, restoreFocus, bounded, compactReuse:true});
 })();

@@ -13,7 +13,10 @@ def operation_read_options(gateway_id=None):
     apply this to writes, other NeoNodes, lifecycle jobs or provider workflows.
     """
     if (has_request_context() and request.method in {'GET', 'HEAD'}
-            and request.endpoint in {
+            and request.endpoint in SCORPION_READONLY_LIVE_ENDPOINTS | {
+                'neoscorpion.fuel_assignments_revision', 'neoscorpion.fuel_dispatch_revision',
+                'neoscorpion.fuel_dispatch', 'neoscorpion.fueler', 'neoscorpion.fueling_board',
+                'neoscorpion.truck_driver',
                 'neosektor.driver_routing', 'neosektor.tunnel_conductor',
                 'neosektor.ebm', 'neosektor.wbm', 'neosektor.ballmat_operations',
                 'neosektor.live_counts', 'neosektor.discharge',

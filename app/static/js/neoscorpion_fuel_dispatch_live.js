@@ -1529,11 +1529,13 @@
         try {
             const url = new URL(panelUrl, window.location.href);
             if (dispatchDelta) url.searchParams.set('missions_delta', '1');
+            const requestedParts = dispatchDelta && Object.freeze(dispatchDelta.bounded(dispatchFingerprints));
             const response = await (window.NeoLiveRevision?.fetch || fetch)(url, {
                 cache: "no-store",
                 credentials: "same-origin",
                 headers: {"Accept": "application/json", "X-Requested-With": "XMLHttpRequest",
-                    ...(dispatchDelta ? {'X-Neo-Dispatch-Parts':JSON.stringify(dispatchDelta.bounded(dispatchFingerprints)),
+                    ...(dispatchDelta?.compactReuse ? {'X-Neo-Dispatch-Reuse':'keys'} : {}),
+                    ...(dispatchDelta ? {'X-Neo-Dispatch-Parts':JSON.stringify(requestedParts),
                         'X-Neo-Dispatch-Fingerprints':JSON.stringify(dispatchDelta.bounded(criticalFingerprints))} : {})},
             });
             const payload = await response.json().catch(() => ({}));
@@ -1555,7 +1557,7 @@
             if (!nextPanel?.matches(".neoscorpion-panel") || !currentPanel) {
                 throw new Error("Fuel Dispatch refresh returned invalid content.");
             }
-            const commitParts = dispatchDelta?.prepare(nextPanel, currentPanel);
+            const commitParts = dispatchDelta?.prepare(nextPanel, currentPanel, requestedParts);
             const currentAssets = currentPanel.querySelector('[data-assets-workspace]');
             const freshAssets = nextPanel.querySelector('[data-assets-workspace]');
             if (currentAssets && freshAssets && currentAssets.dataset.assetsOperationId === freshAssets.dataset.assetsOperationId) {

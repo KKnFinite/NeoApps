@@ -56,6 +56,20 @@ class DispatchDeltaTest(unittest.TestCase):
         self.assertIn('data-dispatch-reuse="assets"', response.json['html'])
         self.assertNotIn('data-dispatch-mission-id', response.json['html'])
 
+    def test_compact_reuse_only_omits_an_exact_requested_digest(self):
+        full, critical = self.initial()
+        def fetch(parts):
+            return self.case.client.get('/neoscorpion/fuel-dispatch/live-panel?missions_delta=1', headers={
+                'X-Neo-Dispatch-Reuse':'keys', 'X-Neo-Dispatch-Parts':json.dumps(parts),
+                'X-Neo-Dispatch-Fingerprints':json.dumps(critical)})
+        legacy = self.delta(full, critical)
+        compact = fetch(full)
+        self.assertIn('data-part-digest=', legacy.json['html'])
+        self.assertEqual(compact.json['html'], re.sub(r' data-part-digest="[a-f0-9]{32}"', '', legacy.json['html']))
+        self.assertLess(len(compact.data), len(legacy.data))
+        stale = dict(full, **{'mission-' + str(self.case.mission.id): '0' * 32})
+        self.assertIn('data-dispatch-mission-id=', fetch(stale).json['html'])
+
     def test_changed_mission_and_added_mission_are_full_canonical_groups(self):
         full, critical = self.initial()
         self.case.mission.assigned_tail_number = 'N999UP'

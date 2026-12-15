@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from flask import current_app, has_request_context, request
 from flask_login import current_user
-from sqlalchemy.orm import joinedload, selectinload, lazyload
+from sqlalchemy.orm import contains_eager, joinedload, selectinload, lazyload, load_only
 from sqlalchemy.orm.attributes import flag_modified, set_committed_value
 
 from app.extensions import db
@@ -415,7 +415,7 @@ def fuel_dispatch_mission_revision(operation_id):
     if not operation_id:
         return ""
     mission = SortDateMission
-    evidence = db.session.query(
+    evidence = db.session.execute(db.select(
         *_fuel_arrival_columns(), mission.mission_type, mission.tail_updated_at,
     ).filter(
         mission.sort_date_operation_id == operation_id,
@@ -423,7 +423,7 @@ def fuel_dispatch_mission_revision(operation_id):
             _fuel_arrival_filter(),
             db.and_(_eligible_departure(), mission.tail_updated_at.isnot(None)),
         ),
-    ).all()
+    )).all()
     return _dispatch_presence_revision(
         (row for row in evidence if row.mission_type == "departure"),
         (row for row in evidence if row.mission_type == "arrival"),
@@ -483,7 +483,8 @@ def fuel_dispatch_context(gateway, *, include_asset_choices=False, display_nickn
                           include_fueling_performance=True, include_spear=True, capture_manual=None):
     """Build core Dispatch first, then add optional planning intelligence."""
     context = _manual_fuel_dispatch_context(
-        gateway, include_asset_choices=include_asset_choices, compact_arrivals=not include_spear,
+        gateway, include_asset_choices=include_asset_choices,
+        compact_arrivals=not include_spear or not current_app.config["SPEAR_PROCESSING_ENABLED"],
     )
     if context["operation"] is None:
         context["fueling_performance"] = {"fuelers": (), "trucks": ()}
@@ -855,7 +856,7 @@ def _manual_fuel_dispatch_context(gateway, *, include_asset_choices=False, compa
         planning_inbound_fallback_lbs=planning_inbound_fallback_lbs,
         status_settings=settings,
     )
-    _attach_dispatch_load_planners(rows)
+    _attach_dispatch_load_planners(rows, missions)
     from app.services.neoscorpion_call_dispatch import attach_call_dispatch_alerts
     attach_call_dispatch_alerts(rows, operation, settings)
     checked_missions = checked_dispatch_mission_ids(operation, current_user)
@@ -1094,10 +1095,12 @@ def fueler_context(gateway, user, *, assignment_id=None, dispatcher=False, physi
             "calculation_not_configured_message": CALCULATION_NOT_CONFIGURED_MESSAGE,
         }
 
-    assignments = (
-        NeoScorpionFuelAssignment.query.join(SortDateMission)
+    # The ordered departure join already contains the exact mission for
+    # each assignment. Hydrate it once, including the aircraft snapshot.
+    assignments = db.session.scalars(
+        db.select(NeoScorpionFuelAssignment).join(SortDateMission)
         .options(
-            joinedload(NeoScorpionFuelAssignment.sort_date_mission).options(mission_aircraft_state_option()),
+            contains_eager(NeoScorpionFuelAssignment.sort_date_mission).options(mission_aircraft_state_option()),
             joinedload(NeoScorpionFuelAssignment.assigned_fueler),
             joinedload(NeoScorpionFuelAssignment.assigned_truck),
         )
@@ -1107,8 +1110,7 @@ def fueler_context(gateway, user, *, assignment_id=None, dispatcher=False, physi
             SortDateMission.master_retirement.is_(None),
         )
         .order_by(SortDateMission.planned_datetime_utc, SortDateMission.flight_number)
-        .all()
-    )
+    ).all()
     # Inspect the same sort's other work without exposing those assignments in
     # this user's cards. Reuse this batch and its work states for truck status.
     visible_assignments = [assignment for assignment in assignments
@@ -1167,6 +1169,7 @@ def fueler_context(gateway, user, *, assignment_id=None, dispatcher=False, physi
         ),
         status_settings=settings,
         projection_sources=sources,
+        arrival_missions=_fuel_arrival_missions(operation, compact=True),
         start_evidence=start_evidence,
         parking_by_tail=parking,
         nightly_truck_states_by_truck_id={item.fuel_truck_id:item for item in selections},
@@ -7703,16 +7706,15 @@ def _fuel_work_states_by_assignment_tail(assignments):
     assignment_ids = [assignment.id for assignment in assignments]
     if not assignment_ids:
         return {}
-    work_states = (
-        NeoScorpionFuelWorkState.query.filter(
+    work_states = db.session.scalars(
+        db.select(NeoScorpionFuelWorkState).filter(
             NeoScorpionFuelWorkState.fuel_assignment_id.in_(assignment_ids)
         )
         .options(joinedload(NeoScorpionFuelWorkState.tank_states),
                  joinedload(NeoScorpionFuelWorkState.physical_truck),
                  joinedload(NeoScorpionFuelWorkState.physical_fueler))
-        .populate_existing()
-        .all()
-    )
+        .execution_options(populate_existing=True)
+    ).unique().all()
     from app.services.neoscorpion_participation import owner_id, hydrate_legacy_owners
     by_assignment = {a.id:a for a in assignments}
     hydrate_legacy_owners([w for w in work_states if w.physical_sequence_number is not None
@@ -8179,14 +8181,17 @@ def _gauge_percent(percent):
     return min(100, max(0, percent)) if percent is not None else None
 
 
-def _attach_dispatch_load_planners(rows):
+def _attach_dispatch_load_planners(rows, missions):
     """Use Rain's canonical identity/eligibility with already-loaded relationships."""
     if not rows:
         return
     eligible_ids = {person.id for person in eligible_neorain_load_planners()}
+    # Frozen physical-work rows may carry a measurement-only mission view.
+    # Planner authority stays with the eager-loaded current departure.
+    departures = {mission.id: mission for mission in missions}
     for row in rows:
         planner = effective_neorain_load_planner(
-            row["mission"], eligible_person_ids=eligible_ids
+            departures[row["mission"].id], eligible_person_ids=eligible_ids
         )
         row["load_planner_name"] = planner.full_name if planner else "UNASSIGNED"
 
@@ -8242,9 +8247,11 @@ def _fuel_arrival_columns():
 
 def _fuel_arrival_missions(operation, *, compact=False):
     mission = SortDateMission
-    query = mission.query.filter(mission.sort_date_operation_id == operation.id, _fuel_arrival_filter())
-    # Critical views project only arrival evidence. SPEAR uses the full model.
-    return (query.with_entities(*_fuel_arrival_columns()) if compact else query).all()
+    criteria = (mission.sort_date_operation_id == operation.id, _fuel_arrival_filter())
+    # Only active SPEAR planning needs the full arrival model.
+    if compact:
+        return db.session.execute(db.select(*_fuel_arrival_columns()).where(*criteria)).all()
+    return mission.query.filter(*criteria).all()
 
 
 def _arrivals_by_tail(operation, *, missions=None):
@@ -8363,18 +8370,16 @@ def format_dispatch_parking_position(ramp_code, position_code):
 
 
 def _assignments_by_mission(operation, *, mission_ids=None):
-    query = NeoScorpionFuelAssignment.query.filter_by(sort_date_operation_id=operation.id)
+    query = db.select(NeoScorpionFuelAssignment).filter_by(sort_date_operation_id=operation.id)
     if mission_ids is not None:
         query = query.filter(NeoScorpionFuelAssignment.sort_date_mission_id.in_(mission_ids))
     return {
         assignment.sort_date_mission_id: assignment
-        for assignment in query.options(
+        for assignment in db.session.scalars(query.options(
             joinedload(NeoScorpionFuelAssignment.sort_date_mission).options(mission_aircraft_state_option()),
             joinedload(NeoScorpionFuelAssignment.assigned_fueler),
             joinedload(NeoScorpionFuelAssignment.assigned_truck),
-        )
-        .populate_existing()
-        .all()
+        ).execution_options(populate_existing=True))
     }
 
 
@@ -8440,7 +8445,13 @@ def _fuel_trucks(gateway):
 
 
 def _fueler_users():
-    return User.query.filter_by(is_active=True).order_by(User.last_name, User.first_name, User.username).all()
+    # The roster needs names and eligibility, never credentials or reset history.
+    return db.session.scalars(
+        db.select(User).filter_by(is_active=True).options(load_only(
+            User.id, User.username, User.email, User.first_name, User.last_name,
+            User.full_name, User.is_active, User.email_verified_at, User.role,
+        )).order_by(User.last_name, User.first_name, User.username)
+    ).all()
 
 
 def _aircraft_type_for_mission(mission, tail_state):
