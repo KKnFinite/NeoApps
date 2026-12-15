@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from flask import current_app
+from flask import current_app, has_request_context, request
 from itsdangerous import BadSignature, URLSafeSerializer
 from sqlalchemy import func, literal, or_, select, text, union_all
 
@@ -23,6 +23,7 @@ from app.models import (
     SortDateMission,
     SortDateParkingAssignment,
 )
+from app.services.neoermac_board_missions import board_missions
 from app.services.neoermac_building_lineup import (
     get_building_lineup_assignments,
     get_building_lineup_doors_by_master,
@@ -255,18 +256,16 @@ class DoorViewOperationalStateBundle:
         missions = ()
         door_pulls = []
         if operation:
-            mission_query = (
-                SortDateMission.query.filter_by(
-                    sort_date_operation_id=operation.id,
+            if (not for_update and has_request_context() and request.method in {"GET", "HEAD"}
+                    and request.endpoint in {"neoermac.door_view", "neoermac.door_view_state"}):
+                missions = tuple(board_missions(operation, include_arrivals=True))
+            else:
+                mission_query = SortDateMission.query.filter_by(sort_date_operation_id=operation.id).order_by(
+                    SortDateMission.planned_datetime_utc, SortDateMission.id,
                 )
-                .order_by(
-                    SortDateMission.planned_datetime_utc.asc(),
-                    SortDateMission.id.asc(),
-                )
-            )
-            if for_update:
-                mission_query = mission_query.populate_existing().with_for_update()
-            missions = tuple(mission_query.all())
+                if for_update:
+                    mission_query = mission_query.populate_existing().with_for_update()
+                missions = tuple(mission_query.all())
             pull_query = (
                 NeoErmacDoorPull.query.filter_by(
                     gateway_id=gateway.id,

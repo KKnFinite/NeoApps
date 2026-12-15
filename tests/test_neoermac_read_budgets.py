@@ -9,7 +9,7 @@ from sqlalchemy import event
 from sqlalchemy.orm import Session
 from app.extensions import db
 from tests.sql_contracts import RequestSql, measure_authority_reads
-from app.models import (Gateway, MasterFlightSchedule, NeoErmacBuildingLineup, SortDateOperation,
+from app.models import (Gateway, MasterFlightSchedule, NeoErmacBuildingLineup, SortDateMission, SortDateOperation,
     StaffingUnit, StaffingPerson, StaffingWorkAssignment, StaffingShiftFlowPlan, StaffingDailyAttendance)
 from tests import test_neoermac_routes as fixtures
 from tests.neoermac_lineup_forms import lineup_form
@@ -82,7 +82,7 @@ class NeoErmacReadBudgetTest(unittest.TestCase):
         def sql(c, cursor, statement, parameters, *args): statements.append(statement,parameters)
         def commit(c): commits.append(True)
         def load(session, obj):
-            if type(obj) in (StaffingPerson,StaffingWorkAssignment,StaffingShiftFlowPlan):
+            if type(obj) in (StaffingPerson,StaffingWorkAssignment,StaffingShiftFlowPlan,SortDateMission):
                 hydrated[type(obj).__name__] += 1
         event.listen(db.engine,'before_cursor_execute',sql);event.listen(db.engine,'commit',commit)
         event.listen(Session,'loaded_as_persistent',load)
@@ -100,6 +100,22 @@ class NeoErmacReadBudgetTest(unittest.TestCase):
         result['select_tables']=dict(Counter(re.search(r'\bFROM\s+(\w+)',s,re.I).group(1)
             for s in statements if s.lstrip().upper().startswith('SELECT') and re.search(r'\bFROM\s+(\w+)',s,re.I)))
         return response,result
+
+    def test_board_state_projects_flights_without_hydrating_or_writing_missions(self):
+        for screen in ('door-view', 'building-lineup', 'view-outbound', 'upcoming-pulls'):
+            path = f'/neoermac/{screen}/state?door=D1&revision='
+            with self.subTest(screen=screen):
+                response, changed = self.measure(path + 'old')
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(response.json['changed'])
+                same, unchanged = self.measure(path + response.json['revision'])
+                self.assertEqual(same.status_code, 200)
+                self.assertFalse(same.json['changed'])
+                for metrics in (changed, unchanged):
+                    self.assertNotIn('SortDateMission', metrics['hydrated'])
+                    self.assertEqual(sum(metrics[k] for k in ('INSERT', 'UPDATE', 'DELETE', 'commits')), 0)
+                    if screen == 'door-view':
+                        self.assertLessEqual(metrics['select_tables'].get('sort_date_operations', 0), 1)
 
     def profile(self):
         results={}

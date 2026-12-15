@@ -93,7 +93,8 @@ OPERATION_ID_LIVE_STATE_ENDPOINTS = frozenset(
 
 CURRENT_ERMAC_OPERATION_ENDPOINTS = frozenset(
     {
-        "neoermac.door_view_state",
+        # Door View and ULD requests resolve current_operations_for_gateway
+        # together. They never consume this speculative lifecycle selection.
         "neoermac.building_lineup_state",
         "neoermac.upcoming_pulls_state",
         "neoermac.view_outbound_state",

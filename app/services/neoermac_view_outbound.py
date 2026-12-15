@@ -22,6 +22,7 @@ from app.services.gateway_matrix import (
     current_gateway_local_datetime,
     gateway_timezone,
 )
+from app.services.neoermac_board_missions import board_missions
 from app.services.neoermac_building_lineup import (
     get_building_lineup_assignments,
     get_lineup_departures,
@@ -76,8 +77,11 @@ def view_outbound_context(
     )
     assignments_by_master = _lineup_assignments_by_master(slots)
     parking_by_tail = _parking_assignments_by_tail(operation)
-    arrivals_by_tail = arrival_presence_by_tail(operation)
-    missions = _departure_missions(operation)
+    flights = board_missions(operation, include_arrivals=True)
+    arrivals_by_tail = arrival_presence_by_tail(
+        operation, arrivals=[m for m in flights if m.mission_type == "arrival"],
+    )
+    missions = [m for m in flights if m.mission_type == "departure"]
     departures = [m for m in missions if not m.master_retirement]
     roster = {}
     if _has_current_pull_lineup(gateway, operation, current_gateway_local_datetime(gateway)):
@@ -414,20 +418,6 @@ def _status_for_mission(mission, tail_presence=None):
     if not status:
         return "SCHEDULED"
     return status.replace("_", " ")
-
-
-def _departure_missions(operation):
-    if not operation:
-        return []
-
-    return (
-        SortDateMission.query.filter_by(
-            sort_date_operation_id=operation.id,
-            mission_type="departure",
-        )
-        .order_by(SortDateMission.planned_datetime_utc.asc(), SortDateMission.id.asc())
-        .all()
-    )
 
 
 def _current_operation(gateway):

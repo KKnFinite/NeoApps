@@ -13,6 +13,7 @@ from app.models import (
     SortDateMission,
 )
 from app.services.departure_labels import departure_occurrences, destination_label
+from app.services.neoermac_board_missions import board_missions
 from app.services.operation_scope import current_operational_sort_operation
 from app.services.sort_date_operations import mission_display_timing_data
 
@@ -207,8 +208,11 @@ def get_lineup_departures(gateway, *, master_ids=None):
 def lineup_flight_options(gateway, *, operation=_UNRESOLVED):
     if operation is _UNRESOLVED:
         operation = current_operational_sort_operation(gateway)
-    masters = get_lineup_departures(gateway)
-    missions = _lineup_operation_missions(operation)
+    m = MasterFlightSchedule
+    masters = db.session.execute(select(
+        m.id, m.flight_number, m.destination, m.pure_pull_time_local, m.mix_pull_time_local,
+    ).where(*lineup_master_scope(gateway), m.active.is_(True)).order_by(m.destination, m.flight_number)).all()
+    missions = board_missions(operation)
     return (get_departure_destination_choices(gateway, masters=masters, operation=operation, missions=missions),
             get_departure_destination_pull_times(gateway, masters=masters, operation=operation, missions=missions))
 
