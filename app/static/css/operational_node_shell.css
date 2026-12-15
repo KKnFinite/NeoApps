@@ -1,9 +1,13 @@
 /* Sektor's compact desktop topbar, shared by Gateway operational nodes. */
 .operational-node-topbar {
-    display: flex; align-items: center; gap: 20px; padding: 10px 28px;
+    display: flex; align-items: center; gap: 20px;
     height: 84px; min-height: 84px; grid-template-columns: none;
     position: fixed; inset: 0 0 auto; z-index: 1100; box-sizing: border-box;
     background: #06090d; border-bottom: 1px solid #34343b;
+}
+/* The same header is used on phones. Leave its safe-area padding to the mobile layout. */
+@media (min-width: 901px) {
+    .operational-node-topbar { padding: 10px 28px; }
 }
 .operational-node-topbar > * { flex-shrink: 0; }
 .operational-node-topbar > details { position: relative; }
