@@ -54,6 +54,28 @@ class GoogleMotherBrainLiveMissionTest(unittest.TestCase):
         db.drop_all()
         self.context.pop()
 
+    def test_normal_departures_do_not_reload_the_sort_to_clear_each_hot_flag(self):
+        rows = [self._outbound(4, "901", "N101UP"), self._outbound(5, "902", "N102UP")]
+        self.assertEqual(self._apply_departures(*rows)["applied_count"], 2)
+        def parking(tail):
+            return SortDateParkingAssignment(sort_date_operation_id=self.operation.id,
+                                             tail_number=tail, is_hot=True)
+        target, other = parking("N101UP"), parking("N101UPX")
+        db.session.add_all([target, other])
+        db.session.commit()
+        sql = []
+        def record(conn, cursor, statement, *args):
+            sql.append(' '.join(statement.lower().split()))
+        event.listen(db.engine, 'before_cursor_execute', record)
+        try:
+            self.assertEqual(self._apply_departures(*rows)["applied_count"], 2)
+        finally:
+            event.remove(db.engine, 'before_cursor_execute', record)
+        self.assertFalse(target.is_hot)
+        self.assertTrue(other.is_hot)
+        self.assertFalse(any('from sort_date_missions ' in s and
+                             'assigned_tail_number is not null' in s for s in sql))
+
     def test_existing_current_sort_mission_is_reused_and_source_preserved(self):
         master = self._master("arrival", "UPS0947", "SDF", "RFD", time(23, 0))
         mission = self._mission(

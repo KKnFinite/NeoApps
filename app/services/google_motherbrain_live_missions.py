@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import current_app
 from sqlalchemy import func
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.extensions import db
@@ -35,6 +35,7 @@ from app.services.google_motherbrain_parking import (
 )
 from app.services.night_sorting import sort_datetime_for_local_time
 from app.services.parking_plan import (
+    ParkingPlanOperationalStateBundle,
     ParkingPlanError,
     TAIL_STATUS_SPARE,
     is_hot_placeholder_mission,
@@ -105,16 +106,15 @@ def lock_current_departure_for_google_import(operation, mission):
         "planned_datetime_local", "planned_datetime_utc",
     )
     identity = tuple(getattr(mission, field) for field in identity_fields)
-    current = (
-        SortDateMission.query.filter_by(
+    current = db.session.scalars(
+        db.select(SortDateMission).filter_by(
             id=mission.id,
             sort_date_operation_id=operation.id,
             mission_type="departure",
         )
-        .populate_existing()
+        .execution_options(populate_existing=True)
         .with_for_update()
-        .one_or_none()
-    )
+    ).one_or_none()
     if current is None or identity != tuple(
         getattr(current, field) for field in identity_fields
     ):
@@ -192,9 +192,13 @@ def apply_google_motherbrain_live_mission_batch(
             sort_date_operation_id=operation.id, mission_type=mission_type,
         ).all()
     } if ordered_rows else {}
-    operation_missions = SortDateMission.query.filter_by(
-        sort_date_operation_id=operation.id,
-    ).options(joinedload(SortDateMission.crew_assignments)).populate_existing().all() if ordered_rows else []
+    # Keep both directions for identity checks, but do not repeat every wide
+    # mission record once per crew section. Tail changes still see all slots.
+    operation_missions = db.session.scalars(
+        db.select(SortDateMission).filter_by(sort_date_operation_id=operation.id)
+        .options(selectinload(SortDateMission.crew_assignments))
+        .execution_options(populate_existing=True)
+    ).all() if ordered_rows else []
     missions = {mission.id:mission for mission in operation_missions if mission.mission_type == mission_type}
     opposite_flights = {}
     for mission in operation_missions:
@@ -487,6 +491,7 @@ def _apply_live_row(
             link,
             row,
             operational_utc,
+            tail_state=tail_state,
             user=user,
             applied_at=applied_at,
         )
@@ -712,6 +717,7 @@ def _apply_outbound_state(
     row,
     operational_utc,
     *,
+    tail_state,
     user,
     applied_at,
 ):
@@ -729,7 +735,25 @@ def _apply_outbound_state(
         )
     else:
         mission.destination = row["destination"] or mission.destination
-        set_tail_hot(operation, new_tail, False, user=user, preserve_unchanged=True)
+        # Clearing HOT only needs this departure, its just-resolved aircraft
+        # and the current parking record. Keep the standard mutation and its
+        # attribution rules. Never reuse placement data across sheet rows.
+        bundle = None
+        if (tail_state is not None and mission.assigned_tail_number == new_tail
+                and tail_state.tail_number == new_tail):
+            assignments = db.session.scalars(
+                db.select(SortDateParkingAssignment)
+                .filter_by(sort_date_operation_id=operation.id)
+                .where(func.upper(SortDateParkingAssignment.tail_number).contains(new_tail, autoescape=True))
+                .order_by(SortDateParkingAssignment.id)
+            ).all()
+            # Bundle indexing performs the same exact normalized match for
+            # legacy padded/case variants and tails with common prefixes.
+            bundle = ParkingPlanOperationalStateBundle(
+                operation.gateway, operation, assignments=assignments,
+                tail_states=[tail_state], missions=[mission],
+            )
+        set_tail_hot(operation, new_tail, False, user=user, preserve_unchanged=True, bundle=bundle)
 
     if mission.departure_status is None:
         mission.departure_status = "scheduled"
