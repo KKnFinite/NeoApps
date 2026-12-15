@@ -283,6 +283,30 @@ class MobileDrawerBrowserTest(unittest.TestCase):
         self.assertNotEqual(page.locator("body").evaluate("(el) => el.style.position"), "fixed")
         page.set_viewport_size({"width":width,"height":height})
 
+    def test_raiden_mobile_header_clears_status_bar(self):
+        for engine in ("chromium", "webkit"):
+            with getattr(self.pw, engine).launch() as browser:
+                page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True,
+                                        has_touch=True, service_workers="block")
+                self.login(page)
+                self.ready(page, "/neoraiden")
+                header = page.locator("[data-operational-mobile-header]")
+                for width, inset in ((390, 47), (393, 59), (320, 20), (430, 0)):
+                    with self.subTest(engine=engine, width=width, inset=inset):
+                        page.set_viewport_size({"width": width, "height": 844})
+                        page.evaluate("n => document.documentElement.style.setProperty('--neo-safe-top', n+'px')", inset)
+                        controls = header.locator(".operational-mobile-identity, summary:visible")
+                        self.assertGreaterEqual(controls.count(), 2)
+                        for item in controls.all():
+                            box = item.bounding_box()
+                            self.assertGreaterEqual(box["y"], inset)
+                            self.assertLessEqual(box["y"] + box["height"], header.bounding_box()["height"])
+                        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+                        account = header.locator(".neo-header-account summary")
+                        account.click()
+                        expect(header.locator(".neo-header-account nav")).to_be_visible()
+                        account.click()
+
     def run_engine(self, engine):
         browser = getattr(self.pw, engine).launch()
         context = browser.new_context(viewport={"width":390,"height":844}, has_touch=True)
