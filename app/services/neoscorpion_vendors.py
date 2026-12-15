@@ -86,7 +86,12 @@ def vendor_request_boundary():
         return None  # Public assets do not need a user/profile database lookup.
     if not current_user.is_authenticated:
         return None
-    account = vendor_account(current_user)
+    # The hint's user loader eagerly reads the one-to-one relationship. A
+    # restricted account is denied below even when the profile is disabled.
+    from app.services.request_cache import get_request_cached, MISSING
+    account = get_request_cached("auth.vendor_boundary", current_user.id)
+    if account is MISSING:
+        account = vendor_account(current_user)
     # Ordinary relationship reads in this transaction can reuse the boundary
     # result, including a missing profile. Post-lock checks reload independently.
     set_committed_value(current_user, "scorpion_vendor", account)

@@ -1480,7 +1480,7 @@ def get_or_create_sort_state(
 def read_neosektor_operational_settings(gateway):
     """Share one gateway settings snapshot between GET revision and state reads."""
     def resolve():
-        return NeoSektorOperationalSetting.query.filter_by(gateway_id=gateway.id).first()
+        return db.session.scalar(select(NeoSektorOperationalSetting).filter_by(gateway_id=gateway.id).limit(1))
 
     if has_request_context() and request.method == "GET":
         # None is a valid cached result; callers retain their own missing defaults.

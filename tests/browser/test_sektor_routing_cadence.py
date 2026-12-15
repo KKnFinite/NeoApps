@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from playwright.sync_api import expect, sync_playwright
 from werkzeug.serving import make_server
@@ -52,7 +53,15 @@ class RoutingCadenceBrowserTest(unittest.TestCase):
             for reference in (True, False):
                 reset_live_refresh_guard_for_testing()
                 with browser.new_context(viewport={'width':390,'height':844}, service_workers='block') as context:
+                    now = case.fixture.app.config['CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE']
+                    context.clock.install(time=now.replace(tzinfo=ZoneInfo("America/Chicago")))
                     if reference:
+                        # The historical client predated both the controller
+                        # and the shared state transport's pacing guard.
+                        unpaced = Path('app/static/js/neosektor_live.js').read_text(encoding='utf-8').replace(
+                            'pace && !manual && window.NeoLiveRevision?.pacedState', 'false')
+                        context.route('**/js/neosektor_live.js*', lambda route: route.fulfill(
+                            body=unpaced, content_type='application/javascript'))
                         source = Path('app/static/js/neosektor_routing_watch.js').read_text(encoding='utf-8').replace(
                             'requestRefresh ? await requestRefresh() : await refresh()', 'await refresh()')
                         context.route('**/js/neosektor_routing_watch.js*', lambda route: route.fulfill(
@@ -94,7 +103,10 @@ class RoutingCadenceBrowserTest(unittest.TestCase):
                     response = case.fixture.client.post('/neosektor/tunnel-conductor/settings', json={'first_override':target})
                     self.assertEqual(response.status_code, 200)
                     try:
-                        expect(page.locator('[data-driver-wave="first"]')).to_have_attribute('data-direction', target, timeout=6500)
+                        # Only the deliberately unpaced legacy client needs
+                        # room for its forced 429 and the full retry interval.
+                        expect(page.locator('[data-driver-wave="first"]')).to_have_attribute(
+                            'data-direction', target, timeout=12000 if reference else 6500)
                     except AssertionError:
                         (evidence/'browser-debug.json').write_text(json.dumps(dict(
                             post=response.json, responses=requests, errors=errors,
