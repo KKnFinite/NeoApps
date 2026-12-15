@@ -141,7 +141,7 @@ class MissionRemovalTest(TestCase):
 
     def test_operational_history_and_failed_transaction(self):
         mission = self.seed()
-        for field, value in (("departure_status","cancelled"), ("actual_block_out_datetime_utc",self.op.generated_at_utc),
+        for field, value in (("departure_status","loading"), ("actual_block_out_datetime_utc",self.op.generated_at_utc),
                              ("planned_fuel_load",0), ("fuel_status","complete")):
             previous = getattr(mission, field)
             setattr(mission,field,value)
@@ -179,8 +179,7 @@ class MissionRemovalTest(TestCase):
             return self.client.post(self.url(mission).removesuffix("delete") + name,
                 data={"expected_version": entity_version(mission)}, headers={"Accept":"application/json"})
         self.assertEqual(action("cancel").status_code, 200)
-        self.assertEqual(self.client.get(self.url(mission)).status_code, 409)
-        self.assertEqual(self.remove(mission).status_code, 409)
+        self.assertEqual(self.client.get(self.url(mission)).status_code, 200)
         sync_sort_operation_with_master(self.op)
         db.session.refresh(mission)
         self.assertEqual(mission.departure_status, "cancelled")
@@ -188,6 +187,35 @@ class MissionRemovalTest(TestCase):
         self.assertEqual(action("restore").status_code, 200)
         self.assertIsNone(SortDateMission.query.one().departure_status)
         self.assertEqual(self.client.get(self.url(mission)).status_code, 200)
+
+    def test_direct_cancelled_removal_from_both_planning_views(self):
+        for direction, number in (("arrival", "UPS7711"), ("departure", "UPS7712")):
+            mission = self.seed(number, direction)
+            mid, master_id = mission.id, mission.master_flight_schedule_id
+            stale = entity_version(mission)
+            response = self.client.post(self.url(mission).removesuffix("delete") + "cancel",
+                data={"expected_version": stale}, headers={"Accept": "application/json"})
+            self.assertEqual(response.status_code, 200)
+            page = self.client.get(f"/motherbrain/operations/{self.op.id}/alp/{direction}")
+            self.assertEqual(page.get_data(as_text=True).count(f'aria-label="Delete {direction} {number}"'), 2)
+            confirmation = self.client.get(self.url(mission))
+            self.assertIn(b"This flight is cancelled", confirmation.data)
+            self.assertEqual(self.remove(mission, expected_version=stale).status_code, 409)
+            self.assertEqual(self.remove(mission).status_code, 200)
+            self.assertTrue(self.op.mission_removals[-1]["was_cancelled"])
+            self.assertEqual(sync_sort_operation_with_master(self.op)["added"], [])
+            self.assertFalse(SortDateMission.query.filter_by(id=mid).count())
+            self.assertTrue(db.session.get(MasterFlightSchedule, master_id).active)
+
+    def test_cancelled_flight_with_recorded_work_stays_cancelled(self):
+        mission = self.seed()
+        mission.departure_status = "cancelled"
+        mission.actual_block_out_datetime_utc = self.op.generated_at_utc
+        db.session.commit()
+        self.assertEqual(self.remove(mission).status_code, 409)
+        db.session.refresh(mission)
+        self.assertEqual(mission.departure_status, "cancelled")
+        self.assertFalse(self.op.mission_removals)
 
     def test_completed_fuel_visit_and_inventory_are_retained(self):
         mission = self.seed()
