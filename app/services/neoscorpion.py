@@ -6759,6 +6759,7 @@ def _fuel_rows(
     departure_ranks=None,
     arrival_missions=None,
     tail_swap_sources=None,
+    include_tail_notes=True,
 ):
     if departure_ranks is None:
         departure_ranks = operation_departure_occurrences(operation)
@@ -6767,7 +6768,7 @@ def _fuel_rows(
     tail_fuel_states = _tail_fuel_states_by_tail(operation)
     from app.services.neoscorpion_tail_notes import tail_notes_by_tail
     aircraft_notes = tail_notes_by_tail(operation.gateway_id,
-        (_normalize_tail(item.assigned_tail_number) for item in [*missions, *(source[0] for source in projection_sources)]))
+        (_normalize_tail(item.assigned_tail_number) for item in [*missions, *(source[0] for source in projection_sources)])) if include_tail_notes else {}
     parking = _parking_by_tail(operation) if parking_by_tail is None else parking_by_tail
     assignments = (
         _assignments_by_mission(operation)

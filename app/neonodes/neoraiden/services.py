@@ -208,7 +208,7 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None, ramp_staff
     result.update(sort_label=f"{operation.sort_date} · {operation.sort_name.title()}",
                   window=operation.window_minutes)
     m = SortDateMission
-    query = m.query.filter_by(sort_date_operation_id=op_id,
+    query = db.select(m).filter_by(sort_date_operation_id=op_id,
         gateway_code=gateway.code, sort_date=operation.sort_date, sort_name=operation.sort_name
     ).filter(m.master_retirement.is_(None))
     # Scorpion can project detached visits from the full mission row.
@@ -222,7 +222,7 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None, ramp_staff
         if "ermac" in access:
             columns.extend((m.pure_pull_time_local, m.mix_pull_time_local))
         query = query.options(load_only(*columns))
-    missions = query.all()
+    missions = db.session.scalars(query).all()
     positions = {normalized_tail(tail): (position if str(position).startswith(str(ramp)) else f"{ramp or ''}{position}")
                  + (f" · Lane {lane}" if lane and lane != 1 else "")
         for tail, ramp, position, lane in db.session.query(SortDateParkingAssignment.tail_number,
@@ -244,9 +244,11 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None, ramp_staff
             load_only(SortDateTailState.tail_number, SortDateTailState.deice_status)).filter_by(
             sort_date=operation.sort_date, gateway_code=gateway.code, sort_name=operation.sort_name)
             .filter(SortDateTailState.deice_status != "unknown")}
-    fuel = scorpion_board_fuel_by_mission(operation, departures) if "scorpion" in access else {}
-    departures.sort(key=lambda m: departure_order(m, operation))
     ranks = departure_occurrences(departures, operation)
+    fuel = scorpion_board_fuel_by_mission(
+        operation, departures, departure_ranks=ranks, status_only=True,
+    ) if "scorpion" in access else {}
+    departures.sort(key=lambda m: departure_order(m, operation))
     tails = Counter(normalized_tail(m.assigned_tail_number) for m in departures)
     detached_radio = {event.sort_date_mission_id for tail, (event, _) in treatment.items()
                       if tail not in tails and radio_pending(event)}
