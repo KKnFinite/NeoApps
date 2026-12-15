@@ -147,6 +147,37 @@ def _protect_work_in_progress(mission):
         raise MasterScheduleConflict(f"{mission.flight_number} has open treatment or radio work. Resolve it before retirement.")
 
 
+def _link_new_master(candidate, operation, master):
+    """Attach the template without replacing live data or moving any work."""
+    from app.services.sort_date_operations import normalize_wave
+
+    if (candidate.master_flight_schedule_id is not None or candidate.master_template
+            or candidate.master_retirement or candidate.mission_source not in ("manual", "google_motherbrain", "api")
+            or "cancelled" in (candidate.arrival_status, candidate.departure_status)):
+        raise MasterScheduleConflict(
+            f"{master.flight_number} cannot be linked automatically. Review its current Sort record in Planning."
+        )
+    if ((candidate.gateway_code, candidate.sort_date, candidate.sort_name) !=
+            (operation.gateway_code, operation.sort_date, operation.sort_name)
+            or (candidate.mission_type, candidate.origin, candidate.destination) !=
+            (master.mission_type, master.origin, master.destination)):
+        raise MasterScheduleConflict(
+            f"{master.flight_number} is a {candidate.mission_type} from {candidate.origin} to "
+            f"{candidate.destination} in this Sort. Check the direction and route in Planning."
+        )
+
+    candidate.master_flight_schedule_id = master.id
+    candidate.master_template = master_template(master)
+    if candidate.wave is None:
+        candidate.wave = normalize_wave(master.wave)
+    if (candidate.mission_type == "departure" and not candidate.pull_time_source
+            and candidate.pure_pull_time_local is None and candidate.mix_pull_time_local is None
+            and (master.pure_pull_time_local or master.mix_pull_time_local)):
+        candidate.pure_pull_time_local = master.pure_pull_time_local
+        candidate.mix_pull_time_local = master.mix_pull_time_local
+        candidate.pull_time_source = "master"
+
+
 def _reconcile_operation(master, previous, operation, *, linked=None):
     from app.services.sort_date_operations import (
         _build_mission_from_master, create_default_crew_assignments_for_mission,
@@ -198,14 +229,16 @@ def _reconcile_operation(master, previous, operation, *, linked=None):
     existing = [(mid, flight_identity(number)) for mid, number in numbers
                 if flight_identity(number) in (identity, previous_identity)]
     if any(key == identity for _, key in existing):
-        # Associating an unlinked visit is an explicit flight-number correction,
-        # never an effect of adding days, generating a Sort, or adding a master.
-        if previous_identity == identity or len(existing) != 1:
+        # Only explicit creation or an actual renumber can claim an existing flight.
+        if len(existing) != 1 or (previous is not None and previous_identity == identity):
             raise MasterScheduleConflict(f"{master.flight_number} already belongs to a different mission in this Sort.")
         candidate = SortDateMission.query.filter_by(id=existing[0][0], sort_date_operation_id=operation.id
             ).populate_existing().with_for_update().one_or_none()
         if candidate is None or flight_identity(candidate.flight_number) != identity:
             raise MasterScheduleConflict("The current Sort has a conflicting flight identity. Review both flight numbers in Planning.")
+        if previous is None:
+            _link_new_master(candidate, operation, master)
+            return True
         from app.services.master_schedule_replacement import adopt_google_replacement
         receipt = adopt_google_replacement(candidate, operation, master, previous)
         airport = "origin" if candidate.mission_type == "arrival" else "destination"
