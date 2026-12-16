@@ -305,12 +305,10 @@
             </div>
             <div class="tunnel-back-pickup-row" role="group" aria-label="Driver routing controls">
                 {% for side_key in ['east', 'west'] %}
-                {% if side_key == 'west' %}
-                <label class="sektor-back-pickup"><input type="checkbox" data-discharge-stop {% if state.routing.stop_sign %}checked{% endif %} {% if not can_edit %}disabled{% endif %}>STOP SIGN</label>
-                <label class="sektor-back-pickup"><input type="checkbox" data-discharge-fill-west {% if state.routing.fill_west_first %}checked{% endif %} {% if not can_edit %}disabled{% endif %}>FILL WEST FIRST</label>
-                {% endif %}
                 <label class="sektor-back-pickup" data-back-pickup-control><input type="checkbox" data-discharge-back="{{ side_key }}" {% if state.routing.back_pickups[side_key] %}checked{% endif %} {% if not can_edit %}disabled{% endif %}>BACK PICKUP {{ side_key|upper }}</label>
                 {% endfor %}
+                <label class="sektor-back-pickup"><input type="checkbox" data-discharge-fill-west {% if state.routing.fill_west_first %}checked{% endif %} {% if not can_edit %}disabled{% endif %}>FILL WEST FIRST</label>
+                <label class="sektor-back-pickup"><input type="checkbox" data-discharge-stop {% if state.routing.stop_sign %}checked{% endif %} {% if not can_edit %}disabled{% endif %}>STOP SIGN</label>
             </div>
             <div class="sektor-conductor-discharge">
                 <h3>Bay Priority</h3>

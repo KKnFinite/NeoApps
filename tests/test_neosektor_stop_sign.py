@@ -168,7 +168,7 @@ class StopSignTest(TestCase):
         assert_scripts_parse(self,self.client.get('/neosektor/driver-routing'))
         dom=document(response)
         row=dom.one('div',cls='tunnel-back-pickup-row')
-        self.assertEqual([c.text.strip() for c in row.findall('label')],['BACK PICKUP EAST','STOP SIGN','FILL WEST FIRST','BACK PICKUP WEST'])
+        self.assertEqual([c.text.strip() for c in row.findall('label')],['BACK PICKUP EAST','BACK PICKUP WEST','FILL WEST FIRST','STOP SIGN'])
         self.assertEqual(len(row.findall('input')),4)
         for path in ('/neosektor/ebm','/neosektor/wbm','/neosektor/live-counts'):
             page=document(self.client.get(path));self.assertFalse(page.findall(**{'data-discharge-stop':None}))
