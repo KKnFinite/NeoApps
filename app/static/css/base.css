@@ -538,6 +538,15 @@ html {
         height: 9px;
         background: var(--scroll-track);
     }
+    /* A fixed viewport rail on touch WebKit reduces visualViewport without
+       reducing the layout viewport. Leave room for the native overlay.
+       Nested scrollers keep the 9px dimensions and the same palette. */
+    @media (pointer: coarse) {
+        html::-webkit-scrollbar, body::-webkit-scrollbar {
+            width: auto;
+            height: auto;
+        }
+    }
     ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner {
         background: var(--scroll-track);
     }
