@@ -50,3 +50,8 @@
     sync();
   });
 })();
+
+document.querySelector("[data-account-scope]")?.addEventListener("change", event => {
+    const url = new URL(event.currentTarget.value, location.origin);
+    if (url.origin === location.origin) location.assign(url.href);
+});

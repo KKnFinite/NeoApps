@@ -10,7 +10,7 @@ from flask_login import current_user, login_required
 from sqlalchemy import text
 
 from app.auth import bp
-from app.auth.accounts import _tabs
+from app.neoaccounts.accounts import _tabs
 from app.extensions import db
 from app.models import NeoScorpionVendorAccount, User
 from app.services.access_control import get_current_gateway, get_user_node_role, user_can_access_node
@@ -217,7 +217,7 @@ INTERFACES = {
     'vendor-supervisor': PreviewInterface('Vendor Supervisor', 'neonodes/neoscorpion/vendor_supervisor.html', supervisor_subjects, supervisor_preview),
     'fueler': PreviewInterface('NeoScorpion Fueler', 'neonodes/neoscorpion/fueler.html', fueler_subjects, fueler_preview,
                                'neonodes/neoscorpion/_fueler_panel.html'),
-    'load-planner': PreviewInterface('NeoRain Load Planner', 'auth/accounts/view_as_load_planner.html',
+    'load-planner': PreviewInterface('NeoRain Load Planner', 'neoaccounts/view_as_load_planner.html',
         planner_subjects, planner_preview, revision=planner_preview_revision, requires_subject=True),
 }
 
@@ -225,7 +225,7 @@ INTERFACES = {
 @bp.get(VIEW_AS_PREFIX)
 @preview_only
 def view_as_index(gateway):
-    return render_template('auth/accounts/view_as.html', gateway=gateway,
+    return render_template('neoaccounts/view_as.html', gateway=gateway,
                            interfaces=[(key, view, view.subjects(gateway)) for key, view in INTERFACES.items()],
                            **_tabs('view-as'))
 

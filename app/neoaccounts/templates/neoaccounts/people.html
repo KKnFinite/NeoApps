@@ -2,7 +2,7 @@
 {% from "_form_feedback.html" import receipts %}
 {% block content %}
 <section class="aa-workspace">
-{% include "auth/accounts/_nav.html" %}
+{% include "neoaccounts/_nav.html" %}
 <form class="aa-filters" method="get">
   <input type="hidden" name="q" value="{{ search }}">
   <label><span>Status</span><select name="status">{% for value,label in [('all','All statuses'),('active','Active'),('inactive','Inactive'),('unverified','Email unverified')] %}<option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
@@ -31,6 +31,6 @@
 </a>
 {% else %}<p class="aa-empty">No accounts match these filters.</p>{% endfor %}
 </div>
-{% include "auth/accounts/_pagination.html" %}
+{% include "neoaccounts/_pagination.html" %}
 </section>
 {% endblock %}

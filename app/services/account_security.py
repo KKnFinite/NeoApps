@@ -82,7 +82,7 @@ def node_authority(user, node):
     return ROLE_LEVELS.get(get_user_node_role(user, get_current_gateway().code, node.code), 0)
 
 
-def guard_node_change(actor, target, node, existing, selected):
+def guard_node_change(actor, target, node, existing, selected, *, protected=None):
     from app.services.account_scope_runtime import scoped_active
     if scoped_active():
         from app.services.account_authority import Scope
@@ -94,8 +94,14 @@ def guard_node_change(actor, target, node, existing, selected):
         raise ValueError("You cannot manage roles outside your authorized node.")
     prior = existing.role if existing and existing.is_active else "watcher"
     active = bool(existing and existing.is_active)
-    if selected == prior and active:
-        return
+    if not platform_grandmaster(actor):
+        if protected is None:
+            from app.services.account_authority import Scope
+            from app.services.access_control import get_current_gateway
+            from app.services.scoped_access_management import protected_parents
+            protected = protected_parents([target], Scope("node", "neogateway", get_current_gateway().id, node.id))
+        if target.role == "grandmaster" or target.id in protected:
+            raise ValueError("Protected administrator.")
     if (target.id == actor.id and selected != "disabled"
             and (not active or ROLE_LEVELS.get(selected, 0) > ROLE_LEVELS[prior])):
         raise ValueError("You cannot promote your own role.")

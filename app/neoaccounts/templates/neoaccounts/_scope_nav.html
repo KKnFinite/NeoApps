@@ -1,0 +1,2 @@
+<h1>{{ 'Permission rules' if rules is defined else 'Application access' if scope.kind == 'application' else 'Role assignments' }}</h1>
+{% if not active and not original|default(false) %}<p role="status">Read-only preview. The complete protected authorization cutover has not been activated.</p>{% endif %}

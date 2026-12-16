@@ -1,3 +1,5 @@
+import sys
+
 from flask import Blueprint
 
 from app.services.form_feedback import register_contextual_posts
@@ -6,11 +8,11 @@ from app.services.form_feedback import register_contextual_posts
 bp = Blueprint("auth", __name__)
 
 from app.auth import routes  # noqa: E402,F401
-from app.auth import accounts  # noqa: E402,F401
-from app.auth import staffing_ids  # noqa: E402,F401
-from app.auth import fuel_driver_accounts  # noqa: E402,F401
-from app.auth import scoped_access  # noqa: E402,F401
-from app.auth import view_as  # noqa: E402,F401
+# Preserve all existing endpoints and imports, including legacy extension hooks.
+from app.neoaccounts import accounts, staffing_ids, fuel_driver_accounts, scoped_access, view_as  # noqa: E402
+
+for module in (accounts, staffing_ids, fuel_driver_accounts, scoped_access, view_as):
+    sys.modules[f"{__name__}.{module.__name__.split('.')[-1]}"] = module
 
 register_contextual_posts(bp, {
     "account_action",
@@ -23,6 +25,9 @@ register_contextual_posts(bp, {
     "scoped_application_access",
     "scoped_permissions",
     "scoped_roles",
+    "neoaccounts_roles",
+    "neoaccounts_permissions",
+    "neoaccounts_application_access",
     "staffing_id_resolution",
     "user_roles",
 })

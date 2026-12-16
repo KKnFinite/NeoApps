@@ -18,3 +18,83 @@
 }
 .aa-account-type .aa-identity-confirmation { flex-wrap: wrap; }
 .aa-account-type .aa-identity-confirmation .form-feedback-field { flex-basis: 100%; order: 1; }
+
+/* Use the NeoApps primary red and the existing account surfaces. */
+.neoaccounts-page {
+    --aa-rail: 246px;
+    --aa-banner: 60px;
+    --aa-line: #33465d;
+    --aa-header: #101926;
+    --aa-ink: #e9f0f8;
+    --node-highlight: var(--node-apps-primary);
+}
+.aa-app-header {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 8px 14px;
+    min-height: var(--aa-banner);
+    border-bottom: 1px solid var(--aa-line);
+    background: var(--aa-header);
+    box-sizing: border-box;
+}
+.aa-app-brand { font: 700 23px/1 NeoFontPlain, system-ui, sans-serif; text-decoration: none; }
+.aa-app-brand .neo-brand__node { color: var(--node-apps-primary); }
+.aa-app-header [data-account-scope] {
+    min-width: 0;
+    width: min(220px, 25vw);
+    margin: 0;
+    height: 38px;
+    border: 1px solid var(--aa-line);
+    border-radius: 6px;
+    color: var(--aa-ink);
+    background-color: var(--aa-header);
+    padding: 4px 8px;
+    font: 600 14px NeoFontPlain, system-ui, sans-serif;
+}
+.aa-sidebar { display: none; }
+.neoaccounts-page .aa-workspace { padding: 12px; overflow-wrap: anywhere; }
+.neoaccounts-page .aa-workspace :is(input, select, textarea) { max-width: 100%; }
+.neoaccounts-page .aa-workspace h1 { font-size: 21px; margin-block-end: 10px; }
+@media (min-width: 901px) {
+    .neoaccounts-page.operational-sidebar-collapsed { --aa-rail: 62px; }
+    .aa-sidebar {
+        display: flex;
+        flex-direction: column;
+        position: fixed;
+        inset: var(--aa-banner) auto 0 0;
+        width: var(--aa-rail);
+        background: var(--aa-header);
+        border-right: 1px solid var(--aa-line);
+        color: var(--aa-ink);
+        box-sizing: border-box;
+        padding: 8px;
+    }
+    .aa-sidebar .operational-sidebar-topline { display: flex; justify-content: end; }
+    .aa-sidebar .operational-sidebar-collapse {
+        padding: 0; width: 38px; min-height: 36px; font-size: 22px;
+        background: transparent; color: inherit; border: 1px solid var(--aa-line);
+    }
+    .aa-sidebar .operational-sidebar-primary { display: grid; gap: 4px; margin-top: 8px; overflow-y: auto; }
+    .aa-sidebar .neo-local-nav-link {
+        display: flex; align-items: center; gap: 8px; padding: 6px; min-height: 38px;
+        border-radius: 5px; color: inherit; text-decoration: none;
+    }
+    .aa-sidebar .neo-local-nav-link .operational-side-link-label { white-space: normal; overflow-wrap: anywhere; }
+    .aa-sidebar .neo-local-nav-link:hover { background: var(--neo-nav-hover); }
+    .aa-sidebar .operational-side-link-icon { flex: 0 0 28px; text-align: center; font-weight: 650; }
+    .operational-sidebar-collapsed .aa-sidebar .operational-side-link-label { display: none; }
+    .operational-sidebar-collapsed .aa-sidebar .operational-sidebar-collapse { transform: rotate(180deg); }
+    .neoaccounts-page .shell .content { margin-left: var(--aa-rail); width: auto; }
+}
+@media (max-width: 900px) {
+    .aa-app-header {
+        flex-wrap: wrap; gap: 6px; padding: max(6px, env(safe-area-inset-top)) 10px 8px;
+    }
+    .aa-app-header [data-account-scope] { order: 3; width: 100%; height: 40px; }
+    .aa-app-brand { font-size: clamp(16px, 4.8vw, 21px); }
+    .neoaccounts-page .aa-workspace { padding: 10px 8px calc(90px + env(safe-area-inset-bottom)); }
+}

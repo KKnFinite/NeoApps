@@ -44,7 +44,9 @@ def owner_scope(key,gateway_id=None):
     if key in GATEWAY_PROTECTED:
         return Scope('gateway','neogateway',gateway_id)
     code=prefix[3:] if prefix.startswith('neo') else prefix
-    node_id=request_cached('account.policy_node',(code,),lambda:db.session.query(NeoNode.id).filter_by(code=code).scalar())
+    node_id = request_cached('account.policy_nodes', (), lambda: {
+        row.code: row.id for row in db.session.query(NeoNode.code, NeoNode.id)
+    }).get(code)
     return Scope('node','neogateway',gateway_id,node_id) if node_id else None
 
 

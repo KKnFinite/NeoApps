@@ -1,0 +1,6 @@
+{% from "_sidebar_navigation.html" import link %}
+{% macro links(desktop) %}
+    {% for key, label, path in accounts_shell.links %}
+        {{ link(label, path, key == accounts_shell.active, {'roles':'RA', 'permissions':'PR', 'requests':'RQ', 'id-errors':'ID','view-as':'VA', 'application_access':'AA'}.get(key), desktop) }}
+    {% endfor %}
+{% endmacro %}

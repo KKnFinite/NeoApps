@@ -4,7 +4,7 @@ from flask_login import current_user, login_required
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.auth import bp
-from app.auth.accounts import _tabs
+from app.neoaccounts.accounts import _tabs
 from app.extensions import db
 from app.models import User
 from app.services.access_control import get_current_gateway
@@ -34,7 +34,7 @@ def _failure(error, target=None):
     status = 409 if isinstance(error, AccountConflict) else 400 if isinstance(error, ValueError) else 503
     if g.get("contextual_form_key"):
         return contextual_form_error(error, message, status)
-    return render_template("auth/accounts/conflict.html", target_user=target,
+    return render_template("neoaccounts/conflict.html", target_user=target,
         error=message,
         draft={key:value for key,value in request.form.items() if "password" not in key and key not in {"csrf_token","review_token"}},
         **_tabs("people")), status

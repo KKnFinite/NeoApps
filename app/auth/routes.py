@@ -291,6 +291,9 @@ def open_application(app_code):
     from app.services.accounts_workspace import authorized_applications
     from app.services.operational_navigation import restored_url
 
+    if app_code == "neoaccounts":
+        from app.neoaccounts.navigation import landing
+        return redirect(landing())
     app = next((item for item in authorized_applications(current_user, read_only=True) if item["code"] == app_code), None)
     if app is None:
         abort(403)
@@ -637,6 +640,8 @@ def portal_management():
 )
 def update_portal_app_access(access_id):
     access = PortalAppAccess.query.get_or_404(access_id)
+    if access.app_code == "neoaccounts":
+        abort(403)
     action = request.form.get("action", "").strip().lower()
     role = request.form.get("role", access.role or "watcher").strip().lower()
     notes = request.form.get("notes", "").strip() or None
@@ -952,7 +957,7 @@ def user_roles(user_id):
     gateway = get_current_gateway()
     membership = _current_gateway_membership_for_user(target_user, gateway)
 
-    if not _membership_is_approved_active(membership):
+    if not _valid_role_subject(target_user, membership):
         flash("User must have approved RFD gateway access before assigning node roles.", "error")
         return redirect(url_for("auth.user_detail", user_id=target_user.id))
 
@@ -1966,10 +1971,18 @@ def _approval_node_role_rows():
     ]
 
 
-def _apply_node_role_form(target_user, membership):
+def _valid_role_subject(target, membership):
+    from app.services.access_control import user_has_app_access
+    return (target.is_active and _membership_is_approved_active(membership)
+            and membership.user_id == target.id
+            and user_has_app_access(target, "neogateway", read_only=True))
+
+
+def _apply_node_role_form(target_user, membership, *, updates=None):
+    fields = request.form if updates is None else updates
     if target_user.scorpion_vendor:
         raise ValueError("Fuel Truck Driver accounts cannot receive NeoNode roles.")
-    if not _membership_is_approved_active(membership):
+    if not _valid_role_subject(target_user, membership):
         raise ValueError("User must have approved RFD gateway access before assigning node roles.")
 
     nodes = NeoNode.query.filter_by(is_active=True).all()
@@ -1983,10 +1996,10 @@ def _apply_node_role_form(target_user, membership):
 
     for node in nodes:
         field_name = f"node_{node.id}"
-        if field_name not in request.form:
+        if field_name not in fields:
             continue
 
-        selected_role = request.form.get(field_name, "").strip().lower()
+        selected_role = fields.get(field_name, "").strip().lower()
         existing_role = existing_roles.get(node.id)
         effective_existing = existing_role or SimpleNamespace(
             role=DEFAULT_NODE_ROLE, is_active=True,
@@ -2056,7 +2069,8 @@ def _approval_node_role_values_from_form():
     return values
 
 
-def _apply_permission_rule_form():
+def _apply_permission_rule_form(*, scope=None):
+    from app.services.account_scope_runtime import owner_scope
     from app.services.permission_thresholds import validate_threshold
 
     rule_ids = request.form.getlist("rule_ids")
@@ -2079,6 +2093,8 @@ def _apply_permission_rule_form():
             continue
         if not permission_is_configurable(rule.permission_key):
             raise ValueError("Unsupported permission rule selected.")
+        if scope and owner_scope(rule.permission_key, scope.gateway_id) != scope:
+            raise ValueError("Permission belongs to a different scope.")
         if not may_manage_permission(current_user, rule.permission_key):
             raise ValueError("You cannot modify permissions outside your administrative scope.")
 
@@ -2092,7 +2108,7 @@ def _apply_permission_rule_form():
             raise FormFieldError(f"minimum_role_{rule.id}", str(error)) from error
         if selected is None:
             continue
-        description = request.form.get(f"description_{rule.id}", "").strip()
+        description = rule.description if scope else request.form.get(f"description_{rule.id}", "").strip()
 
         if rule.minimum_role != minimum_role or rule.description != description:
             record_security_change("permission_rule_changed", current_user,

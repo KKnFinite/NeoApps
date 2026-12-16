@@ -1,10 +1,3 @@
-<header class="aa-heading">
-  <div><a class="aa-eyebrow" href="{{ url_for('auth.portal_dashboard') }}">NEOAPPS</a><h1>Accounts &amp; Access</h1><p>People, requests and security in one workspace.</p></div>
-  <a class="aa-button secondary" href="{{ url_for('auth.my_account') }}">My Account</a>
-</header>
-<nav class="aa-tabs" aria-label="Accounts & Access">
-{% for key, label, href in workspace_tabs %}<a href="{{ href }}" {% if active_tab == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
-</nav>
 {% if can_search_people %}
 <form class="aa-filters" method="get" action="{{ url_for('auth.accounts_people') }}" role="search" aria-label="People search">
   <label class="aa-search"><span>Search people</span><input name="q" value="{{ search if request.endpoint == 'auth.accounts_people' else '' }}" placeholder="Name, email or Employee / UPS ID" maxlength="160" type="search"></label>
