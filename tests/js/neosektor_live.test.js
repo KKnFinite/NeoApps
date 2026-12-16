@@ -203,44 +203,27 @@ test('status uses safe text nodes and preserves each page separator', () => {
     assert.equal(paused.children.length, 1);
 });
 
-test('Driver keeps controller options and next-window/visibility lifecycle', async () => {
+test('Driver delegates one server-scheduled opening to the controller', () => {
     const src = source('driver_routing');
-    const callbacks = {}, timers = new Map(), polls = [];
-    let timerId = 0, controllerOptions, status;
-    const context = {URL, root: {dataset: {}}, document: {
-        hidden: false, addEventListener: (name, fn) => { callbacks[name] = fn; },
-    }, window: {
-        setTimeout(fn, delay) {
-            const id = ++timerId;
-            timers.set(id, {fn() { timers.delete(id); fn(); }, delay});
-            return id;
-        },
-        clearTimeout(id) { timers.delete(id); },
-        addEventListener: (name, fn) => { callbacks[name] = fn; },
+    let controllerOptions, status;
+    const context = {root: {dataset: {}}, Date: {now: () => 10000}, window: {
         NeoLiveUpdates: {create(options) { controllerOptions = options; return {setServerStatus(s) { status = s; }}; }},
-    }, routingWatch: null, refreshState: async () => { polls.push('poll'); }};
+    }, routingWatch: null};
     vm.createContext(context); vm.runInContext(helper, context);
-    const wake = src.slice(src.indexOf('    let nextWindowWakeTimer'), src.indexOf('    const applyRoute'));
+    const wake = src.slice(src.indexOf('    const scheduleNextWindowWake'), src.indexOf('    const applyRoute'));
     const setter = src.match(/    const setRefreshStatus = \(refresh\) => \{[\s\S]*?\n    \};/)[0].replace(/{{.*?}}/g, '5000');
-    const listeners = src.slice(src.indexOf('    document.addEventListener("visibilitychange"'), src.lastIndexOf('})();'));
-    vm.runInContext(`let refreshController = null; ${wake}\n${setter}\n${listeners}\nthis.setStatus = setRefreshStatus;`, context);
+    vm.runInContext('let refreshController = null; ' + wake + setter + 'this.setStatus = setRefreshStatus;', context);
     context.setStatus({auto_refresh_enabled: false, next_check_seconds: 30});
     assert.equal(controllerOptions.intervalMs, 5000);
     assert.equal(controllerOptions.continuousWhileVisible, true);
     assert.equal(controllerOptions.immediate, false);
     assert.equal(status.auto_refresh_enabled, false);
-    assert.equal(timers.size, 1);
-    const timer = [...timers.values()][0];
-    assert.equal(timer.delay, 30000);
-    timer.fn(); await Promise.resolve(); assert.equal(polls.length, 1);
-    context.document.hidden = true; callbacks.visibilitychange(); assert.equal(timers.size, 0);
-    context.document.hidden = false; callbacks.visibilitychange(); await Promise.resolve();
-    assert.equal(polls.length, 2);
-    context.setStatus({auto_refresh_enabled: true}); assert.equal(timers.size, 0);
-    context.setStatus({auto_refresh_enabled: false, next_check_seconds: 30});
-    callbacks.pagehide(); assert.equal(timers.size, 0);
+    assert.equal(status.reason, "before_ops_window");
+    assert.equal(status.resume_at_ms, 40000);
+    context.setStatus({auto_refresh_enabled: false, next_check_seconds: null});
+    assert.equal(status.resume_at_ms, undefined);
+    assert.doesNotMatch(src, /setTimeout|visibilitychange/);
 });
-
 
 test('operational success clears earlier errors without creating a receipt', () => {
     const active = new Set(), marked = new Set();

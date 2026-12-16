@@ -500,7 +500,7 @@
         return true;
     };
 
-    const fetchParkingState = async ({ apply = true, force = false } = {}) => {
+    const fetchParkingState = async ({ apply = true, force = false, cycle } = {}) => {
         if (!stateUrl) {
             return null;
         }
@@ -510,7 +510,8 @@
         if (currentRevision && apply) {
             url.searchParams.set("revision", currentRevision);
         }
-        const response = await fetch(url, {
+        const response = await (cycle ? window.NeoLiveRevision.fetch : fetch)(url, {
+            signal: cycle?.signal,
             cache: "no-store",
             credentials: "same-origin",
             headers: { "Accept": "application/json" },
@@ -519,6 +520,7 @@
             throw new Error("Parking Plan live refresh failed.");
         }
         const payload = await response.json();
+        if (cycle && !cycle.current()) return null;
         if (!payload.ok) {
             throw new Error(payload.error || "Parking Plan live refresh failed.");
         }
@@ -1158,7 +1160,8 @@
         controller = window.NeoLiveUpdates.create({
             intervalMs: Number(page.dataset.liveIntervalMs),
             statusElement,
-            poll: () => fetchParkingState({ apply: true }),
+            root: page,
+            poll: cycle => fetchParkingState({ apply: true, cycle }),
         });
         controller.setServerStatus({
             auto_refresh_enabled: page.dataset.liveEnabled === "1",

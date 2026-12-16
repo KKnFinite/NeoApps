@@ -45,6 +45,7 @@ function harness({available = true, mode = 1, canEdit = true} = {}) {
     const feedback = [];
     const timers = [];
     const context = {window: {setTimeout:fn=>timers.push(fn), clearTimeout:()=>{}}, document: {activeElement:null}};
+    context.window.NeoPageActions = {later: context.window.setTimeout, cancel: context.window.clearTimeout};
     vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../app/static/js/neosektor_ballmat_mobile.js'),'utf8'),context);
     const api = context.window.NeoBallmatMobile.create({querySelector:()=>panel}, {
         state: structuredClone(server), canEdit, statusLabels:['Empty','Light','Moderate','Full','Overflowing'],

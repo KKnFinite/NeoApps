@@ -60,6 +60,10 @@
     let backoffDelayMs = FALLBACK_DELAY_MS;
     let inactivityPaused = false;
     let stopped = false;
+    let busy = false;
+    let deadline = Infinity;
+    let nextCheck = 0;
+    const eligible = () => !stopped && window.NeoLiveUpdates.active() && Date.now() < deadline;
 
     const stateField = widget.querySelector("[data-flight-api-auto-poll-state]");
     const detailField = widget.querySelector("[data-flight-api-auto-poll-detail]");
@@ -123,7 +127,7 @@
 
     const armInactivityTimer = () => {
         clearInactivityTimer();
-        if (stopped || inactivityPaused || document.hidden) {
+        if (!eligible() || inactivityPaused) {
             return;
         }
         inactivityTimerId = window.setTimeout(() => {
@@ -150,14 +154,15 @@
 
     const scheduleCheck = (delayMs, allowImmediate = false) => {
         clearTimer();
-        if (stopped || inactivityPaused || document.hidden) {
+        if (!eligible() || inactivityPaused) {
             return;
         }
         const lastCheck = safeStoredLastCheck();
         const tabDelay = Math.max(0, MIN_DELAY_MS - (Date.now() - lastCheck));
         const minimumDelay = allowImmediate ? 0 : MIN_DELAY_MS;
         const safeDelay = Math.max(minimumDelay, delayMs || 0, tabDelay) + jitterMs();
-        timerId = window.setTimeout(runCheck, safeDelay);
+        nextCheck = Date.now() + safeDelay;
+        if (nextCheck < deadline) timerId = window.setTimeout(runCheck, safeDelay);
     };
 
     const stopDriver = (payload = {}) => {
@@ -168,6 +173,9 @@
     };
 
     const scheduleFromContract = (payload, allowImmediate = false) => {
+        if (Number.isFinite(payload?.physical_sort_end_ms)) {
+            deadline = Math.min(deadline, payload.physical_sort_end_ms);
+        }
         const action = String(payload?.poll_action || "stop");
         if (payload?.terminal === true || payload?.continue_polling === false || action === "stop") {
             stopDriver(payload);
@@ -181,15 +189,11 @@
     };
 
     const runCheck = async () => {
-        if (stopped || inactivityPaused || document.hidden) {
+        if (!eligible() || inactivityPaused) {
             return;
         }
-        if (!window.NeoLiveUpdates?.insidePhysicalSort()) {
-            const opening = window.NeoLiveUpdates?.nextPhysicalOpening();
-            if (opening) scheduleCheck(opening - Date.now());
-            return;
-        }
-
+        if (busy) return;
+        busy = true;
         markCheckStarted();
         setStatus("READY", "Checking server eligibility.", parseInitialStatus());
         try {
@@ -200,11 +204,12 @@
             headers.set(widget.dataset.clientHeader, widget.dataset.clientVersion);
             const response = await fetch(widget.dataset.endpoint, {
                 method: "POST",
+                neoAutomatic: eligible,
                 credentials: "same-origin",
                 headers,
             });
             const payload = await response.json().catch(() => null);
-            if (!payload || [400, 401, 403, 410].includes(response.status)) {
+            if (response.redirected || !payload || [400, 401, 403, 410].includes(response.status)) {
                 stopDriver(payload || {reason: "Auto poll authorization ended."});
                 return;
             }
@@ -231,25 +236,13 @@
             setStatus("ERROR", "Network error; retrying later.", parseInitialStatus());
             backoffDelayMs = Math.min(Math.max(backoffDelayMs * 2, MIN_DELAY_MS), LONG_DELAY_MS);
             scheduleCheck(backoffDelayMs);
+        } finally {
+            busy = false;
         }
     };
 
-    document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible") {
-            if (!stopped) {
-                inactivityPaused = false;
-                armInactivityTimer();
-                scheduleCheck(MIN_DELAY_MS);
-            }
-        } else {
-            clearTimer();
-            clearInactivityTimer();
-            setStatus("WAITING", "Page hidden; auto poll check paused.", parseInitialStatus());
-        }
-    });
-
     const onUserActivity = (event) => {
-        if (event?.isTrusted === false || stopped || document.hidden) {
+        if (event?.isTrusted === false || !eligible()) {
             return;
         }
         if (inactivityPaused) {
@@ -273,7 +266,22 @@
         initial.reason || "Server eligibility check pending.",
         initial,
     );
-    armInactivityTimer();
-    scheduleFromContract(initial, initial.poll_action === "execute");
+    if (Number.isFinite(initial.physical_sort_end_ms)) deadline = initial.physical_sort_end_ms;
+    let started = false;
+    window.NeoLiveUpdates.watch(null, live => {
+        clearTimer();
+        clearInactivityTimer();
+        if (stopped) return;
+        if (!live) {
+            setStatus("WAITING", "Page hidden or outside Sort; auto poll check paused.", initial);
+            return;
+        }
+        inactivityPaused = false;
+        armInactivityTimer();
+        if (busy) return;
+        if (started) scheduleCheck(Math.max(0, nextCheck - Date.now()), true);
+        else scheduleFromContract(initial, initial.poll_action === "execute");
+        started = true;
+    }, {until: deadline});
 })();
 </script>

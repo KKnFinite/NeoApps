@@ -68,17 +68,24 @@
       node.setAttribute('aria-selected', String(i === active));
     });
   };
+  window.NeoPageActions.onPause(() => {
+    window.clearTimeout(timer);
+    controller?.abort();
+  });
   const load = async () => {
+    if (!window.NeoPageActions.visible()) return;
     const term = input.value.trim();
     if (term.length < 2) { hide(); return; }
     controller?.abort(); controller = new AbortController();
+    const {signal} = controller;
     try {
       const response = await fetch(root.dataset.searchUrl + '?' + params().toString(), {
         signal: controller.signal,
         headers: {'Accept': 'application/json'},
       });
       if (!response.ok) throw new Error('search failed');
-      render((await response.json()).results || []);
+      const payload = await response.json();
+      if (!signal.aborted && input.value.trim() === term) render(payload.results || []);
     } catch (error) {
       if (error.name !== 'AbortError') hide();
     }

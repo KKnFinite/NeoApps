@@ -150,7 +150,13 @@
     {% if is_authenticated_app %}
     <script src="{{ url_for('static', filename='js/shared_alerts.js', v=config.STATIC_ASSET_VERSION) }}"></script>
     {% endif %}
-    {% if uses_live_update_controller %}
+    {% if is_neoraiden_page and poll_windows is defined %}
+    <meta name="physical-sort-windows" content="{{ poll_windows|tojson }}">
+    <script src="{{ url_for('static', filename='js/live_updates.js', v='visibility-293') }}"></script>
+    {% elif uses_google_live_poll_heartbeat and not uses_live_update_controller %}
+    <meta name="physical-sort-windows" content="{{ screen_poll_windows(gateway|default(none))|tojson }}">
+    <script src="{{ url_for('static', filename='js/live_updates.js', v='visibility-293') }}"></script>
+    {% elif uses_live_update_controller %}
     <meta name="physical-sort-windows" content="{{ screen_poll_windows(gateway|default(none))|tojson }}">
     <meta name="live-poll-scope" content="{{ live_poll_scope(gateway|default(none)) }}">
     <script src="{{ url_for('static', filename='js/live_revision.js', hours='20261121', v='20261122-state-slots') }}"></script>
@@ -870,40 +876,46 @@
             + Math.floor(Math.random() * (HEARTBEAT_JITTER_MS + 1))
         );
 
+        const end = Number(heartbeatElement.dataset.sortEndMs);
+        let timer, running = false, started = false, stopped = false;
+        const eligible = () => !stopped && Date.now() < end && !window.NeoErmacScheduled?.closed()
+            && window.NeoLiveUpdates.active();
         const scheduleNextHeartbeat = () => {
-            window.setTimeout(runHeartbeat, nextHeartbeatDelay());
+            window.clearTimeout(timer);
+            if (!running && eligible()) timer = window.setTimeout(runHeartbeat, nextHeartbeatDelay());
         };
         const runHeartbeat = async () => {
-            const sortEndMs = heartbeatElement.dataset.sortEndMs;
-            if (window.NeoErmacScheduled?.closed() || !(Date.now() < Number(sortEndMs))) {
-                window.__neoGoogleLivePollHeartbeatActive = false;
-                return;
-            }
-            let shouldContinue = true;
+            if (running || !eligible()) return;
+            running = started = true;
             try {
+                // Once dispatched this POST can own a shared import. Never replay it on wake.
                 const response = await window.fetch(endpoint, {
                     method: "POST",
+                    neoAutomatic: eligible,
                     cache: "no-store",
                     headers: { "X-Neo-Google-Live-Poll-Client": clientVersion },
                 });
-                if ([400, 401, 403, 410].includes(response.status)) {
-                    shouldContinue = false;
+                if (response.redirected || [400, 401, 403, 410].includes(response.status)) {
+                    stopped = true;
                 } else {
                     const payload = await response.json().catch(() => null);
-                    shouldContinue = payload?.continue_heartbeat !== false;
+                    stopped = payload?.continue_heartbeat === false;
                 }
             } catch (_error) {
-                // A transient connectivity failure must not stop an active poll driver.
-            }
-
-            if (shouldContinue) {
-                scheduleNextHeartbeat();
-            } else {
-                window.__neoGoogleLivePollHeartbeatActive = false;
+                // The ordinary cadence is the only retry path.
+            } finally {
+                running = false;
+                if (stopped) window.__neoGoogleLivePollHeartbeatActive = false;
+                else scheduleNextHeartbeat();
             }
         };
 
-        runHeartbeat();
+        window.NeoLiveUpdates.watch(null, live => {
+            window.clearTimeout(timer);
+            if (!live || stopped) return;
+            if (!started) void runHeartbeat();
+            else scheduleNextHeartbeat();
+        }, {until: end});
     })();
     </script>
     {% endif %}
@@ -1034,6 +1046,7 @@
         }
 
         window.addEventListener("load", () => {
+            if (document.hidden) return;
             navigator.serviceWorker.register("{{ url_for('service_worker', v=config.STATIC_ASSET_VERSION) }}").catch(() => {});
         });
     })();

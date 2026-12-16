@@ -606,19 +606,14 @@ class LocalLaunchNavigationTest(unittest.TestCase):
             "const CACHE_NAME = `neogateway-static-v${STATIC_ASSET_VERSION}`;",
             service_worker,
         )
-        self.assertIn(
-            "`/static/css/base.css?v=${STATIC_ASSET_VERSION}`",
-            service_worker,
-        )
+        self.assertNotIn("cache.addAll", service_worker)
+        self.assertIn("cache.put(request, responseForCache)", service_worker)
         self.assertNotIn("__STATIC_ASSET_VERSION__", service_worker)
         self.assertIn('request.mode === "navigate"', service_worker)
         self.assertIn('event.respondWith(fetch(request, { cache: "no-store" }));', service_worker)
         self.assertIn("caches.delete(cacheName)", service_worker)
         self.assertNotIn('caches.match(request))', service_worker.split('request.mode === "navigate"', 1)[1].split('if (!requestUrl.pathname.startsWith("/static/"))', 1)[0])
         self.assertNotIn("/neoermac/door-view", service_worker)
-        self.assertIn("/static/images/icons/neogateway/inapp/neogateway-inapp-128.png", service_worker)
-        self.assertIn("/static/images/icons/neogateway/inapp/neogateway-inapp-256.png", service_worker)
-        self.assertIn("/static/images/icons/neoapps/inapp/neoapps-inapp-128.png", service_worker)
         self.assertNotIn("/static/images/neogateway_logo3_small.png", service_worker)
         self.assertNotIn("/static/images/neogateway_logo3_medium.png", service_worker)
         self.assertNotIn("/static/images/neogateway_logo3_large.png", service_worker)

@@ -76,7 +76,7 @@
             root.dataset.refreshLabel = refresh.live_status_label || 'Live updates off - outside Sort window';
             controller.setServerStatus(refresh);
         };
-        const poll = async () => {
+        const poll = async cycle => {
             const ticket = ++issued;
             const url = new URL(root.dataset.refreshUrl || global.location.href, global.location.origin);
             if (config.refresh.snapshot_operation_id) url.searchParams.set("snapshot_operation", config.refresh.snapshot_operation_id);
@@ -87,15 +87,16 @@
             if (encoded && encodeURIComponent(encoded).length + url.href.length < 3500) {
                 url.searchParams.set('rows', encoded);
             }
-            const response = await (window.NeoLiveRevision?.fetch || fetch)(url, {cache: 'no-store', credentials: 'same-origin',
+            const response = await (window.NeoLiveRevision?.fetch || fetch)(url, {signal: cycle?.signal, cache: 'no-store', credentials: 'same-origin',
                 headers: {'X-Requested-With': 'XMLHttpRequest'}});
-            if (ticket !== issued) return;
+            if ((cycle && !cycle.current()) || ticket !== issued) return;
             if (response.status === 428) {
                 if (global.NeoLiveUpdates.insidePhysicalSort()) global.location.reload();
                 return;
             }
             if (!response.ok) throw new Error('Outbound refresh failed.');
             const payload = await response.json();
+            if (cycle && !cycle.current()) return;
             if (ticket !== issued) return;
             if (!payload.ok) throw new Error('Outbound refresh failed.');
             if (payload.changed === true) {
@@ -111,7 +112,7 @@
             currentRevision = payload.revision || currentRevision;
             applyRefreshStatus(payload.refresh);
         };
-        const controller = global.NeoLiveUpdates.create({
+        const controller = global.NeoLiveUpdates.create({root,
             intervalMs: config.refresh.live_screen_refresh_interval_ms,
             statusElement: document.querySelector('[data-live-update-status]'),
             poll, continuousWhileVisible: true,

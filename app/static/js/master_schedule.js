@@ -69,7 +69,7 @@
     }
     const clearError = () => feedback.status(error, "", "error");
     function arm() {
-        clearTimeout(timer);
+        window.NeoPageActions.cancel(timer);
         const saved = explicitSaveConfirmed && !busy && !failed && !dirty.size && !action;
         feedback.status(status, busy ? "Saving" : failed ? "Save failed" : dirty.size || action ? "Unsaved changes"
             : saved ? "Saved" : "No unsaved changes", saved ? "success" : "");
@@ -83,14 +83,14 @@
         }
         if (busy || failed || conflict) return;
         if (action || manual.size) {
-            timer = setTimeout(run, 0);
+            timer = window.NeoPageActions.later(run, 0);
             return;
         }
         const pending = [...dirty].filter(([row]) => !isNew(row) && ready(row));
         if (!pending.length) return;
         const quiet = Math.max(...[...dirty.values()].map(x => x.last)) + quietMs;
         const oldest = Math.min(...pending.map(([,x]) => x.first)) + maximumMs;
-        timer = setTimeout(run, Math.max(0, Math.min(quiet, oldest) - performance.now()));
+        timer = window.NeoPageActions.later(run, Math.max(0, Math.min(quiet, oldest) - performance.now()));
     }
 
     function fromHTML(html) {

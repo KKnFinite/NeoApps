@@ -75,8 +75,8 @@ window.NeoBallmatMobile = {
                 const notice = panel.querySelector('[data-bm-notice]');
                 if (notice) {
                     notice.textContent = 'MODE CHANGED'; notice.hidden = false;
-                    window.clearTimeout(noticeTimer);
-                    noticeTimer = window.setTimeout(() => { notice.hidden = true; }, 5200);
+                    window.NeoPageActions.cancel(noticeTimer);
+                    noticeTimer = window.NeoPageActions.later(() => { notice.hidden = true; }, 5200);
                 }
             }
             current = next;

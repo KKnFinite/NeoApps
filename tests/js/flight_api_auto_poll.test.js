@@ -63,7 +63,11 @@ const createHarness = (initialStatus, responsePayload = null) => {
         },
     };
     const window = {
-        NeoLiveUpdates: {inactivityTimeoutMs: 10 * 60 * 1000, insidePhysicalSort: () => true},
+        NeoLiveUpdates: {inactivityTimeoutMs: 10 * 60 * 1000, active: () => !document.hidden,
+            watch: (_, change) => {
+                document.addEventListener("visibilitychange", () => change(!document.hidden));
+                change(!document.hidden);
+            }},
         clearTimeout(timerId) {
             timers.delete(timerId);
         },

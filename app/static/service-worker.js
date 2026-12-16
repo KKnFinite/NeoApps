@@ -1,20 +1,9 @@
 const CACHE_PREFIX = "neogateway-";
 const STATIC_ASSET_VERSION = __STATIC_ASSET_VERSION__;
 const CACHE_NAME = `neogateway-static-v${STATIC_ASSET_VERSION}`;
-const STATIC_ASSETS = [
-  `/static/css/base.css?v=${STATIC_ASSET_VERSION}`,
-  "/static/images/icons/neogateway/inapp/neogateway-inapp-128.png",
-  "/static/images/icons/neogateway/inapp/neogateway-inapp-256.png",
-  "/static/images/icons/neoapps/inapp/neoapps-inapp-128.png",
-];
-
-self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => cache.addAll(STATIC_ASSETS))
-      .catch(() => undefined)
-  );
+// Populate the static cache on demand. Installing an update has no visible
+// consumer and must never prefetch resources for a backgrounded application.
+self.addEventListener("install", () => {
   self.skipWaiting();
 });
 

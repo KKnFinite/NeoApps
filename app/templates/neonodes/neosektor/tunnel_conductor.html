@@ -564,7 +564,7 @@
             refreshController = window.NeoLiveUpdates.create({
                 intervalMs: {{ state.refresh.live_screen_refresh_interval_ms }},
                 statusElement: document.querySelector("[data-live-update-status]"),
-                poll: refreshState,
+                root, poll: cycle => refreshState({cycle}),
             });
         }
         refreshController.setServerStatus(status);
@@ -587,11 +587,12 @@
         };
     };
 
-    const refreshState = async ({manual = false} = {}) => {
+    const refreshState = async ({manual = false, cycle} = {}) => {
         // Keep mutation/revision snapshots local to this page's write lifecycle.
         const revisionAtRequest = currentRevision;
         const mutationEpochAtRequest = mutationEpoch;
         return window.NeoSektorLive.poll({
+            cycle,
             stateUrl, revision: revisionAtRequest, manual,
             errorMessage: "Tunnel Conductor refresh failed.",
             requestOptions: { cache: "no-store", credentials: "same-origin" },
@@ -641,8 +642,8 @@
         if (!side) {
             return;
         }
-        window.clearTimeout(ballmatSaveTimers[side]);
-        ballmatSaveTimers[side] = window.setTimeout(() => saveBallmatSide(panel), 1000);
+        window.NeoPageActions.cancel(ballmatSaveTimers[side]);
+        ballmatSaveTimers[side] = window.NeoPageActions.later(() => saveBallmatSide(panel), 1000);
     };
 
     const flushBallmatSave = (panel) => {
@@ -650,7 +651,7 @@
         if (!side) {
             return;
         }
-        window.clearTimeout(ballmatSaveTimers[side]);
+        window.NeoPageActions.cancel(ballmatSaveTimers[side]);
         saveBallmatSide(panel);
     };
 
@@ -674,7 +675,7 @@
         if (!canEdit || !settingsUrl) {
             return;
         }
-        window.clearTimeout(settingsSaveTimer);
+        window.NeoPageActions.cancel(settingsSaveTimer);
         if (settingsSaving) {
             settingsSaveQueued = true;
             return;
@@ -718,8 +719,8 @@
     };
 
     const queueSettingsSave = () => {
-        window.clearTimeout(settingsSaveTimer);
-        settingsSaveTimer = window.setTimeout(saveSettings, 250);
+        window.NeoPageActions.cancel(settingsSaveTimer);
+        settingsSaveTimer = window.NeoPageActions.later(saveSettings, 250);
     };
 
     const saveWaveValue = async (wave, input) => {
@@ -757,12 +758,12 @@
         if (!waveKey || !input) {
             return;
         }
-        window.clearTimeout(waveSaveTimers[waveKey]);
-        waveSaveTimers[waveKey] = window.setTimeout(() => saveWaveValue(waveKey, input), 1000);
+        window.NeoPageActions.cancel(waveSaveTimers[waveKey]);
+        waveSaveTimers[waveKey] = window.NeoPageActions.later(() => saveWaveValue(waveKey, input), 1000);
     };
 
     const flushWaveSave = (waveKey, input) => {
-        window.clearTimeout(waveSaveTimers[waveKey]);
+        window.NeoPageActions.cancel(waveSaveTimers[waveKey]);
         saveWaveValue(waveKey, input);
     };
 
@@ -811,12 +812,12 @@
     };
 
     const queueOffsetSave = () => {
-        window.clearTimeout(offsetSaveTimer);
-        offsetSaveTimer = window.setTimeout(saveOffset, 1000);
+        window.NeoPageActions.cancel(offsetSaveTimer);
+        offsetSaveTimer = window.NeoPageActions.later(saveOffset, 1000);
     };
 
     const flushOffsetSave = () => {
-        window.clearTimeout(offsetSaveTimer);
+        window.NeoPageActions.cancel(offsetSaveTimer);
         saveOffset();
     };
 

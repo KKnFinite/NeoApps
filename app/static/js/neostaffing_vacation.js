@@ -73,17 +73,26 @@
             results.append(button);
         });
     };
-    search.addEventListener("input", () => {
+    let queryRead;
+    const pauseSearch = () => {
         clearTimeout(searchTimer);
+        queryRead?.abort();
+    };
+    window.NeoPageActions.onPause(pauseSearch);
+    search.addEventListener("input", () => {
+        pauseSearch();
         const query = search.value.trim();
         if (query.length < 2) { results.replaceChildren(); return; }
         searchTimer = setTimeout(async () => {
+            if (!window.NeoPageActions.visible()) return;
+            const read = queryRead = new AbortController();
             try {
-                const response = await fetch(`${sharing.dataset.searchUrl}?q=${encodeURIComponent(query)}`, { headers: { Accept: "application/json" } });
+                const response = await fetch(`${sharing.dataset.searchUrl}?q=${encodeURIComponent(query)}`, { signal: read.signal, headers: { Accept: "application/json" } });
                 if (!response.ok) throw new Error("search failed");
-                renderResults((await response.json()).results || []);
+                const payload = await response.json();
+                if (!read.signal.aborted) renderResults(payload.results || []);
             } catch (_error) {
-                results.textContent = "Search unavailable.";
+                if (!read.signal.aborted) results.textContent = "Search unavailable.";
             }
         }, 180);
     });

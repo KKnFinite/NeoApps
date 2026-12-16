@@ -233,7 +233,9 @@
     };
     window.addEventListener('pointerup', finishTouch);
     window.addEventListener('pointercancel', finishTouch);
-    window.addEventListener('blur', () => { stopDragMotion(); dragged = null; touchDrag = null; });
+    const cancelDrag = () => { stopDragMotion(); dragged = null; touchDrag = null; };
+    window.addEventListener('blur', cancelDrag);
+    window.NeoPageActions?.onPause(cancelDrag);
     root.querySelectorAll('[data-roster-person][draggable="true"]').forEach(card => {
         card.addEventListener('dragstart', event => {
             if (saving || touchDrag) { event.preventDefault(); return; }

@@ -16,7 +16,7 @@
     for (const button of form.querySelectorAll('button[type="submit"], button:not([type])')) button.hidden = true;
     let timer;
     const apply = () => {
-      clearTimeout(timer);
+      window.NeoPageActions.cancel(timer);
       if (!form.reportValidity()) return;
       for (const field of form.querySelectorAll('[name="page"], [name="person_id"]')) field.disabled = true;
       form.requestSubmit();
@@ -24,9 +24,9 @@
     form.addEventListener('change', apply);
     form.addEventListener('input', event => {
       if (event.isComposing || !event.target.matches('input[type="search"], input:not([type]), input[type="text"]')) return;
-      clearTimeout(timer); timer = setTimeout(apply, 450);
+      window.NeoPageActions.cancel(timer); timer = window.NeoPageActions.later(apply, 450);
     });
-    form.addEventListener('submit', () => clearTimeout(timer));
+    form.addEventListener('submit', () => window.NeoPageActions.cancel(timer));
   }
   for (const scope of scopes) {
     const disclosure = document.createElement('details'), label = document.createElement('summary');

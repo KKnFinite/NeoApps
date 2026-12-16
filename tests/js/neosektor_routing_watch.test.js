@@ -10,12 +10,21 @@ function harness(insideSort = () => true) {
     const timers = new Map(), events = {}, hints = [], full = [];
     let timerId = 0, api;
     const listen = (name, fn) => { (events[name] ||= []).push(fn); };
-    const context = {URL, document: {hidden: false, addEventListener: listen}, window: {
+    const context = {URL, AbortController, document: {hidden: false, addEventListener: listen}, window: {
         location: {href: 'https://neo.test/neosektor/driver-routing?tv=1'},
         addEventListener: listen,
         setTimeout(fn, delay) { const id = ++timerId; timers.set(id, {fn, delay}); return id; },
         clearTimeout(id) { timers.delete(id); },
     }, fetch(url, options) { return new Promise(resolve => hints.push({url, options, resolve})); }};
+    context.window.NeoLiveUpdates = {
+        active: () => !context.document.hidden,
+        watch(_, fn) {
+            listen('visibilitychange', () => fn(!context.document.hidden));
+            listen('pagehide', () => fn(false));
+            listen('pageshow', () => fn(true));
+            fn(true);
+        },
+    };
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../app/static/js/neosektor_routing_watch.js'), 'utf8'), context);
     api = context.window.NeoSektorRoutingWatch.create({versionUrl: '/version', initial: signal(), insideSort,
         fetchState: () => new Promise((resolve, reject) => full.push({resolve, reject})).then(next => {
@@ -105,11 +114,13 @@ test('safety-net snapshot predating observed commit gets one immediate follow-up
     assert.equal(h.full.length, 2);
 });
 
-test('hidden/paused/pagehide stop hints; visibility resumes immediately; stale scope cannot trigger', async () => {
+test('hidden/paused/pagehide stop hints; visibility leaves the immediate wake to canonical state; stale scope cannot trigger', async () => {
     const h = harness();
     await h.next(); await h.event('visibilitychange', true); await h.hint('v2');
     assert.equal(h.full.length, 0); assert.equal(h.timers.size, 0);
     await h.event('visibilitychange', false);
+    assert.equal(h.hints.length, 1);
+    await h.next();
     assert.equal(h.hints.length, 2);
     h.api.observe(signal('new-sort', '2026-09-10'));
     await h.hint('v2'); assert.equal(h.full.length, 0);

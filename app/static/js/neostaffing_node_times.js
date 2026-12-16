@@ -46,7 +46,7 @@
       return result;
     }
     async function save() {
-      clearTimeout(timer);
+      window.NeoPageActions.cancel(timer);
       if (busy || blocked) return;
       const parts = segments();
       if (!parts) return;
@@ -89,9 +89,9 @@
     }
     row.addEventListener('input', event => {
       fields.clear(event.target);
-      dirty.add(row); notice('Not saved'); clearTimeout(timer);
+      dirty.add(row); notice('Not saved'); window.NeoPageActions.cancel(timer);
       if (event.target.matches('[data-start], [data-end]')) return;
-      timer = setTimeout(save, 400);
+      timer = window.NeoPageActions.later(save, 400);
     });
     row.addEventListener('change', event => { if (event.target.matches('[data-start], [data-end]')) { dirty.add(row); save(); } });
     row.addEventListener('keydown', event => { if (event.key === 'Enter' && event.target.matches('input')) { event.preventDefault(); event.target.blur(); } });

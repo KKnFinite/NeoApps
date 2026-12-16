@@ -3,12 +3,12 @@ const code=fs.readFileSync('app/static/js/neorain_rainrock.js','utf8');
 const tick=()=>new Promise(r=>setImmediate(r));
 function page(editable=true,{sortEndMs=Date.now()+60000,physicalWindow=true}={}){
  const requests=[],handlers={},intervals=[],timeouts=new Map(),notes={},buttons={};let timer=0;
- const inputs=['actual_volume','note_1'].map(name=>({name,value:'',readOnly:!editable,dataset:{savedValue:'',version:'0'},closest:()=>({})}));
+ const inputs=['actual_volume','note_1'].map(name=>({name,removeAttribute(){},setAttribute(){},value:'',readOnly:!editable,dataset:{savedValue:'',version:'0'},closest:()=>({})}));
  inputs.forEach(i=>{notes[i.name]={textContent:''};buttons[i.name]={hidden:true};});
- const form={dataset:{canEdit:String(editable)},action:'/rainrock/inputs?operation_id=7',
+ const form={querySelector:()=>({}),dataset:{canEdit:String(editable)},action:'/rainrock/inputs?operation_id=7',
   querySelectorAll:()=>inputs,addEventListener:(key,fn)=>handlers[key]=fn};
  const status={textContent:'',classList:{toggle(){}}},copyStatus={textContent:''},live={innerHTML:'original'};
- const root={dataset:{operation:'7',stateUrl:'/state?operation_id=7',autoStateUrl:'/state?operation_id=7&automatic=1',sortEndMs:String(sortEndMs),refreshMs:'60000'},querySelector(s){
+ const root={dataset:{sortStartMs:'1',operation:'7',stateUrl:'/state?operation_id=7',autoStateUrl:'/state?operation_id=7&automatic=1',sortEndMs:String(sortEndMs),refreshMs:'60000'},querySelector(s){
   if(s==='[data-report-inputs]')return form;if(s==='[data-rainrock-live]')return live;
   if(s==='[data-rainrock-notes]')return null;
   if(s==='[data-report-save-status]')return status;if(s==='[data-rainrock-copy-status]')return copyStatus;
@@ -20,6 +20,15 @@ function page(editable=true,{sortEndMs=Date.now()+60000,physicalWindow=true}={})
   window:{NeoRainBoard:{updateReport:(element,html)=>{element.innerHTML=html;}},addEventListener(){},NeoLiveUpdates:{insidePhysicalSort:()=>physicalWindow}},
   navigator:{},setTimeout:(fn,ms)=>{const id=++timer;timeouts.set(id,{fn,ms});return id;},clearTimeout:id=>timeouts.delete(id),
   setInterval:(fn,ms)=>intervals.push({fn,ms}),clearInterval:()=>{},fetch:(url,options)=>new Promise((resolve,reject)=>requests.push({url,options,resolve,reject}))};
+ ctx.window.NeoPageActions={later:ctx.setTimeout,cancel:ctx.clearTimeout};
+ ctx.window.NeoFormFeedback={status:(field,text)=>{field.textContent=text;}};
+ ctx.window.NeoLiveRevision={fetch:ctx.fetch};
+ ctx.window.NeoLiveUpdates.create=({poll,intervalMs})=>{
+   let live=physicalWindow;
+   const cycle={current:()=>live};
+   intervals.push({ms:intervalMs, fn:()=>live && poll(cycle)});
+   return {setServerStatus:s=>{live=physicalWindow && s.auto_refresh_enabled!==false && s.sort_end_ms>Date.now();}};
+ };
  vm.runInNewContext(code,ctx);
  const reply=async(index,extra={})=>{const payload={ok:true,operation_id:7,can_edit:editable,rainrock_html:'fresh',fields:Object.fromEntries(inputs.map(i=>[i.name,
   {input_value:'saved',version:1,source:'NeoRain entry'}])),...extra};requests[index].resolve({ok:payload.ok,json:async()=>payload});await tick();};
@@ -55,7 +64,7 @@ test('typing and an intentional revert during a save are queued, not lost',async
 });
 test('conflict preserves draft/version, shows recovery, and is never automatically retried',async()=>{
  const p=page();p.type(0,'draft');const save=p.blur(0);await tick();await p.reply(0,{ok:false,error:'Changed elsewhere'});await save;
- assert.equal(p.inputs[0].value,'draft');assert.equal(p.inputs[0].dataset.version,'0');assert.equal(p.notes.actual_volume.textContent,'Changed elsewhere');
+ assert.equal(p.inputs[0].value,'draft');assert.equal(p.inputs[0].dataset.version,'0');assert.equal(p.status.textContent,'Save failed \u2014 review Sort Inputs.');
  assert.equal(p.buttons.actual_volume.hidden,false);assert.equal(p.requests.length,1);
  p.blur(0);assert.equal(p.requests.length,1);
  await p.handlers.copy();assert.match(p.copyStatus.textContent,/not saved/);assert.equal(p.requests.length,1);
