@@ -33,7 +33,7 @@ from app.services.google_motherbrain_parking import (
     apply_google_motherbrain_parking,
     live_import_parking,
 )
-from app.services.night_sorting import sort_datetime_for_local_time
+from app.services.night_sorting import operation_clock_bounds, operation_local_datetime
 from app.services.parking_plan import (
     ParkingPlanOperationalStateBundle,
     ParkingPlanError,
@@ -183,6 +183,7 @@ def apply_google_motherbrain_live_mission_batch(
         key=lambda row: (_row_number((row or {}).get("sheet_row") or (row or {}).get("row_number")) or 10**9),
     )
     from app.services.mission_removal import lock_removals, removed_flight
+    bounds = operation_clock_bounds(operation) if ordered_rows else None
     receipts = lock_removals(operation) if ordered_rows else ()
     seen_flight_keys = set()
     results = []
@@ -249,7 +250,7 @@ def apply_google_motherbrain_live_mission_batch(
                     row,
                     user=user,
                     applied_at=applied_at,
-                    links=links, missions=missions, flights=flights, opposite_flights=opposite_flights,
+                    bounds=bounds, links=links, missions=missions, flights=flights, opposite_flights=opposite_flights,
                     apply_parking=apply_parking,
                 )
                 db.session.flush()
@@ -302,7 +303,7 @@ def apply_google_motherbrain_live_mission_batch(
 
 def _apply_live_row(
     operation, mission_type, row, *, user, applied_at, links, missions,
-    flights, opposite_flights, apply_parking,
+    flights, opposite_flights, apply_parking, bounds,
 ):
     if not row["sheet_row"]:
         raise GoogleMotherBrainMissionError("Google sheet row must be a positive integer.")
@@ -419,10 +420,10 @@ def _apply_live_row(
         raise GoogleMotherBrainMissionError("Flight number is required.")
 
     planned_local, planned_utc = _parse_optional_live_datetime(
-        row["planned_time"], operation, "planned time"
+        row["planned_time"], operation, "planned time", bounds=bounds
     )
     operational_local, operational_utc = _parse_optional_live_datetime(
-        row["operational_time"], operation, "operational time"
+        row["operational_time"], operation, "operational time", bounds=bounds
     )
     del operational_local
 
@@ -1013,7 +1014,7 @@ def _missing_live_time(value):
     )
 
 
-def _parse_optional_live_datetime(value, operation, field_name):
+def _parse_optional_live_datetime(value, operation, field_name, *, bounds=None):
     if _missing_live_time(value):
         return None, None
     timezone_name = gateway_timezone(operation.gateway)
@@ -1025,12 +1026,10 @@ def _parse_optional_live_datetime(value, operation, field_name):
             except ZoneInfoNotFoundError:
                 local_value = value.replace(tzinfo=None)
             return local_value, utc_value
-        local_value = value
+        local_value = operation_local_datetime(operation, value.time(), bounds=bounds, supplied=value)
         return local_value, _planned_datetime_utc(local_value, timezone_name)
     if isinstance(value, time):
-        local_value = sort_datetime_for_local_time(
-            operation.sort_date, operation.sort_name, value
-        )
+        local_value = operation_local_datetime(operation, value, bounds=bounds)
         return local_value, _planned_datetime_utc(local_value, timezone_name)
 
     text = str(value).strip()
@@ -1050,6 +1049,9 @@ def _parse_optional_live_datetime(value, operation, field_name):
             field_name,
             text,
         )
+        local_value = operation_local_datetime(
+            operation, local_value.time(), bounds=bounds, supplied=local_value
+        )
         return local_value, _planned_datetime_utc(local_value, timezone_name)
 
     match = _HHMM_PATTERN.fullmatch(text)
@@ -1057,18 +1059,14 @@ def _parse_optional_live_datetime(value, operation, field_name):
         hour, minute = (int(part) for part in match.groups())
         if hour > 23 or minute > 59:
             raise GoogleMotherBrainMissionError(f"Invalid {field_name}: {text}.")
-        local_value = sort_datetime_for_local_time(
-            operation.sort_date,
-            operation.sort_name,
-            time(hour, minute),
-        )
+        local_value = operation_local_datetime(operation, time(hour, minute), bounds=bounds)
         return local_value, _planned_datetime_utc(local_value, timezone_name)
 
     try:
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
         raise GoogleMotherBrainMissionError(f"Invalid {field_name}: {text}.") from None
-    return _parse_optional_live_datetime(parsed, operation, field_name)
+    return _parse_optional_live_datetime(parsed, operation, field_name, bounds=bounds)
 
 
 def _formatted_live_datetime(

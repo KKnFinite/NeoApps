@@ -482,6 +482,77 @@ class GoogleMotherBrainLiveMissionTest(unittest.TestCase):
             datetime(2026, 8, 11, 5, 4),
         )
 
+    def test_midnight_import_uses_physical_hours_once_for_both_clocks(self):
+        self.operation.sort_date = date(2026, 12, 15)
+        db.session.commit()
+        rows = [
+            self._inbound(4, "673", "N410UP", planned="12/15 23:15",
+                          operational="12/15 0:00", status="ARRIVED"),
+            self._inbound(5, "755", "N169UP", planned="12/16 0:06",
+                          operational="12/15 0:12", status="ARRIVED"),
+            self._inbound(6, "853", "N381UP", planned="12/15 0:41",
+                          operational="12/15 0:19", status="DEP"),
+        ]
+        rows[0]["V"] = "-1395"
+        with patch("app.services.google_motherbrain_live_missions.operation_clock_bounds",
+                   return_value=(time(20), time(5))) as bounds:
+            result = self._apply_arrivals(*rows, now=datetime(2026, 12, 16, 6, 45))
+            bounds.assert_called_once_with(self.operation)
+        self.assertEqual(result["applied_count"], 3)
+        for flight, minutes in [("UPS0673", 45), ("UPS0755", 6), ("UPS0853", -22)]:
+            mission = self._mission_by_flight(flight)
+            observed = mission.actual_block_in_datetime_utc or mission.eta_datetime_utc
+            self.assertEqual(observed.date(), date(2026, 12, 16))
+            self.assertEqual((observed - mission.planned_datetime_utc).total_seconds(), minutes * 60)
+
+    def test_repeat_import_repairs_bad_date_without_manual_entry_and_respects_override(self):
+        from types import SimpleNamespace
+        from app.services.neorain_overrides import edit_override
+
+        row = self._inbound(4, "673", "N410UP", planned="8/7 23:15",
+                            operational="8/7 0:00", status="ARRIVED")
+        from app.models.sort_timeline_settings import SortTimelineSettings, SortTimelineSortSetting
+        settings = SortTimelineSettings(gateway=self.gateway, gateway_code="RFD")
+        settings.sort_settings.append(SortTimelineSortSetting(
+            gateway=self.gateway, gateway_code="RFD", sort_name="night",
+            sort_window_start_local=time(20), sort_window_end_local=time(5),
+        ))
+        db.session.add(settings)
+        db.session.commit()
+        self.assertEqual(self._apply_arrivals(row)["applied_count"], 1)
+        mission = self._mission_by_flight("UPS0673")
+        self.assertEqual(mission.actual_block_in_datetime_utc, datetime(2026, 8, 8, 5))
+        mission.actual_block_in_datetime_utc = datetime(2026, 8, 7, 5)
+        db.session.commit()
+        self.assertEqual(self._apply_arrivals(row)["applied_count"], 1)
+        db.session.commit()
+        self.assertEqual(mission.actual_block_in_datetime_utc, datetime(2026, 8, 8, 5))
+        override, _ = edit_override(mission, self.operation, "block_in", "0003",
+                                    SimpleNamespace(id=1))
+        db.session.commit()
+        self.assertEqual(self._apply_arrivals(dict(row, U="8/7 0:12"))["applied_count"], 1)
+        db.session.commit()
+        self.assertEqual(mission.actual_block_in_datetime_utc, datetime(2026, 8, 8, 5, 3))
+        self.assertEqual(override.upstream["actual_block_in_datetime_utc"], "2026-08-08T05:12:00")
+
+    def test_local_clock_window_and_dated_input(self):
+        from app.services.google_motherbrain_live_missions import _parse_optional_live_datetime
+        self.operation.sort_date = date(2026, 12, 31)
+        self.operation.sort_name = "custom"
+        def local(value, start=20, end=5):
+            return _parse_optional_live_datetime(
+                value, self.operation, "Block-In", bounds=(time(start), time(end))
+            )[0]
+        self.assertEqual(local(time(0)), datetime(2027, 1, 1))
+        self.assertEqual(local("04:59"), datetime(2027, 1, 1, 4, 59))
+        self.assertEqual(local("12/31 0:12"), datetime(2027, 1, 1, 0, 12))
+        self.assertEqual(local("1/1 0:12"), datetime(2027, 1, 1, 0, 12))
+        self.assertEqual(local("12/31 5:00"), datetime(2026, 12, 31, 5))
+        self.assertEqual(local("12/31 20:00"), datetime(2026, 12, 31, 20))
+        self.assertEqual(local("08:00", 7, 15), datetime(2026, 12, 31, 8))
+        self.assertEqual(local("2026-12-31T06:12:00Z"), datetime(2026, 12, 31, 0, 12))
+        self.assertIsNone(local(""))
+
     def test_dash_live_datetime_is_treated_as_blank(self):
         result = self._apply_departures(
             self._outbound(
