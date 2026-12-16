@@ -3,8 +3,8 @@
 {% block content %}
 <section class="aa-workspace">
 {% include "auth/accounts/_nav.html" %}
-<header class="aa-profile-heading"><div><a class="aa-eyebrow" href="{{ url_for('auth.accounts_people') }}">PEOPLE / ACCOUNT {{ target_user.id }}</a><h2>{{ target_user.display_name }}</h2><p>{{ target_user.email }} · {{ account_type_labels[current_account_type] }}</p></div><span class="aa-state">{{ 'Deleted' if deletion else 'Active' if target_user.is_active else 'Inactive' }}</span></header>
-<nav class="aa-tabs" aria-label="Account profile">{% for tab,label in [('identity','Identity'),('access','Access & Roles'),('security','Security'),('history','History')] %}<a href="{{ url_for('auth.account_profile', user_id=target_user.id, tab=tab) }}" {% if tab == profile_tab %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+<header class="aa-profile-heading"><div><a class="aa-eyebrow" href="{{ url_for('auth.accounts_people', **people_args) }}">PEOPLE / ACCOUNT {{ target_user.id }}</a><h2>{{ target_user.display_name }}</h2><p>{{ target_user.email }} · {{ account_type_labels[current_account_type] }}</p></div><span class="aa-state">{{ 'Deleted' if deletion else 'Active' if target_user.is_active else 'Inactive' }}</span></header>
+<nav class="aa-tabs" aria-label="Account profile">{% for tab,label in [('identity','Identity'),('access','Access & Roles'),('security','Security'),('history','History')] %}<a href="{{ url_for('auth.account_profile', user_id=target_user.id, tab=tab, **people_args) }}" {% if tab == profile_tab %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
 {% if profile_tab == 'identity' %}
 {{ receipts('account-verification') }}{{ receipts('account-emergency-reset') }}
 <section class="aa-section"><h3>Identity</h3><p class="aa-muted">NeoApps account {{ target_user.id }} · {{ target_user.role|role_label }} on the platform</p>
