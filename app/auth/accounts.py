@@ -12,6 +12,7 @@ from app.auth import routes as legacy
 from app.extensions import db
 from app.models import AccountAccessDecision, AccountAccessRequest, AccountSecurityEvent, GatewayMembership, GatewayNodeRole, NeoNode, PortalAppAccess, User, FuelDriverIdentity, FuelVendorMembership
 from app.models.user import MANAGEMENT_LEVELS
+from app.neoaccounts.people import MINIMUM_ROLES, people_node_filter
 from app.services.account_foundation import AccountConflict
 from app.services.account_security import guard_node_change, lock_administration, platform_grandmaster, record_security_change
 from app.services.access_control import get_current_gateway
@@ -37,7 +38,10 @@ def _tabs(active, *, identity_error_count=None):
     from app.services.account_types import administrator
     choices = [("people", "People", "auth.accounts_people", legacy.USER_MANAGEMENT_VIEW_PERMISSION),
                ("requests", "Requests", "auth.accounts_requests", legacy.ACCESS_REQUESTS_VIEW_PERMISSION)]
-    rows = [(key, label, url_for(endpoint)) for key, label, endpoint, permission in choices if user_can(permission)]
+    people_args = {key: request.args[key] for key in ("q", "type", "app", "status", "node", "minimum_role", "page")
+                   if active == "people" and request.args.get(key)}
+    rows = [(key, label, url_for(endpoint, **(people_args if key == "people" else {})))
+            for key, label, endpoint, permission in choices if user_can(permission)]
     if administrator(current_user):
         from app.services.staffing_identity import actionable_identity_errors
         count = actionable_identity_errors().count() if identity_error_count is None else identity_error_count
@@ -46,7 +50,7 @@ def _tabs(active, *, identity_error_count=None):
         rows.append(("security", "Security & Permissions", url_for("auth.accounts_security")))
     if administrator(current_user):
         rows.append(("view-as", "View As", url_for("auth.view_as_index")))
-    return dict(workspace_tabs=rows, active_tab=active, browser_tab_title="Accounts & Access | NeoApps",
+    return dict(workspace_tabs=rows, active_tab=active, people_args=people_args, browser_tab_title="Accounts & Access | NeoApps",
         can_search_people=user_can(legacy.USER_MANAGEMENT_VIEW_PERMISSION))
 
 
@@ -66,7 +70,8 @@ def _decisions(attempts):
 @legacy.portal_permission_required(legacy.USER_MANAGEMENT_VIEW_PERMISSION)
 def accounts_people():
     from app.services.account_deletion import visible_accounts
-    query = User.query.filter(visible_accounts())
+    # Project vendor status once instead of lazy-loading a relationship per person.
+    query = User.query.add_columns(User.scorpion_vendor.has()).filter(visible_accounts())
     search = request.args.get("q", "").strip()[:160]
     state = request.args.get("status", "all")
     kind = request.args.get("type", "all")
@@ -90,17 +95,27 @@ def accounts_people():
         elif kind=='fuel_driver':query=query.filter(~(supervisor | legacy_supervisor))
     if app in {a["code"] for a in available_applications()}:
         query = query.filter(User.portal_app_accesses.any(app_code=app, status="approved", is_active=True))
+    gateway = get_current_gateway()
+    node, minimum_role = request.args.get("node", ""), request.args.get("minimum_role", "")
+    query, nodes, selected = people_node_filter(query, gateway, node=node, minimum_role=minimum_role)
     page = query.order_by(User.last_name.asc(), User.first_name.asc(), User.id.asc()).paginate(page=_page(), per_page=25, error_out=False)
-    users = page.items
+    users = [row[0] for row in page.items]
+    vendor_ids = {row[0].id for row in page.items if row[1]}
+    matches = {person.id: [(item.name, role) for item, role in zip(selected, roles) if role]
+               for person, _, *roles in page.items}
     grants = {}
     for access in PortalAppAccess.query.filter(PortalAppAccess.user_id.in_([u.id for u in users])).all():
         grants.setdefault(access.user_id, []).append(access)
-    ids=[u.id for u in users]
-    identities={r.user_id:r.account_type for r in FuelDriverIdentity.query.filter(FuelDriverIdentity.user_id.in_(ids)).all()}
-    legacy_supervisors={r.user_id for r in FuelVendorMembership.query.filter(FuelVendorMembership.user_id.in_(ids),FuelVendorMembership.ended_at.is_(None),FuelVendorMembership.is_supervisor.is_(True)).all()}
-    types={u.id:('vendor_supervisor' if identities.get(u.id)=='vendor_supervisor' or identities.get(u.id) is None and u.id in legacy_supervisors else 'fuel_driver') if u.scorpion_vendor else 'full' for u in users}
+    types = {user.id: "full" for user in users}
+    if vendor_ids:
+        supervisors = User.query.with_entities(User.id).filter(
+            User.id.in_(vendor_ids), supervisor | legacy_supervisor).all()
+        types.update(dict.fromkeys(vendor_ids, "fuel_driver"))
+        types.update({row.id: "vendor_supervisor" for row in supervisors})
     return render_template("auth/accounts/people.html", page=page, people=users, grants=grants,account_types=types,account_type_labels=TYPES,
         search=search, selected_status=state, selected_type=kind, selected_app=app,
+        nodes=nodes, gateway=gateway, minimum_roles=MINIMUM_ROLES, selected_node=node,
+        minimum_role=minimum_role, matching_roles=matches,
         applications=available_applications(), **_tabs("people"))
 
 

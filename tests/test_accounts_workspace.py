@@ -101,6 +101,113 @@ class AccountsWorkspaceTest(TestCase):
                 self.assertEqual(response.status_code, 302)
                 self.assertTrue("/accounts" in response.location)
 
+    def test_node_threshold_scope_and_effective_roles(self):
+        from app.models import AccountAuthorizationState, Gateway
+        from app.models.neoscorpion_vendor import NeoScorpionVendorAccount
+
+        rain = NeoNode.query.filter_by(code="rain").one()
+        membership = GatewayMembership.query.filter_by(user_id=self.target.id).one()
+        grant = GatewayNodeRole.query.filter_by(gateway_membership_id=membership.id, node_id=rain.id).one()
+        app = PortalAppAccess.query.filter_by(user_id=self.target.id, app_code="neogateway").one()
+        foreign = Gateway(code="OTHER", name="Other")
+        another = GatewayMembership(gateway=foreign, user_id=self.target.id, status="approved")
+        db.session.add(GatewayNodeRole(gateway_membership=another, node_id=rain.id, role="master"))
+        GatewayNodeRole.query.filter_by(gateway_membership_id=membership.id, node=NeoNode.query.filter_by(
+            code="sektor").one()).one().role = "master"
+        app.role = "master"
+        self.login(self.admin)
+
+        def results(params="node=rain&minimum_role=operator"):
+            db.session.commit()
+            response = self.client.get("/accounts?" + params)
+            self.assertEqual(response.status_code, 200)
+            return response.get_data(as_text=True).split('aria-label="People">')[-1]
+
+        email = self.target.email
+        self.assertNotIn(email, results("node=rain&minimum_role=operator&gateway=OTHER"))
+        self.assertIn("NeoRain · Watcher", results("node=rain"))
+        for role in ("operator", "simulator", "master", "grandmaster"):
+            grant.role = role
+            page = results()
+            self.assertIn(email, page)
+            self.assertIn("NeoRain · " + role.title(), page)
+            self.assertNotIn("NeoSektor ·", page)
+        grant.role = "master"
+        for record, key, invalid in ((self.target, "is_active", False), (app, "status", "pending"),
+                                     (app, "is_active", False), (membership, "status", "denied"),
+                                     (membership, "is_active", False), (grant, "is_active", False),
+                                     (rain, "is_active", False)):
+            previous = getattr(record, key)
+            setattr(record, key, invalid)
+            self.assertNotIn(email, results("node=rain"))
+            setattr(record, key, previous)
+        db.session.delete(app)
+        self.assertIn(email, results())  # approved membership fallback before cutover
+        receipt = AccountSecurityEvent(actor_user_id=self.admin.id, subject_user_id=self.admin.id,
+                                       action="scoped_authorization_activated", details={})
+        db.session.add(receipt)
+        db.session.flush()
+        db.session.add(AccountAuthorizationState(id=1, active=True, security_event_id=receipt.id,
+                                                 inventory_fingerprint="disposable"))
+        self.assertNotIn(email, results())
+        db.session.add(PortalAppAccess(user_id=self.target.id, app_code="neogateway", status="approved"))
+        self.target.role = "grandmaster"
+        self.assertIn("NeoRain · Grandmaster", results("node=rain&minimum_role=grandmaster"))
+        db.session.delete(grant)
+        self.assertNotIn(email, results())
+        self.assertIn(email, results("node=rain&minimum_role=watcher"))
+        db.session.add(NeoScorpionVendorAccount(user_id=self.target.id, gateway_id=membership.gateway_id,
+                                                invited_by_user_id=self.admin.id))
+        self.assertNotIn(email, results("node=rain"))
+        self.assertNotIn(email, results("minimum_role=watcher"))
+        self.assertIn(email, results("type=fuel_driver"))
+
+    def test_node_filter_combines_before_pagination_without_account_queries(self):
+        self.login(self.target)
+        self.assertNotEqual(self.client.get("/accounts?node=rain").status_code, 200)
+        self.login(self.admin)
+        gateway = ensure_default_gateway_and_nodes()
+        nodes = NeoNode.query.filter(NeoNode.code.in_(("rain", "sektor"))).all()
+        for i in range(31):
+            name = f"match-{i:02d}"
+            subject = User(username=name, first_name=name, password_hash="unused")
+            member = GatewayMembership(user=subject, gateway=gateway, status="approved")
+            db.session.add(PortalAppAccess(user=subject, app_code="neogateway", status="approved"))
+            for node in nodes:
+                db.session.add(GatewayNodeRole(gateway_membership=member, node=node,
+                                              role="watcher" if i < 5 else "operator"))
+        db.session.commit()
+        url = "/accounts?minimum_role=operator&q=match-&status=active&type=full&app=neogateway"
+
+        def read(path):
+            db.session.remove()
+            g.pop('_login_user', None)
+            statements = []
+            def record(_conn, _cursor, sql, *_args):
+                statements.append(sql)
+            event.listen(db.engine, "before_cursor_execute", record)
+            try:
+                page = self.client.get(path)
+                self.assertEqual(page.status_code, 200)
+            finally:
+                event.remove(db.engine, "before_cursor_execute", record)
+            self.assertTrue(all(sql.lstrip().upper().startswith("SELECT") for sql in statements))
+            return page.get_data(as_text=True), len(statements)
+
+        first, full_count = read(url)
+        last, single_count = read(url + "&page=2")
+        self.assertEqual(full_count, single_count)
+        self.assertIn("26 records · Page 1 of 2", first)
+        self.assertEqual(first.count('class="aa-person"'), 25)
+        self.assertEqual(last.count('class="aa-person"'), 1)
+        self.assertIn("match-30", last)
+        self.assertIn("NeoRain · Operator", last)
+        self.assertIn("NeoSektor · Operator", last)
+        self.assertIn("minimum_role=operator", first)
+        self.assertNotIn("match-04", first)
+        self.assertNotIn('class="aa-person"', read(url + "&node=missing")[0])
+        self.assertNotIn('class="aa-person"', read("/accounts?node=rain&minimum_role=unknown")[0])
+
     def test_read_only_profiles_preserve_missing_inherited_roles_and_write_nothing(self):
         access = PortalAppAccess.query.filter_by(user_id=self.target.id, app_code="neogateway").one()
         access.role = "simulator"
