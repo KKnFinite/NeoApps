@@ -232,7 +232,6 @@ body:has(.v11-app) > .shell > .content {
 .v11-board-scroll {
     min-width: 0;
     overflow-x: auto;
-    scrollbar-color: var(--v11-border-2) var(--v11-bg);
 }
 .v11-board-scroll:focus-visible { outline: 2px solid var(--v11-teal); outline-offset: 2px; }
 .v11-board-columns {

@@ -6,8 +6,8 @@
     {
       "file": "base.css",
       "scope": "shared",
-      "bytes": 74906,
-      "sha256": "20ca1b8170c9dd7991313943f58e8186767b15acea2a6c20b3284fb8495f0d78"
+      "bytes": 77282,
+      "sha256": "8711514890af70ef9d616fd5d7b07cad66943ae97b72a8d3a1edba1d56f95deb"
     },
     {
       "file": "01-neoermac.css",
@@ -18,8 +18,8 @@
     {
       "file": "02-shared.css",
       "scope": "shared",
-      "bytes": 47147,
-      "sha256": "d39450662548f46f3832d783290ef7db8389e25cc2c5c2882d209a705fc50281"
+      "bytes": 47120,
+      "sha256": "2cf37ce1c05761fd382dfccc386ba8800be2d8c618432d84c592f1c6498a095e"
     },
     {
       "file": "03-neoermac.css",
@@ -72,8 +72,8 @@
     {
       "file": "11-neoermac.css",
       "scope": "neoermac",
-      "bytes": 28170,
-      "sha256": "ea4456de59a5ac16456e7db764e6ccc82de1de695d852626725320914fcdafed"
+      "bytes": 28028,
+      "sha256": "14c4eea3c1b08b881177c51e931dec914709f8fd31e7babe5e750f1a7028a701"
     },
     {
       "file": "12-neosektor.css",
@@ -114,8 +114,8 @@
     {
       "file": "18-neostaffing.css",
       "scope": "neostaffing",
-      "bytes": 35938,
-      "sha256": "979dd63293b80311de4386dc6d512e90c64109b9b22e52b7eb2c18c6f8260bae"
+      "bytes": 35900,
+      "sha256": "4be4ac75a2bd87b37072df9a352aa089eaf2c5e5610755217b9568ca8ca2ca77"
     },
     {
       "file": "19-shared.css",
@@ -126,8 +126,8 @@
     {
       "file": "20-neostaffing.css",
       "scope": "neostaffing",
-      "bytes": 104041,
-      "sha256": "8f29d90944abce06d5c139daafd9f1541b9292af8716d8b007b4eb6bcab7fbaa"
+      "bytes": 104019,
+      "sha256": "d0d2ce2f7e661eed898ecdbdd929245e7f2da11e0ce536e50a3b02cc23247096"
     },
     {
       "file": "21-shared.css",
@@ -162,8 +162,8 @@
     {
       "file": "26-neoscorpion.css",
       "scope": "neoscorpion",
-      "bytes": 101260,
-      "sha256": "ef3841c1dfab4795a3d1329a9a5d2db77ff70faf306ba5ae2c9bbbd77585ad4f"
+      "bytes": 98817,
+      "sha256": "27bf8ccb03ed89db216c2a96bb52cdf811e5f008a6608c344c5c7305f67f2bf7"
     },
     {
       "file": "27-neosubzero.css",

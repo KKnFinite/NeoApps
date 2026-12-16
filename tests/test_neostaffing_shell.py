@@ -96,12 +96,17 @@ class StaffingShellTest(unittest.TestCase):
         ):
             with self.subTest(url=url):
                 html = self.client.get(url).get_data(as_text=True)
-                self.assertIn('neostaffing-side-filter', html)
+                self.assertIn('v11-sidebar neo-shared-sidebar', html)
+                self.assertIn('/css/base.css?', html)
+                self.assertIn('/css/neostaffing_v11.css?', html)
 
-        css = (Path(__file__).resolve().parents[1] / 'app/static/css/neostaffing_shell.css').read_text(encoding='utf-8')
-        self.assertIn('.neostaffing-side-filter::-webkit-scrollbar-track', css)
-        self.assertIn('.neostaffing-side-filter::-webkit-scrollbar-thumb', css)
-        self.assertIn('scrollbar-color:#36534f #081216', css)
+        root = Path(__file__).resolve().parents[1] / 'app/static/css'
+        css = (root / 'neostaffing_v11.css').read_text(encoding='utf-8')
+        self.assertRegex(css, r'\.v11-sidebar\s*\{[^}]*overflow: auto')
+        shared = (root / 'base.css').read_text(encoding='utf-8')
+        self.assertIn('--node-primary: var(--node-staffing-primary)', shared)
+        self.assertIn('::-webkit-scrollbar-track', shared)
+        self.assertIn('::-webkit-scrollbar-thumb', shared)
 
     def test_configuration_precedes_list_and_keeps_write_protection(self):
         html = self.client.get('/neostaffing/employee-records').get_data(as_text=True)

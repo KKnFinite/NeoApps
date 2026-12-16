@@ -940,7 +940,7 @@ body:has(.neostaffing-vacation-console) { overflow-x:clip; }
 .neostaffing-vacation-tabs { display:flex; gap:3px; padding:7px 0; }
 .neostaffing-vacation-tabs a { padding:6px 10px; border:1px solid #224a52; border-radius:4px; color:#89aaad; font-size:.66rem; font-weight:900; text-decoration:none; }
 .neostaffing-vacation-tabs a[aria-current="page"] { border-color:#45a8a6; background:#123b40; color:#e4faf8; }
-.neostaffing-vacation-context-nav { display:flex; gap:3px; overflow-x:auto; padding:0 0 6px; scrollbar-width:thin; }
+.neostaffing-vacation-context-nav { display:flex; gap:3px; overflow-x:auto; padding:0 0 6px; }
 .neostaffing-vacation-context-nav a { flex:0 0 auto; padding:4px 7px; border:1px solid #213f46; color:#77989c; font-size:.56rem; font-weight:900; text-decoration:none; }
 .neostaffing-vacation-context-nav a.is-primary { border-color:#45a8a6; background:#12363b; color:#d9f4f1; }
 .neostaffing-vacation-management-list { display:grid; gap:7px; }

@@ -402,7 +402,9 @@ html {
     --node-highlight-rgb: var(--node-apps-highlight-rgb);
 }
 
+:root:has(> .blueprint-neomotherbrain),
 .blueprint-neomotherbrain,
+:root:has(> .blueprint-auth.motherbrain-fixed-header),
 .blueprint-auth.motherbrain-fixed-header {
     --node-primary: var(--node-motherbrain-primary);
     --node-secondary: var(--node-motherbrain-secondary);
@@ -412,6 +414,7 @@ html {
     --node-highlight-rgb: var(--node-motherbrain-highlight-rgb);
 }
 
+:root:has(> .blueprint-neoermac),
 .blueprint-neoermac {
     --node-primary: var(--node-ermac-primary);
     --node-secondary: var(--node-ermac-secondary);
@@ -421,6 +424,7 @@ html {
     --node-highlight-rgb: var(--node-ermac-highlight-rgb);
 }
 
+:root:has(> .blueprint-neosektor),
 .blueprint-neosektor {
     --node-primary: var(--node-sektor-primary);
     --node-secondary: var(--node-sektor-secondary);
@@ -430,7 +434,9 @@ html {
     --node-highlight-rgb: var(--node-sektor-highlight-rgb);
 }
 
+:root:has(> .blueprint-neoscorpion),
 .blueprint-neoscorpion,
+:root:has(> .blueprint-scorpion_vendor.operational-shell-page),
 .blueprint-scorpion_vendor.operational-shell-page {
     --node-primary: var(--node-scorpion-primary);
     --node-secondary: var(--node-scorpion-secondary);
@@ -440,6 +446,7 @@ html {
     --node-highlight-rgb: var(--node-scorpion-highlight-rgb);
 }
 
+:root:has(> .blueprint-neoreptile),
 .blueprint-neoreptile {
     --node-primary: var(--node-reptile-primary);
     --node-secondary: var(--node-reptile-secondary);
@@ -449,6 +456,7 @@ html {
     --node-highlight-rgb: var(--node-reptile-highlight-rgb);
 }
 
+:root:has(> .blueprint-neosubzero),
 .blueprint-neosubzero {
     --node-primary: var(--node-subzero-primary);
     --node-secondary: var(--node-subzero-secondary);
@@ -458,6 +466,7 @@ html {
     --node-highlight-rgb: var(--node-subzero-highlight-rgb);
 }
 
+:root:has(> .blueprint-neorain),
 .blueprint-neorain {
     --node-primary: var(--node-rain-primary);
     --node-secondary: var(--node-rain-secondary);
@@ -467,6 +476,7 @@ html {
     --node-highlight-rgb: var(--node-rain-highlight-rgb);
 }
 
+:root:has(> .blueprint-neoraiden),
 .blueprint-neoraiden,
 .node-raiden,
 .gateway-node-raiden {
@@ -478,6 +488,7 @@ html {
     --node-highlight-rgb: var(--node-raiden-primary-rgb);
 }
 
+:root:has(> .blueprint-neostaffing),
 .blueprint-neostaffing {
     --node-primary: var(--node-staffing-primary);
     --node-secondary: var(--node-staffing-secondary);
@@ -487,6 +498,7 @@ html {
     --node-highlight-rgb: var(--node-staffing-highlight-rgb);
 }
 
+:root:has(> .rfd-hub-page),
 .rfd-hub-page {
     --node-primary: var(--node-gateway-primary);
     --node-secondary: var(--node-gateway-secondary);
@@ -494,6 +506,52 @@ html {
     --node-rgb: var(--node-gateway-primary-rgb);
     --node-secondary-rgb: var(--node-gateway-secondary-rgb);
     --node-highlight-rgb: var(--node-gateway-highlight-rgb);
+}
+
+/* The viewport can take scrollbar styles from html or body. Mirror the active
+   palette above and switch both sources together when a workspace changes theme. */
+@media not (forced-colors: active) {
+    :root, body, [data-theme], [data-ucc-tv-theme] {
+        --scroll-accent: var(--node-primary, var(--node-apps-primary));
+        --scroll-track: color-mix(in srgb, var(--scroll-accent) 15%, var(--panel));
+        --scroll-thumb: color-mix(in srgb, var(--scroll-accent) 68%, var(--neo-bright-silver));
+        --scroll-highlight: color-mix(in srgb, var(--scroll-accent) 44%, var(--neo-bright-silver));
+    }
+
+    :is(:root, body):has(.raiden[data-theme="light"], .ucc-tv-wallboard[data-ucc-tv-theme="light"]),
+    [data-theme="light"], [data-ucc-tv-theme="light"] {
+        --scroll-track: color-mix(in srgb, var(--scroll-accent) 23%, var(--neo-bright-silver));
+        --scroll-thumb: color-mix(in srgb, var(--scroll-accent) 45%, var(--bg));
+        --scroll-highlight: color-mix(in srgb, var(--scroll-accent) 55%, var(--bg));
+    }
+
+    /* Non-auto standard properties override the pseudo-elements in Chromium. */
+    @supports not selector(::-webkit-scrollbar) {
+        * {
+            scrollbar-width: thin;
+            scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+        }
+    }
+
+    ::-webkit-scrollbar {
+        width: 9px;
+        height: 9px;
+        background: var(--scroll-track);
+    }
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner {
+        background: var(--scroll-track);
+    }
+    ::-webkit-scrollbar-button { display: none; }
+    ::-webkit-scrollbar-thumb {
+        min-width: 28px;
+        min-height: 28px;
+        border: 1px solid var(--scroll-track);
+        border-radius: 9px;
+        background: var(--scroll-thumb);
+    }
+    ::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active {
+        background: var(--scroll-highlight);
+    }
 }
 
 .rfd-hub-page .shell {

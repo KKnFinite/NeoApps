@@ -539,7 +539,6 @@ body:has(.neostaffing-operational-attendance) { overflow-x: clip; }
     min-width: 0;
     min-height: 0;
     overflow: auto;
-    scrollbar-color: #3d827c #091417;
 }
 .neostaffing-org-tree-scroll { padding: 8px 12px 18px; }
 .neostaffing-org-tree-list {

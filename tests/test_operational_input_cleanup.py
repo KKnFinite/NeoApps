@@ -3,14 +3,21 @@ from pathlib import Path
 import re
 
 
-def test_staffing_sidebar_keeps_scroll_with_dark_track_and_thumb():
-    css = Path('app/static/css/neostaffing_shell.css').read_text(encoding='utf-8')
-    rule = re.search(r'body\.blueprint-neostaffing \.operational-desktop-sidebar \{([^}]+)', css)[1]
-    assert 'overflow-y:auto' in rule
-    assert 'scrollbar-width:thin' in rule
-    assert 'scrollbar-color:#36534f #0a161c' in rule
-    assert '.operational-desktop-sidebar::-webkit-scrollbar-track { background:#0a161c;' in css
-    assert '.operational-desktop-sidebar::-webkit-scrollbar-thumb { background:#36534f;' in css
+def test_sidebar_scrolling_uses_the_shared_palette():
+    root = Path('app/static/css')
+    shell = (root / 'operational_node_shell.css').read_text(encoding='utf-8')
+    rule = re.search(r'\.operational-sidebar-primary \{([^}]+)', shell)[1]
+    assert 'overflow-y: auto' in rule
+    assert 'overflow-x: hidden' in rule
+    shared = (root / 'base.css').read_text(encoding='utf-8')
+    assert 'scrollbar-color: var(--scroll-thumb) var(--scroll-track)' in shared
+    assert 'scrollbar-width: thin' in shared
+    assert '@media not (forced-colors: active)' in shared
+    assert '::-webkit-scrollbar-thumb:hover' in shared
+    assert '::-webkit-scrollbar-thumb:active' in shared
+    for file in root.glob('*.css'):
+        if file.name != 'base.css':
+            assert not re.search(r'::-webkit-scrollbar|scrollbar-(width|color):', file.read_text(encoding='utf-8')), file
 
 
 def test_node_clock_inputs_keep_numeric_text_entry_and_minute_display():
