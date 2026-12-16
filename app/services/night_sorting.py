@@ -22,6 +22,41 @@ def sort_datetime_for_local_time(sort_date, sort_name, time_value):
     return local_datetime
 
 
+def operation_clock_bounds(operation):
+    """Use physical Sort hours only, never planning or polling hours."""
+    from app.services.gateway_matrix import _sort_timeline_sort_setting
+    from app.services.operation_lifecycle import resolved_operational_sort_setting
+
+    gateway = operation.gateway
+    if gateway is None:
+        return None, None
+    setting = resolved_operational_sort_setting(gateway, operation.sort_name)
+    if setting is None:
+        setting = _sort_timeline_sort_setting(gateway, operation.sort_name)
+    if setting is None:
+        return None, None
+    return setting.sort_window_start_local, setting.sort_window_end_local
+
+
+def operation_local_datetime(operation, clock, *, bounds=None, supplied=None):
+    """Resolve a local clock before UTC conversion. A dated feed can stamp
+    the Sort date on both sides of midnight. Only repair that specific day.
+    """
+    day = operation.sort_date
+    if supplied is not None and supplied.date() != day:
+        return supplied
+    start, end = bounds if bounds is not None else operation_clock_bounds(operation)
+    if start and end and start != end:
+        if start > end and clock < end:
+            return datetime.combine(day + timedelta(days=1), clock)
+        if start <= clock < end or (start > end and clock >= start):
+            return datetime.combine(day, clock)
+    # Outside the configured span, keep dated input and legacy clock policy.
+    if supplied is not None:
+        return supplied
+    return sort_datetime_for_local_time(day, operation.sort_name, clock)
+
+
 def mission_board_sort_key(mission):
     return (
         mission.mission_type or "",

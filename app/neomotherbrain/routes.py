@@ -111,7 +111,7 @@ from app.services.gateway_matrix import (
 from app.services.night_sorting import (
     master_schedule_sort_key,
     mission_board_sort_key,
-    sort_datetime_for_local_time,
+    operation_local_datetime,
 )
 from app.services.permission_rules import permission_access, preload_permission_rules, user_can
 from app.services.parking_plan import (
@@ -6032,11 +6032,7 @@ def _apply_mission_form(mission, operation, form):
             raise FormFieldError(field, f"{label} is required.")
 
     planned_time_local = _parse_time(form["planned_time_local"], "Planned time", field="planned_time_local")
-    planned_datetime_local = sort_datetime_for_local_time(
-        operation.sort_date,
-        operation.sort_name,
-        planned_time_local,
-    )
+    planned_datetime_local = operation_local_datetime(operation, planned_time_local)
 
     mission.sort_date_operation = operation
     mission.sort_date = operation.sort_date
