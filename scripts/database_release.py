@@ -133,19 +133,24 @@ def verify():
         conn.close()
 
 
-def verify_bootstrap_inputs(connection, app, *, for_update):
+def verify_bootstrap_inputs(connection, app, *, lock=False):
     from app.models import Gateway, User
-    from sqlalchemy import select
+    from sqlalchemy import select, true
 
-    # Project only retained columns. A full current model might require this upgrade.
-    gateway = select(Gateway.name).filter_by(code=app.config["DEFAULT_GATEWAY_CODE"])
-    admin = select(User.username, User.email).filter_by(
-        username=os.environ["BOOTSTRAP_ADMIN_USERNAME"], email=os.environ["BOOTSTRAP_ADMIN_EMAIL"],
-        is_active=True, role="grandmaster")
-    if for_update:
-        gateway, admin = gateway.with_for_update(), admin.with_for_update()
-    app.config["DEFAULT_GATEWAY_NAME"] = connection.execute(gateway).scalar_one()
-    return connection.execute(admin).one()
+    # Only retained columns are available before an upgrade. Read both identities
+    # from one snapshot. A pin is the row identity AND its bootstrap attributes.
+    query = (select(Gateway.id.label("gateway_id"), Gateway.code, Gateway.name, Gateway.is_active,
+                    User.id.label("admin_id"), User.username, User.email)
+             .select_from(Gateway).join(User, true())
+             .where(Gateway.code == app.config["DEFAULT_GATEWAY_CODE"],
+                    User.username == os.environ["BOOTSTRAP_ADMIN_USERNAME"],
+                    User.email == os.environ["BOOTSTRAP_ADMIN_EMAIL"],
+                    User.is_active.is_(True), User.role == "grandmaster"))
+    if lock:
+        # Stabilize both rows through commit. An operator already writing wins:
+        # abort this release rather than queue behind them holding another lock.
+        query = query.with_for_update(read=True, nowait=True)
+    return connection.execute(query).one()
 
 
 def migrate_existing(connection, app):
@@ -163,8 +168,16 @@ def migrate_existing(connection, app):
     event.listen(connection, "commit", premature_end)
     event.listen(connection, "rollback", premature_end)
     try:
-        user = verify_bootstrap_inputs(connection, app, for_update=True)
-        _bootstrap_database_once(app, user.username, user.email, None, False)
+        retained = verify_bootstrap_inputs(connection, app)
+        # Existing installations own the Gateway name. Never reapply an earlier
+        # name over an edit made while schema reflection was in progress.
+        saved_name = app.config.pop("DEFAULT_GATEWAY_NAME", None)
+        try:
+            _bootstrap_database_once(app, retained.username, retained.email, None, False, retained=retained)
+        finally:
+            if saved_name is not None:
+                app.config["DEFAULT_GATEWAY_NAME"] = saved_name
+        return retained
     finally:
         try:
             db.session.remove()
@@ -195,9 +208,9 @@ def apply(sha, digest, app):
         changed = not previous or previous.digest != digest
         migrate_schema = changed and not (previous and runtime_change_only(previous, sha))
         if migrate_schema:
-            migrate_existing(connection, app)
+            retained = migrate_existing(connection, app)
         elif changed:
-            verify_bootstrap_inputs(connection, app, for_update=False)
+            verify_bootstrap_inputs(connection, app)
         if changed:
             # Normal releases never install or activate the pilot. For an already
             # commissioned policy, reconcile only the reviewed manifest.
@@ -213,6 +226,11 @@ def apply(sha, digest, app):
                         configure_login(connection, schema, archive, PILOT_ARCHIVE, {}, apply=True)
                     # Recheck both effective manifests even for reviewed Python-only changes.
                     prepare(connection, writer, archive, group)
+        # No operational row lock across schema/seed work or role verification.
+        # A change of binding (including replacement with a new ID) rolls all of
+        # that work back. Keep ONLY the receipt and commit after the final check.
+        if migrate_schema and verify_bootstrap_inputs(connection, app, lock=True) != retained:
+            raise ValueError("Bootstrap identity changed during synchronization")
         connection.execute(text(f"INSERT INTO {LEDGER} (sha,digest,migrated) VALUES (:sha,:digest,:changed)"),
                            dict(sha=sha, digest=digest, changed=migrate_schema))
     return "bootstrap verified" if migrate_schema else "schema reused"

@@ -48,8 +48,26 @@ def bootstrap_database(app=None):
         )
 
 
-def _bootstrap_database_once(app, username, email, password, used_fallback):
+def _create_application_tables():
+    """Batch the existing-table check on the isolated PostgreSQL release connection."""
+    from sqlalchemy import inspect
+    from sqlalchemy.engine import Connection
+
+    bind = db.engine
+    if (isinstance(bind, Connection) and bind.dialect.name == "postgresql"
+            and set(db.metadatas) == {None}
+            and all(table.schema is None for table in db.metadata.tables.values())):
+        existing = set(inspect(bind).get_table_names())
+        if existing.issuperset(db.metadata.tables):
+            # An empty creation list still runs metadata events, including the
+            # recovery guards. Missing tables use the complete dependency order.
+            db.metadata.create_all(bind=bind, tables=[])
+            return
     db.create_all()
+
+
+def _bootstrap_database_once(app, username, email, password, used_fallback, *, retained=None):
+    _create_application_tables()
     sync_database_schema(app)
     from app.services.account_foundation_schema import ensure_account_history_guards
 
@@ -64,6 +82,10 @@ def _bootstrap_database_once(app, username, email, password, used_fallback):
 
         verify_neosubzero_schema_contract(db.session.connection())
     gateway = ensure_default_gateway_and_nodes()
+    if retained is not None and (
+        gateway.id, gateway.code, gateway.name, gateway.is_active
+    ) != (retained.gateway_id, retained.code, retained.name, retained.is_active):
+        raise ValueError("Bootstrap Gateway changed during synchronization")
     prior_subzero_minimums = neosubzero_management_minimums()
     ensure_default_permission_rules(bootstrap=True)
     subzero_minimums = neosubzero_management_minimums()
@@ -79,6 +101,11 @@ def _bootstrap_database_once(app, username, email, password, used_fallback):
     backfill_retained_attendance(current_gateway_local_datetime(gateway).date())
 
     user, created_user = _find_or_create_bootstrap_user(username, email)
+    if retained is not None and (
+        created_user or user.id != retained.admin_id or user.username != retained.username
+        or user.email != retained.email or not user.is_active or user.role != "grandmaster"
+    ):
+        raise ValueError("Bootstrap administrator changed during synchronization")
     if created_user:
         user.username = username
         user.email = email
