@@ -30,7 +30,7 @@ from app.services.neorain_performance import (
     completed_variance_minutes, flight_lateness_comparison as _flight_performance,
 )
 from app.services.neoscorpion_fueling_status import STAGE_COLORS
-from app.services.neosektor_live_counts import native_uld_summary
+from app.services.neosektor_live_counts import native_uld_summary, _wave_driver_display_state
 from app.services.permission_rules import user_can
 from app.services.neosubzero_evidence import SHARED_TAIL_REVIEW, normalized_tail
 from app.services.neosubzero_radio import radio_pending
@@ -192,6 +192,21 @@ def postgres_board_versions(gateway, operation, access):
     return tuple(map(str, versions)), active_precipitation, google_ramp_staffing.projection(operation, authorized=authorized)
 
 
+def _routing_labels(uld, arrivals):
+    """Apply Sektor's Block-In and ALL IN gates using the loaded board rows."""
+    if not uld or not uld.get("directions"):
+        return []
+    arrived = {"first" if m.wave in ("1", "1st Wave") else "second" for m in arrivals
+               if m.wave in ("1", "1st Wave", "2", "2nd Wave")
+               and m.actual_block_in_datetime_utc is not None}
+    labels = []
+    for key, wave in zip(("first", "second"), uld["waves"]):
+        left = wave["arrive"]
+        state = _wave_driver_display_state(key, 0 if left == "ALL IN" else left, arrived)
+        labels.append({"not_arrived": "WAIT", "all_in": "ALL IN"}.get(state, uld["directions"][key].upper()))
+    return labels
+
+
 def snapshot(user, gateway, operation, *, sources=None, weather=None, ramp_staffing=None):
     if operation is not None and (operation.gateway_code != gateway.code or operation.gateway_id not in (None, gateway.id)):
         raise ValueError("Sort does not belong to the selected gateway.")
@@ -231,6 +246,7 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None, ramp_staff
                  + (f" · Lane {lane}" if lane and lane != 1 else "")
         for tail, ramp, position, lane in parking if tail and position}
     inbound_missions = [m for m in missions if m.mission_type == "arrival"]
+    result["routing_labels"] = _routing_labels(uld, inbound_missions)
     departures = [m for m in missions if m.mission_type == "departure"]
     window = arrival_sort_window(gateway, operation)
     arrival_evidence, departure_evidence = [], []

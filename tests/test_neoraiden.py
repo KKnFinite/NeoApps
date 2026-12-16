@@ -629,6 +629,43 @@ class RaidenTest(unittest.TestCase):
         db.session.commit()
         self.assertEqual(label("FX202"), "GONE · CLEARED")
 
+    def test_uld_routing_uses_sektor_choices_and_wave_gates(self):
+        from types import SimpleNamespace
+        from app.neonodes.neoraiden.services import _routing_labels
+        from app.services.neosektor_live_counts import (
+            DRIVER_ROUTE_SECOND_WAVE_OVERRIDE_NAME, FILL_WEST_SHIFT,
+            NeoSektorDriverRouteSetting, NeoSektorOpenBayState, native_uld_summary,
+        )
+        from tests.neoraiden_fixtures import record_counts
+
+        op = seed_sort(self.gateway)
+        state = record_counts(self.gateway, op)
+        arrivals = [SimpleNamespace(wave=w, actual_block_in_datetime_utc=datetime(2026, 4, 13, 3))
+                    for w in ("1", "2nd Wave")]
+
+        def routes():
+            return native_uld_summary(self.gateway, op.sort_date, op.sort_name)
+
+        uld = routes()
+        self.assertEqual(_routing_labels(uld, []), ["WAIT", "WAIT"])
+        self.assertEqual(_routing_labels(uld, arrivals), ["WEST", "EAST"])
+        state.back_pickup_mask = 1 << FILL_WEST_SHIFT
+        db.session.commit()
+        self.assertEqual(_routing_labels(routes(), arrivals), ["WEST", "WEST"])
+        override = NeoSektorDriverRouteSetting(sort_state_id=state.id,
+            route_name=DRIVER_ROUTE_SECOND_WAVE_OVERRIDE_NAME, route_value="east", display_order=1)
+        db.session.add(override)
+        db.session.commit()
+        self.assertEqual(_routing_labels(routes(), arrivals), ["WEST", "EAST"])
+        override.route_value = "auto"
+        NeoSektorOpenBayState.query.filter_by(sort_state_id=state.id, side="WEST").one().open_count = 0
+        db.session.commit()
+        uld = routes()
+        self.assertEqual(_routing_labels(uld, arrivals), ["WEST", "EAST"])
+        uld["waves"][0]["arrive"] = "ALL IN"
+        self.assertEqual(_routing_labels(uld, arrivals), ["ALL IN", "EAST"])
+        self.assertEqual(_routing_labels(None, arrivals), [])
+
     def test_recorded_uld_projection_and_wave_lifecycle(self):
         from datetime import timedelta
         from app.models import NeoSektorOperationalSetting, NeoSektorBallmatWaveCount, NeoSektorWaveState

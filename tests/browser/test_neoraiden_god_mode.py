@@ -51,7 +51,7 @@ class GodModeBrowser(unittest.TestCase):
         expect(overview.get_by_role("table", name="CAN / ULD counts").locator("thead th")).to_have_text(
             ["Wave", "East", "West", "Left to arrive", "Left to unload"])
         expect(overview.locator(".rd-uld tbody th")).to_have_text(["1st", "2nd", "Openings"])
-        expect(overview.locator("tr[data-openings] td")).to_have_text(["2", "3", "", ""])
+        expect(overview.locator("tr[data-openings] td")).to_have_text(["2", "3", "1st: WAIT", "2nd: EAST"])
         performance = overview.locator(".rd-performance")
         expect(performance.get_by_role("columnheader", name="With Removed", exact=True)).to_have_count(2)
         expect(performance.locator("thead tr:last-child th")).to_have_text(["Late", "Min", "Avg", "W Rem"] * 2)
