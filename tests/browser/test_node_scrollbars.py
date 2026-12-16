@@ -49,13 +49,17 @@ class NodeScrollbarTest(unittest.TestCase):
             for value, primary, base in zip(pixel, accent, ImageColor.getrgb(surface)):
                 self.assertAlmostEqual(value, primary * proportion + base * (1 - proportion), delta=2)
 
+        # Raiden's theme lives inside the shell and must repaint the page rail too.
+        page.locator("section").evaluate("(el, node) => el.classList.toggle('raiden', node === 'raiden')", node)
         for theme in ("dark", "light"):
             page.locator("section").evaluate("(el, value) => el.dataset.theme = value", theme)
             page.mouse.move(280, 100)
             image = Image.open(BytesIO(page.screenshot())).convert("RGB")
             self.assertEqual(image.getpixel((165, 19)), image.getpixel((19, 165)))
-            if theme == "dark":
+            if theme == "dark" or node == "raiden":
                 self.assertEqual(image.getpixel((165, 19)), image.getpixel((405, 19)))
+                self.assertEqual(image.getpixel((165, 120)), image.getpixel((405, 180)))
+            if theme == "dark":
                 assert_mix(image.getpixel((165, 120)), .15, "#111114")
                 assert_mix(image.getpixel((165, 19)), .68, "#f4f7fb")
             else:

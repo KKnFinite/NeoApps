@@ -508,8 +508,8 @@ html {
     --node-highlight-rgb: var(--node-gateway-highlight-rgb);
 }
 
-/* Viewport scrollbars belong to html. Mirror the active body palette above
-   without adding application classes or layout rules to the root element. */
+/* The viewport can take scrollbar styles from html or body. Mirror the active
+   palette above and switch both sources together when a workspace changes theme. */
 @media not (forced-colors: active) {
     :root, body, [data-theme], [data-ucc-tv-theme] {
         --scroll-accent: var(--node-primary, var(--node-apps-primary));
@@ -518,7 +518,7 @@ html {
         --scroll-highlight: color-mix(in srgb, var(--scroll-accent) 44%, var(--neo-bright-silver));
     }
 
-    :root:has(.raiden[data-theme="light"], .ucc-tv-wallboard[data-ucc-tv-theme="light"]),
+    :is(:root, body):has(.raiden[data-theme="light"], .ucc-tv-wallboard[data-ucc-tv-theme="light"]),
     [data-theme="light"], [data-ucc-tv-theme="light"] {
         --scroll-track: color-mix(in srgb, var(--scroll-accent) 23%, var(--neo-bright-silver));
         --scroll-thumb: color-mix(in srgb, var(--scroll-accent) 45%, var(--bg));
