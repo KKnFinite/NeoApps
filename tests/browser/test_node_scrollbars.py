@@ -8,6 +8,25 @@ from playwright.sync_api import sync_playwright
 
 
 class NodeScrollbarTest(unittest.TestCase):
+    def test_touch_viewport_has_no_horizontal_pan(self):
+        css = Path("app/static/css/base.css").read_text(encoding="utf-8")
+        with sync_playwright() as pw:
+            for engine in (pw.chromium, pw.webkit):
+                with engine.launch() as browser:
+                    for width in (320, 375, 390, 430):
+                        with self.subTest(engine=engine.name, width=width):
+                            page = browser.new_page(viewport={"width": width, "height": 844},
+                                                    is_mobile=True, has_touch=True)
+                            page.set_content(f"""<!doctype html>
+                                <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+                                <style>{css}</style><body class="blueprint-neorain">
+                                <div style="width:100%;height:2400px"></div></body>""")
+                            page.evaluate("window.scrollTo(90, 150)")
+                            page.wait_for_function("scrollY === 150")
+                            self.assertEqual(page.evaluate("scrollX"), 0)
+                            self.assertEqual(page.evaluate("visualViewport.width"), width)
+                            page.close()
+
     def test_painted_palette_and_native_scrolling(self):
         css = Path("app/static/css/base.css").read_text(encoding="utf-8")
         with sync_playwright() as pw:
