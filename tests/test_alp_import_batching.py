@@ -111,6 +111,37 @@ class AlpAuthorityTest(unittest.TestCase):
         self.assertEqual(mission.actual_block_in_datetime_utc, actual)
         self.assertEqual(mission.eta_datetime_utc.minute, 58)
 
+    def test_midnight_google_correction_preserves_alp_until_actual_block_in(self):
+        from datetime import time
+        from unittest.mock import patch
+        from app.services.google_motherbrain_live_missions import apply_google_motherbrain_live_mission_batch
+
+        def imported(clock, status="DEP"):
+            row = dict(sheet_row=4, P="1387", Q="N468UP", R="MEM", T="8/10 23:30",
+                       U=f"8/10 0:{clock}", W=status)
+            with patch("app.services.google_motherbrain_live_missions.operation_clock_bounds",
+                       return_value=(time(21), time(5))):
+                result = apply_google_motherbrain_live_mission_batch(self.operation, "arrival", [row])
+            self.assertEqual(result["applied_count"], 1)
+            db.session.commit()
+            return SortDateMission.query.filter_by(flight_number="UPS1387").one()
+
+        def paste(minute):
+            line = f"11-AUG-2026\t1387\tMEM\tN468UP\tA1\tScheduled\t05:{minute}"
+            return alp_import.apply_alp_paste(self.operation, "arrival", line)["matched_rows"][0]
+
+        mission = imported("10")
+        self.assertEqual(mission.eta_datetime_utc, datetime(2026, 8, 11, 5, 10))
+        for minute in (15, 22):
+            paste(minute)
+            self.assertEqual(imported("12").id, mission.id)
+            self.assertEqual(mission.eta_source, "alp")
+            self.assertEqual(mission.eta_datetime_utc, datetime(2026, 8, 11, 5, minute))
+        imported("25", "ARRIVED")
+        self.assertFalse(paste(30)["time_changed"])
+        self.assertEqual(mission.actual_block_in_datetime_utc, datetime(2026, 8, 11, 5, 25))
+        self.assertEqual(mission.eta_datetime_utc, datetime(2026, 8, 11, 5, 22))
+
     def test_stale_google_writer_cannot_erase_a_committed_alp_estimate(self):
         from sqlalchemy.orm.attributes import set_committed_value
 
@@ -152,5 +183,8 @@ class AlpAuthorityTest(unittest.TestCase):
             metrics[count] = metric["SELECT"]
             # Initial match, refreshed locked match and existing authority-lock pass.
             self.assertEqual(sum("from sort_date_missions" in sql for sql in metric.select_sql), 3)
-            self.assertEqual(metric["SELECT"], 6)
+            # The PostgreSQL commit guard reads transaction marks once per batch.
+            guards = sum("current_setting('neoapps.ermac_writes'" in sql for sql in metric.select_sql)
+            self.assertEqual(guards, int(db.engine.dialect.name == "postgresql"))
+            self.assertEqual(metric["SELECT"] - guards, 6)
         self.assertEqual(len(set(metrics.values())), 1)
