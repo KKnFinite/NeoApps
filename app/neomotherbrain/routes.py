@@ -19,6 +19,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
+from app.services.arrival_eta import apply_arrival_eta
 from app.auth.decorators import gateway_node_required
 from app.auth.permissions import can_manage_system
 from app.extensions import db
@@ -5120,8 +5121,7 @@ def _create_or_update_mission_from_alp_planning_row(operation, row):
     if row.get("wave") in WAVES:
         existing.wave = row["wave"]
     if existing.mission_type == "arrival":
-        existing.eta_datetime_utc = row["utc_datetime"]
-        existing.eta_source = "alp"
+        apply_arrival_eta(existing, row["utc_datetime"], "alp")
     else:
         existing.actual_block_out_datetime_utc = row["utc_datetime"]
         existing.actual_block_out_source = "alp"
@@ -6055,12 +6055,15 @@ def _apply_mission_form(mission, operation, form):
     mission.assigned_tail_number = assigned_tail_number
     mission.tail_source = "manual" if assigned_tail_number else "unknown"
     mission.tail_updated_at = datetime.utcnow() if assigned_tail_number else None
-    mission.eta_datetime_utc = _parse_optional_datetime(
+    entered_eta = _parse_optional_datetime(
         form["eta_datetime_utc"],
         "ETA UTC",
         field="eta_datetime_utc",
     )
-    mission.eta_source = "manual" if mission.eta_datetime_utc else "unknown"
+    # Saving a different field must not turn an imported estimate into an override.
+    if mission_type != "arrival" or _format_datetime_local(entered_eta) != _format_datetime_local(mission.eta_datetime_utc):
+        mission.eta_datetime_utc = entered_eta
+        mission.eta_source = "manual" if entered_eta else "unknown"
     mission.actual_block_in_datetime_utc = _parse_optional_datetime(
         form["actual_block_in_datetime_utc"],
         "Actual block in UTC",

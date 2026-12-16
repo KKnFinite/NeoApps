@@ -11,6 +11,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
+from app.services.arrival_eta import apply_arrival_eta
 from app.extensions import db
 from app.services.operator_errors import safe_mutation_error
 from app.services.departure_progress import (
@@ -699,9 +700,7 @@ def _apply_inbound_state(
         return warnings
     if proposed_status in {"en_route", "on_ground"} and operational_utc is not None:
         link.google_eta_datetime_utc = operational_utc
-        if str(mission.eta_source or "").strip().lower() != "api":
-            mission.eta_datetime_utc = operational_utc
-            mission.eta_source = GOOGLE_MOTHERBRAIN_MISSION_SOURCE
+        apply_arrival_eta(mission, operational_utc, GOOGLE_MOTHERBRAIN_MISSION_SOURCE)
     elif proposed_status == "arrived" and operational_utc is not None:
         from app.services.neorain_overrides import observe_import
         if not observe_import(mission, 'block_in', {'actual_block_in_datetime_utc':operational_utc,

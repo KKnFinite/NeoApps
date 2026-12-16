@@ -6,6 +6,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+from app.services.arrival_eta import apply_arrival_eta
 from app.services.bounded_http import ExternalResponseError, read_json
 from app.services.mission_identity import flight_identity, superseded_flights, superseded_source
 from app.services.mission_removal import lock_removals, removed_flight
@@ -2042,8 +2043,7 @@ def apply_api_data_to_mission(mission, normalized, settings, now=None, *, operat
     mission.api_last_seen_at_utc = now_utc
 
     if mission.mission_type == "arrival" and normalized["revised_time_utc"]:
-        mission.eta_datetime_utc = normalized["revised_time_utc"]
-        mission.eta_source = "api"
+        apply_arrival_eta(mission, normalized["revised_time_utc"], "api")
 
     if normalized["tail_number"] and (
         not mission.assigned_tail_number

@@ -5,6 +5,7 @@ import re
 from sqlalchemy import event, inspect, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
+from app.services.arrival_eta import priority
 from app.extensions import db
 from app.models import NeoRainMissionOverride, NeoRainOverrideAudit, SortDateMission
 from app.services.time_display import format_local_hhmm
@@ -60,8 +61,26 @@ def protect_explicit_authority(session, _context, _instances):
     # Lock canonical missions first, then override rows, in stable order. A poll
     # that loaded old ORM state must observe a concurrently committed override.
     ids = sorted(missions)
-    locked = dict(session.execute(select(SortDateMission.id, SortDateMission.departure_status)
-        .where(SortDateMission.id.in_(ids)).order_by(SortDateMission.id).with_for_update()).all())
+    columns = [SortDateMission.id, SortDateMission.departure_status]
+    imports = {mid: m for mid, m in missions.items()
+               if m.mission_type == "arrival" and m.eta_source in ("alp", "api", "google_motherbrain")
+               and any(inspect(m).attrs[key].history.has_changes() for key in ("eta_source", "eta_datetime_utc"))}
+    if imports:
+        columns.extend([SortDateMission.eta_source, SortDateMission.eta_datetime_utc,
+                        SortDateMission.actual_block_in_datetime_utc])
+    locked = {}
+    for record in session.execute(select(*columns).where(SortDateMission.id.in_(ids))
+                                  .order_by(SortDateMission.id).with_for_update()):
+        locked[record.id] = record.departure_status
+        mission = imports.get(record.id)
+        if mission is None:
+            continue
+        # A concurrent ALP paste or operator correction may have won this lock.
+        if record.actual_block_in_datetime_utc is not None or (
+            record.eta_datetime_utc is not None and priority(record.eta_source) > priority(mission.eta_source)
+        ):
+            set_committed_value(mission, "eta_source", record.eta_source)
+            set_committed_value(mission, "eta_datetime_utc", record.eta_datetime_utc)
     rows = session.scalars(select(NeoRainMissionOverride)
         .where(NeoRainMissionOverride.sort_date_mission_id.in_(ids))
         .order_by(NeoRainMissionOverride.sort_date_mission_id, NeoRainMissionOverride.field)
