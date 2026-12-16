@@ -1,4 +1,5 @@
 """One-time legacy identity conversion, preserving work/tank/event primary keys."""
+from app.services.postgres_schema_guards import ensure_nullability, ensure_trigger
 from sqlalchemy import inspect, text
 
 
@@ -165,7 +166,7 @@ def _ensure_postgres_segment_guards(connection):
         return
     if connection.execute(text("SELECT 1 FROM neoscorpion_fuel_work_states WHERE visit_number IS NULL LIMIT 1")).scalar():
         raise RuntimeError("Physical visit identity is missing; review legacy schema before enabling writes.")
-    connection.execute(text("ALTER TABLE neoscorpion_fuel_work_states ALTER COLUMN visit_number SET NOT NULL"))
+    ensure_nullability(connection, "neoscorpion_fuel_work_states", "visit_number", nullable=False)
     connection.execute(text("""
         CREATE OR REPLACE FUNCTION neoscorpion_row_pending(stored_xid text) RETURNS boolean AS $$
         DECLARE current_id bigint; candidate bigint;
@@ -245,10 +246,8 @@ def _ensure_postgres_segment_guards(connection):
             RETURN NEW;
         END $$ LANGUAGE plpgsql
     """))
-    connection.execute(text("DROP TRIGGER IF EXISTS neoscorpion_work_visit_guard ON neoscorpion_fuel_work_states"))
-    connection.execute(text("CREATE TRIGGER neoscorpion_work_visit_guard BEFORE UPDATE OR DELETE ON neoscorpion_fuel_work_states FOR EACH ROW EXECUTE FUNCTION neoscorpion_work_visit_guard()"))
-    connection.execute(text("DROP TRIGGER IF EXISTS neoscorpion_tank_visit_guard ON neoscorpion_fuel_tank_states"))
-    connection.execute(text("CREATE TRIGGER neoscorpion_tank_visit_guard BEFORE INSERT OR UPDATE OR DELETE ON neoscorpion_fuel_tank_states FOR EACH ROW EXECUTE FUNCTION neoscorpion_tank_visit_guard()"))
+    ensure_trigger(connection, "CREATE TRIGGER neoscorpion_work_visit_guard BEFORE DELETE OR UPDATE ON neoscorpion_fuel_work_states FOR EACH ROW EXECUTE FUNCTION neoscorpion_work_visit_guard()")
+    ensure_trigger(connection, "CREATE TRIGGER neoscorpion_tank_visit_guard BEFORE INSERT OR DELETE OR UPDATE ON neoscorpion_fuel_tank_states FOR EACH ROW EXECUTE FUNCTION neoscorpion_tank_visit_guard()")
     connection.execute(text("""
         CREATE OR REPLACE FUNCTION neoscorpion_event_visit_seal() RETURNS trigger AS $$
         BEGIN
@@ -259,8 +258,7 @@ def _ensure_postgres_segment_guards(connection):
             RETURN NEW;
         END $$ LANGUAGE plpgsql
     """))
-    connection.execute(text("DROP TRIGGER IF EXISTS neoscorpion_event_visit_seal ON neoscorpion_fueling_events"))
-    connection.execute(text("CREATE TRIGGER neoscorpion_event_visit_seal AFTER INSERT ON neoscorpion_fueling_events FOR EACH ROW EXECUTE FUNCTION neoscorpion_event_visit_seal()"))
+    ensure_trigger(connection, "CREATE TRIGGER neoscorpion_event_visit_seal AFTER INSERT ON neoscorpion_fueling_events FOR EACH ROW EXECUTE FUNCTION neoscorpion_event_visit_seal()")
     connection.execute(text("""
         CREATE OR REPLACE FUNCTION neoscorpion_event_visit_guard() RETURNS trigger AS $$
         DECLARE segment record; stored_xid text;
@@ -294,8 +292,7 @@ def _ensure_postgres_segment_guards(connection):
             RETURN NEW;
         END $$ LANGUAGE plpgsql
     """))
-    connection.execute(text("DROP TRIGGER IF EXISTS neoscorpion_event_visit_guard ON neoscorpion_fueling_events"))
-    connection.execute(text("CREATE TRIGGER neoscorpion_event_visit_guard BEFORE INSERT OR UPDATE OR DELETE ON neoscorpion_fueling_events FOR EACH ROW EXECUTE FUNCTION neoscorpion_event_visit_guard()"))
+    ensure_trigger(connection, "CREATE TRIGGER neoscorpion_event_visit_guard BEFORE INSERT OR DELETE OR UPDATE ON neoscorpion_fueling_events FOR EACH ROW EXECUTE FUNCTION neoscorpion_event_visit_guard()")
     connection.execute(text("""
         CREATE OR REPLACE FUNCTION neoscorpion_event_tanks_guard() RETURNS trigger AS $$
         DECLARE owner integer; stored_xid text;
@@ -312,5 +309,4 @@ def _ensure_postgres_segment_guards(connection):
             RETURN NEW;
         END $$ LANGUAGE plpgsql
     """))
-    connection.execute(text("DROP TRIGGER IF EXISTS neoscorpion_event_tanks_guard ON neoscorpion_fueling_event_tank_snapshots"))
-    connection.execute(text("CREATE TRIGGER neoscorpion_event_tanks_guard BEFORE INSERT OR UPDATE OR DELETE ON neoscorpion_fueling_event_tank_snapshots FOR EACH ROW EXECUTE FUNCTION neoscorpion_event_tanks_guard()"))
+    ensure_trigger(connection, "CREATE TRIGGER neoscorpion_event_tanks_guard BEFORE INSERT OR DELETE OR UPDATE ON neoscorpion_fueling_event_tank_snapshots FOR EACH ROW EXECUTE FUNCTION neoscorpion_event_tanks_guard()")

@@ -115,9 +115,10 @@ def sync_staffing_employee_id_schema():
     if connection.dialect.name != "postgresql" or not inspect(connection).has_table("staffing_people"):
         return
     connection.execute(text("SET LOCAL lock_timeout = '5s'"))
-    # Serialize bootstrap attempts and block writers through audit + index DDL.
-    # Readers continue. This is deployment-only, not Bulk Change locking.
-    connection.execute(text("LOCK TABLE staffing_people IN SHARE ROW EXCLUSIVE MODE"))
+    # The verified, immediate unique index already serializes competing keys.
+    # Keep the blocking audit/index cutover only for installations without it.
+    if not connection.scalar(text("SELECT to_regclass(:name) IS NOT NULL"), {"name": INDEX_NAME}):
+        connection.execute(text("LOCK TABLE staffing_people IN SHARE ROW EXCLUSIVE MODE"))
     audit_employee_ids(connection)
     body = normalization_body()
     existing = connection.execute(text("""

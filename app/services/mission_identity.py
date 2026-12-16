@@ -1,5 +1,6 @@
 """One flight identity per canonical sort, across arrival and departure."""
 import re
+from app.services.postgres_schema_guards import ensure_trigger
 from sqlalchemy import select, text
 from app.extensions import db
 from app.models import SortDateMission, SortDateOperation
@@ -86,7 +87,6 @@ def sync_mission_identity_schema(connection):
         RETURN NEW;
       END $$
     """))
-    connection.execute(text("DROP TRIGGER IF EXISTS neo_mission_identity ON sort_date_missions"))
-    connection.execute(text("""CREATE TRIGGER neo_mission_identity
+    ensure_trigger(connection, """CREATE TRIGGER neo_mission_identity
       BEFORE INSERT OR UPDATE OF flight_number, sort_date_operation_id ON sort_date_missions
-      FOR EACH ROW EXECUTE FUNCTION neo_mission_identity_validate()"""))
+      FOR EACH ROW EXECUTE FUNCTION neo_mission_identity_validate()""")

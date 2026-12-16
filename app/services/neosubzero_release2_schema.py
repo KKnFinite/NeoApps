@@ -1,5 +1,6 @@
 """Nondestructive constraint relaxation; no operational backfill or cleanup."""
 import re
+from app.services.postgres_schema_guards import ensure_trigger
 from sqlalchemy import inspect, text
 from app.extensions import db
 
@@ -56,11 +57,11 @@ def sync_release2_schema():
                 connection.execute(text(f'ALTER TABLE {SPRAYS} ALTER COLUMN {name} DROP NOT NULL'))
         if not any(item['name']==PARENT_CHECK for item in inspect(connection).get_check_constraints(SPRAYS)):
             connection.execute(text(f'ALTER TABLE {SPRAYS} ADD CONSTRAINT {PARENT_CHECK} CHECK ({PARENT_RULE})'))
-        connection.execute(text(f'CREATE UNIQUE INDEX IF NOT EXISTS uq_neosubzero_spray_pretreat_pass_position ON {SPRAYS}(pretreat_state_id,pass_number,position_number)'))
+        if not inspect(connection).has_index(SPRAYS, "uq_neosubzero_spray_pretreat_pass_position"):
+            connection.execute(text(f'CREATE UNIQUE INDEX IF NOT EXISTS uq_neosubzero_spray_pretreat_pass_position ON {SPRAYS}(pretreat_state_id,pass_number,position_number)'))
         connection.execute(text('''CREATE OR REPLACE FUNCTION neosubzero_audit_immutable() RETURNS trigger AS $$
             BEGIN RAISE EXCEPTION 'SubZero audit evidence is append-only'; END; $$ LANGUAGE plpgsql'''))
-        connection.execute(text('DROP TRIGGER IF EXISTS neosubzero_audit_immutable ON neosubzero_audit_entries'))
-        connection.execute(text('CREATE TRIGGER neosubzero_audit_immutable BEFORE UPDATE OR DELETE ON neosubzero_audit_entries FOR EACH ROW EXECUTE FUNCTION neosubzero_audit_immutable()'))
+        ensure_trigger(connection, 'CREATE TRIGGER neosubzero_audit_immutable BEFORE DELETE OR UPDATE ON neosubzero_audit_entries FOR EACH ROW EXECUTE FUNCTION neosubzero_audit_immutable()')
     elif connection.dialect.name == 'sqlite':
         rebuild=[]
         if _legacy_unique(connection): rebuild.append(EVENTS)

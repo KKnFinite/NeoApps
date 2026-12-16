@@ -1,4 +1,5 @@
 """Additive, repeatable guards for permanent source evidence and import audit."""
+from app.services.postgres_schema_guards import ensure_trigger
 from sqlalchemy import inspect,text
 
 
@@ -7,8 +8,7 @@ def install(connection):
     if connection.dialect.name=='postgresql':
         connection.execute(text("""CREATE OR REPLACE FUNCTION frost_audit_immutable() RETURNS trigger AS $$
             BEGIN RAISE EXCEPTION 'FROST import audit is append-only'; END; $$ LANGUAGE plpgsql"""))
-        connection.execute(text('DROP TRIGGER IF EXISTS frost_audit_immutable ON frost_document_audits'))
-        connection.execute(text('CREATE TRIGGER frost_audit_immutable BEFORE UPDATE OR DELETE ON frost_document_audits FOR EACH ROW EXECUTE FUNCTION frost_audit_immutable()'))
+        ensure_trigger(connection, 'CREATE TRIGGER frost_audit_immutable BEFORE DELETE OR UPDATE ON frost_document_audits FOR EACH ROW EXECUTE FUNCTION frost_audit_immutable()')
     elif connection.dialect.name=='sqlite':
         for action in ('UPDATE','DELETE'):
             connection.execute(text(f"CREATE TRIGGER IF NOT EXISTS frost_audit_no_{action.lower()} BEFORE {action} ON frost_document_audits BEGIN SELECT RAISE(ABORT,'FROST import audit is append-only'); END"))
@@ -16,8 +16,7 @@ def install(connection):
     for table in ('frost_model_artifacts', 'frost_model_releases'):
         if not inspect(connection).has_table(table): continue
         if connection.dialect.name=='postgresql':
-            connection.execute(text(f'DROP TRIGGER IF EXISTS frost_model_immutable ON {table}'))
-            connection.execute(text(f'CREATE TRIGGER frost_model_immutable BEFORE UPDATE OR DELETE ON {table} FOR EACH ROW EXECUTE FUNCTION frost_audit_immutable()'))
+            ensure_trigger(connection, f'CREATE TRIGGER frost_model_immutable BEFORE DELETE OR UPDATE ON {table} FOR EACH ROW EXECUTE FUNCTION frost_audit_immutable()')
         else:
             for action in ('UPDATE','DELETE'):
                 connection.execute(text(f"CREATE TRIGGER IF NOT EXISTS {table}_no_{action.lower()} BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT,'FROST model history is append-only'); END"))
@@ -27,8 +26,7 @@ def install(connection):
                 BEGIN IF OLD.kind IN ('research_model','auto_capture','xchange_page','departure_revision','departure_link') AND OLD.status='ready'
                 THEN RAISE EXCEPTION 'Verified FROST research evidence is immutable'; END IF;
                 IF TG_OP='DELETE' THEN RETURN OLD; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql"""))
-            connection.execute(text('DROP TRIGGER IF EXISTS frost_research_receipt_immutable ON frost_history_tasks'))
-            connection.execute(text('CREATE TRIGGER frost_research_receipt_immutable BEFORE UPDATE OR DELETE ON frost_history_tasks FOR EACH ROW EXECUTE FUNCTION frost_research_receipt_immutable()'))
+            ensure_trigger(connection, 'CREATE TRIGGER frost_research_receipt_immutable BEFORE DELETE OR UPDATE ON frost_history_tasks FOR EACH ROW EXECUTE FUNCTION frost_research_receipt_immutable()')
         else:
             for action in ('UPDATE','DELETE'):
                 connection.execute(text(f'DROP TRIGGER IF EXISTS frost_research_receipt_no_{action.lower()}'))

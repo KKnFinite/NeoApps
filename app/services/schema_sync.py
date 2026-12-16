@@ -2,6 +2,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection
 
 from app.extensions import db
+from app.services.postgres_schema_guards import ensure_nullability, ensure_status_check
 from app.services.neorain_delay_info_schema import sync_neorain_delay_info_schema
 
 
@@ -707,7 +708,10 @@ def _sync_subzero_archive_indexes(table_names):
             if index.name in ('ix_subzero_archive_gateway_cursor', 'ix_subzero_archive_legacy_cursor'):
                 # SQLite reflection omits expression indexes; IF NOT EXISTS
                 # handles that and concurrent/repeated canonical bootstrap.
-                db.session.execute(CreateIndex(index, if_not_exists=True))
+                connection = db.session.connection()
+                if connection.dialect.name != "postgresql" or not inspect(connection).has_index(
+                        "sort_date_operations", index.name):
+                    db.session.execute(CreateIndex(index, if_not_exists=True))
 
 # One SubZero contract feeds both canonical dialect registries.
 from app.services.neosubzero_schema import NEOSUBZERO_OPTIONAL_COLUMNS
@@ -1224,92 +1228,18 @@ def _sync_sort_date_mission_status_constraints_postgres(table_names):
     if "sort_date_missions" not in table_names:
         return
 
-    db.session.execute(
-        text(
-            "ALTER TABLE sort_date_missions "
-            "ALTER COLUMN planned_datetime_local DROP NOT NULL"
-        )
-    )
-    db.session.execute(
-        text(
-            "ALTER TABLE sort_date_missions "
-            "ALTER COLUMN planned_datetime_utc DROP NOT NULL"
-        )
-    )
-
-    db.session.execute(
-        text(
-            "ALTER TABLE sort_date_missions "
-            "DROP CONSTRAINT IF EXISTS ck_sort_date_missions_mission_source"
-        )
-    )
-    db.session.execute(
-        text(
-            """
-            ALTER TABLE sort_date_missions
-            ADD CONSTRAINT ck_sort_date_missions_mission_source
-            CHECK (
-                mission_source IN (
-                    'master',
-                    'api',
-                    'manual',
-                    'google_motherbrain'
-                )
-            )
-            """
-        )
-    )
-
-    db.session.execute(
-        text(
-            "ALTER TABLE sort_date_missions "
-            "DROP CONSTRAINT IF EXISTS ck_sort_date_missions_arrival_status"
-        )
-    )
-    db.session.execute(
-        text(
-            """
-            ALTER TABLE sort_date_missions
-            ADD CONSTRAINT ck_sort_date_missions_arrival_status
-            CHECK (
-                arrival_status IS NULL OR arrival_status IN (
-                    'scheduled',
-                    'en_route',
-                    'on_ground',
-                    'arrived',
-                    'unloaded',
-                    'cancelled'
-                )
-            )
-            """
-        )
-    )
-    db.session.execute(
-        text(
-            "ALTER TABLE sort_date_missions "
-            "DROP CONSTRAINT IF EXISTS ck_sort_date_missions_departure_status"
-        )
-    )
-    db.session.execute(
-        text(
-            """
-            ALTER TABLE sort_date_missions
-            ADD CONSTRAINT ck_sort_date_missions_departure_status
-            CHECK (
-                departure_status IS NULL OR departure_status IN (
-                    'scheduled',
-                    'loading',
-                    'last_uld_enroute',
-                    'ramp_load_complete',
-                    'crew_load_complete',
-                    'blocked_out',
-                    'departed',
-                    'cancelled'
-                )
-            )
-            """
-        )
-    )
+    connection = db.session.connection()
+    for column in ("planned_datetime_local", "planned_datetime_utc"):
+        ensure_nullability(connection, "sort_date_missions", column, nullable=True)
+    ensure_status_check(connection, "sort_date_missions", "mission_source",
+                        ("master", "api", "manual", "google_motherbrain"))
+    ensure_status_check(connection, "sort_date_missions", "arrival_status",
+                        ("scheduled", "en_route", "on_ground", "arrived", "unloaded", "cancelled"),
+                        allow_null=True)
+    ensure_status_check(connection, "sort_date_missions", "departure_status",
+                        ("scheduled", "loading", "last_uld_enroute", "ramp_load_complete",
+                         "crew_load_complete", "blocked_out", "departed", "cancelled"),
+                        allow_null=True)
 
 
 def _sync_sort_date_tail_state_status_constraints_sqlite(inspector, table_names):
@@ -1389,29 +1319,8 @@ def _sync_sort_date_tail_state_status_constraints_postgres(table_names):
     if "sort_date_tail_states" not in table_names:
         return
 
-    db.session.execute(
-        text(
-            "ALTER TABLE sort_date_tail_states "
-            "DROP CONSTRAINT IF EXISTS ck_sort_date_tail_states_operational_status"
-        )
-    )
-    db.session.execute(
-        text(
-            """
-            ALTER TABLE sort_date_tail_states
-            ADD CONSTRAINT ck_sort_date_tail_states_operational_status
-            CHECK (
-                operational_status IN (
-                    'normal',
-                    'hot',
-                    'spare',
-                    'qt',
-                    'oos'
-                )
-            )
-            """
-        )
-    )
+    ensure_status_check(db.session.connection(), "sort_date_tail_states", "operational_status",
+                        ("normal", "hot", "spare", "qt", "oos"))
 
 
 def _sync_neoscorpion_fuel_audit_actions_sqlite(inspector, table_names):
@@ -1918,49 +1827,22 @@ def _sync_uld_request_unique_constraint_postgres(table_names):
     if "neoermac_uld_requests" not in table_names:
         return
 
-    db.session.execute(
-        text(
-            "ALTER TABLE neoermac_uld_requests "
-            "DROP CONSTRAINT IF EXISTS uq_neoermac_uld_requests_gateway_door"
-        )
-    )
-    db.session.execute(
-        text(
-            "ALTER TABLE neoermac_uld_requests "
-            "DROP CONSTRAINT IF EXISTS uq_neoermac_uld_requests_gateway_door_setup"
-        )
-    )
-    db.session.execute(
-        text(
-            "ALTER TABLE neoermac_uld_requests DROP CONSTRAINT IF EXISTS "
-            "uq_neoermac_uld_requests_gateway_operation_door_setup"
-        )
-    )
-    db.session.execute(
-        text(
-            """
-            DO $$
-            BEGIN
-                IF NOT EXISTS (
-                    SELECT 1
-                    FROM pg_constraint
-                    WHERE conname = 'uq_neoermac_uld_request_scope_requester'
-                ) THEN
-                    ALTER TABLE neoermac_uld_requests
-                    ADD CONSTRAINT uq_neoermac_uld_request_scope_requester
-                    UNIQUE (
-                        gateway_id,
-                        sort_date_operation_id,
-                        door,
-                        setup_needed,
-                        requested_by_user_id
-                    );
-                END IF;
-            END
-            $$;
-            """
-        )
-    )
+    connection = db.session.connection()
+    constraints = dict(connection.execute(text("""
+        SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint
+        WHERE conrelid='neoermac_uld_requests'::regclass AND contype='u'
+    """)).all())
+    for legacy in ("uq_neoermac_uld_requests_gateway_door",
+                   "uq_neoermac_uld_requests_gateway_door_setup",
+                   "uq_neoermac_uld_requests_gateway_operation_door_setup"):
+        if legacy in constraints:
+            connection.execute(text(f"ALTER TABLE neoermac_uld_requests DROP CONSTRAINT {legacy}"))
+    name = "uq_neoermac_uld_request_scope_requester"
+    definition = "UNIQUE (gateway_id, sort_date_operation_id, door, setup_needed, requested_by_user_id)"
+    if name not in constraints:
+        connection.execute(text(f"ALTER TABLE neoermac_uld_requests ADD CONSTRAINT {name} {definition}"))
+    elif constraints[name] != definition:
+        raise RuntimeError("Unexpected ULD request uniqueness definition. Review before upgrading.")
 
 
 def _create_missing_application_tables(existing_table_names):

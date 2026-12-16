@@ -138,15 +138,19 @@ def configure_login(connection, schema, role, grants, columns, *, apply=False,
 
     if apply:
         connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA {prefix} TO {principal}")
+        # Group only identical dispositions. Never use ALL TABLES or default privileges.
+        groups = {}
         for table, actions in grants.items():
             if actions:
-                connection.exec_driver_sql(
-                    f"GRANT {', '.join(sorted(actions))} ON {prefix}.{quote(table)} TO {principal}")
+                groups.setdefault(tuple(sorted(actions)), []).append(f"{prefix}.{quote(table)}")
+        for actions, tables in groups.items():
+            connection.exec_driver_sql(f"GRANT {', '.join(actions)} ON {', '.join(tables)} TO {principal}")
         for table, names in columns.items():
             fields = ", ".join(quote(name) for name in sorted(names))
             connection.exec_driver_sql(f"GRANT UPDATE ({fields}) ON {prefix}.{quote(table)} TO {principal}")
-        for sequence in sorted(sequences):
-            connection.exec_driver_sql(f"GRANT USAGE ON SEQUENCE {prefix}.{quote(sequence)} TO {principal}")
+        if sequences:
+            targets = ", ".join(f"{prefix}.{quote(seq)}" for seq in sorted(sequences))
+            connection.exec_driver_sql(f"GRANT USAGE ON SEQUENCE {targets} TO {principal}")
     if not connection.scalar(text("SELECT has_schema_privilege(:role,to_regnamespace(:schema),'USAGE')"), params):
         raise ValueError("Operational schema is inaccessible")
 
@@ -167,13 +171,18 @@ def configure_login(connection, schema, role, grants, columns, *, apply=False,
         if (actual != allowed or delegable or column_delegable
                 or (any_column and not (allowed or (privilege == "UPDATE" and table in columns)))):
             raise ValueError(f"Unexpected effective privilege on {table}: {privilege}")
-    for table, names in columns.items():
-        actual = set(connection.scalars(text("""
-            SELECT attname FROM pg_attribute WHERE attrelid=:table AND attnum>0 AND NOT attisdropped
-                AND has_column_privilege(:role, attrelid, attnum, 'UPDATE')
-        """), {"table": relations[table], "role": role}))
-        if actual != names:
-            raise ValueError("Unexpected column privileges on " + table)
+    if columns:
+        updates = {table: set() for table in columns}
+        for table, field in connection.execute(text("""
+            SELECT c.relname, a.attname FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
+            WHERE c.relnamespace=to_regnamespace(:schema) AND c.relname=ANY(:tables)
+              AND a.attnum>0 AND NOT a.attisdropped
+              AND has_column_privilege(:role, a.attrelid, a.attnum, 'UPDATE')
+        """), dict(params, tables=list(columns))):
+            updates[table].add(field)
+        for table, names in columns.items():
+            if table not in relations or updates[table] != names:
+                raise ValueError("Unexpected column privileges on " + table)
     for name, privilege, actual, delegable in connection.execute(text("""
         SELECT c.relname,p,has_sequence_privilege(:role,c.oid,p),
             has_sequence_privilege(:role,c.oid,p || ' WITH GRANT OPTION')

@@ -1702,8 +1702,18 @@ PERMISSION_RULE_ITEMS = (
 )
 
 
-def ensure_default_permission_rules():
+def ensure_default_permission_rules(*, bootstrap=False):
+    # During upgrades, avoid a round trip per already-current seed while DDL
+    # locks are held. Re-read missing, customized and legacy rules normally.
+    current = set()
+    if bootstrap:
+        keys = [key for key, _, _ in DEFAULT_PERMISSION_RULES]
+        current = set(db.session.query(
+            PermissionRule.permission_key, PermissionRule.minimum_role, PermissionRule.description
+        ).filter(PermissionRule.permission_key.in_(keys)).all())
     for permission_key, minimum_role, description in DEFAULT_PERMISSION_RULES:
+        if (permission_key, minimum_role, description) in current:
+            continue
         rule = get_permission_rule(permission_key)
         if not rule:
             db.session.add(
