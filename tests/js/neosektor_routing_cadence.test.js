@@ -9,7 +9,7 @@ function harness() {
     let now = 100000, id = 0, accepted = -Infinity, version = 'v1', watch;
     const timers = new Map(), requests = [], events = {};
     const listen = (name, fn) => (events[name] ||= []).push(fn);
-    const context = {URL, Date: {now: () => now}, document: {hidden: false,
+    const context = {URL, AbortController, Date: {now: () => now}, document: {hidden: false,
         querySelector: selector => selector === 'meta[name="physical-sort-windows"]'
             ? {content: JSON.stringify([[95000, 135000]])} : null,
         addEventListener: listen, removeEventListener() {}}, window: {
@@ -78,7 +78,7 @@ test('hints respect hidden/disabled screens and resume through the same controll
     h.controller.setEnabled(false); h.watch.setEnabled(false); h.change();
     await h.advance(6000); assert.equal(h.requests.length, 1);
     h.controller.setEnabled(true); h.watch.setEnabled(true);
-    h.context.document.hidden = true;
+    h.context.document.hidden = true; h.events.visibilitychange.forEach(fn => fn());
     await h.advance(6000); assert.equal(h.requests.length, 1);
     h.context.document.hidden = false;
     h.events.visibilitychange.forEach(fn => fn()); await settle();

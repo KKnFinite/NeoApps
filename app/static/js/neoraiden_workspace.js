@@ -215,8 +215,9 @@
     }
     function scheduleFit() {
         cancelAnimationFrame(resizeFrame);
-        if (tv) resizeFrame = requestAnimationFrame(fitTV);
+        if (tv && window.NeoLiveUpdates.displayed(root)) resizeFrame = requestAnimationFrame(fitTV);
     }
+    window.NeoLiveUpdates.watch(root, scheduleFit, {physical:false, local:true});
     async function changeMode() {
         if (entering) return;
         if (tv) { exitTV(); return; }

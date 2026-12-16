@@ -372,9 +372,9 @@
     };
 
     const queueSave = (delay = 450) => {
-        window.clearTimeout(saveTimer);
+        window.NeoPageActions.cancel(saveTimer);
         setStatus("SAVE PENDING...", "pending");
-        saveTimer = window.setTimeout(saveSettings, delay);
+        saveTimer = window.NeoPageActions.later(saveSettings, delay);
     };
 
     const updatePreviewMetrics = (payload) => {

@@ -17,6 +17,7 @@
     data-parking-revision="{{ parking_live_state.revision if operation else '' }}"
     data-can-edit="{{ '1' if operation and can_edit_parking_plan else '0' }}"
     data-live-interval-ms="{{ live_update_status.live_screen_refresh_interval_ms }}"
+    data-live-resume-at="{{ live_update_status.resume_at_ms|default('') if operation else '' }}"
     data-live-enabled="{{ '1' if operation and live_update_status.auto_refresh_enabled else '0' }}"
     data-live-reason="{{ live_update_status.reason if operation else 'outside_ops_window' }}"
     data-live-label="{{ live_update_status.live_status_label if operation else 'Live updates off - outside Ops window' }}"
@@ -684,5 +685,5 @@
     {% endif %}
 </section>
 
-<script src="{{ url_for('static', filename='js/parking_plan_live.js', v=config.STATIC_ASSET_VERSION ~ '-quiet-autosave-233') }}"></script>
+<script src="{{ url_for('static', filename='js/parking_plan_live.js', v=config.STATIC_ASSET_VERSION ~ '-quiet-autosave-233', visibility='293') }}"></script>
 {% endblock %}

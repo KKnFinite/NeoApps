@@ -146,12 +146,12 @@
     }
 
     function queue(row, delay = 0) {
-        clearTimeout(row.timer);
+        window.NeoPageActions.cancel(row.timer);
         row.timer = null;
         if (row.blocked) return;
         if (differs(draft(row), row.saved)) state(row, 'saving', 'Saving…');
         if (delay) {
-            row.timer = setTimeout(() => {
+            row.timer = window.NeoPageActions.later(() => {
                 row.timer = null;
                 saveRow(row);
             }, delay);

@@ -53,8 +53,8 @@
         applySide();
     });
 
-    const fetchBoard = async () => {
-        if (protectedInput()) return;
+    const fetchBoard = async cycle => {
+        if (protectedInput() || !window.NeoLiveUpdates.displayed(root)) return;
         if (initialStatus.snapshot_operation_id || currentStatus.snapshot_pilot) {
             const close = currentStatus.physical_sort_end_ms ?? initialStatus.physical_sort_end_ms;
             if (currentStatus.auto_refresh_enabled === false || !Number.isFinite(close)
@@ -65,11 +65,12 @@
         if (initialStatus.snapshot_operation_id) pollUrl.searchParams.set("snapshot_operation", initialStatus.snapshot_operation_id);
         pollUrl.searchParams.set("revision", currentRevision);
         const response = await (window.NeoLiveRevision?.fetch || fetch)(pollUrl, {
-            cache: "no-store",
+            signal: cycle?.signal, cache: "no-store",
             credentials: "same-origin",
             headers: {"Accept": "application/json"},
         });
         const payload = await response.json().catch(() => ({}));
+        if (!window.NeoLiveUpdates.displayed(root) || (cycle && !cycle.current())) return;
         if (payload.reload_required) {
             throw new Error(payload.error || "Reload Upcoming Pulls to resume live updates.");
         }
@@ -103,10 +104,10 @@
 
     let inFlight = null;
     let inFlightEpoch = null;
-    const poll = () => {
-        if (!initialStatus.snapshot_operation_id) return fetchBoard();
+    const poll = cycle => {
+        if (!initialStatus.snapshot_operation_id) return fetchBoard(cycle);
         if (!inFlight) {
-            inFlight = fetchBoard().finally(() => { inFlight = null; });
+            inFlight = fetchBoard(cycle).finally(() => { inFlight = null; });
             inFlightEpoch = epoch;
         }
         return inFlight;
@@ -124,7 +125,7 @@
     };
     // A committed edit still needs a fresh response if an older poll was running.
     const refreshAfterEdit = () => (inFlight && inFlightEpoch !== epoch
-        ? inFlight.then(poll, poll) : poll()).catch(() => {
+        ? inFlight.then(() => poll(), () => poll()) : poll()).catch(() => {
         const status = root.querySelector("[data-live-update-status]");
         if (status) status.textContent = "Refresh failed. Retrying…";
     });
@@ -210,11 +211,13 @@
     boardHost.addEventListener("focusout", event => {
         if (event.target.dataset.saving === "true") return;
         // Wait for focus to reach its next input before deciding to refresh.
-        setTimeout(refreshAfterEdit, 0);
+        setTimeout(() => {
+            if (window.NeoLiveUpdates.active(root) && currentStatus.auto_refresh_enabled !== false) refreshAfterEdit();
+        }, 0);
     });
     applySide();
 
-    controller = window.NeoLiveUpdates.create({
+    controller = window.NeoLiveUpdates.create({root,
         intervalMs: Number(root.dataset.refreshIntervalMs),
         statusElement: root.querySelector("[data-live-update-status]"),
         poll,

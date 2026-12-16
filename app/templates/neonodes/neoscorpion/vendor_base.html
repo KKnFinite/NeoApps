@@ -6,6 +6,10 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='css/interaction_states.css',v='feedback-191') }}">
 <script src="{{ url_for('static', filename='js/form_feedback.js', v='191-form-submitters') }}" defer></script>
 {% if view_as %}<link rel="stylesheet" href="{{ url_for('static',filename='css/accounts_view_as.css',v=config.STATIC_ASSET_VERSION) }}">{% endif %}
+{% if refresh_windows is defined and not view_as_fueler|default(false) %}
+<meta name="physical-sort-windows" content='{{ refresh_windows|tojson }}'>
+<script src="{{ url_for('static', filename='js/live_updates.js', v='views-293', visibility='293') }}"></script>
+{% endif %}
 {% block extra_head %}{% endblock %}</head>
 <body class="vendor-driver{% if view_as_fueler %} view-as-fueler blueprint-neoscorpion{% endif %}"><main{% block main_attributes %}{% endblock %}>
 {% if view_as %}{% include 'neoaccounts/_view_as_banner.html' %}{% endif %}

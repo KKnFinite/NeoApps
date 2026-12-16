@@ -534,6 +534,20 @@ class FlightApiImportTest(unittest.TestCase):
         self.assertEqual(status["next_eligible_time_utc"], datetime(2026, 6, 1, 19, 0))
         self.assertEqual(status["operation_id"], self.operation.id)
 
+    def test_auto_poll_requires_explicit_physical_edges_and_exports_an_exclusive_close(self):
+        at = datetime(2026, 6, 1, 19, tzinfo=timezone.utc)
+        for start, end in ((None, time(16)), (time(8), None), (time(8), time(8))):
+            with self.subTest(start=start, end=end):
+                self._configure_api_ready_sort(sort_start=start, sort_end=end)
+                self.assertEqual(flight_api_auto_poll_preflight(self.gateway, now=at)["poll_action"], "stop")
+                self.assertFalse(flight_api_auto_poll_status(self.gateway, operation=self.operation, now=at)["eligible"])
+        self._configure_api_ready_sort(sort_start=time(14), sort_end=time(15))
+        close = datetime(2026, 6, 1, 20, tzinfo=timezone.utc)
+        for status in (flight_api_auto_poll_preflight(self.gateway, now=at),
+                       flight_api_auto_poll_status(self.gateway, operation=self.operation, now=at)):
+            self.assertEqual(status["physical_sort_end_ms"], int(close.timestamp() * 1000))
+        self.assertEqual(flight_api_auto_poll_preflight(self.gateway, now=close)["poll_action"], "stop")
+
     def test_auto_poll_preflight_waits_until_exact_polling_window_start(self):
         self._configure_api_ready_sort()
 

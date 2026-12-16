@@ -152,8 +152,8 @@
     </main>
 </section>
 
-<script src="{{ url_for('static', filename='js/neosektor_ballmat_mobile.js', ballmat='sektor-feedback-191') }}"></script>
-<script src="{{ url_for('static', filename='js/neosektor_live.js', v=config.STATIC_ASSET_VERSION, live='quiet-save-233') }}"></script>
+<script src="{{ url_for('static', filename='js/neosektor_ballmat_mobile.js', ballmat='sektor-feedback-191', visibility='293') }}"></script>
+<script src="{{ url_for('static', filename='js/neosektor_live.js', v=config.STATIC_ASSET_VERSION, live='quiet-save-233', visibility='293') }}"></script>
 <script nonce="{{ csp_nonce() }}">
 (() => {
     const root = document.querySelector("[data-ballmat-operations]");
@@ -394,17 +394,18 @@
             refreshController = window.NeoLiveUpdates.create({
                 intervalMs: {{ state.refresh.live_screen_refresh_interval_ms }},
                 statusElement: document.querySelector("[data-live-update-status]"),
-                poll: refreshState,
+                root, poll: cycle => refreshState({cycle}),
             });
         }
         refreshController.setServerStatus(status);
     };
 
-    const refreshState = async ({manual = false} = {}) => {
+    const refreshState = async ({manual = false, cycle} = {}) => {
         // Keep mutation/revision snapshots local to this page's write lifecycle.
         const revisionAtRequest = currentRevision;
         const mutationEpochAtRequest = mutationEpoch;
         return window.NeoSektorLive.poll({
+            cycle,
             stateUrl, revision: revisionAtRequest, manual,
             errorMessage: "Ballmat refresh failed.",
             requestOptions: { cache: "no-store", credentials: "same-origin" },
@@ -458,12 +459,12 @@
     };
 
     const queueSave = () => {
-        window.clearTimeout(saveTimer);
-        saveTimer = window.setTimeout(saveSelectedSide, 1000);
+        window.NeoPageActions.cancel(saveTimer);
+        saveTimer = window.NeoPageActions.later(saveSelectedSide, 1000);
     };
 
     const flushSave = () => {
-        window.clearTimeout(saveTimer);
+        window.NeoPageActions.cancel(saveTimer);
         saveSelectedSide();
     };
 

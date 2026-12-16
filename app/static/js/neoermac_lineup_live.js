@@ -108,14 +108,15 @@
             });
         }
         form.querySelector('select[aria-invalid="true"]')?.focus();
-        const poll = async () => {
+        const poll = async cycle => {
             const ticket = order.beginPoll();
             const url = new URL(root.dataset.stateUrl, global.location.origin);
             if (config.refresh.snapshot_operation_id) url.searchParams.set("snapshot_operation", config.refresh.snapshot_operation_id);
             url.searchParams.set('revision', appliedRevision);
             if (commonVersion) url.searchParams.set('common', commonVersion);
-            const response = await (window.NeoLiveRevision?.fetch || fetch)(url, {cache: 'no-store', credentials: 'same-origin'});
+            const response = await (window.NeoLiveRevision?.fetch || fetch)(url, {signal: cycle?.signal, cache: 'no-store', credentials: 'same-origin'});
             const payload = await response.json();
+            if (cycle && !cycle.current()) return;
             if (!response.ok || !payload.ok) throw new Error('Building Lineup refresh failed.');
             if (order.latestPoll(ticket)) controller.setServerStatus(payload.refresh);
             if (!order.accepts(ticket)) return;
@@ -125,7 +126,7 @@
                 commonVersion = payload.common_version || '';
             }
         };
-        const controller = global.NeoLiveUpdates.create({intervalMs: config.refresh.live_screen_refresh_interval_ms, poll, continuousWhileVisible: true});
+        const controller = global.NeoLiveUpdates.create({root,intervalMs: config.refresh.live_screen_refresh_interval_ms, poll, continuousWhileVisible: true});
         controller.setServerStatus(config.refresh);
         return {poll, reconcile, get appliedRevision() { return appliedRevision; }, get observedRevision() { return observedRevision; }};
     }

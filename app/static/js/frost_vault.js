@@ -55,10 +55,11 @@
             }
             finally {saving=false;button.disabled=false;file.disabled=false;progress.hidden=true;form.removeAttribute('aria-busy');}
         });
-        if(window.NeoLiveUpdates){const controller=window.NeoLiveUpdates.create({intervalMs:10000,continuousWhileVisible:true,poll:async()=>{
-            const response=await fetch(root.dataset.statusUrl,{credentials:'same-origin',cache:'no-store'});
+        if(window.NeoLiveUpdates){const controller=window.NeoLiveUpdates.create({root,intervalMs:10000,continuousWhileVisible:true,poll:async cycle=>{
+            const response=await (window.NeoLiveRevision?.fetch || fetch)(root.dataset.statusUrl,{signal:cycle.signal,credentials:'same-origin',cache:'no-store'});
             if(!response.ok)throw new Error('FROST status refresh failed.');
             const result=await response.json();
+            if(!cycle.current())return;
             if(result.departure_correlation){
                 for(const el of root.querySelectorAll('[data-departure-field]')){
                     el.textContent=result.departure_correlation[el.dataset.departureField]??'Not yet';
@@ -115,7 +116,7 @@
                 card.querySelector('[data-frost-extracted]').hidden=!row.archived;
             }
         }});controller.setServerStatus({auto_refresh_enabled:true});
-        window.addEventListener('pagehide',()=>controller.destroy(),{once:true});}
+        }
     };
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();

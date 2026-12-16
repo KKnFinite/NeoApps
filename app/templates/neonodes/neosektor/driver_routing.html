@@ -96,8 +96,8 @@
     </main>
 </section>
 
-<script src="{{ url_for('static', filename='js/neosektor_live.js', v=config.STATIC_ASSET_VERSION, live='tv-123') }}"></script>
-<script src="{{ url_for('static', filename='js/neosektor_routing_watch.js', watch='20261121-hours') }}"></script>
+<script src="{{ url_for('static', filename='js/neosektor_live.js', v=config.STATIC_ASSET_VERSION, live='tv-123', visibility='293') }}"></script>
+<script src="{{ url_for('static', filename='js/neosektor_routing_watch.js', watch='20261121-hours', visibility='293') }}"></script>
 <script nonce="{{ csp_nonce() }}">
 (() => {
     const root = document.querySelector("[data-driver-routing]");
@@ -110,29 +110,13 @@
     const initialRefreshStatus = {{ state.refresh|tojson }};
     let refreshController = null;
     let routingWatch = null;
-    let nextWindowWakeTimer = null;
-    let leaving = false;
-
-    const clearNextWindowWake = () => {
-        if (nextWindowWakeTimer !== null) {
-            window.clearTimeout(nextWindowWakeTimer);
-            nextWindowWakeTimer = null;
-        }
-    };
-
-    const scheduleNextWindowWake = (refresh) => {
-        clearNextWindowWake();
-        if (document.hidden || refresh.auto_refresh_enabled !== false) {
-            return;
-        }
-        const seconds = Number(refresh.next_check_seconds);
-        if (!Number.isFinite(seconds) || seconds <= 0) {
-            return;
-        }
-        nextWindowWakeTimer = window.setTimeout(() => {
-            nextWindowWakeTimer = null;
-            void refreshState().catch(() => {});
-        }, Math.max(1000, seconds * 1000));
+    // Only the server's next configured window can enable this driver.
+    // The shared controller intersects it with the physical Gateway hours.
+    const scheduleNextWindowWake = status => {
+        const seconds = Number(status.next_check_seconds);
+        const before = status.auto_refresh_enabled === false && Number.isFinite(seconds) && seconds > 0;
+        refreshController.setServerStatus(before ? {...status,
+            reason: "before_ops_window", resume_at_ms: Date.now() + seconds * 1000} : status);
     };
 
     const applyRoute = (waveKey, route, stopSign) => {
@@ -198,7 +182,6 @@
     };
 
     const setRefreshStatus = (refresh) => {
-        if (leaving) return;
         const status = refresh || {};
         window.NeoSektorLive.renderStatus(root, status);
 
@@ -207,59 +190,37 @@
                 intervalMs: {{ state.refresh.live_screen_refresh_interval_ms }},
                 continuousWhileVisible: true,
                 immediate: false,
-                poll: refreshState,
+                root, poll: cycle => refreshState({cycle}),
             });
         }
-        refreshController.setServerStatus(status);
         routingWatch?.setEnabled(status.auto_refresh_enabled !== false);
         scheduleNextWindowWake(status);
     };
 
-    const fetchRoutingState = async () => {
+    const fetchRoutingState = async cycle => {
         return window.NeoSektorLive.poll({
+            cycle,
             stateUrl, revision: currentRevision, pace: true,
             errorMessage: "Driver Routing refresh failed.",
             requestOptions: { cache: "no-store", credentials: "same-origin" },
-            eligible: () => !leaving && window.NeoSektorLive.insideSort(),
+            eligible: () => window.NeoSektorLive.insideSort(),
             onRevision: revision => { currentRevision = revision || currentRevision; },
             onStatus: setRefreshStatus,
             onState: applyState,
         });
     };
 
-    const refreshState = async () => {
-        if (!leaving && window.NeoSektorLive.insideSort()) return routingWatch.refresh();
+    const refreshState = async ({cycle} = {}) => {
+        if (window.NeoSektorLive.insideSort()) return routingWatch.refresh(cycle);
     };
     routingWatch = window.NeoSektorRoutingWatch.create({
-        versionUrl: {{ url_for('neosektor.driver_routing_version')|tojson }},
+        root, versionUrl: {{ url_for('neosektor.driver_routing_version')|tojson }},
         initial: {{ state.routing_watch|tojson }},
         fetchState: fetchRoutingState,
         insideSort: window.NeoSektorLive.insideSort,
         requestRefresh: () => refreshController.refreshNow(),
     });
     setRefreshStatus(initialRefreshStatus);
-    document.addEventListener("visibilitychange", () => {
-        if (document.hidden) {
-            clearNextWindowWake();
-            return;
-        }
-        if (root.dataset.refreshActive !== "true") {
-            void refreshState().catch(() => {});
-        }
-    });
-    window.addEventListener("pagehide", clearNextWindowWake, { once: true });
-    window.addEventListener("neo-tv:leaving", () => {
-        leaving = true;
-        clearNextWindowWake();
-        routingWatch.setEnabled(false);
-        refreshController.setEnabled(false);
-    });
-    window.addEventListener("pageshow", event => {
-        if (event.persisted && leaving) {
-            leaving = false;
-            setRefreshStatus(refreshController.serverStatus);
-        }
-    });
 })();
 </script>
 {% endblock %}

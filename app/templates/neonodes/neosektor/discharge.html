@@ -147,7 +147,7 @@
         </section>
     </main>
 </section>
-<script src="{{ url_for('static', filename='js/neosektor_live.js', v=config.STATIC_ASSET_VERSION, live='20261121-hours') }}"></script>
+<script src="{{ url_for('static', filename='js/neosektor_live.js', v=config.STATIC_ASSET_VERSION, live='20261121-hours', visibility='293') }}"></script>
 <script nonce="{{ csp_nonce() }}">
 (() => {
     const root = document.querySelector("[data-neosektor-discharge]");
@@ -262,14 +262,15 @@
             refreshController = window.NeoLiveUpdates.create({
                 intervalMs: {{ refresh_status.live_screen_refresh_interval_ms }},
                 statusElement: document.querySelector("[data-live-update-status]"),
-                poll: refreshState,
+                root, poll: cycle => refreshState({cycle}),
             });
         }
         refreshController.setServerStatus(status);
     };
 
-    const refreshState = async () => {
+    const refreshState = async ({cycle} = {}) => {
         return window.NeoSektorLive.poll({
+            cycle,
             stateUrl, revision: currentRevision,
             errorMessage: "Discharge refresh failed.",
             requestOptions: { cache: "no-store", credentials: "same-origin" },

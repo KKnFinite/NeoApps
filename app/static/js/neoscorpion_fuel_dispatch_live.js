@@ -184,7 +184,7 @@
     function updateTopOffAlerts(scope) {
         if (topOffAlertTimer !== null) window.clearTimeout(topOffAlertTimer);
         const now = Date.now();
-        let next = 60000;
+        let next = Infinity;
         scope.querySelectorAll('[data-dispatch-truck-id]').forEach(card => {
             const raw = card.dataset.topOffReturnUtc || '';
             // Only explicit timezone-bearing instants; no local HH:MM guessing.
@@ -199,12 +199,10 @@
             card.classList.toggle('is-top-off-overdue', overdue);
             if (active && Number.isFinite(eta) && !overdue) next = Math.min(next, eta - now + 1);
         });
-        topOffAlertTimer = window.setTimeout(() => updateTopOffAlerts(root), Math.max(1,next));
+        if (Number.isFinite(next) && window.NeoLiveUpdates.active(root)) {
+            topOffAlertTimer = window.setTimeout(() => updateTopOffAlerts(root), Math.max(1,Math.min(next,2147483647)));
+        }
     }
-    updateTopOffAlerts(root);
-    document.addEventListener('visibilitychange', () => updateTopOffAlerts(root));
-    window.addEventListener('pagehide', () => window.clearTimeout(topOffAlertTimer));
-    window.addEventListener('pageshow', () => updateTopOffAlerts(root));
     let assignmentAlertTimer = null;
     function updateAssignmentAlerts(scope) {
         if (assignmentAlertTimer !== null) window.clearTimeout(assignmentAlertTimer);
@@ -224,18 +222,13 @@
                 nextChangeMs = Math.min(nextChangeMs, remainingMs - thresholdMs);
             }
         });
-        if (Number.isFinite(nextChangeMs)) {
+        if (Number.isFinite(nextChangeMs) && window.NeoLiveUpdates.active(root)) {
             assignmentAlertTimer = window.setTimeout(
                 () => updateAssignmentAlerts(root),
                 Math.max(1, Math.min(nextChangeMs, 60000))
             );
         }
     }
-    updateAssignmentAlerts(root);
-    document.addEventListener("visibilitychange", () => updateAssignmentAlerts(root));
-    window.addEventListener("pagehide", () => {
-        if (assignmentAlertTimer !== null) window.clearTimeout(assignmentAlertTimer);
-    }, {once: true});
     if (!window.NeoLiveUpdates) {
         return;
     }
@@ -1397,7 +1390,8 @@
         if (rowHeightChanged && !regrouped && scrollState) dispatchScroll.restoreSnapshot(scrollState);
     };
 
-    const refreshCriticalCompletion = async (nextOperationId, nextRevision, nextTailRevision) => {
+    const refreshCriticalCompletion = async (nextOperationId, nextRevision, nextTailRevision, cycle = null) => {
+        if (!cycle && !window.NeoLiveUpdates.displayed(root)) return false;
         const key = [nextOperationId, nextRevision, nextTailRevision].join(":");
         if (criticalRefreshBusy || criticalRefreshKey === key || !panelUrl
                 || nextOperationId !== operationId) return false;
@@ -1409,11 +1403,13 @@
             criticalUrl.searchParams.set("delta", "1");
             criticalUrl.searchParams.set("operation_id", operationId);
             const response = await (window.NeoLiveRevision?.fetch || fetch)(criticalUrl, {
+                signal: cycle?.signal,
                 cache: "no-store", credentials: "same-origin",
                 headers: {"Accept": "application/json", "X-Requested-With": "XMLHttpRequest",
                     "X-Neo-Compact-Fingerprints": "1", "X-Neo-Dispatch-Fingerprints": JSON.stringify(criticalFingerprints)},
             });
             const payload = await response.json().catch(() => ({}));
+            if (cycle && !cycle.current()) return false;
             if (response.status === 403) lockAuthority();
             if (!response.ok || payload.ok !== true || !payload.html
                     || String(payload.operation_id) !== nextOperationId || !currentResponse(payload, requestGeneration)) return false;
@@ -1430,6 +1426,7 @@
             if (!payload.fingerprints_unchanged) criticalFingerprints = payload.fingerprints || {};
             return true;
         } catch (error) {
+            if (cycle && !cycle.current()) return false;
             const status = root.querySelector("[data-spear-fleet-status]");
             setStatus(status, "CRITICAL REFRESH: " + (error.message || "Retrying"), "error");
             return false;
@@ -1438,7 +1435,7 @@
         }
     };
 
-    const refreshSpear = async () => {
+    const refreshSpear = async (cycle) => {
         if (reloading || criticalRefreshBusy || hasUnsavedControls() || preferenceSaving
                 || dispatcherCheckSaving || window.NeoScorpionFuelData?.isOpen()) return false;
         reloading = true;
@@ -1448,10 +1445,12 @@
             url.searchParams.set('spear_only', '1');
             url.searchParams.set('operation_id', operationId);
             const response = await (window.NeoLiveRevision?.fetch || fetch)(url, {
+                signal: cycle?.signal,
                 cache: 'no-store', credentials: 'same-origin', headers: {
                     Accept: 'application/json', 'X-Neo-Compact-Fingerprints': '1', 'X-Neo-Spear-Fingerprints': JSON.stringify(spearFingerprints)},
             });
             const payload = await response.json().catch(() => ({}));
+            if (cycle && !cycle.current()) return false;
             if (!response.ok || payload.ok !== true || !payload.spear_fragments) {
                 if (response.status === 403) lockAuthority();
                 throw new Error(payload.error || 'SPEAR refresh unavailable.');
@@ -1506,16 +1505,17 @@
             scheduleSpearAutomation();
             return true;
         } catch (error) {
+            if (cycle && !cycle.current()) return false;
             setStatus(root.querySelector('[data-spear-fleet-status]'), 'SPEAR: ' + error.message, 'error');
             pendingFuelDataRefresh = true;
             return false;
         } finally { reloading = false; }
     };
 
-    const reloadPage = async () => {
+    const reloadPage = async (cycle = null) => {
         // Protect personal saves from markup replacement without making them
         // operational dirty controls or delaying SPEAR automation.
-        if (dispatcherCheckSaving > 0 || preferenceSaving) {
+        if ((!cycle && !window.NeoLiveUpdates.displayed(root)) || dispatcherCheckSaving > 0 || preferenceSaving) {
             pendingFuelDataRefresh = true;
             return false;
         }
@@ -1531,6 +1531,7 @@
             if (dispatchDelta) url.searchParams.set('missions_delta', '1');
             const requestedParts = dispatchDelta && Object.freeze(dispatchDelta.bounded(dispatchFingerprints));
             const response = await (window.NeoLiveRevision?.fetch || fetch)(url, {
+                signal: cycle?.signal,
                 cache: "no-store",
                 credentials: "same-origin",
                 headers: {"Accept": "application/json", "X-Requested-With": "XMLHttpRequest",
@@ -1539,6 +1540,7 @@
                         'X-Neo-Dispatch-Fingerprints':JSON.stringify(dispatchDelta.bounded(criticalFingerprints))} : {})},
             });
             const payload = await response.json().catch(() => ({}));
+            if (cycle && !cycle.current()) return false;
             if (response.status === 403) lockAuthority();
             if (!response.ok || payload.ok !== true || !payload.html) {
                 throw new Error(payload.error || "Fuel Dispatch refresh failed.");
@@ -1627,6 +1629,7 @@
             scheduleSpearAutomation();
             return true;
         } catch (error) {
+            if (cycle && !cycle.current()) return false;
             dispatchFingerprints = {};
             const status = root.querySelector("[data-spear-fleet-status]");
             setStatus(status, `LIVE REFRESH: ${error.message || "Unable to refresh Dispatch."}`, "error");
@@ -1640,30 +1643,33 @@
         if (pendingFuelDataRefresh && !hasUnsavedControls()) reloadPage();
     });
 
-    const handleChangedFingerprint = async (nextOperationId, nextRevision, nextTailRevision, automatic = false) => {
+    const handleChangedFingerprint = async (nextOperationId, nextRevision, nextTailRevision, cycle = null) => {
         // A clean screen needs one authoritative panel, not both critical and
         // full copies of the same aircraft. Dirty/dialog states retain the
         // independent handoff path, including when typing began in transit.
         if (!hasUnsavedControls() && !window.NeoScorpionFuelData?.isOpen()
                 && !dispatcherCheckSaving && !preferenceSaving) {
-            if (await reloadPage()) return true;
+            if (await reloadPage(cycle)) return true;
         }
-        if (automatic && !window.NeoLiveUpdates.insidePhysicalSort()) return false;
-        const critical = await refreshCriticalCompletion(nextOperationId, nextRevision, nextTailRevision);
+        if (cycle && !cycle.current()) return false;
+        const critical = await refreshCriticalCompletion(nextOperationId, nextRevision, nextTailRevision, cycle);
+        if (cycle && !cycle.current()) return false;
         // A dispatcher may have unsaved edits or an OPEN Fueler Data dialog.
         // Those states must not hide a newly valid COMPLETE action for minutes.
         pendingFuelDataRefresh = true;
         return critical;
     };
 
-    const poll = async (manual = false) => {
+    const poll = async (manual = false, cycle = null) => {
+        if (manual && !window.NeoLiveUpdates.displayed(root)) return;
         const response = await (window.NeoLiveRevision?.revision || fetch)(revisionUrl, {
-            manual,
+            manual, signal: cycle?.signal,
             cache: "no-store",
             credentials: "same-origin",
             headers: {"Accept": "application/json"},
         }, pollIntervalMs, operationId);
         const payload = await response.json().catch(() => ({}));
+        if (cycle && !cycle.current()) return;
         if (!response.ok) {
             if (response.status === 403) lockAuthority();
             throw new Error("Fuel Dispatch live status is unavailable.");
@@ -1689,18 +1695,18 @@
             // is busy/discarded. A dirty form must not suppress the next read
             // merely because that revision is already known locally.
             window.NeoScorpionFuelData?.revisionChanged(nextRevision, nextOperationId, manual);
-            await handleChangedFingerprint(nextOperationId, nextRevision, nextTailRevision, !manual);
+            await handleChangedFingerprint(nextOperationId, nextRevision, nextTailRevision, cycle);
         } else if (Number(payload.tail_notes_revision || 0) !== tailNotesRevision) {
             pendingFuelDataRefresh = true;
-            if (!hasUnsavedControls()) await reloadPage();
+            if (!hasUnsavedControls()) await reloadPage(cycle);
         } else if (pendingFuelDataRefresh && !hasUnsavedControls()) {
-            await reloadPage();
+            await reloadPage(cycle);
         } else if (
             root.dataset.spearRecommendationsEnabled === "true"
             && Date.now() - spearRenderedAt >= spearRecalculationMs
             && !hasUnsavedControls()
         ) {
-            await refreshSpear();
+            await refreshSpear(cycle);
         }
     };
 
@@ -2223,14 +2229,15 @@
             spearAutomationTimer = null;
         }
         if (
-            root.dataset.spearAutomationEnabled !== "true"
+            !window.NeoLiveUpdates.active(root)
+            || root.dataset.spearAutomationEnabled !== "true"
             || !spearActionUrl
             || !root.dataset.spearPlanToken
         ) return;
         const delay = Math.max(1000, Number(root.dataset.spearStabilityDelayMs || 5000));
         spearAutomationTimer = window.setTimeout(async () => {
             spearAutomationTimer = null;
-            if (reloading || hasUnsavedControls() || root.dataset.liveDirty === "true") return;
+            if (!window.NeoLiveUpdates.active(root) || reloading || hasUnsavedControls() || root.dataset.liveDirty === "true") return;
             root.dataset.liveDirty = "true";
             const body = new FormData();
             body.set("execution_mode", "automatic");
@@ -2249,7 +2256,8 @@
                     throw new Error(payload.error || "Automation action failed.");
                 }
                 root.dataset.liveDirty = "false";
-                await reloadPage();
+                if (window.NeoLiveUpdates.active(root)) await reloadPage();
+                else pendingFuelDataRefresh = true;
             } catch (error) {
                 root.dataset.liveDirty = "false";
                 const status = root.querySelector("[data-spear-fleet-status]");
@@ -2257,15 +2265,23 @@
             }
         }, delay);
     }
-    scheduleSpearAutomation();
+    window.NeoLiveUpdates.watch(root, active => {
+        window.clearTimeout(topOffAlertTimer);
+        window.clearTimeout(assignmentAlertTimer);
+        window.clearTimeout(spearAutomationTimer);
+        if (!active) return;
+        updateTopOffAlerts(root);
+        updateAssignmentAlerts(root);
+        scheduleSpearAutomation();
+    });
     if (Number.isFinite(pollIntervalMs) && pollIntervalMs >= 5000) {
         controller = window.NeoLiveUpdates.create({
             continuousWhileVisible: true,
             immediate: false,
             intervalMs: pollIntervalMs,
-            poll,
+            root,
+            poll: cycle => poll(false, cycle),
         });
         controller.setServerStatus({auto_refresh_enabled: true});
-        window.addEventListener("pagehide", () => controller.destroy(), {once: true});
     }
 })();

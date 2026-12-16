@@ -32,7 +32,7 @@ test('Callouts filters names locally and retains the query when the live panel c
   search.input();
   assert.deepEqual(rows.map(item => item.hidden), [false, true]);
   assert.equal(requests, 0);
-  await poll();
+  await poll({signal: new AbortController().signal, current: () => true});
   assert.equal(search.value, '  ANNE    SM');
   assert.ok(rows.every(item => item.hidden));
   assert.equal(empty.hidden, false);

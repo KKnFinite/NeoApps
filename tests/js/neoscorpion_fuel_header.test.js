@@ -21,7 +21,7 @@ function harness(withResize = true, fluid = false) {
     const root = {nodeType:1,matches:()=>false,querySelectorAll:()=>[first],closest:()=>null};
     const context = {document:{documentElement:root, fonts:{ready:{then(fn){callbacks.fontReady=fn;}},
         addEventListener(_,fn){callbacks.fontLoaded=fn;}}},
-        window:{CSS:fluid ? {supports:()=>true} : undefined,addEventListener(name,fn){callbacks[name]=fn;}},
+        window:{NeoLiveUpdates:{displayed:()=>true,watch(){}}, CSS:fluid ? {supports:()=>true} : undefined,addEventListener(name,fn){callbacks[name]=fn;}},
         getComputedStyle:()=>({getPropertyValue:()=> '36px'}),
         requestAnimationFrame(fn){frames.push(fn);return frames.length;},
         MutationObserver:class {constructor(fn){callbacks.mutation=fn;}observe(){}},

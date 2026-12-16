@@ -45,6 +45,7 @@ function harness() {
         return new Promise(resolve => requests.push({url: String(url), options, resolve,
             body: options.body ? JSON.parse(options.body) : null}));
     }};
+    context.window.NeoPageActions = {later: context.window.setTimeout, cancel: context.window.clearTimeout};
     vm.createContext(context);
     vm.runInContext(read('app/static/js/neosektor_live.js'), context);
     context.window.NeoSektorLive.editFeedback = () => (control, message, state) => {

@@ -1965,6 +1965,7 @@ def _flight_api_auto_poll_payload(
         "skipped": bool(skipped),
         "reason": status.get("reason") or message,
         "current_operation_id": operation.id if operation else status.get("operation_id"),
+        "physical_sort_end_ms": status.get("physical_sort_end_ms"),
         "current_operation_name": (
             operation.sort_name if operation else status.get("operation_sort_name")
         ),

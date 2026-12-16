@@ -252,7 +252,6 @@
         let refresh = initial;
         let pendingHtml;
         let editGeneration = 0;
-        let active = true;
         const edited = () => { editGeneration++; };
         for (const type of ["input", "change", "submit", "click", "neorain:revision", "neorain:inbound-revision"]) {
             root.addEventListener(type, edited, true);
@@ -261,15 +260,17 @@
         const controller = window.NeoLiveUpdates.create({
             intervalMs: refresh.live_screen_refresh_interval_ms,
             continuousWhileVisible: true,
-            poll: async () => {
-                if (!active || !withinSort()) { controller.setEnabled(false); return; }
+            root,
+            poll: async cycle => {
+                if (!withinSort()) { controller.setEnabled(false); return; }
                 const url = new URL(root.dataset.revisionUrl, location.origin);
                 url.searchParams.set("revision", root.dataset[field]);
                 url.searchParams.set("content", "1");
                 const before = editGeneration;
                 const held = editing(root);
                 try {
-                    const response = await (window.NeoLiveRevision?.fetch || fetch)(url, {cache:"no-store", credentials:"same-origin"});
+                    const response = await (window.NeoLiveRevision?.fetch || fetch)(url, {signal: cycle?.signal, cache:"no-store", credentials:"same-origin"});
+                    if (cycle && !cycle.current()) return;
                     if (board === "planner" && (response.redirected || [401,403,409].includes(response.status))) {
                         content.replaceChildren();
                         pendingHtml = null;
@@ -280,7 +281,8 @@
                     }
                     if (!response.ok || response.redirected) throw new Error("Refresh unavailable.");
                     const payload = await response.json();
-                    if (!active || !withinSort()) { controller.setEnabled(false); return; }
+                    if (cycle && !cycle.current()) return;
+                    if (!withinSort()) { controller.setEnabled(false); return; }
                     refresh = payload.refresh || {};
                     controller.setServerStatus({...refresh, auto_refresh_enabled: withinSort()});
                     if (!withinSort() || !refresh.auto_refresh_enabled || before !== editGeneration) return;
@@ -307,6 +309,7 @@
                     if (board !== "inbound") applyFuelUrgency(root);
                     status.hidden = true;
                 } catch (error) {
+                    if (cycle && !cycle.current()) return;
                     status.textContent = "Live update unavailable. Showing the last received board.";
                     status.hidden = false;
                     throw error;
@@ -324,7 +327,6 @@
             });
         };
         window.addEventListener("pagehide", () => {
-            active = false;
             if (board === "planner") {
                 content.replaceChildren();
                 pendingHtml = null;
@@ -332,12 +334,6 @@
                 status.textContent = "Reopen Load Planner to check current assignments.";
                 status.hidden = false;
             }
-            controller.setEnabled(false);
-        });
-        window.addEventListener("pageshow", event => {
-            if (!event.persisted) return;
-            active = true;
-            resume();
         });
         resume();
     }

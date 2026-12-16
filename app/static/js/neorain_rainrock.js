@@ -153,7 +153,7 @@
     })().finally(()=>{activeSave=null;generation++;showStatus();});
     showStatus();return activeSave;
   };
-  const cancel=input=>{clearTimeout(timers.get(input));timers.delete(input);};
+  const cancel=input=>{window.NeoPageActions.cancel(timers.get(input));timers.delete(input);};
   const enqueue=input=>{cancel(input);if(editable&&!input.readOnly&&dirty(input)&&!errors.has(input)){pending.add(input);return drain();}};
   form.addEventListener('input',event=>{
     const input=event.target;if(!inputs.includes(input)||!editable)return;
@@ -165,7 +165,7 @@
       }
     }
     errors.delete(input);cancel(input);
-    if(dirty(input))timers.set(input,setTimeout(()=>enqueue(input),650));showStatus();
+    if(dirty(input))timers.set(input,window.NeoPageActions.later(()=>enqueue(input),650));showStatus();
   });
   form.addEventListener('focusout',event=>{if(inputs.includes(event.target))enqueue(event.target);});
   const flush=async()=>{
@@ -194,26 +194,29 @@
     }catch(error){errors.set(input,{general:error.message});}
     finally{button.disabled=false;generation++;showStatus();}
   });
-  let sortEndMs = Number(root.dataset.sortEndMs);
-  const refresh=async()=>{
-    if (!(Date.now() < sortEndMs)) { clearInterval(refreshTimer); return; }
-    if (Date.now() < Number(root.dataset.sortStartMs) || !window.NeoLiveUpdates?.insidePhysicalSort()) return;
-    if(document.hidden||activeSave||polling||capturing)return;
-    const before=generation;polling=true;
-    try{
-      const response=await fetch(root.dataset.autoStateUrl,{credentials:'same-origin',cache:'no-store'});
-      const payload=await response.json();
-      if (Date.now() < Number(root.dataset.sortStartMs) || Date.now() >= sortEndMs || !window.NeoLiveUpdates?.insidePhysicalSort()) return;
-      if (payload.refresh) sortEndMs = Number(payload.refresh.sort_end_ms);
-      if (!(Date.now() < sortEndMs)) { clearInterval(refreshTimer); return; }
-      if(response.ok&&payload.ok&&before===generation&&!activeSave){apply(payload);showStatus();}
-    }catch(_){/* Preserve confirmed output and drafts during an outage. */}
-    finally{polling=false;}
-  };
   const interval=+root.dataset.refreshMs;
-  const refreshTimer = root.dataset.autoStateUrl && Date.now() < sortEndMs && interval > 0
-    ? setInterval(refresh, Math.max(1000, interval))
-    : null;
+  const start=Number(root.dataset.sortStartMs), end=Number(root.dataset.sortEndMs);
+  if(root.dataset.autoStateUrl && start < end && Date.now() < end && interval > 0) {
+    const controller=window.NeoLiveUpdates.create({
+      root, intervalMs:interval, continuousWhileVisible:true, immediate:false,
+      poll:async cycle=>{
+        if(activeSave||polling||capturing)return;
+        const before=generation;polling=true;
+        try{
+          const response=await window.NeoLiveRevision.fetch(root.dataset.autoStateUrl,{
+            signal:cycle.signal, credentials:'same-origin', cache:'no-store'});
+          const payload=await response.json();
+          if(!cycle.current()||!response.ok||!payload.ok)return;
+          if(payload.refresh){
+            controller.setServerStatus(payload.refresh);
+            if(!cycle.current())return;
+          }
+          if(before===generation&&!activeSave){apply(payload);showStatus();}
+        }finally{polling=false;}
+      }
+    });
+    controller.setServerStatus({sort_start_ms:start, sort_end_ms:end});
+  }
   window.addEventListener('beforeunload',event=>{if(inputs.some(dirty)){event.preventDefault();event.returnValue='';}});
 
   async function imageBlob(){

@@ -32,17 +32,19 @@
     if (!window.NeoLiveUpdates || refresh.live_screen_refresh_interval_ms < 1000) return;
 
     const controller = window.NeoLiveUpdates.create({
+        root,
         intervalMs: refresh.live_screen_refresh_interval_ms,
         continuousWhileVisible: true,
-        poll: async () => {
+        poll: async cycle => {
             const mutation = roster?.dataset.attendanceMutation;
             const url = new URL(root.dataset.stateUrl, window.location.href);
             if (revision) url.searchParams.set('revision', revision);
             const response = await (window.NeoLiveRevision?.fetch || fetch)(url, {
-                cache: 'no-store', credentials: 'same-origin',
+                signal: cycle.signal, cache: 'no-store', credentials: 'same-origin',
             });
             if (!response.ok) throw new Error('Unable to refresh Deicer Management.');
             const data = await response.json();
+            if (!cycle.current()) return;
             if (String(data.operation_id ?? '') !== root.dataset.operationId) {
                 root.querySelector('[data-deicer-sort-change]').hidden = false;
                 panel.inert = true;

@@ -29,6 +29,9 @@
             return originalFetch(input, options);
         }
         const run = previous.then(async () => {
+            if (window.NeoLiveUpdates?.active && !window.NeoLiveUpdates.active()) {
+                throw new DOMException("Automatic request paused", "AbortError");
+            }
             if (closed()) {
                 const body = state ? {
                     ok: true, changed: false, refresh: {auto_refresh_enabled: false,

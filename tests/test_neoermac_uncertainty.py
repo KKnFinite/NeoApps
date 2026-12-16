@@ -298,9 +298,10 @@ class UncertainFinalization(unittest.TestCase):
                                     page.on("response", lambda r: stopped.append(r) if is_state(r) or is_heartbeat(r) or is_renewal(r) else None)
                                     # Each existing automatic transport can be the first to learn of closure.
                                     if screen == "building-lineup":
-                                        page.evaluate("""() => { void window.fetch(
-                                            document.querySelector('[data-google-live-poll-heartbeat]').dataset.endpoint,
-                                            {method: 'POST', headers: {'X-Neo-Google-Live-Poll-Client':'2'}}).then(r => r.json()); }""")
+                                        page.evaluate("""() => {
+                                            const {endpoint, clientVersion} = document.querySelector('[data-google-live-poll-heartbeat]').dataset;
+                                            void window.fetch(endpoint, {method: 'POST', headers: {
+                                                'X-Neo-Google-Live-Poll-Client': clientVersion}}).then(r => r.json()); }""")
                                     elif screen == "view-outbound":
                                         page.evaluate("""() => { void window.fetch(window.NeoErmacScheduled.renewalUrl(
                                             document.querySelector('meta[name=csrf-token]').dataset.renewUrl),

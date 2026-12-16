@@ -24,9 +24,9 @@
         window.location.reload();
     };
 
-    const poll = async () => {
+    const poll = async cycle => {
         const response = await (window.NeoLiveRevision?.revision || fetch)(revisionUrl, {
-            cache: "no-store",
+            signal: cycle.signal, cache: "no-store",
             credentials: "same-origin",
             headers: {"Accept": "application/json"},
         }, intervalMs, operationId);
@@ -34,7 +34,7 @@
         if (!response.ok) {
             throw new Error(payload.error || "Hanzo live status is unavailable.");
         }
-        if (!window.NeoLiveUpdates.insidePhysicalSort()) return;
+        if (!cycle.current()) return;
         const nextOperationId = payload.operation_id === null
             ? "none"
             : String(payload.operation_id);
@@ -46,10 +46,11 @@
             refreshing = true;
             try {
                 const response = await (window.NeoLiveRevision?.fetch || fetch)(panelUrl, {
-                    cache: "no-store", credentials: "same-origin",
+                    signal: cycle.signal, cache: "no-store", credentials: "same-origin",
                     headers: {Accept: 'application/json', 'X-Neo-Panel-Digest': panelDigest},
                 });
                 const panel = await response.json().catch(() => ({}));
+                if (!cycle.current()) return;
                 if (!response.ok || panel.ok !== true) throw new Error(panel.error || 'Hanzo refresh unavailable.');
                 if (String(panel.operation_id ?? 'none') !== nextOperationId
                         || Number(panel.revision || 0) < Math.max(nextRevision, revision)) return;
@@ -73,12 +74,12 @@
     let controller = null;
     if (Number.isFinite(intervalMs) && intervalMs >= 5000) {
         controller = window.NeoLiveUpdates.create({
+            root,
             continuousWhileVisible: true,
             immediate: true,
             intervalMs,
             poll,
         });
         controller.setServerStatus({auto_refresh_enabled: true});
-        window.addEventListener("pagehide", () => controller.destroy(), {once: true});
     }
 })();

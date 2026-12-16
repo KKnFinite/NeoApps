@@ -196,6 +196,51 @@ class DeadlineTest(unittest.TestCase):
         self.assertEqual(db.session.get(Backup, identifier).purged_at, deadline)
         self.assertEqual(result['sql']['database_wakes'], 3)
 
+    def test_suspended_consumers_do_not_wake_for_mission_parking_or_scorpion_edits(self):
+        from app.models import NeoScorpionSettings
+
+        self.park_outside_sort()
+        self.fixture.operation = SortDateOperation(gateway_id=self.gateway_id, gateway_code="RFD",
+                                                  sort_name="night", sort_date=self.at.date())
+        db.session.add(self.fixture.operation)
+        db.session.commit()
+        with patch.object(scheduling, "notify_archive_worker") as archive:
+            self.fixture._add_tail("N111UP")
+            self.fixture._park("N111UP", "A02")
+            db.session.commit()
+            settings = NeoScorpionSettings(gateway_id=self.gateway_id)
+            db.session.add(settings)
+            db.session.commit()
+            archive.assert_not_called()
+            # A mixed commit must keep earlier deadline hints, including hints
+            # from either Staffing outbox. Rollback must still discard them.
+            db.session.info["archive_deadline_hint"] = True
+            settings.mission_row_height_percent = 95
+            db.session.commit()
+            archive.assert_called_once()
+            archive.reset_mock()
+            self.app.config["SPEAR_PROCESSING_ENABLED"] = True
+            settings.mission_row_height_percent = 90
+            db.session.flush()
+            db.session.rollback()
+            archive.assert_not_called()
+            settings.mission_row_height_percent = 100
+            db.session.commit()
+            archive.assert_called_once()
+
+    def test_only_enabled_consumers_signal_and_shared_schedule_hints_always_survive(self):
+        self.park_outside_sort()
+        inputs = {"SPEAR_PROCESSING_ENABLED": "NeoScorpionFuelAssignment",
+                  "FROST_PROCESSING_ENABLED": "FrostHistoryTask",
+                  "SUBZERO_ARCHIVE_ENABLED": "NeoSubZeroSprayRecord"}
+        for kind in ("SortDateOperation", "GatewaySortMatrix", "MotherBrainGoogleIntegrationSetting"):
+            self.assertTrue(scheduling._needs_archive_wake({kind}))
+        for key, model in inputs.items():
+            with patch.dict(self.app.config, {key: True}):
+                self.assertTrue(scheduling._needs_archive_wake({model}))
+                self.assertTrue(scheduling._needs_archive_wake({"SortDateMission"}))
+                self.assertFalse(scheduling._needs_archive_wake(set(inputs.values()) - {model}))
+
     def test_idle_hour_has_real_database_free_intervals_over_suspend_threshold(self):
         self.seed_capture()
         result = self.simulate()

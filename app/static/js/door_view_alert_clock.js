@@ -112,6 +112,7 @@
         let timerId = null;
         let destroyed = false;
 
+        let unsubscribe, live = true;
         const clearScheduled = () => {
             if (timerId !== null) {
                 clearTimer(timerId);
@@ -121,7 +122,7 @@
 
         const schedule = (nowMs) => {
             clearScheduled();
-            if (destroyed || documentObject?.hidden) {
+            if (destroyed || !live || documentObject?.hidden) {
                 return;
             }
             const transitions = getTimings()
@@ -157,14 +158,23 @@
                 return;
             }
             destroyed = true;
+            unsubscribe?.();
             clearScheduled();
             documentObject?.removeEventListener?.("visibilitychange", handleVisibility);
             windowObject?.removeEventListener?.("pagehide", destroy);
         };
 
-        documentObject?.addEventListener?.("visibilitychange", handleVisibility);
-        windowObject?.addEventListener?.("pagehide", destroy);
-        refresh();
+        if (windowObject.NeoLiveUpdates?.watch) {
+            unsubscribe = windowObject.NeoLiveUpdates.watch(options.root, eligible => {
+                live = eligible;
+                clearScheduled();
+                if (live) refresh();
+            });
+        } else {
+            documentObject?.addEventListener?.("visibilitychange", handleVisibility);
+            windowObject?.addEventListener?.("pagehide", destroy);
+            refresh();
+        }
 
         return Object.freeze({
             destroy,

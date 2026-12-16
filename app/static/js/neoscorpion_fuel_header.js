@@ -28,7 +28,7 @@
 
     function schedule(header) {
         pending.add(header);
-        if (frame) return;
+        if (frame || !window.NeoLiveUpdates.displayed()) return;
         frame = requestAnimationFrame(() => {
             frame = 0;
             for (const item of pending) if (item.isConnected) fit(item);
@@ -51,6 +51,10 @@
         }
     }
 
+    window.NeoLiveUpdates.watch(null, visible => {
+        if (visible) headers.forEach(schedule);
+        else { cancelAnimationFrame(frame); frame = 0; }
+    }, {physical:false, local:true});
     discover(document.documentElement);
     new MutationObserver(records => {
         for (const record of records) {

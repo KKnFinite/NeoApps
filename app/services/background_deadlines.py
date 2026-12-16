@@ -495,12 +495,26 @@ def install_commit_signals():
     event.listen(Session, 'after_soft_rollback', _rolled_back)
 
 
-_ARCHIVE_MODELS = frozenset(('NeoScorpionSpearObservation', 'NeoScorpionSpearFleetObservation',
+_SCHEDULE_MODELS = frozenset(('Gateway', 'GatewaySortMatrix', 'SortTimelineSettings', 'SortTimelineSortSetting'))
+_SPEAR_MODELS = frozenset(('NeoScorpionSpearObservation', 'NeoScorpionSpearFleetObservation',
     'NeoScorpionSpearAuditEntry', 'NeoScorpionFuelingEvent', 'NeoScorpionFuelWorkState',
-    'NeoScorpionFuelAssignment', 'NeoSubZeroAuditEntry', 'NeoSubZeroSprayRecord',
-    'NeoSubZeroDepartureDeiceEvent', 'NeoSubZeroPretreatState', 'FrostDocument', 'FrostHistoryTask',
-    'SortDateMission', 'SortDateParkingAssignment', 'SortDateOperation', 'NeoScorpionSettings', 'Gateway',
-    'GatewaySortMatrix', 'SortTimelineSettings', 'SortTimelineSortSetting', 'MotherBrainGoogleIntegrationSetting'))
+    'NeoScorpionFuelAssignment', 'NeoScorpionSettings'))
+_SUBZERO_MODELS = frozenset(('NeoSubZeroAuditEntry', 'NeoSubZeroSprayRecord',
+    'NeoSubZeroDepartureDeiceEvent', 'NeoSubZeroPretreatState'))
+
+
+def _needs_archive_wake(names):
+    # Sort creation, schedule edits and integration changes can move real
+    # staffing or weather deadlines even without any connected browser.
+    if names & _SCHEDULE_MODELS or names & {'SortDateOperation', 'MotherBrainGoogleIntegrationSetting'}:
+        return True
+    spear = current_app.config['SPEAR_PROCESSING_ENABLED']
+    frost = current_app.config['FROST_PROCESSING_ENABLED']
+    archive = current_app.config['SUBZERO_ARCHIVE_ENABLED']
+    if names & {'SortDateMission', 'SortDateParkingAssignment'}:
+        return spear or frost or archive
+    return bool((spear and names & _SPEAR_MODELS) or (archive and names & _SUBZERO_MODELS)
+                or (frost and names & {'FrostDocument', 'FrostHistoryTask'}))
 
 
 def _changed(session, _context):
@@ -509,15 +523,13 @@ def _changed(session, _context):
     changed = chain(session.new, session.deleted,
         (row for row in session.dirty if session.is_modified(row, include_collections=False)))
     names = {type(row).__name__ for row in changed}
-    if names & {'StaffingEmployeeRecovery', 'GatewaySortMatrix', 'SortTimelineSettings',
-                'SortTimelineSortSetting', 'Gateway'}:
+    if 'StaffingEmployeeRecovery' in names or names & _SCHEDULE_MODELS:
         session.info['recovery_deadline_hint'] = True
-    if not current_app.config["SUBZERO_ARCHIVE_ENABLED"]:
-        names.difference_update({'NeoSubZeroAuditEntry', 'NeoSubZeroSprayRecord',
-                                 'NeoSubZeroDepartureDeiceEvent', 'NeoSubZeroPretreatState'})
-    if names & _ARCHIVE_MODELS:
+    # Never clear a hint staged by the independent Staffing outbox hooks
+    # or a preceding flush in this same transaction.
+    if _needs_archive_wake(names):
         session.info['archive_deadline_hint'] = True
-    if names & {'GatewaySortMatrix', 'SortTimelineSettings', 'SortTimelineSortSetting', 'Gateway'}:
+    if names & _SCHEDULE_MODELS:
         session.info['krfd_schedule_hint'] = True
 
 

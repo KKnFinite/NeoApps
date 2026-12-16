@@ -51,15 +51,28 @@
     if (typeof module !== "undefined" && module.exports) module.exports = {colorFor, estimateText, estimateDetails, travelText};
     if (typeof document === "undefined") return;
     // New live fragments and Fueler Data dialogs use the same clock treatment.
-    let queued = false;
-    new MutationObserver(() => {
-        if (queued) return;
-        queued = true;
-        queueMicrotask(() => { queued = false; update(); });
-    }).observe(document.documentElement, {childList: true, subtree: true});
-    document.addEventListener("visibilitychange", update);
-    window.addEventListener("resize", update);
-    document.fonts?.ready.then(update);
-    window.setInterval(update, 1000);
-    update();
+    let timer = null;
+    const observer = new MutationObserver(() => {
+        if (window.NeoLiveUpdates.active()) sync();
+    });
+    const sync = () => {
+        if (!document.querySelector("[data-fuel-status], [data-truck-travel-until]")) {
+            window.clearInterval(timer);
+            timer = null;
+            return;
+        }
+        update();
+        if (timer === null) timer = window.setInterval(() => {
+            if (window.NeoLiveUpdates.active()) update();
+        }, 1000);
+    };
+    window.NeoLiveUpdates?.watch(null, active => {
+        observer.disconnect();
+        window.clearInterval(timer);
+        timer = null;
+        if (active) {
+            observer.observe(document.documentElement, {childList: true, subtree: true});
+            sync();
+        }
+    });
 })();

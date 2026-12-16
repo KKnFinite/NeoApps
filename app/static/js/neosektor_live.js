@@ -9,10 +9,11 @@
     };
 
     const poll = async ({
-        stateUrl, revision, errorMessage, requestOptions, manual = false, pace = false,
+        stateUrl, revision, errorMessage, requestOptions, manual = false, pace = false, cycle,
         accept = () => true, eligible = insideSort, onRevision, onStatus, onState,
     }) => {
-        if (!manual && !eligible()) return;
+        if (!manual && (!eligible() || (cycle && !cycle.current()))) return;
+        if (cycle) requestOptions = {...requestOptions, signal: cycle.signal};
         const pollUrl = new URL(stateUrl, window.location.href);
         pollUrl.searchParams.set("revision", revision);
         const response = pace && !manual && window.NeoLiveRevision?.pacedState
@@ -26,7 +27,7 @@
             throw new Error(errorMessage);
         }
         // Validate first, then reject stale snapshots before ANY local changes.
-        if (!accept()) {
+        if ((cycle && (!cycle.current() || !eligible())) || !accept()) {
             return;
         }
         onRevision(payload.revision);

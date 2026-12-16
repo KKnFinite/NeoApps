@@ -421,7 +421,7 @@
         }
 
         if (!refreshController) {
-            refreshController = window.NeoLiveUpdates.create({
+            refreshController = window.NeoLiveUpdates.create({root,
                 intervalMs: config.refresh.live_screen_refresh_interval_ms,
                 statusElement: document.querySelector("[data-live-update-status]"),
                 poll: refreshState,
@@ -485,14 +485,15 @@
     };
     window.neoErmacEndPullSave = ticket => responseOrder.endSave(ticket);
 
-    const refreshState = async () => {
+    const refreshState = async cycle => {
         const ticket = responseOrder.beginPoll();
         const pollUrl = new URL(stateUrl, window.location.origin);
         if (initialRefreshStatus?.snapshot_operation_id) pollUrl.searchParams.set("snapshot_operation", initialRefreshStatus.snapshot_operation_id);
         if (currentRevision) pollUrl.searchParams.set("revision", currentRevision);
-        const response = await (window.NeoLiveRevision?.fetch || fetch)(pollUrl, {cache: "no-store", credentials: "same-origin"});
+        const response = await (window.NeoLiveRevision?.fetch || fetch)(pollUrl, {signal: cycle?.signal, cache: "no-store", credentials: "same-origin"});
         if (!response.ok) throw new Error("Door View refresh failed.");
         const payload = await response.json();
+        if (cycle && !cycle.current()) return;
         if (!payload.ok) throw new Error("Door View refresh failed.");
         if (payload.refresh?.auto_refresh_enabled === false &&
             ["outside_sort_window", "unknown_sort_scope"].includes(payload.refresh.reason)) {
@@ -525,6 +526,7 @@
 
     applyDoorTabAlerts(initialDoorTabAlerts);
     alertClock = alertClockApi?.create({
+        root,
         getTimings: collectAlertTimings,
         render: renderClockAlerts,
     }) || null;
@@ -795,11 +797,11 @@
         }
         const existing = pendingSaves.get(input);
         if (existing) {
-            window.clearTimeout(existing);
+            window.NeoPageActions.cancel(existing);
         }
         pendingSaves.set(
             input,
-            window.setTimeout(() => savePull(card, input.dataset.pullKey), delay)
+            window.NeoPageActions.later(() => savePull(card, input.dataset.pullKey), delay)
         );
     };
 

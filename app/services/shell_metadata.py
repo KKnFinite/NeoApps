@@ -415,12 +415,18 @@ def resolve_shell_metadata(
             "/portal-manage",
         )
     )
+    # MotherBrain imports are shared by operational consumers. Administrative
+    # forms and historical snapshots do not need a live feed or its preflight.
     uses_google_live_poll_heartbeat = (
         is_rfd_hub_page
-        or is_motherbrain_page
-        or is_neoermac_page
-        or is_neosektor_page
-        or is_neoscorpion_page
+        or (is_motherbrain_page and not any((
+            is_gateway_matrix_page, is_master_schedule_page, is_sort_timeline_page,
+            is_system_settings_page, is_flight_api_test_page,
+        )))
+        or (is_neoermac_page and not path.startswith(("/neoermac/settings", "/neoermac/finalized")))
+        or (is_neosektor_page and not path.startswith("/neosektor/settings"))
+        or (is_neoscorpion_page and blueprint == "neoscorpion"
+            and not path.startswith(("/neoscorpion/settings", "/neoscorpion/history")))
         or (is_neorain_page and path.startswith("/neorain/outbound"))
     )
     mobile_node_icon = (

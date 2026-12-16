@@ -336,7 +336,7 @@
 </script>
 
 {% if selected_door %}
-<script src="{{ url_for('static', filename='js/door_view_alert_clock.js', v=config.STATIC_ASSET_VERSION) }}"></script>
+<script src="{{ url_for('static', filename='js/door_view_alert_clock.js', v=config.STATIC_ASSET_VERSION, visibility='293') }}"></script>
 <script src="{{ url_for('static', filename='js/neoermac_live_integrity.js', v='ermac-integrity-1') }}"></script>
 <script nonce="{{ csp_nonce() }}" type="application/json" id="neoermac-door-config">{{ {
     'refresh': refresh_status,
@@ -344,7 +344,7 @@
     'doorViewUrl': url_for('neoermac.door_view'),
     'doorTabAlerts': door_tab_alerts|default({})
 }|tojson }}</script>
-<script src="{{ url_for('static', live='coordinated-cutoff-v2', filename='js/neoermac_door_live.js', v='quiet-autosave-233') }}"></script>
+<script src="{{ url_for('static', live='coordinated-cutoff-v2', filename='js/neoermac_door_live.js', v='quiet-autosave-233', visibility='293') }}"></script>
 {% endif %}
 
 

@@ -126,7 +126,7 @@ function dropBoard(width = 1920) {
         item.cloneNode = () => ({...element(), style:{}, removeAttribute(){}});
     }
     vm.runInNewContext(code,{document:{body,elementFromPoint:()=>hitTarget,createElement:()=>element(),querySelector:s=>s==='[data-shift-roster]'?root:s==='[data-roster-planned-count]'?plannedCount:s==='[data-roster-header-ballmat-count]'?headerBallmatTotal:s==='meta[name="csrf-token"]'?{content:'csrf'}:s==='.neostaffing-shift-flow-drawer form'?editor:s==='[data-phase-editor]'?phase:null},
-        window:{innerWidth:width,matchMedia:()=>media,addEventListener:(key,fn)=>handlers[key]=fn,
+        window:{NeoFormFeedback:{status(el,text,state){el.textContent=text;el.hidden=!text;el.dataset.feedbackState=state;}},innerWidth:width,matchMedia:()=>media,addEventListener:(key,fn)=>handlers[key]=fn,
             requestAnimationFrame:fn=>{frames.set(++frameId,fn);return frameId;},cancelAnimationFrame:id=>frames.delete(id)},sessionStorage:{getItem(){},setItem(){}},setTimeout:fn=>timers.push(fn),clearTimeout(){},
         fetch:(url,options)=>new Promise((resolve,reject)=>requests.push({url,options,resolve,reject}))});
     const start=()=>card.handlers.dragstart({preventDefault(){},dataTransfer:{setData(type,value){assert.equal(type,'application/x-neostaffing-final-door');assert.equal(value,'42');}}});
@@ -280,15 +280,14 @@ test('Final Door drop sends only Final Door and revision with CSRF, locks duplic
     assert.equal(b.version.value,'new:8');assert.equal(b.final.value,'2');assert.equal(b.phase.dataset.version,'new:8');
 });
 
-test('successful drop sorts last name then first name, aligns Ballmat and updates warning, tint and toast', async()=>{
+test('successful drop sorts last name then first name, aligns Ballmat and updates warning and tint without a success caption', async()=>{
     const b=dropBoard();b.start();b.drop(b.destination);
     b.requests[0].resolve({ok:true,json:async()=>({ok:true,final_door_work_area_id:2,plan_version:'new:8',flow_color:'wave-2',flow_warning:'Ballmat transition is missing.'})});await tick();
     assert.deepEqual(b.destination.nodes['[data-roster-people]'].children.map(p=>p.dataset.rosterPerson),['3','42','2']);
     assert.deepEqual(b.ballmatSides.west.nodes['[data-ballmat-people]'].children.map(p=>p.dataset.ballmatPerson),['42']);
     assert.equal(b.source.nodes['[data-roster-empty]'].hidden,false);assert.equal(b.destination.nodes['[data-roster-count]'].textContent,'3');
     assert.equal(b.card.nodes['[data-flow-warning]'].hidden,false);assert.match(b.card.nodes['[data-flow-warning]'].title,/missing/);
-    assert.ok(b.card.classList.values.has('is-wave-2'));assert.equal(b.feedback.hidden,false);assert.match(b.feedback.textContent,/Final Door saved/);
-    b.timers[0]();assert.equal(b.feedback.hidden,true);
+    assert.ok(b.card.classList.values.has('is-wave-2'));assert.equal(b.feedback.hidden,true);assert.equal(b.feedback.textContent,'');
     b.start();b.drop(b.source);b.requests[1].resolve({ok:true,json:async()=>({ok:true,final_door_work_area_id:1,plan_version:'new:9',flow_color:'at-door',flow_warning:''})});await tick();
     assert.equal(b.card.nodes['[data-flow-warning]'].hidden,true);assert.ok(b.card.classList.values.has('is-at-door'));assert.ok(!b.card.classList.values.has('is-wave-2'));
 });
@@ -305,7 +304,7 @@ test('stale or failed drop preserves all displayed data, shows error and never r
         assert.equal(b.source.nodes['[data-roster-count]'].textContent,'1');
         assert.equal(b.destination.nodes['[data-roster-count]'].textContent,'2');
         assert.deepEqual(b.destination.nodes['[data-roster-people]'].children.map(p=>p.dataset.rosterPerson),['3','2']);
-        assert.ok(b.feedback.classList.values.has('is-error'));assert.match(b.feedback.textContent,/Reload|failed/);
+        assert.equal(b.feedback.dataset.feedbackState,'error');assert.match(b.feedback.textContent,/Reload|failed/);
     }
 });
 

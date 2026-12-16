@@ -131,7 +131,7 @@ const createHarness = (periods = [[0, Number.MAX_SAFE_INTEGER]], clock = Date) =
         },
     };
     const sandbox = {
-        Date: clock,
+        AbortController, Date: clock,
         CSS: {escape: String},
         DOMParser: class DOMParser {},
         Element: FakeElement,

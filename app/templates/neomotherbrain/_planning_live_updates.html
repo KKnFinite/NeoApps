@@ -57,11 +57,12 @@
         window.NeoLiveUpdates.reconcileAlertTrays(fragments.alert_tray);
     };
 
-    const loadState = async () => {
+    const loadState = async cycle => {
         const pollUrl = new URL(stateUrl, window.location.href);
         pollUrl.searchParams.set("revision", currentRevision);
         pollUrl.searchParams.set("compact_tail_options", "1");
-        const response = await fetch(pollUrl, {
+        const response = await (cycle ? window.NeoLiveRevision.fetch : fetch)(pollUrl, {
+            signal: cycle?.signal,
             cache: "no-store",
             credentials: "same-origin",
             headers: {"Accept": "application/json"},
@@ -70,6 +71,7 @@
             throw new Error("Planning live refresh failed.");
         }
         const payload = await response.json();
+        if (!window.NeoLiveUpdates.displayed(root) || (cycle && !cycle.current())) return;
         if (!payload.ok) {
             throw new Error(payload.error || "Planning live refresh failed.");
         }
@@ -82,20 +84,20 @@
     };
 
     let pendingRead = null;
-    const poll = () => {
-        if (!pendingRead) pendingRead = loadState().finally(() => { pendingRead = null; });
+    const poll = cycle => {
+        if (!pendingRead) pendingRead = loadState(cycle).finally(() => { pendingRead = null; });
         return pendingRead;
     };
     const readAfterAction = async () => {
         // A read started before the commit can still carry the old revision.
         if (pendingRead) await pendingRead.catch(() => {});
-        return poll();
+        if (window.NeoLiveUpdates.displayed(root)) return poll();
     };
 
     controller = window.NeoLiveUpdates.create({
         intervalMs: {{ live_update_status.live_screen_refresh_interval_ms }},
         statusElement,
-        poll,
+        root, poll,
     });
     window.NeoLiveUpdates.bindConflictSafeForms(root, readAfterAction);
     controller.setServerStatus(initialStatus);
