@@ -96,7 +96,14 @@ body.blueprint-neoraiden .raiden select:not([multiple]) {
 .rd-weather .wx-stage {font-size:var(--rd-label-font)}
 .rd-weather .rd-weather-meta {color:var(--rd-label-color); font-size:var(--rd-label-font); line-height:1.1; padding:2px 4px 1px; text-align:center; overflow-wrap:anywhere}
 .rd-weather-stale {color:var(--hold)}
+.rd-uld {container-type:inline-size}
 .rd-uld table {margin-top:2px}
+@container (max-width:300px) {
+    .rd-uld table {--rd-label-font:clamp(10px,4.35cqw,11px); --rd-metric-font:clamp(11px,5cqw,13px)}
+    .rd-uld table :is(td,th) {padding-inline:1px}
+}
+.rd-uld .rd-routing {font-size:var(--rd-label-font); color:var(--rd-label-color); white-space:nowrap}
+.rd-uld .rd-routing:is([data-route="WEST"],[data-route="EAST"]) {color:var(--accent); font-weight:600}
 .rd-progress .rd-metric {display:flex; justify-content:center; align-items:baseline; padding-block:3px}
 .rd-performance [data-performance="inbound"] .rd-direction {color:var(--ready)}
 .rd-performance [data-performance="outbound"] .rd-direction {color:var(--danger)}

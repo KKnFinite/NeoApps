@@ -31,7 +31,7 @@
       <thead><tr>{% for label in ('Wave','East','West','Left to arrive','Left to unload') %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>
       <tbody>
         {% for w in u.waves %}<tr><th scope="row">{{ '1st' if loop.first else '2nd' }}</th><td>{{ val(w.east) }}</td><td>{{ val(w.west) }}</td><td>{{ val(w.arrive) }}</td><td>{{ val(w.unload) }}</td></tr>{% endfor %}
-        <tr data-openings><th scope="row">Openings</th><td>{{ val(u.east_open) }}</td><td>{{ val(u.west_open) }}</td><td></td><td></td></tr>
+        <tr data-openings><th scope="row">Openings</th><td>{{ val(u.east_open) }}</td><td>{{ val(u.west_open) }}</td>{% for route in board.routing_labels or ('', '') %}<td class="rd-routing" data-route="{{ route }}" aria-label="Wave {{ loop.index }} routing {{ route or 'unavailable' }}">{% if route %}{{ '1st' if loop.first else '2nd' }}: {{ route }}{% endif %}</td>{% endfor %}</tr>
       </tbody>
     </table>
     {% if u.percent is not none %}<dl class="rd-progress">{{ metric('progress','Progress',u.percent ~ '%') }}</dl>{% endif %}
