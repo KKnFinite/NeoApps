@@ -94,4 +94,3 @@ class VisibleScreenTest(TestCase):
                     self.assertEqual(page.evaluate('counts'), {'state': 4, 'import': 1, 'submitted': 2})
                     self.assertEqual(page.evaluate("document.documentElement.scrollWidth - innerWidth"), 0)
                     self.assertEqual(errors, [])
-

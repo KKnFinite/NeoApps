@@ -108,4 +108,3 @@ test("queued actions keep only the intended draft and never replay a submitted s
     h.hidden(true); release(); h.hidden(false); await h.advance(5000);
     assert.equal(saves, 1); assert.equal(h.timers.size, 0);
 });
-

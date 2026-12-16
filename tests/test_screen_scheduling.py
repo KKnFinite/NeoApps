@@ -42,4 +42,3 @@ class ScreenSchedulingTest(unittest.TestCase):
         worker = (APP / 'static/service-worker.js').read_text(encoding='utf-8')
         self.assertNotRegex(worker, r'cache\.add(?:All)?\(|periodicsync|setInterval')
         self.assertNotIn('fetch(', worker.split('self.addEventListener("fetch"', 1)[0])
-

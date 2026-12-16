@@ -110,4 +110,3 @@ HTTP 410 and needs a reload. Revert the single merge commit against its first
 parent through the same protected pipeline to roll back. Reload open tabs after
 either transition. No reverse migration, data deletion, service activation or
 hosting changes are needed.
-
