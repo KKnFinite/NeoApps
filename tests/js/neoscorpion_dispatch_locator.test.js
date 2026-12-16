@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('app/static/js/neoscorpion_fuel_dispatch_live.js','utf8');
-const clock = source.slice(source.indexOf('function updateTopOffAlerts(scope)'),source.indexOf('    updateTopOffAlerts(root);'));
+const clock = source.slice(source.indexOf('function updateTopOffAlerts(scope)'),source.indexOf('    let assignmentAlertTimer'));
 
 function card(status, eta, badge='TOPPING OFF') {
     const classes=new Set(); const styles={};
@@ -18,7 +18,7 @@ test('strict return boundary, full UTC dates/offsets, no guessed or invalid esti
         card('topping_off',''),card('topping_off','invalidZ'),card('topping_off','23:59'),
         card('topping_off','2026-10-21T23:59:59-05:00'),card('topping_off','2026-10-21T00:00:00Z','FUELING · C01')];
     const context={topOffAlertTimer:null,Date:{now:()=>now,parse:Date.parse},root:{},
-        window:{clearTimeout:()=>{},setTimeout:(f,ms)=>{context.delay=ms;return 1;}}};
+        window:{NeoLiveUpdates:{active:()=>true},clearTimeout:()=>{},setTimeout:(f,ms)=>{context.delay=ms;return 1;}}};
     vm.createContext(context);vm.runInContext(clock+';this.update=updateTopOffAlerts;',context);
     context.update({querySelectorAll:()=>cards});
     assert.deepEqual(cards.map(c=>c.classes.has('is-top-off-overdue')),[false,true,false,false,false,false,false,true,false]);

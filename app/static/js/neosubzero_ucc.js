@@ -85,6 +85,8 @@
     const tvStorageKey = "neoapps.neosubzero.ucc.tv-mode";
     const tvDesktop = window.matchMedia("(min-width:901px)");
     const cursorIdleMs = 3000;
+    // TV projects its wallboard next to the hidden working board.
+    const liveRoot = root.closest(".ucc-board-viewport") || root;
     let tvMode = false;
     let leaving = false;
     let cursorTimer = null;
@@ -113,9 +115,9 @@
     const scheduleCursorHide = () => {
         clearCursorTimer();
         showCursor();
-        if (!tvMode) return;
+        if (!tvMode || !window.NeoLiveUpdates?.active(liveRoot)) return;
         cursorTimer = window.setTimeout(() => {
-            if (tvMode) document.body.classList.add("neosubzero-ucc-tv-cursor-hidden");
+            if (tvMode && window.NeoLiveUpdates.active(liveRoot)) document.body.classList.add("neosubzero-ucc-tv-cursor-hidden");
         }, cursorIdleMs);
     };
     const applyTvMode = (enabled, {persist = true} = {}) => {
@@ -175,7 +177,7 @@
 
     const field = (form, name) => form.querySelector(`[name="${name}"]`);
     const normalDesktop = () => tvDesktop.matches && !tvMode;
-    const viewport = root.closest(".ucc-board-viewport");
+    const viewport = liveRoot;
     const boardScroll = () => document.body.classList.contains("operational-board-view") ? viewport : null;
     function copyAttendance(target, source) {
         if (!target) return;
@@ -618,9 +620,11 @@
         pool.remove();
     }
 
-    const fetchLive = async (url, read, headers) => {
+    const fetchLive = async (url, read, headers, cycle) => {
         const abort = new AbortController();
-        const timeout = window.setTimeout(() => abort.abort(), 10000);
+        const cancel = () => abort.abort();
+        cycle?.signal.addEventListener("abort", cancel, {once:true});
+        const timeout = window.setTimeout(cancel, 10000);
         try {
             const response = await (window.NeoLiveRevision?.fetch || fetch)(url, {
                 cache: "no-store", credentials: "same-origin", signal: abort.signal, headers,
@@ -631,10 +635,11 @@
             if (!response.ok) throw new Error("Unable to refresh DUCC.");
             return await read(response);
         } finally {
+            cycle?.signal.removeEventListener("abort", cancel);
             window.clearTimeout(timeout);
         }
     };
-    const fetchBoard = async () => {
+    const fetchBoard = async cycle => {
         const requestEpoch = mutationEpoch;
         try {
             const url = new URL(window.location.href);
@@ -642,7 +647,8 @@
             url.searchParams.set("crew_options", "shared");
             url.searchParams.set("staffing_grids", "1");
             const headers = staffingGrids.size ? {"X-DUCC-Staffing-Grids": [...staffingGrids.keys()].join(",")} : undefined;
-            const html = await fetchLive(url, response => response.text(), headers);
+            const html = await fetchLive(url, response => response.text(), headers, cycle);
+            if (cycle && !cycle.current()) return false;
             const documentNext = new DOMParser().parseFromString(html, "text/html");
             const next = documentNext.querySelector("[data-subzero-ucc]");
             if (!next) throw new Error("UCC session expired. Open current UCC to sign in.");
@@ -765,10 +771,11 @@
             return !deferred;
         } finally { loading = null; }
     };
-    const refreshBoard = (afterSave = false) => {
-        if (loading) return afterSave ? loading.catch(() => {}).then(() => refreshBoard()) : Promise.resolve(false);
+    const refreshBoard = (afterSave = false, cycle = null) => {
+        if (afterSave && !window.NeoLiveUpdates.displayed(liveRoot)) return Promise.resolve(false);
+        if (loading) return afterSave ? loading.catch(() => {}).then(() => refreshBoard(true)) : Promise.resolve(false);
         if (root.dataset.saving === "true") return Promise.resolve(false);
-        loading = fetchBoard();
+        loading = fetchBoard(cycle);
         return loading;
     };
     root.addEventListener("submit", async (event) => {
@@ -854,20 +861,21 @@
     let tvStatus = {live_screen_refresh_interval_ms: tvDefaultIntervalMs};
     const currentStatus = () => tvMode ? tvStatus : workingStatus;
     const controller = window.NeoLiveUpdates.create({
+        root: liveRoot,
         intervalMs: currentStatus().live_screen_refresh_interval_ms || tvDefaultIntervalMs,
         statusElement: root.querySelector("[data-ucc-tv-refresh-status]"),
         statusOnlyOnFailure: true,
         continuousWhileVisible: true,
         staggerOnThrottle: true,
         immediate: !directTv,
-        poll: async () => {
+        poll: async cycle => {
             const pollingTv = tvMode;
             const url = new URL(root.dataset.revisionUrl, window.location.origin);
             if (pollingTv) url.searchParams.set("view", "tv");
             const displayedRevision = editing() && deferredRevision ? deferredRevision : root.dataset.revision;
             url.searchParams.set("revision", pollingTv ? displayedRevision : root.dataset.revision);
-            const payload = await fetchLive(url, response => response.json());
-            if (leaving) return;
+            const payload = await fetchLive(url, response => response.json(), undefined, cycle);
+            if (!cycle.current() || pollingTv !== tvMode) return;
             if (payload.ok !== true || typeof payload.revision !== "string") throw new Error("DUCC refresh failed");
             if (payload.refresh) {
                 if (pollingTv) tvStatus = payload.refresh;
@@ -875,8 +883,8 @@
                 if (pollingTv === tvMode) applyInterval();
             }
             // A deferred fragment remains pending for the management view.
-            if (payload.revision !== displayedRevision && window.NeoLiveUpdates.insidePhysicalSort()) await refreshBoard();
-            if (!leaving && pollingTv === tvMode) controller.setServerStatus(currentStatus());
+            if (payload.revision !== displayedRevision && cycle.current()) await refreshBoard(false, cycle);
+            if (cycle.current() && pollingTv === tvMode) controller.setServerStatus(currentStatus());
         },
     });
     const applyInterval = () => {
@@ -889,19 +897,16 @@
     syncRefreshMode = () => {
         if (leaving) return;
         applyRefreshStatus();
-        controller.refreshNow({force: true});
+        controller.restart();
     };
     applyRefreshStatus();
-    window.addEventListener("neo-tv:leaving", () => {
-        leaving = true;
-        controller.setEnabled(false);
-        clearCursorTimer();
-    });
-    window.addEventListener("pageshow", event => {
-        if (event.persisted && leaving && root.isConnected) {
-            leaving = false;
-            applyRefreshStatus();
-            if (tvMode) scheduleCursorHide();
+    window.addEventListener("neo-tv:leaving", () => { leaving = true; });
+    window.NeoLiveUpdates.watch(liveRoot, active => {
+        if (!active) {
+            clearCursorTimer();
+            return;
         }
+        leaving = false;
+        if (tvMode) scheduleCursorHide();
     });
 })();

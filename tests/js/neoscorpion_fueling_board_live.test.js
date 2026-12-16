@@ -31,7 +31,7 @@ function harness(segmentKeys = false) {
         querySelector(selector) { return selector === '[data-fueling-board-panel]' ? currentPanel : null; }};
     const context = {document: {querySelector: () => root, createElement() { return {set innerHTML(value) {this.html = value;},
         get content() { return {querySelector: () => nextPanel}; }}; }},
-        NeoLiveUpdates: {insidePhysicalSort: () => true, create(options) { controller = options; return {setServerStatus() {}}; }},
+        NeoLiveUpdates: {insidePhysicalSort: () => true, create(options) { controller = {...options, poll: (current = () => true) => options.poll({current, signal: new AbortController().signal})}; return {setServerStatus() {}}; }},
         fetch(url) { return new Promise(resolve => requests.push({url, reply(payload) {resolve({ok: true, json: async () => payload});}})); },
         requestAnimationFrame(callback) {callback();}, scrollX: 0, scrollY: 80,
         scrollTo(x, y) {this.scrollX = x; this.scrollY = y;}};
@@ -80,4 +80,23 @@ test('physical segment keys keep repeated-tail cards distinct during live reconc
     assert.equal(h.currentList.children[1], h.stableA);
     assert.equal(h.currentList.children.length, 3);
     assert.equal(h.context.scrollY, 80);
+});
+
+test('inactive Fueling Board cannot request or render a panel from an obsolete cycle', async () => {
+    const h = harness();
+    let active = true;
+    const old = h.controller.poll(() => active);
+    active = false;
+    h.requests[0].reply({ok: true, operation_id: 7, revision: 2});
+    await old;
+    assert.equal(h.requests.length, 1);
+    active = true;
+    const next = h.controller.poll(() => active);
+    h.requests[1].reply({ok: true, operation_id: 7, revision: 2});
+    await new Promise(resolve => setImmediate(resolve));
+    active = false;
+    h.requests[2].reply({ok: true, operation_id: 7, revision: 2, html: 'late'});
+    await next;
+    assert.equal(h.context.document.querySelector().dataset.revision, '1');
+    assert.equal(h.currentList.children[0], h.stableA);
 });

@@ -183,13 +183,15 @@
     ) return;
     let revision = root.dataset.revision;
     const controller = window.NeoLiveUpdates.create({
+        root,
         intervalMs: refreshIntervalMs,
         continuousWhileVisible: true,
-        poll: async () => {
+        poll: async cycle => {
             const url = new URL(root.dataset.revisionUrl, window.location.origin);
             url.searchParams.set("revision", revision);
-            const response = await (window.NeoLiveRevision?.fetch || fetch)(url, {cache: "no-store"});
+            const response = await (window.NeoLiveRevision?.fetch || fetch)(url, {signal: cycle.signal, cache: "no-store"});
             const payload = await response.json();
+            if (!cycle.current()) return;
             controller.setServerStatus(payload.refresh || {});
             // Keep observing an unapplied revision while a draft/focus blocks reload.
             if (!payload.changed) revision = payload.revision || revision;
@@ -198,7 +200,7 @@
                 && root.dataset.dirty !== "true"
                 && !root.querySelector('input:focus,textarea:focus,select:focus,[contenteditable="true"]:focus')
             ) {
-                if (window.NeoLiveUpdates.insidePhysicalSort()) window.location.reload();
+                if (cycle.current()) window.location.reload();
             }
         },
     });

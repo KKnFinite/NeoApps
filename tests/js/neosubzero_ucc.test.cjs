@@ -31,7 +31,7 @@ function fixture() {
         setTimeout,clearTimeout,scrollY:100,scrollTo(){},location:{origin:'http://fixture.test',href:'http://fixture.test/neosubzero/ucc'},
         history:{replaceState(_state,_title,url){window.location.href=String(url);}},
         NeoFormFeedback:{status:(node,message,state)=>Object.assign(node,{textContent:message,state,hidden:!message})},
-        NeoLiveUpdates:{insidePhysicalSort:()=>true,create(options){poll=options.poll;return {setIntervalMs(){},setServerStatus(){}};}},
+        NeoLiveUpdates:{watch:(_root,notify)=>notify(true),active:()=>true,displayed:()=>true,create(options){poll=options.poll;return {setIntervalMs(){},setServerStatus(){}};}},
     };
     const calls=[];
     const context = {
@@ -47,7 +47,7 @@ function fixture() {
         },
     };
     vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../app/static/js/neosubzero_ucc.js'),'utf8'),context);
-    return {root,feedback,currentLink,calls,listeners,poll:()=>poll(),set revision(value){serverRevision=value;},get replacements(){return replacements;},get forecastReplacements(){return forecastReplacements;},get getCount(){return getCount;}};
+    return {root,feedback,currentLink,calls,listeners,poll:(current=()=>true)=>poll({signal:new AbortController().signal,current}),set revision(value){serverRevision=value;},get replacements(){return replacements;},get forecastReplacements(){return forecastReplacements;},get getCount(){return getCount;}};
 }
 
 (async () => {
@@ -55,6 +55,13 @@ function fixture() {
     assert.equal(f.root.dataset.uccMobileView,'ramp');
     assert.equal(f.root.dataset.uccSelectedRamp,'Bravo');
     f.root.dataset.dirty='true';
+    const paused = fixture();
+    await paused.poll(() => false);
+    assert.equal(paused.getCount, 1, 'A stale revision cannot start a DUCC fragment request');
+    let guards = 0;
+    await paused.poll(() => ++guards <= 2);
+    assert.equal(paused.getCount, 3, 'Interrupted after starting a DUCC fragment request');
+    assert.equal(paused.replacements, 0, 'A stale DUCC fragment cannot replace the active crew board');
     await f.poll();
     assert.equal(f.root.dataset.revision,'r1','A deferred draft must not consume the server revision');
     assert.equal(f.replacements,0,'Staffing forms are not replaced during a draft');

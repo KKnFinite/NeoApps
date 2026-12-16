@@ -329,9 +329,18 @@
         }
         alignRamps();
     }
+    const viewport = root.closest(".ucc-board-viewport") || root;
     function schedule() {
-        if (!frame) frame = window.requestAnimationFrame(fit);
+        if (!frame && window.NeoLiveUpdates.displayed(viewport)) frame = window.requestAnimationFrame(fit);
     }
+    // Layout is also needed for manual, off-hours viewing.
+    window.NeoLiveUpdates.watch(viewport, visible => {
+        if (visible) schedule();
+        else {
+            window.cancelAnimationFrame(frame);
+            frame = 0;
+        }
+    }, {physical:false, local:true});
     root.addEventListener("ucc:tv-source", event => {
         tvSource = event.detail || root;
         mobileSource = tvSource;

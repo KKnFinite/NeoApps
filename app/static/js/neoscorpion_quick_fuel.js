@@ -146,16 +146,26 @@
             : `TRANSFER FUEL ${data.totals.transfer_gallons.toLocaleString()} GAL`;
     };
 
+    // A calculation is an operator-requested preview, never a background job.
+    let pendingCalculation = false;
+    let visible = true;
+    let calculation;
     const calculate = async () => {
+        if (!visible) return;
+        pendingCalculation = false;
+        calculation?.abort();
+        calculation = null;
         const current = ++sequence;
         if (!tailInput.value.trim()) {
             clearOutputs();
             status("Enter a tail number to begin.", "");
             return;
         }
+        calculation = new AbortController();
+        const signal = calculation.signal;
         try {
             const response = await fetch(card.dataset.calculateUrl, {
-                method: "POST",
+                method: "POST", signal,
                 body: new FormData(form),
                 headers: {"X-Requested-With": "XMLHttpRequest"},
                 credentials: "same-origin",
@@ -166,29 +176,45 @@
                 throw new Error("Calculation unavailable. Check your access and retry.");
             if (current === sequence) show(data);
         } catch (error) {
-            if (current === sequence) {
+            if (current === sequence && !signal.aborted) {
                 resetResults();
                 status(error.message, "error");
             }
+        } finally {
+            if (calculation?.signal === signal) calculation = null;
         }
     };
 
+    const schedule = delay => {
+        pendingCalculation = true;
+        clearTimeout(timer);
+        if (visible) timer = setTimeout(calculate, delay);
+    };
+    window.NeoLiveUpdates?.watch(card, shown => {
+        visible = shown;
+        if (!shown) {
+            clearTimeout(timer);
+            sequence += 1;
+            if (calculation) pendingCalculation = true;
+            calculation?.abort();
+        } else if (pendingCalculation && window.NeoLiveUpdates.active(card)) schedule(0);
+    }, {physical:false, local:true});
     form.addEventListener("input", (event) => {
         fieldFeedback?.clear(event.target);
         if (event.target === tailInput) {
             const tail = tailInput.value.trim().toUpperCase();
             if (tail !== requestedTail) resetForTail(tail);
         } else sequence += 1;
-        clearTimeout(timer);
-        timer = setTimeout(calculate, 120);
+        schedule(120);
     });
     form.addEventListener("change", () => {
         sequence += 1;
-        clearTimeout(timer);
-        timer = setTimeout(calculate, 0);
+        schedule(0);
     });
     form.addEventListener("submit", (event) => event.preventDefault());
     form.querySelector("[data-quick-clear]").addEventListener("click", () => {
+        clearTimeout(timer);
+        pendingCalculation = false;
         resetForTail("");
         status("Enter a tail number to begin.", "");
         tailInput.focus();

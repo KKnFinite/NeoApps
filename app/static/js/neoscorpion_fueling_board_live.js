@@ -12,6 +12,7 @@
     let revision = Number(root.dataset.revision || 0);
     let roster = root.dataset.sortMissionsRevision || '';
     let panelDigest = '';
+    let selectionChanged = false;
 
     const fingerprint = (payload) => ({
         operationId: payload.operation_id == null ? "none" : String(payload.operation_id),
@@ -75,23 +76,24 @@
         window.requestAnimationFrame(() => window.scrollTo(scrollX, scrollY));
     };
 
-    const poll = async (force = false) => {
+    const poll = async (force = false, cycle = null) => {
         const revisionResponse = await (window.NeoLiveRevision?.revision || fetch)(revisionUrl, {
             manual: force === true,
-            cache: "no-store", credentials: "same-origin", headers: {Accept: "application/json"},
+            signal: cycle?.signal, cache: "no-store", credentials: "same-origin", headers: {Accept: "application/json"},
         }, intervalMs, operationId);
         const latest = await revisionResponse.json().catch(() => ({}));
         if (!revisionResponse.ok || latest.ok !== true) throw new Error("Fueling Board status unavailable.");
         const observed = fingerprint(latest);
-        if (force !== true && !window.NeoLiveUpdates.insidePhysicalSort()) return;
-        if (force !== true && observed.operationId === operationId && observed.revision === revision && observed.roster === roster) return;
+        if (!force && !cycle.current()) return;
+        if (!force && !selectionChanged && observed.operationId === operationId && observed.revision === revision && observed.roster === roster) return;
 
         const panelResponse = await (window.NeoLiveRevision?.fetch || fetch)(panelUrl, {
-            cache: "no-store", credentials: "same-origin", headers: {Accept: "application/json",
+            signal: cycle?.signal, cache: "no-store", credentials: "same-origin", headers: {Accept: "application/json",
                 'X-Neo-Panel-Digest': force === true ? '' : panelDigest},
         });
         const payload = await panelResponse.json().catch(() => ({}));
         if (!panelResponse.ok || payload.ok !== true) throw new Error("Fueling Board update unavailable.");
+        if (!force && !cycle.current()) return;
         const incoming = fingerprint(payload);
         // A transaction may advance between the lightweight poll and the panel GET.
         // Never render an older same-sort panel over an already observed revision.
@@ -105,6 +107,7 @@
         // A deferred driver draft has not applied the entire server panel.
         panelDigest = root.querySelector('[data-driver-dirty="true"], [data-driver-saving="true"]')
             ? '' : (payload.panel_digest || '');
+        selectionChanged = false;
         operationId = incoming.operationId;
         revision = incoming.revision;
         roster = incoming.roster;
@@ -113,18 +116,26 @@
     };
 
     if (root.hasAttribute?.("data-truck-driver")) {
-        document.addEventListener("neoscorpion:driver-selection-saved", () => poll(true).catch(() => {
-            if (status) status.textContent = "Live refresh unavailable; refresh to verify your truck selection.";
-        }));
+        document.addEventListener("neoscorpion:driver-selection-saved", () => {
+            if (!window.NeoLiveUpdates.displayed(root)) {
+                panelDigest = "";
+                selectionChanged = true;
+                return;
+            }
+            poll(true).catch(() => {
+                if (status) status.textContent = "Live refresh unavailable; refresh to verify your truck selection.";
+            });
+        });
     }
 
     if (Number.isFinite(intervalMs) && intervalMs >= 5000) {
         const controller = window.NeoLiveUpdates.create({
+            root,
             intervalMs,
             immediate: false,
             continuousWhileVisible: true,
             statusElement: status,
-            poll,
+            poll: cycle => poll(false, cycle),
         });
         controller.setServerStatus({auto_refresh_enabled: true});
     }

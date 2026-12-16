@@ -80,21 +80,23 @@
     if (!root || !window.NeoLiveUpdates || refreshIntervalMs < 1000) return;
     let revision = root.dataset.revision;
     const controller = window.NeoLiveUpdates.create({
+        root,
         intervalMs: refreshIntervalMs,
         continuousWhileVisible: true,
-        poll: async () => {
+        poll: async cycle => {
             const url = new URL(root.dataset.revisionUrl, location.origin);
             url.searchParams.set("revision", revision);
-            const response = await fetch(url, {cache: "no-store"});
+            const response = await fetch(url, {signal: cycle.signal, cache: "no-store"});
             const payload = await response.json();
+            if (!cycle.current()) return;
             controller.setServerStatus(payload.refresh || {});
-            revision = payload.revision || revision;
+            if (!payload.changed) revision = payload.revision || revision;
             if (
                 payload.changed
                 && root.dataset.subzeroDirty !== "true"
                 && !root.querySelector(":focus")
             ) {
-                if (window.NeoLiveUpdates.insidePhysicalSort()) location.reload();
+                if (cycle.current()) location.reload();
             }
         },
     });

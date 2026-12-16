@@ -31,6 +31,7 @@
         if (first === field) window.NeoFormFeedback.focus(field);
     }, true);
     let epoch = 0, busy = false, preferenceBusy = false;
+    let presentationChanged = false;
     let controller = null;
     const navigationAbort = new AbortController();
     const stopLive = () => { navigationAbort.abort(); controller?.destroy(); };
@@ -60,6 +61,15 @@
     });
     const autosaveSelector = ':is([data-ops-pretreat-autosave],[data-ops-outbound-autosave])';
     const pendingPretreat = new Set();
+    let saveTimer = null;
+    let visible = true;
+    // Explicit edits can still save outside the live Sort. Pause only queued
+    // drafts, never abort a submission that may already have been committed.
+    window.NeoLiveUpdates?.watch(root, shown => {
+        visible = shown;
+        clearTimeout(saveTimer);
+        if (shown && pendingPretreat.size) saveTimer = setTimeout(drainPretreat, 0);
+    }, {physical:false, local:true});
     let reconcilingPretreat = false;
     const autosaveValues = form => new URLSearchParams([...new FormData(form)].filter(([name]) =>
         !['csrf_token', 'expected_version', 'record_id', 'record_version', 'correction_reason'].includes(name))).toString();
@@ -72,10 +82,11 @@
         if (form.dataset.opsCompleted === 'true' || form.querySelector('[data-ops-participant-correction]:not([hidden])') ||
             (form.matches('[data-ops-new-participant]') && !form.elements.truck_number.value)) return;
         pendingPretreat.add(form);
-        setTimeout(drainPretreat,0);
+        clearTimeout(saveTimer);
+        if (visible) saveTimer = setTimeout(drainPretreat,0);
     };
     const drainPretreat = () => {
-        if (busy || preferenceBusy) return;
+        if (!visible || busy || preferenceBusy) return;
         for (const form of pendingPretreat) {
             pendingPretreat.delete(form);
             if (!form.isConnected || form.dataset.autosaveConflict === 'true') continue;
@@ -452,11 +463,18 @@
         }
     };
 
-    const fetchPage = async (mission = selected, saved = null, afterSave = false) => {
+    const fetchPage = async (mission = selected, saved = null, afterSave = false, cycle = null) => {
+        if (afterSave && !window.NeoLiveUpdates.displayed(root)) {
+            presentationChanged = true;
+            return;
+        }
         const requestEpoch = ++epoch;
-        const response = await (window.NeoLiveRevision?.fetch || fetch)(inlineRequestUrl(mission), {cache:'no-store',signal:navigationAbort.signal});
+        const response = await (window.NeoLiveRevision?.fetch || fetch)(inlineRequestUrl(mission), {cache:'no-store',signal:cycle?.signal || navigationAbort.signal});
+        if (cycle && !cycle.current()) return;
         if (!response.ok) throw new Error(`Unable to load current operations (${response.status}). Your draft is kept.`);
-        const next = new DOMParser().parseFromString(await response.text(), 'text/html').querySelector('[data-ops-workspace]');
+        const html = await response.text();
+        if (cycle && !cycle.current()) return;
+        const next = new DOMParser().parseFromString(html, 'text/html').querySelector('[data-ops-workspace]');
         if (!next) throw new Error('Session expired. Sign in in another tab before continuing; your draft is kept.');
         if (requestEpoch !== epoch || (busy && !afterSave)) return;
         if (next.dataset.operationId !== root.dataset.operationId && dirty()) {
@@ -815,7 +833,6 @@
                 const url = new URL(root.dataset.workspaceUrl,location.origin);
                 if (root.dataset.rampOverride) url.searchParams.set('ramp',root.dataset.rampOverride);
                 // Navigation, not a form save: drafts remain isolated by mode/tail/sort.
-                stopLive();
                 location.assign(url);
             }
             return;
@@ -1028,24 +1045,25 @@
                 card.closest('[data-ops-row]').dataset.missionId === selected);
         });
         applyLayout();
-        if (!isPretreat && selected && !busy && window.NeoLiveUpdates?.insidePhysicalSort()) {
-            fetchPage().catch(error => notify(error.message,true));
+        if (!isPretreat && selected && !busy) {
+            presentationChanged = true;
+            controller?.restart();
         }
     });
     let restoreDraftRows = !isPretreat && requestedDrafts().length > 0;
     window.addEventListener('beforeunload',saveDraft);
     window.addEventListener('pagehide',event=>{ if (!event.persisted) stopLive(); });
-    // The cached document retains its drafts, revision and live controller.
-    window.addEventListener('pageshow',event=>{ if (event.persisted) controller?.refreshNow(); });
     const initialRefresh = JSON.parse(root.dataset.refreshStatus || '{}');
     const interval = Number(initialRefresh.live_screen_refresh_interval_ms || root.dataset.refreshIntervalMs);
     if (!window.NeoLiveUpdates || interval < 1000) return;
-    controller = window.NeoLiveUpdates.create({intervalMs:interval,continuousWhileVisible:true,poll:async()=>{
+    controller = window.NeoLiveUpdates.create({root,intervalMs:interval,continuousWhileVisible:true,poll:async cycle=>{
         if (busy || preferenceBusy) return;
         // Draft reconciliation uses the same server eligibility and physical
         // window as every other automatic operational read.
-        if (restoreDraftRows && requestedDrafts().length) {
-            await fetchPage();
+        if (presentationChanged || (restoreDraftRows && requestedDrafts().length)) {
+            await fetchPage(selected, null, false, cycle);
+            if (!cycle.current()) return;
+            presentationChanged = false;
             restoreDraftRows = false;
             return;
         }
@@ -1053,12 +1071,17 @@
         const url = new URL(root.dataset.revisionUrl,location.origin); url.searchParams.set('revision',revision);
         url.searchParams.set('mode',root.dataset.mode);
         if (media.matches) url.searchParams.set('presentation','inline');
-        const response = await fetch(url,{cache:'no-store',signal:navigationAbort.signal});
+        const requestEpoch = epoch;
+        const response = await fetch(url,{cache:'no-store',signal:cycle.signal});
         if (!response.ok) throw new Error('Unable to refresh operations.');
         const payload = await response.json();
+        if (!cycle.current() || requestEpoch !== epoch) return;
         if (payload.refresh?.live_screen_refresh_interval_ms) controller.setIntervalMs(payload.refresh.live_screen_refresh_interval_ms);
         controller.setServerStatus(payload.refresh || {});
-        if (payload.changed && !busy && !preferenceBusy && window.NeoLiveUpdates.insidePhysicalSort()) await fetchPage();
+        if ((payload.changed || presentationChanged) && !busy && !preferenceBusy && cycle.current()) {
+            await fetchPage(selected, null, false, cycle);
+            if (cycle.current()) presentationChanged = false;
+        }
     }});
     controller.setServerStatus(initialRefresh);
 })();

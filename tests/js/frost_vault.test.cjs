@@ -35,7 +35,7 @@ function fixture({status=200,result={ok:true,document_id:12},failure=null,hold=f
   FormData:class{constructor(){assert.equal(file.disabled,false);}},queueMicrotask});
  return {button,output,file,filename,progress,state,total,catalog,autoState,autoCount,departureState,get requests(){return requests;},get enabled(){return enabled;},get redirect(){return redirect;},
   select(files){file.files=files;change();return pending;},respond:(...args)=>last.respond(...args),
-  advance:event=>progressEvent(event),submit:()=>submit({preventDefault(){}}),poll:()=>poll()};
+  advance:event=>progressEvent(event),submit:()=>submit({preventDefault(){}}),poll:()=>poll({signal:new AbortController().signal,current:()=>true})};
 }
 test('shared live controller is explicitly enabled',async()=>{
  const f=fixture();

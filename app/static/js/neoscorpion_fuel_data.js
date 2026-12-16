@@ -98,16 +98,25 @@
         initialize(content);
         if (payload.html) status(content, message, state);
     };
+    const dispatchRoot = document.querySelector("[data-fuel-dispatch-live]");
+    let reads;
+    if (dialog) window.NeoLiveUpdates?.watch(dispatchRoot, active => {
+        reads?.abort();
+        reads = active ? new AbortController() : null;
+    });
     const refreshGate = createRefreshGate({
         isDirty: () => !dialog?.open || hasDirty(content),
-        insideSort: () => Boolean(window.NeoLiveUpdates?.insidePhysicalSort()),
+        insideSort: () => Boolean(reads && window.NeoLiveUpdates.active(dispatchRoot)),
         async refresh(revision, manual) {
             if (revision === panelRevision) return;
             const requestGeneration = generation;
-            const response = await fetch(panelUrl, {cache: "no-store", credentials: "same-origin", headers: headers()});
+            const signal = manual ? undefined : reads?.signal;
+            const response = await fetch(panelUrl, {signal, cache: "no-store", credentials: "same-origin", headers: headers()})
+                .catch(error => { if (!signal?.aborted) throw error; });
+            if (signal?.aborted) return false;
             const payload = await response.json().catch(() => ({ok: false, error: "Unable to load Fueler Data. Reload and try again."}));
             if (requestGeneration !== generation || !dialog.open) return;
-            if (!manual && !window.NeoLiveUpdates.insidePhysicalSort()) return false;
+            if (!manual && (signal?.aborted || !window.NeoLiveUpdates.active(dispatchRoot))) return false;
             // Typing may have started while the request was in flight.
             if (hasDirty(content)) return false;
             if (response.status === 404) {
@@ -212,19 +221,43 @@
             : "This visit is unavailable. Review any retained draft, then reload Fueler Assignments.", "error");
         return card;
     };
+    const deferredEntries = new Set();
+    let entriesVisible = true;
     const scheduleEntrySave = (form, delay=650) => {
         const card=form?.closest('[data-fuel-data-card]');
         if (!card?.isConnected || draftReviews.has(card) || !form.matches('[data-fuel-autosave]')) return;
         const state=autoState(card);
         clearTimeout(state.timer);
+        state.timer=null;
+        deferredEntries.delete(form);
         if(state.busy || card.dataset.fuelDataBusy==='true') { state.again=true; return; }
         if (!hasDirty(form)) {
             if (card.querySelector("[data-fuel-data-status]")?.dataset.feedbackState !== "success") status(card, "");
             return;
         }
         status(card,'Pending autosave…');
-        state.timer=setTimeout(()=>saveEntryAutomatically(form),delay);
+        if (!entriesVisible) { deferredEntries.add(form); return; }
+        state.timer=setTimeout(()=>{
+            state.timer=null;
+            if (entriesVisible) saveEntryAutomatically(form);
+            else deferredEntries.add(form);
+        },delay);
     };
+    window.NeoLiveUpdates?.watch(dispatchRoot || document.querySelector("[data-fuel-assignments-live]"), visible => {
+        entriesVisible = visible;
+        if (!visible) {
+            for (const form of document.querySelectorAll("[data-fuel-autosave]")) {
+                const state = autoStates.get(form.closest("[data-fuel-data-card]"));
+                if (state?.timer == null) continue;
+                clearTimeout(state.timer);
+                state.timer = null;
+                deferredEntries.add(form);
+            }
+        } else {
+            for (const form of deferredEntries) scheduleEntrySave(form);
+            deferredEntries.clear();
+        }
+    }, {physical:false, local:true});
     const saveEntryAutomatically = async form => {
         const card=form.closest('[data-fuel-data-card]');
         if(!card?.isConnected || draftReviews.has(card)) return;
@@ -518,6 +551,8 @@
                 enabled.forEach(control => { control.disabled = false; });
                 reconcileConflict(card, payload, draft);
                 clearTimeout(autoState(card).timer);
+                autoState(card).timer = null;
+                deferredEntries.delete(form);
                 autoState(card).again = false;
                 return;
             }

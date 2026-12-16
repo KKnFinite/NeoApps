@@ -6,12 +6,13 @@
     let intervalMs = Number(root.dataset.intervalMs);
     let due = Date.now() + intervalMs;
     let revision = root.dataset.revision;
-    let pending = false;
     let stopped = false;
     let retriesAfter = 0;
     let timer;
-    let leaving = false;
-    let controller;
+    let initialized = false;
+    let controller = null;
+    let deadline;
+    const live = window.NeoLiveUpdates;
     function stamp() {
         const now = new Date();
         get("success").dateTime = now.toISOString();
@@ -25,18 +26,19 @@
     const insideSort = () => windows.some(([start, end]) => start <= Date.now() && Date.now() < end);
     async function refresh() {
         if (!intervalMs || !insideSort()) return;
-        if (pending || stopped || document.hidden || Date.now() < retriesAfter) return;
-        pending = true;
+        if (controller || stopped || !live.active(root) || Date.now() < retriesAfter) return;
         clearTimeout(timer);
         get("refresh-status").textContent = "Updating…";
-        controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 15000);
+        const request = controller = new AbortController();
+        const current = () => controller === request && live.active(root) && insideSort();
+        const timeout = deadline = setTimeout(() => request.abort(), 15000);
         try {
             const response = await fetch(root.dataset.state, {
-                credentials: "same-origin", cache: "no-store", signal: controller.signal,
+                credentials: "same-origin", cache: "no-store", signal: request.signal,
                 headers: { "X-Raiden-Automatic": "1", "X-Raiden-Cadence": String(intervalMs / 1000),
                     ...(revision && { "If-None-Match": '"' + revision + '"' }) }
             });
+            if (!current()) return;
             const periods = response.headers.get("X-Raiden-Windows");
             if (periods) windows = JSON.parse(periods);
             const interval = response.headers.get("X-Raiden-Interval-Ms");
@@ -49,6 +51,7 @@
                 stopped = true;
                 return;
             }
+            if (!insideSort()) return;
             if (response.status === 429) {
                 const raw = response.headers.get("Retry-After");
                 const delay = raw && /^\d+$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw) - Date.now();
@@ -63,6 +66,7 @@
             if (response.status !== 304) {
                 if (!response.ok) throw Error();
                 const data = await response.json();
+                if (!current()) return;
                 if (typeof data.html !== "string") throw Error();
                 root.dispatchEvent(new CustomEvent("raiden:updated", {detail:data.html}));
             }
@@ -72,18 +76,19 @@
             stamp();
             warn("");
         } catch (_) {
-            if (!leaving) warn("Refresh unavailable. Showing the last successful update.");
+            if (current()) warn("Refresh unavailable. Showing the last successful update.");
         } finally {
             clearTimeout(timeout);
-            controller = null;
-            pending = false;
-            due = Math.max(retriesAfter, Date.now() + intervalMs);
-            tick();
+            if (controller === request) {
+                controller = null;
+                due = Math.max(retriesAfter, Date.now() + intervalMs);
+                tick();
+            }
         }
     }
     function tick() {
         clearTimeout(timer);
-        if (leaving || pending || document.hidden) return;
+        if (controller || !live.active(root)) return;
         const now = Date.now();
         const active = insideSort();
         get("refresh-status").textContent = stopped || !intervalMs ? "Live updates off" : active ? "" : "Outside Sort hours";
@@ -98,18 +103,24 @@
         if (wakes.length) timer = setTimeout(tick, Math.min(Math.min(...wakes) - now, 2147483647));
     }
     get("sort-choice").addEventListener("change", event => location.assign(event.target.value));
-    document.addEventListener("visibilitychange", tick);
-    window.addEventListener("neo-tv:leaving", () => {
-        leaving = true;
+    stamp();
+    if (!live || !intervalMs) {
+        get("refresh-status").textContent = "Live updates off";
+        return;
+    }
+    // Raiden has an independent server slot / Retry-After contract. Never
+    // advance a server deadline on resume or let an old response reset it.
+    live.watch(root, eligible => {
         clearTimeout(timer);
+        clearTimeout(deadline);
         controller?.abort();
-    });
-    window.addEventListener("pageshow", event => {
-        if (event.persisted && root.isConnected) {
-            leaving = false;
+        controller = null;
+        if (!eligible) {
+            if (!live.insidePhysicalSort()) get("refresh-status").textContent = "Outside Sort hours";
+        } else {
+            if (initialized) due = Math.max(Date.now(), retriesAfter);
             tick();
         }
+        initialized = true;
     });
-    stamp();
-    tick();
 })();

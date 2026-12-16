@@ -18,7 +18,7 @@ function spearHarness(overrides = {}) {
         dispatchScroll:{snapshot:()=>({}),restoreSnapshot(){}},document:{activeElement:null},
         renderSortControls(){}, protectedControls:()=>[], initialControlValues:new WeakMap(),
         scheduleSpearAutomation(){}, setStatus(){}, pendingFuelDataRefresh:false, ...overrides};
-    const start=source.indexOf('    const refreshSpear = async () => {');
+    const start=source.indexOf('    const refreshSpear = async (');
     vm.runInNewContext(source.slice(start,source.indexOf('    const reloadPage = async',start))+
         '\nthis.pollSpear=refreshSpear;',context);
     return {context,payload};

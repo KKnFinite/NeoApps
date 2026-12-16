@@ -222,10 +222,17 @@
         restorePanelState(state);
     };
 
-    const refreshForChange = async (nextOperationId, nextRevision) => {
+    // A deferred clean-form refresh can outlive its original revision poll.
+    let reads;
+    window.NeoLiveUpdates.watch(root, active => {
+        reads?.abort();
+        reads = active ? new AbortController() : null;
+    });
+    const refreshForChange = async (nextOperationId, nextRevision, cycle = null) => {
         pendingOperationId = nextOperationId;
         pendingRevision = nextRevision;
-        if (!window.NeoLiveUpdates.insidePhysicalSort() || refreshing || hasUnsavedFuelEntry()) {
+        const signal = cycle?.signal || reads?.signal;
+        if (!signal || signal.aborted || !window.NeoLiveUpdates.active(root) || refreshing || hasUnsavedFuelEntry()) {
             return false;
         }
 
@@ -233,10 +240,11 @@
         const requestGeneration = stateGeneration;
         try {
             const response = await (window.NeoLiveRevision?.fetch || fetch)(panelUrl, {
-                cache: "no-store",
+                signal, cache: "no-store",
                 credentials: "same-origin",
                 headers: {"Accept": "application/json", "X-Neo-Panel-Digest": panelDigest},
             });
+            if (signal.aborted) return false;
             if (exitRevokedPreview(response)) return false;
             const payload = await response.json().catch(() => ({}));
             if (!response.ok || payload.ok !== true) {
@@ -244,7 +252,7 @@
             }
             // A successful ON/OFF/save/submission may have committed while
             // this GET was in flight. It must not be replaced by older markup.
-            if (!window.NeoLiveUpdates.insidePhysicalSort() || requestGeneration !== stateGeneration || (String(payload.operation_id ?? "none") === operationId
+            if (signal.aborted || !window.NeoLiveUpdates.active(root) || requestGeneration !== stateGeneration || (String(payload.operation_id ?? "none") === operationId
                     && Number(payload.revision || 0) < revision)) return false;
             if (hasUnsavedFuelEntry()) {
                 pendingOperationId = payload.operation_id === null
@@ -270,19 +278,20 @@
         }
     };
 
-    const poll = async () => {
+    const poll = async cycle => {
         const requestGeneration = stateGeneration;
         const response = await (window.NeoLiveRevision?.revision || fetch)(revisionUrl, {
-            cache: "no-store",
+            signal: cycle.signal, cache: "no-store",
             credentials: "same-origin",
             headers: {"Accept": "application/json"},
         }, pollIntervalMs, operationId);
+        if (!cycle.current()) return;
         if (exitRevokedPreview(response)) return;
         const payload = await response.json().catch(() => ({}));
         if (!response.ok || payload.ok !== true) {
             throw new Error("Fuel Assignments live status is unavailable.");
         }
-        if (!window.NeoLiveUpdates.insidePhysicalSort()) return;
+        if (!cycle.current() || requestGeneration !== stateGeneration) return;
 
         const nextOperationId = payload.operation_id === null
             ? "none"
@@ -300,7 +309,7 @@
         if (breakNotice && typeof payload.fueler_on_break === 'boolean') breakNotice.hidden = !payload.fueler_on_break;
         pendingTailNotesRevision = Number(payload.tail_notes_revision || 0);
         if (nextOperationId !== operationId || nextRevision !== revision || pendingTailNotesRevision !== tailNotesRevision) {
-            await refreshForChange(nextOperationId, nextRevision);
+            await refreshForChange(nextOperationId, nextRevision, cycle);
         }
     };
 
@@ -381,9 +390,9 @@
             continuousWhileVisible: true,
             immediate: false,
             intervalMs: pollIntervalMs,
+            root,
             poll,
         });
         controller.setServerStatus({auto_refresh_enabled: true});
-        window.addEventListener("pagehide", () => controller.destroy(), {once: true});
     }
 })();
