@@ -1,4 +1,5 @@
 """Exercise the actual CI and Render commands against an isolated, disposable database."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import os
 from pathlib import Path
@@ -6,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from uuid import uuid4
 
@@ -192,6 +194,35 @@ assert client.get('/healthz').data == b'ok'
 assert client.get('/motherbrain/master-schedule').status_code in (302, 303)
 """], DATABASE_URL=self.runtime)
 
+    def test_table_discovery_runs_metadata_hooks_and_installs_new_models(self):
+        self.command([sys.executable, "-c", """
+from sqlalchemy import Column, Integer, Table, event, inspect
+from app import create_app
+from app.extensions import db
+from app.services.database_bootstrap import _create_application_tables
+
+with create_app(auto_bootstrap=False).app_context(), db.engine.connect() as connection:
+    original = db.engines[None]
+    db.engines[None] = connection
+    created = []
+    @event.listens_for(db.metadata, "after_create")
+    def record_tables(metadata, bind, tables, **kwargs):
+        assert bind is connection
+        created.append([table.name for table in tables])
+    try:
+        _create_application_tables()
+        assert created == [[]], created
+        Table("release_model_probe", db.metadata, Column("id", Integer, primary_key=True))
+        _create_application_tables()
+        assert created == [[], ["release_model_probe"]], created
+        assert inspect(connection).has_table("release_model_probe")
+    finally:
+        connection.rollback()
+        db.engines[None] = original
+"""], DATABASE_URL=self.migrator)
+        self.q.execute("SELECT to_regclass('release_model_probe')")
+        self.assertIsNone(self.q.fetchone()[0])
+
     def test_release_migration_reuse_failure_and_recovery(self):
         # A real legacy column that canonical schema synchronization already knows how to upgrade.
         original = self.data()
@@ -260,7 +291,7 @@ assert client.get('/motherbrain/master-schedule').status_code in (302, 303)
         self.assertEqual(self.q.fetchall(), [(True,), (False,), (False,)])
         self.assertEqual(self.data(), original)
 
-    def test_routine_migration_preserves_commissioned_binding_and_archive(self):
+    def commission(self):
         self.command([sys.executable, "-c", """
 import os
 from sqlalchemy import create_engine
@@ -271,6 +302,101 @@ with create_engine(os.environ['DATABASE_URL']).begin() as conn:
     prepare(conn, os.environ['RELEASE_WRITER'], os.environ['RELEASE_ARCHIVER'],
             os.environ['RELEASE_COORDINATOR'], apply=True)
 """], DATABASE_URL=self.migrator)
+
+    def paused_release(self, sha, while_paused, *, ok=False):
+        """Pause the temporary copy inside bootstrap after the initial pin read."""
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            self.q.execute("SELECT pg_advisory_lock(2990001)")
+            try:
+                task = pool.submit(self.release, sha, ok=ok)
+                while not task.done():  # self.command enforces the subprocess timeout.
+                    self.q.execute("""SELECT 1 FROM pg_locks WHERE locktype='advisory'
+                        AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))""")
+                    if self.q.fetchone():
+                        break
+                    time.sleep(0.05)
+                else:
+                    self.fail(f"Bootstrap never reached the barrier: {task.result()}")
+                while_paused()
+            finally:
+                self.q.execute("SELECT pg_advisory_unlock(2990001)")
+            return task.result()
+
+    def test_operational_writer_during_full_sync_and_bootstrap_pin_races(self):
+        self.commission()
+        initial = self.commit("commissioned")
+        self.release(initial)
+        pipeline = self.repo / "app/services/database_bootstrap.py"
+        source = pipeline.read_text(encoding="utf-8")
+        target = "    sync_database_schema(app)"
+        self.assertEqual(source.count(target), 1)
+        source = source.replace(
+            target, '    db.session.execute(db.text("SELECT pg_advisory_xact_lock(2990001)"))\n' + target
+        )
+        pipeline.write_text(source.replace('"Sunrise", "Preload"', '"Sunrise", "Preload", "Release Probe"'),
+                            encoding="utf-8")
+        changed = self.commit("force protected synchronization with a seed")
+
+        def check_rollback():
+            self.q.execute("SELECT sha FROM neoapps_release.receipts ORDER BY sequence")
+            self.assertEqual(self.q.fetchall(), [(initial,)])
+            self.q.execute("SELECT count(*) FROM staffing_units WHERE name='Release Probe'")
+            self.assertEqual(self.q.fetchone(), (0,))
+
+        with closing(psycopg2.connect(self.runtime)) as writer, writer.cursor() as cursor:
+            def take_gateway():
+                # Real Conductor writes serialize on this exact Gateway row.
+                # NOWAIT turns the old release-long blocking bug into a deterministic failure.
+                cursor.execute("SELECT id FROM gateways WHERE code='RFD' FOR UPDATE NOWAIT")
+                return cursor.fetchone()[0]
+
+            def rename():
+                cursor.execute("UPDATE gateways SET name='Concurrent rename' WHERE id=%s", (take_gateway(),))
+                writer.commit()
+
+            result = self.paused_release(changed, rename)
+            self.assertIn("ValueError", result)
+            self.q.execute("SELECT name FROM gateways WHERE code='RFD'")
+            self.assertEqual(self.q.fetchone(), ("Concurrent rename",))
+            check_rollback()
+
+            def revoke():
+                cursor.execute("SELECT id FROM users WHERE username='disposable' FOR UPDATE NOWAIT")
+                cursor.execute("UPDATE users SET is_active=false WHERE id=%s", cursor.fetchone())
+                writer.commit()
+
+            self.paused_release(changed, revoke)
+            self.q.execute("SELECT is_active FROM users WHERE username='disposable'")
+            self.assertEqual(self.q.fetchone(), (False,))
+            check_rollback()
+            self.q.execute("UPDATE users SET is_active=true WHERE username='disposable'")
+
+            # The writer still owns its row at the terminal check. The release must yield.
+            self.assertIn("OperationalError", self.paused_release(changed, take_gateway))
+            writer.rollback()
+            check_rollback()
+            self.gate(initial)
+            self.gate(changed, ok=False)
+
+            def save():
+                cursor.execute("""INSERT INTO neosektor_sort_states
+                    (gateway_id,gateway_code,sort_date,sort_name,active_wave,planned_total,
+                     unloaded_total,back_pickup_mask,stop_sign,stop_sign_version,cut_discharge,
+                     discharge_auto_fired,created_at,updated_at)
+                    VALUES (%s,'RFD','2026-12-02','night','1ST WAVE',10,0,128,false,0,false,false,now(),now())""",
+                    (take_gateway(),))
+                writer.commit()
+
+            self.assertIn("bootstrap verified", self.paused_release(changed, save, ok=True))
+
+        self.gate(changed)
+        self.q.execute("SELECT planned_total,back_pickup_mask FROM neosektor_sort_states")
+        self.assertEqual(self.q.fetchall(), [(10, 128)])
+        self.q.execute("SELECT count(*) FROM staffing_units WHERE name='Release Probe'")
+        self.assertEqual(self.q.fetchone(), (1,))
+
+    def test_routine_migration_preserves_commissioned_binding_and_archive(self):
+        self.commission()
         first = self.commit("routine release after commissioning")
         original = self.data()
         self.release(first)
