@@ -13,6 +13,9 @@ window.NeoSektorDischargeControls = {
             const stop = root.querySelector('[data-discharge-stop]');
             if (stop && !pending.has('stop')) stop.checked = Boolean(current.routing.stop_sign);
             if (stop) stop.disabled = !canEdit || pending.has('stop');
+            const fill = root.querySelector('[data-discharge-fill-west]');
+            if (fill && !pending.has('fillWest')) fill.checked = Boolean(current.routing.fill_west_first);
+            if (fill) fill.disabled = !canEdit || pending.has('fillWest');
             const cut = root.querySelector('[data-discharge-cut]');
             if (cut && !pending.has('cut')) cut.checked = current.routing.cut_discharge;
             if (cut) cut.disabled = !canEdit || pending.has('cut');
@@ -68,6 +71,11 @@ window.NeoSektorDischargeControls = {
             if (input.matches('[data-discharge-stop]')) void save('stop', {
                 action: 'stop_sign', enabled: input.checked,
                 expected_version: current.routing.stop_sign_version,
+                expected_scope: current.routing.stop_sign_scope,
+            }, input);
+            if (input.matches('[data-discharge-fill-west]')) void save('fillWest', {
+                action: 'fill_west_first', enabled: input.checked,
+                expected_version: current.routing.fill_west_version,
                 expected_scope: current.routing.stop_sign_scope,
             }, input);
             if (input.matches('[data-discharge-cut]')) void save('cut', {

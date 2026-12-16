@@ -168,8 +168,8 @@ class StopSignTest(TestCase):
         assert_scripts_parse(self,self.client.get('/neosektor/driver-routing'))
         dom=document(response)
         row=dom.one('div',cls='tunnel-back-pickup-row')
-        self.assertEqual([c.text.strip() for c in row.findall('label')],['BACK PICKUP EAST','STOP SIGN','BACK PICKUP WEST'])
-        self.assertEqual(len(row.findall('input')),3)
+        self.assertEqual([c.text.strip() for c in row.findall('label')],['BACK PICKUP EAST','STOP SIGN','FILL WEST FIRST','BACK PICKUP WEST'])
+        self.assertEqual(len(row.findall('input')),4)
         for path in ('/neosektor/ebm','/neosektor/wbm','/neosektor/live-counts'):
             page=document(self.client.get(path));self.assertFalse(page.findall(**{'data-discharge-stop':None}))
         css=Path('app/static/css/neosektor_driver_routing.css').read_text(encoding='utf-8')
@@ -183,7 +183,7 @@ class StopSignTest(TestCase):
         self.assertNotIn('driver-bay-priority',rules)
         self.assertNotIn('@media',rules)
         self.assertNotIn('vh',rules);self.assertNotIn('vw',rules)
-        self.assertIn('minmax(0,1fr) auto minmax(0,1fr)',Path('app/static/css/neosektor_discharge_controls.css').read_text())
+        self.assertIn('repeat(4,minmax(0,1fr))',Path('app/static/css/neosektor_discharge_controls.css').read_text())
         from app.services.schema_sync import LOCAL_SQLITE_OPTIONAL_COLUMNS,POSTGRES_OPTIONAL_COLUMNS,sync_database_schema
         for col in ('stop_sign','stop_sign_version'):
             self.assertEqual(LOCAL_SQLITE_OPTIONAL_COLUMNS['neosektor_sort_states'][col],POSTGRES_OPTIONAL_COLUMNS['neosektor_sort_states'][col])

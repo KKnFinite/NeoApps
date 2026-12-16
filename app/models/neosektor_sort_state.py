@@ -22,7 +22,8 @@ class NeoSektorSortState(db.Model):
     active_wave = db.Column(db.String(32), nullable=False, default="1ST WAVE")
     planned_total = db.Column(db.Integer, nullable=False, default=0)
     unloaded_total = db.Column(db.Integer, nullable=False, default=0)
-    # Bits 0..4 are retired bay flags; bit 5 EAST, bit 6 WEST. Current sort only.
+    # Bits 0..4 are retired bay flags; bit 5 EAST, bit 6 WEST.
+    # Bits 7..30 hold the Sort's Fill West toggle revision (odd = enabled).
     back_pickup_mask = db.Column(db.Integer, nullable=False, default=0)
     stop_sign = db.Column(db.Boolean, nullable=False, default=False)
     stop_sign_version = db.Column(db.Integer, nullable=False, default=0)

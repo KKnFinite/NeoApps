@@ -303,9 +303,12 @@
                 {% endfor %}
                 {% endfor %}
             </div>
-            <div class="tunnel-back-pickup-row" role="group" aria-label="Back Pickup sides">
+            <div class="tunnel-back-pickup-row" role="group" aria-label="Driver routing controls">
                 {% for side_key in ['east', 'west'] %}
-                {% if side_key == 'west' %}<label class="sektor-back-pickup"><input type="checkbox" data-discharge-stop {% if state.routing.stop_sign %}checked{% endif %} {% if not can_edit %}disabled{% endif %}>STOP SIGN</label>{% endif %}
+                {% if side_key == 'west' %}
+                <label class="sektor-back-pickup"><input type="checkbox" data-discharge-stop {% if state.routing.stop_sign %}checked{% endif %} {% if not can_edit %}disabled{% endif %}>STOP SIGN</label>
+                <label class="sektor-back-pickup"><input type="checkbox" data-discharge-fill-west {% if state.routing.fill_west_first %}checked{% endif %} {% if not can_edit %}disabled{% endif %}>FILL WEST FIRST</label>
+                {% endif %}
                 <label class="sektor-back-pickup" data-back-pickup-control><input type="checkbox" data-discharge-back="{{ side_key }}" {% if state.routing.back_pickups[side_key] %}checked{% endif %} {% if not can_edit %}disabled{% endif %}>BACK PICKUP {{ side_key|upper }}</label>
                 {% endfor %}
             </div>
@@ -324,7 +327,7 @@
 
 <script src="{{ url_for('static', filename='js/neosektor_live.js', v=config.STATIC_ASSET_VERSION, live='quiet-save-233', visibility='293') }}"></script>
 <script src="{{ url_for('static', filename='js/neosektor_spotter_modes.js', mode='sektor-feedback-191') }}"></script>
-<script src="{{ url_for('static', filename='js/neosektor_discharge_controls.js', controls='sektor-feedback-191') }}"></script>
+<script src="{{ url_for('static', filename='js/neosektor_discharge_controls.js', controls='fill-west-296') }}"></script>
 <script nonce="{{ csp_nonce() }}">
 (() => {
     const root = document.querySelector("[data-tunnel-conductor]");

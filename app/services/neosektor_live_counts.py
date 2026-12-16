@@ -82,6 +82,10 @@ BALLMAT_DETAIL_DEFAULTS = {
 DISCHARGE_DEFAULTS = {"back_pickup_mask": 0, "cut_discharge": False, "discharge_auto_fired": False,
                       "stop_sign": False, "stop_sign_version": 0}
 # Bits 0–4 are retired per-bay values. Never interpret them as side controls.
+# The low seven bits belong to current and retired pickup controls. Advance
+# only on a real toggle so OFF -> ON -> OFF invalidates stale commands without
+# conflicting with independent pickup, count or STOP edits.
+FILL_WEST_SHIFT = 7
 BACK_PICKUP_SIDE_BITS = {"east": 1 << 5, "west": 1 << 6}
 DEFAULT_BAY_PRIORITY_ORDER = ["Bay 5", "Bay 4", "Bay 3", "Bay 2", "Bay 1"]
 
@@ -465,6 +469,9 @@ class NeoSektorOperationalStateBundle:
             "refresh": self.resolved_refresh_status(),
         }
 
+    def routing_control_scope(self):
+        return f"{self.gateway.id}:{self.sort_date.isoformat()}:{self.sort_name}"
+
     def driver_routing_state_payload(self):
         state = self.ballmat_state_payload()
         driver_routes = self.ensure_driver_routes()
@@ -472,7 +479,7 @@ class NeoSektorOperationalStateBundle:
         mask = sort_row.back_pickup_mask or 0
         routing = _driver_routing_calculation(
             self.gateway,
-            self.routing_sort_state or self.sort_state,
+            sort_row,
             state["sides"],
             state["waves"],
             driver_routes,
@@ -484,7 +491,7 @@ class NeoSektorOperationalStateBundle:
         # Presentation override only; canonical routes, timers and discharge keep running.
         routing["stop_sign"] = bool(sort_row.stop_sign)
         routing["stop_sign_version"] = sort_row.stop_sign_version
-        routing["stop_sign_scope"] = f"{self.gateway.id}:{self.sort_date.isoformat()}:{self.sort_name}"
+        routing["stop_sign_scope"] = self.routing_control_scope()
         routing["cut_discharge"] = cut
         routing["discharge_auto_fired"] = bool(sort_row.discharge_auto_fired or auto_due)
         routing["discharge_message"] = "Discharge cut. Report to doors." if cut else ""
@@ -1077,7 +1084,7 @@ def update_discharge_controls(bundle, payload):
         if type(payload.get("enabled")) is not bool:
             raise ValueError("Invalid STOP SIGN value.")
         expected = payload.get("expected_version")
-        scope = f"{bundle.gateway.id}:{bundle.sort_date.isoformat()}:{bundle.sort_name}"
+        scope = bundle.routing_control_scope()
         if (type(expected) is not int or expected != bundle.sort_state.stop_sign_version
                 or payload.get("expected_scope") != scope):
             raise BallmatModeConflict("STOP SIGN or current Sort changed. Review the current state.")
@@ -1085,6 +1092,18 @@ def update_discharge_controls(bundle, payload):
             _assign_if_changed(bundle.sort_state, "stop_sign", payload["enabled"],
                                change_tracker=bundle._change_tracker)
             bundle.sort_state.stop_sign_version += 1
+    elif action == "fill_west_first":
+        if type(payload.get("enabled")) is not bool:
+            raise ValueError("Invalid FILL WEST FIRST value.")
+        mask = bundle.sort_state.back_pickup_mask or 0
+        version = mask >> FILL_WEST_SHIFT
+        scope = bundle.routing_control_scope()
+        expected = payload.get("expected_version")
+        if type(expected) is not int or expected != version or payload.get("expected_scope") != scope:
+            raise BallmatModeConflict("FILL WEST FIRST or current Sort changed. Review the current state.")
+        if payload["enabled"] != bool(version & 1):
+            _assign_if_changed(bundle.sort_state, "back_pickup_mask", mask + (1 << FILL_WEST_SHIFT),
+                               change_tracker=bundle._change_tracker)
     elif action == "back_pickup":
         side = payload.get("side")
         if not isinstance(side, str) or side not in BACK_PICKUP_SIDE_BITS or type(payload.get("enabled")) is not bool:
@@ -2324,6 +2343,8 @@ def _driver_routing_calculation(gateway, sort_state, sides, waves, driver_routes
     west_offset = _driver_route_offset(driver_routes)
     east_open_bays = max(east["open_bays"], 0)
     west_open_bays = max(west["open_bays"], 0)
+    fill_version = (sort_state.back_pickup_mask or 0) >> FILL_WEST_SHIFT
+    fill_west_first = bool(fill_version & 1)
     first_route = _driver_wave_route_with_override(
         _side_wave_count(east, "first"),
         _side_wave_count(west, "first"),
@@ -2331,6 +2352,7 @@ def _driver_routing_calculation(gateway, sort_state, sides, waves, driver_routes
         west_open_bays,
         west_offset,
         _driver_route_override(driver_routes, DRIVER_ROUTE_FIRST_WAVE_OVERRIDE_NAME),
+        fill_west_first=fill_west_first,
     )
     second_route = _driver_wave_route_with_override(
         _side_wave_count(east, "second"),
@@ -2339,6 +2361,7 @@ def _driver_routing_calculation(gateway, sort_state, sides, waves, driver_routes
         west_open_bays,
         west_offset,
         _driver_route_override(driver_routes, DRIVER_ROUTE_SECOND_WAVE_OVERRIDE_NAME),
+        fill_west_first=fill_west_first,
     )
 
     wave_by_name = {wave["name"]: wave for wave in waves}
@@ -2361,6 +2384,8 @@ def _driver_routing_calculation(gateway, sort_state, sides, waves, driver_routes
         "sort_name": sort_state.sort_name.upper(),
         "active_wave": sort_state.active_wave,
         "west_offset": west_offset,
+        "fill_west_first": fill_west_first,
+        "fill_west_version": fill_version,
         "routes": {
             "first": {
                 "wave_key": "first",
@@ -2386,7 +2411,7 @@ def _driver_routing_calculation(gateway, sort_state, sides, waves, driver_routes
     }
 
 
-def _driver_wave_route(east_value, west_value, east_open_bays, west_open_bays, west_offset):
+def _driver_wave_route(east_value, west_value, east_open_bays, west_open_bays, west_offset, *, fill_west_first=False):
     # Open bays are available capacity, so route to the lower net pressure.
     # Keep the West offset as a routing-only threshold bias; it never changes
     # the persisted/count displays used elsewhere in Sektor.
@@ -2394,7 +2419,8 @@ def _driver_wave_route(east_value, west_value, east_open_bays, west_open_bays, w
     west_pressure = max(west_value or 0, 0) - max(west_open_bays or 0, 0)
     effective_west_pressure = west_pressure + max(west_offset or 0, 0)
 
-    if east_pressure <= effective_west_pressure:
+    prioritize_west = fill_west_first and west_open_bays > 0
+    if not prioritize_west and east_pressure <= effective_west_pressure:
         return {
             "target": "East Ballmat Stay Right",
             "direction": "east",
@@ -2415,6 +2441,8 @@ def _driver_wave_route_with_override(
     west_open_bays,
     west_offset,
     override,
+    *,
+    fill_west_first=False,
 ):
     calculated = _driver_wave_route(
         east_value,
@@ -2422,6 +2450,7 @@ def _driver_wave_route_with_override(
         east_open_bays,
         west_open_bays,
         west_offset,
+        fill_west_first=fill_west_first,
     )
     if override == "east":
         route = {
