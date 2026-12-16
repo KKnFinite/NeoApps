@@ -1189,7 +1189,7 @@ class GoogleMotherBrainLivePollExecutionTest(unittest.TestCase):
                     1,
                 )
                 self.assertIn(
-                    b'data-client-version="2"',
+                    f'data-client-version="{GOOGLE_LIVE_POLL_HEARTBEAT_CLIENT_VERSION}"'.encode(),
                     response.data,
                 )
                 close = datetime(2026, 6, 19, 5, tzinfo=ZoneInfo("America/Chicago"))

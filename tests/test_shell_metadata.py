@@ -163,6 +163,17 @@ class ShellMetadataTest(unittest.TestCase):
             "/login",
             "/portal",
             "/neostaffing/people",
+            "/motherbrain/master-schedule",
+            "/motherbrain/master-schedule/1/edit",
+            "/motherbrain/gateway-matrix",
+            "/motherbrain/sort-timeline",
+            "/motherbrain/system-settings/integrations",
+            "/motherbrain/flight-api-test",
+            "/neoermac/settings",
+            "/neoermac/finalized",
+            "/neosektor/settings",
+            "/neoscorpion/settings/spear",
+            "/neoscorpion/history",
             "/unknown-page",
         )
 

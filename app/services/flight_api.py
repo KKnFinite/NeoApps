@@ -26,6 +26,7 @@ from app.models import (
 )
 from app.services.gateway_matrix import (
     SORT_ORDER,
+    configured_sort_times_utc,
     current_operations_for_gateway,
     gateway_timezone,
 )
@@ -56,7 +57,7 @@ AIRPORT_CODE = "RFD"
 DEFAULT_API_KEY_ENV_VAR = "AERODATABOX_API_KEY"
 AUTO_POLL_LOCK_STALE_AFTER_MINUTES = 30
 FLIGHT_API_AUTO_POLL_CLIENT_HEADER = "X-Neo-Flight-Api-Auto-Poll-Client"
-FLIGHT_API_AUTO_POLL_CLIENT_VERSION = "20260813-1"
+FLIGHT_API_AUTO_POLL_CLIENT_VERSION = "20261215-1"
 FLIGHT_API_AUTO_POLL_RETRY_SECONDS = 60
 RAPIDAPI_HOST = "aerodatabox.p.rapidapi.com"
 RAPIDAPI_USER_AGENT = "NeoGateway/1.0"
@@ -974,7 +975,8 @@ def flight_api_auto_poll_status(
         return _auto_poll_not_eligible(status, "provider disabled")
     if not operation:
         return _auto_poll_not_eligible(status, "no current sort operation")
-    if not _operation_is_active_for_local_time(operation, settings, local_now):
+    status["physical_sort_end_ms"] = _active_auto_poll_end_ms(gateway, operation, settings, now_utc)
+    if status["physical_sort_end_ms"] is None:
         return _auto_poll_not_eligible(status, "operation is not current active operation")
     api_schedule_enabled = (
         _api_enabled_for_operation_day_read_only(gateway, operation)
@@ -1067,7 +1069,7 @@ def flight_api_auto_poll_preflight(gateway, now=None):
             now=now_utc,
         )
 
-    operation = _current_auto_poll_operation(gateway, settings, local_now)
+    operation = _current_auto_poll_operation(gateway, settings, local_now, now_utc)
     status = _base_auto_poll_status(gateway, operation, settings, now_utc, local_now)
     if not operation:
         return coordinate_flight_api_auto_poll_status(
@@ -1075,7 +1077,8 @@ def flight_api_auto_poll_preflight(gateway, now=None):
             action="stop",
             now=now_utc,
         )
-    if not _operation_is_active_for_local_time(operation, settings, local_now):
+    status["physical_sort_end_ms"] = _active_auto_poll_end_ms(gateway, operation, settings, now_utc)
+    if status["physical_sort_end_ms"] is None:
         return coordinate_flight_api_auto_poll_status(
             _auto_poll_not_eligible(status, "operation is not current active operation"),
             action="stop",
@@ -1382,7 +1385,7 @@ def _next_auto_poll_eligible_utc(operation, now_utc, polling_start_utc, actual_i
     return polling_start_utc
 
 
-def _current_auto_poll_operation(gateway, settings, local_now):
+def _current_auto_poll_operation(gateway, settings, local_now, now_utc):
     current_date = local_now.date()
     previous_date = current_date - timedelta(days=1)
     operations = (
@@ -1397,7 +1400,7 @@ def _current_auto_poll_operation(gateway, settings, local_now):
         return None
 
     active_by_id = {
-        operation.id: _operation_is_active_for_local_time(operation, settings, local_now)
+        operation.id: _active_auto_poll_end_ms(gateway, operation, settings, now_utc) is not None
         for operation in operations
     }
     visible = [
@@ -1445,9 +1448,24 @@ def _api_enabled_for_operation_day_read_only(gateway, operation):
     return bool(row and row[0] and (row[1] is None or row[1]))
 
 
-def _operation_is_active_for_local_time(operation, settings, local_now):
-    start_local, end_local = sort_flight_lookup_window_for_operation(operation, settings)
-    return bool(start_local and end_local and start_local <= local_now < end_local)
+def _active_auto_poll_end_ms(gateway, operation, settings, now_utc):
+    """Automatic checks require explicit physical hours, unlike manual flight lookups."""
+    if (not gateway.is_active or operation.archived_at_utc is not None
+            or operation.gateway_code != gateway.code or operation.gateway_id not in (None, gateway.id)):
+        return None
+    setting = sort_settings_by_name(settings).get(operation.sort_name)
+    if not setting:
+        return None
+    try:
+        zone = ZoneInfo(gateway_timezone(gateway))
+    except (TypeError, ValueError, ZoneInfoNotFoundError):
+        return None
+    start, end = configured_sort_times_utc(
+        operation.sort_date, setting.sort_window_start_local, setting.sort_window_end_local, zone,
+    )
+    if start and start <= now_utc.replace(tzinfo=timezone.utc) < end:
+        return int(end.timestamp() * 1000)
+    return None
 
 
 def _api_enabled_for_operation_day(gateway, operation):

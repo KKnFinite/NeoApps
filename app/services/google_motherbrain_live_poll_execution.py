@@ -47,7 +47,9 @@ from app.services.sort_timeline import ensure_sort_timeline_settings, sort_setti
 
 
 GOOGLE_LIVE_POLL_HEARTBEAT_CLIENT_HEADER = "X-Neo-Google-Live-Poll-Client"
-GOOGLE_LIVE_POLL_HEARTBEAT_CLIENT_VERSION = "2"
+# Older inline clients keep scheduling in hidden tabs. Their next POST
+# receives the existing terminal 410 before any identity or database lookup.
+GOOGLE_LIVE_POLL_HEARTBEAT_CLIENT_VERSION = "3"
 
 
 @memory_diagnostics("google_motherbrain_live_poll")

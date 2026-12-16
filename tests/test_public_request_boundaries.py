@@ -84,3 +84,24 @@ class PublicRequestBoundaryTest(unittest.TestCase):
             with patch.object(login_manager,'_user_callback',side_effect=OperationalError('Unavailable synthetic DB',{},None)) as loader:
                 with self.assertRaises(OperationalError):self.client.post(path,headers={**headers,version_key:version})
                 loader.assert_called_once()
+
+    def test_pre_visibility_pollers_stop_before_a_connection_checkout(self):
+        self.identities()
+        checkouts = []
+
+        def checkout(*_args):
+            checkouts.append(1)
+
+        event.listen(db.engine, "checkout", checkout)
+        try:
+            for path, key, version, flag in (
+                ("google-live-poll/execute", "X-Neo-Google-Live-Poll-Client", "2", "continue_heartbeat"),
+                ("flight-api-auto-poll/check", "X-Neo-Flight-Api-Auto-Poll-Client", "20260813-1", "continue_polling"),
+            ):
+                g.pop("_login_user", None)
+                result = self.client.post("/motherbrain/" + path, headers={"X-CSRF-Token": "old", key: version})
+                self.assertEqual(result.status_code, 410)
+                self.assertIs(result.get_json()[flag], False)
+            self.assertEqual(checkouts, [])
+        finally:
+            event.remove(db.engine, "checkout", checkout)
