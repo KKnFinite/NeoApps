@@ -16,6 +16,7 @@ function harness(canEdit=true) {
     };
     const cut=node({dischargeCut:''});
     const stop=node({dischargeStop:''});
+    const fill=node({dischargeFillWest:''});
     const back=node({dischargeBack:'east'});
     const west=node({dischargeBack:'west'});
     back.control={hidden:false};
@@ -32,7 +33,7 @@ function harness(canEdit=true) {
         const e=node({priorityBay:'Bay '+n}); orderHost.children.push(e);
         Object.defineProperty(e,'nextSibling',{get:()=>orderHost.children[orderHost.children.indexOf(e)+1] || null});
     }
-    let state={routing:{stop_sign:false,stop_sign_version:0,stop_sign_scope:'1:2026-11-19:night',back_pickups:{east:false,west:false},cut_discharge:false,bay_priority_order:orderHost.children.map(e=>e.dataset.priorityBay)},
+    let state={routing:{fill_west_first:false,fill_west_version:0,stop_sign:false,stop_sign_version:0,stop_sign_scope:'1:2026-11-19:night',back_pickups:{east:false,west:false},cut_discharge:false,bay_priority_order:orderHost.children.map(e=>e.dataset.priorityBay)},
         sides:{east:{bays:[{bay_name:'Bay 1',status:'Overflowing',}]},west:{bays:[]}}};
     const root={querySelector:s=>s==='[data-discharge-order]'?orderHost:elements.find(e=>match(e,s)),
         addEventListener:(name,fn)=>{listeners[name]=fn;}};
@@ -43,7 +44,7 @@ function harness(canEdit=true) {
         onError:e=>errors.push(e),send:command=>new Promise((resolve,reject)=>{calls.push(command);pending.push({resolve,reject});})});
     const apply=next=>{state=next;api.apply(next);};
     const finish=async(next,fail=false)=>{apply(next);const p=pending.shift();fail?p.reject(new Error('conflict')):p.resolve();await tick();};
-    return {api,cut,stop,back,west,slider,statusLabel,orderHost,calls,errors,listeners,orderListeners,apply,finish,get state(){return state;}};
+    return {api,cut,stop,fill,back,west,slider,statusLabel,orderHost,calls,errors,listeners,orderListeners,apply,finish,get state(){return state;}};
 }
 
 test('cut pending state survives a poll; acknowledgement reconciles with no global disabling', async()=>{
@@ -168,4 +169,31 @@ test('STOP uses existing scoped versioned transport, protects pending selection 
     assert.equal(h.back.checked,false);assert.equal(h.west.checked,false);
     const readonly=harness(false);readonly.stop.checked=true;readonly.listeners.change({target:readonly.stop});
     assert.equal(readonly.calls.length,0);assert.equal(readonly.stop.disabled,true);
+});
+
+test('Fill West saves once per click and restores shared state on conflict',async()=>{
+    const h=harness();
+    h.fill.checked=true;
+    h.listeners.change({target:h.fill});
+    h.listeners.change({target:h.fill});
+    assert.equal(h.calls.length,1);
+    assert.deepEqual({...h.calls[0]}, {action:'fill_west_first',enabled:true,
+        expected_version:0,expected_scope:h.state.routing.stop_sign_scope});
+    h.apply(h.state);
+    assert.equal(h.fill.checked,true);
+    assert.equal(h.fill.disabled,true);
+    await h.finish({...h.state,routing:{...h.state.routing,fill_west_first:true,fill_west_version:1}});
+    assert.equal(h.fill.disabled,false);
+    h.fill.checked=false;
+    h.listeners.change({target:h.fill});
+    assert.equal(h.calls[1].expected_version,1);
+    await h.finish({...h.state,routing:{...h.state.routing,fill_west_version:3}},true);
+    assert.equal(h.fill.checked,true);
+    assert.equal(h.stop.checked,false);
+    assert.deepEqual(h.errors,['conflict']);
+    assert.equal(h.calls.length,2);
+    const readonly=harness(false);
+    readonly.listeners.change({target:readonly.fill});
+    assert.equal(readonly.calls.length,0);
+    assert.equal(readonly.fill.disabled,true);
 });

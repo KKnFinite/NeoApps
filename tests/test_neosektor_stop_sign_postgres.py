@@ -39,7 +39,23 @@ class StopSignPostgresTest(TestCase):
     command=scenarios.StopSignTest.command
 
     def test_concurrent_same_version_accepts_once_and_failed_action_rolls_back(self):
-        command=self.command(True);gateway_id=self.gateway.id;ready=Barrier(2)
+        self.race(self.command(True))
+        row=NeoSektorSortState.query.one();self.assertTrue(row.stop_sign);self.assertEqual(row.stop_sign_version,1)
+        self.rollback(self.command(False))
+        db.session.expire_all();self.assertTrue(row.stop_sign);self.assertEqual(row.stop_sign_version,1)
+
+    def test_fill_west_race_and_rollback_preserve_pickup_bits(self):
+        from tests.test_neosektor_fill_west import fill_command
+        self.post("discharge-controls", dict(action="back_pickup", side="west", enabled=True, expected_enabled=False))
+        self.race(fill_command(self.state()["state"]["routing"], True))
+        self.rollback(fill_command(self.state()["state"]["routing"], False))
+        routing = self.state()["state"]["routing"]
+        self.assertTrue(routing["fill_west_first"])
+        self.assertEqual(routing["fill_west_version"], 1)
+        self.assertTrue(routing["back_pickups"]["west"])
+
+    def race(self, command):
+        gateway_id=self.gateway.id;ready=Barrier(2)
         def save(_):
             with self.fixture.app.app_context():
                 gateway=db.session.get(Gateway,gateway_id)
@@ -52,15 +68,14 @@ class StopSignPostgresTest(TestCase):
         db.session.remove()
         with ThreadPoolExecutor(max_workers=2) as pool:results=list(pool.map(save,(0,1)))
         self.assertEqual(sorted(results),['accepted','conflict'])
-        row=NeoSektorSortState.query.one();self.assertTrue(row.stop_sign);self.assertEqual(row.stop_sign_version,1)
-        off=self.command(False)
+
+    def rollback(self, off):
         with self.assertRaisesRegex(ValueError,'Synthetic failure'):
             try:
                 bundle=live.NeoSektorOperationalStateBundle.load(self.gateway,include_routing=True,for_update=True)
                 live.update_discharge_controls(bundle,off)
                 raise ValueError('Synthetic failure after mutation')
             except Exception:db.session.rollback();raise
-        db.session.expire_all();self.assertTrue(row.stop_sign);self.assertEqual(row.stop_sign_version,1)
 
     def test_additive_upgrade_defaults_and_idempotence(self):
         from app.services.schema_sync import sync_database_schema
