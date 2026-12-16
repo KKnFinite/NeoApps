@@ -17,9 +17,18 @@
     let tv = false, nativeFullscreen = false, entering = false, leaving = false;
     let normalTheme = pref("theme") || "dark";
     let search = "", mobileView = "arrivals", remembered = null, priorScroll = 0, resizeFrame = 0;
-    let touching = false;
+    let touching = false, touchScrollUntil = 0;
+    // On iOS the page can keep moving after touchend. Extend the guard
+    // during momentum without scheduling any background work.
+    const markTouchScroll = () => { touchScrollUntil = performance.now() + 250; };
+    window.addEventListener("scroll", () => {
+        if (touching || performance.now() < touchScrollUntil) markTouchScroll();
+    }, {passive:true});
     for (const type of ["touchstart", "touchend", "touchcancel"]) {
-        document.addEventListener(type, event => { touching = event.touches.length > 0; }, {passive:true});
+        document.addEventListener(type, event => {
+            touching = event.touches.length > 0;
+            markTouchScroll();
+        }, {passive:true});
     }
     function applyTheme(theme) {
         root.dataset.theme = theme;
@@ -132,8 +141,11 @@
         const groups = incoming.querySelector(".rd-mission-groups");
         if (groups) groups.dataset.mobileView = mobileView;
         const anchors = [];
-        if (!touching && window.scrollY > 0) {
-            const top = window.visualViewport?.offsetTop || 0;
+        const top = window.visualViewport?.offsetTop || 0;
+        // A flight visible below the summary must not pull the reader
+        // away from the weather, counts or controls when it changes rank.
+        const inList = one(".rd-mobile-views")?.getBoundingClientRect().bottom <= top;
+        if (inList && !touching && performance.now() >= touchScrollUntil && window.scrollY > 0) {
             const bottom = top + (window.visualViewport?.height || window.innerHeight);
             for (const row of board.querySelectorAll(".rd-mission")) {
                 const rect = row.getBoundingClientRect();
