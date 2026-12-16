@@ -19,6 +19,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
+from app.services.arrival_eta import apply_arrival_eta
 from app.auth.decorators import gateway_node_required
 from app.auth.permissions import can_manage_system
 from app.extensions import db
@@ -111,7 +112,7 @@ from app.services.gateway_matrix import (
 from app.services.night_sorting import (
     master_schedule_sort_key,
     mission_board_sort_key,
-    sort_datetime_for_local_time,
+    operation_local_datetime,
 )
 from app.services.permission_rules import permission_access, preload_permission_rules, user_can
 from app.services.parking_plan import (
@@ -5120,8 +5121,7 @@ def _create_or_update_mission_from_alp_planning_row(operation, row):
     if row.get("wave") in WAVES:
         existing.wave = row["wave"]
     if existing.mission_type == "arrival":
-        existing.eta_datetime_utc = row["utc_datetime"]
-        existing.eta_source = "alp"
+        apply_arrival_eta(existing, row["utc_datetime"], "alp")
     else:
         existing.actual_block_out_datetime_utc = row["utc_datetime"]
         existing.actual_block_out_source = "alp"
@@ -6032,11 +6032,7 @@ def _apply_mission_form(mission, operation, form):
             raise FormFieldError(field, f"{label} is required.")
 
     planned_time_local = _parse_time(form["planned_time_local"], "Planned time", field="planned_time_local")
-    planned_datetime_local = sort_datetime_for_local_time(
-        operation.sort_date,
-        operation.sort_name,
-        planned_time_local,
-    )
+    planned_datetime_local = operation_local_datetime(operation, planned_time_local)
 
     mission.sort_date_operation = operation
     mission.sort_date = operation.sort_date
@@ -6059,12 +6055,15 @@ def _apply_mission_form(mission, operation, form):
     mission.assigned_tail_number = assigned_tail_number
     mission.tail_source = "manual" if assigned_tail_number else "unknown"
     mission.tail_updated_at = datetime.utcnow() if assigned_tail_number else None
-    mission.eta_datetime_utc = _parse_optional_datetime(
+    entered_eta = _parse_optional_datetime(
         form["eta_datetime_utc"],
         "ETA UTC",
         field="eta_datetime_utc",
     )
-    mission.eta_source = "manual" if mission.eta_datetime_utc else "unknown"
+    # Saving a different field must not turn an imported estimate into an override.
+    if mission_type != "arrival" or _format_datetime_local(entered_eta) != _format_datetime_local(mission.eta_datetime_utc):
+        mission.eta_datetime_utc = entered_eta
+        mission.eta_source = "manual" if entered_eta else "unknown"
     mission.actual_block_in_datetime_utc = _parse_optional_datetime(
         form["actual_block_in_datetime_utc"],
         "Actual block in UTC",

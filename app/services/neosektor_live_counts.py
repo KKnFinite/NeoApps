@@ -1561,7 +1561,7 @@ def _operational_settings_for_state(
 
 def native_uld_summary(gateway, sort_date, sort_name):
     """Project recorded counts without initialization, integration routing or timer writes."""
-    rows = _read_only_state_rows(gateway, sort_date, sort_name)
+    rows = _read_only_state_rows(gateway, sort_date, sort_name, include_routing=True)
     if not rows["sort"]:
         return None
 
@@ -1594,7 +1594,11 @@ def native_uld_summary(gateway, sort_date, sort_name):
                            arrive=wave["left_to_arrive"] if name in recorded_waves else None,
                            unload=wave["left_to_unload"] if all_inputs else None))
 
-    return dict(waves=result, east_open=open_by_side.get("EAST"), west_open=open_by_side.get("WEST"),
+    directions = {}
+    if all_inputs:
+        first, second, _, _ = _ballmat_routes(state, sides, _driver_routes_from_rows(rows["route"]))
+        directions = {"first": first["direction"], "second": second["direction"]}
+    return dict(directions=directions, waves=result, east_open=open_by_side.get("EAST"), west_open=open_by_side.get("WEST"),
                 planned=state.planned_total, unloaded=state.unloaded_total if complete_counts else None,
                 percent=_completion_percent(state.planned_total, state.unloaded_total)
                 if complete_counts and state.planned_total > 0 else None)
@@ -2337,7 +2341,8 @@ def _driver_route_by_name(driver_routes, route_name):
     return next(row for row in driver_routes if row.route_name == route_name)
 
 
-def _driver_routing_calculation(gateway, sort_state, sides, waves, driver_routes, *, settings=None, arrived_waves=None):
+def _ballmat_routes(sort_state, sides, driver_routes):
+    """Shared wave choices for Driver Routing and read-only observers."""
     east = sides["east"]
     west = sides["west"]
     west_offset = _driver_route_offset(driver_routes)
@@ -2364,6 +2369,13 @@ def _driver_routing_calculation(gateway, sort_state, sides, waves, driver_routes
         fill_west_first=fill_west_first,
     )
 
+    return first_route, second_route, west_offset, fill_version
+
+
+def _driver_routing_calculation(gateway, sort_state, sides, waves, driver_routes, *, settings=None, arrived_waves=None):
+    east, west = sides["east"], sides["west"]
+    first_route, second_route, west_offset, fill_version = _ballmat_routes(sort_state, sides, driver_routes)
+    fill_west_first = bool(fill_version & 1)
     wave_by_name = {wave["name"]: wave for wave in waves}
     first_left_to_arrive = max(
         wave_by_name["1ST WAVE"].get("planned") or 0,

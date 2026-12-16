@@ -59,6 +59,108 @@ class AlpAuthorityTest(unittest.TestCase):
         self.assertEqual(result["applied_count"], 0)
         self.assertEqual(mission.assigned_tail_number, "N123UP")
 
+    def test_arrival_estimate_priority_and_release(self):
+        from app.neomotherbrain.routes import _apply_mission_form, _mission_form_from_model
+        from app.services.google_motherbrain_live_missions import apply_google_motherbrain_live_mission_batch
+        from app.services.flight_api import apply_api_data_to_mission
+
+        def google(clock, status="DEP"):
+            row = dict(sheet_row=4, P="1387", Q="N468UP", R="MEM", T="23:30", U=clock, W=status)
+            result = apply_google_motherbrain_live_mission_batch(self.operation, "arrival", [row])
+            self.assertEqual(result["applied_count"], 1)
+            db.session.commit()
+
+        def paste(clock):
+            line = f"12-AUG-2026\t1387\tMEM\tN468UP\tA1\tScheduled\t{clock}"
+            return alp_import.apply_alp_paste(self.operation, "arrival", line)["matched_rows"][0]
+
+        google("23:52")
+        mission = SortDateMission.query.filter_by(flight_number="UPS1387").one()
+        self.assertEqual(mission.eta_source, "google_motherbrain")
+        paste("05:43")
+        google("23:54")
+        apply_api_data_to_mission(mission, dict(revised_time_utc=datetime(2026, 8, 12, 5, 1),
+            runway_time_utc=None, aircraft_model=None, tail_number=None, api_status_raw="Expected"),
+            None, operation=self.operation)
+        db.session.commit()
+        self.assertEqual(mission.eta_datetime_utc, datetime(2026, 8, 12, 5, 43))
+        self.assertEqual(mission.eta_source, "alp")
+
+        def edit(**changes):
+            form = _mission_form_from_model(mission)
+            form.update(wave="1", **changes)
+            _apply_mission_form(mission, self.operation, form)
+            db.session.commit()
+
+        edit()
+        self.assertEqual(mission.eta_source, "alp")
+        paste("05:49")
+        self.assertEqual(mission.eta_datetime_utc.minute, 49)
+        edit(eta_datetime_utc="2026-08-12 05:55")
+        self.assertFalse(paste("05:57")["time_changed"])
+        google("23:56")
+        self.assertEqual(mission.eta_source, "manual")
+        self.assertEqual(mission.eta_datetime_utc.minute, 55)
+        edit(eta_datetime_utc="")
+        paste("05:58")
+        self.assertEqual(mission.eta_source, "alp")
+        google("00:59", "ARRIVED")
+        actual = mission.actual_block_in_datetime_utc
+        self.assertIsNotNone(actual)
+        self.assertFalse(paste("06:15")["time_changed"])
+        self.assertEqual(mission.actual_block_in_datetime_utc, actual)
+        self.assertEqual(mission.eta_datetime_utc.minute, 58)
+
+    def test_midnight_google_correction_preserves_alp_until_actual_block_in(self):
+        from datetime import time
+        from unittest.mock import patch
+        from app.services.google_motherbrain_live_missions import apply_google_motherbrain_live_mission_batch
+
+        def imported(clock, status="DEP"):
+            row = dict(sheet_row=4, P="1387", Q="N468UP", R="MEM", T="8/10 23:30",
+                       U=f"8/10 0:{clock}", W=status)
+            with patch("app.services.google_motherbrain_live_missions.operation_clock_bounds",
+                       return_value=(time(21), time(5))):
+                result = apply_google_motherbrain_live_mission_batch(self.operation, "arrival", [row])
+            self.assertEqual(result["applied_count"], 1)
+            db.session.commit()
+            return SortDateMission.query.filter_by(flight_number="UPS1387").one()
+
+        def paste(minute):
+            line = f"11-AUG-2026\t1387\tMEM\tN468UP\tA1\tScheduled\t05:{minute}"
+            return alp_import.apply_alp_paste(self.operation, "arrival", line)["matched_rows"][0]
+
+        mission = imported("10")
+        self.assertEqual(mission.eta_datetime_utc, datetime(2026, 8, 11, 5, 10))
+        for minute in (15, 22):
+            paste(minute)
+            self.assertEqual(imported("12").id, mission.id)
+            self.assertEqual(mission.eta_source, "alp")
+            self.assertEqual(mission.eta_datetime_utc, datetime(2026, 8, 11, 5, minute))
+        imported("25", "ARRIVED")
+        self.assertFalse(paste(30)["time_changed"])
+        self.assertEqual(mission.actual_block_in_datetime_utc, datetime(2026, 8, 11, 5, 25))
+        self.assertEqual(mission.eta_datetime_utc, datetime(2026, 8, 11, 5, 22))
+
+    def test_stale_google_writer_cannot_erase_a_committed_alp_estimate(self):
+        from sqlalchemy.orm.attributes import set_committed_value
+
+        mission = SortDateMission(sort_date_operation_id=self.operation.id, gateway_code="RFD",
+            sort_date=self.operation.sort_date, sort_name="night", mission_type="arrival",
+            flight_number="UPS1387", origin="MEM", destination="RFD",
+            eta_source="alp", eta_datetime_utc=datetime(2026, 8, 12, 5, 43))
+        db.session.add(mission)
+        db.session.commit()
+        db.session.refresh(mission)
+        # Reproduce a Google worker's identity map from before the ALP paste.
+        set_committed_value(mission, "eta_source", "google_motherbrain")
+        set_committed_value(mission, "eta_datetime_utc", datetime(2026, 8, 12, 4, 52))
+        mission.eta_datetime_utc = datetime(2026, 8, 12, 4, 57)
+        db.session.commit()
+        db.session.refresh(mission)
+        self.assertEqual(mission.eta_source, "alp")
+        self.assertEqual(mission.eta_datetime_utc, datetime(2026, 8, 12, 5, 43))
+
     def test_arrival_batch_query_floor_is_constant_and_tail_states_are_scoped(self):
         metrics = {}
         for count in (1, 6, 18, 50):
@@ -81,5 +183,8 @@ class AlpAuthorityTest(unittest.TestCase):
             metrics[count] = metric["SELECT"]
             # Initial match, refreshed locked match and existing authority-lock pass.
             self.assertEqual(sum("from sort_date_missions" in sql for sql in metric.select_sql), 3)
-            self.assertEqual(metric["SELECT"], 6)
+            # The PostgreSQL commit guard reads transaction marks once per batch.
+            guards = sum("current_setting('neoapps.ermac_writes'" in sql for sql in metric.select_sql)
+            self.assertEqual(guards, int(db.engine.dialect.name == "postgresql"))
+            self.assertEqual(metric["SELECT"] - guards, 6)
         self.assertEqual(len(set(metrics.values())), 1)
