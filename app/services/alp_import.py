@@ -5,6 +5,7 @@ import re
 from sqlalchemy import func
 from sqlalchemy.orm import joinedload
 
+from app.services.arrival_eta import accepts_eta, apply_arrival_eta
 from app.extensions import db
 from app.models import SortDateMission, SortDateTailState
 from app.services.flight_api import _utc_to_local_naive as utc_to_local_naive
@@ -170,8 +171,7 @@ def apply_alp_paste(operation, mission_type, paste_text, user=None, timezone_nam
             mission.tail_updated_at = now_utc
 
             if mission.mission_type == "arrival":
-                mission.eta_datetime_utc = row["utc_datetime"]
-                mission.eta_source = "alp"
+                apply_arrival_eta(mission, row["utc_datetime"], "alp")
             else:
                 from app.services.google_motherbrain_live_missions import native_block_out_is_protected
                 protected = native_block_out_is_protected(mission, 'alp') or (
@@ -391,7 +391,10 @@ def _matched_row(row, mission):
             warning = "ALP tail differs from current tail and will become authoritative."
 
     current_time_utc = _current_alp_comparable_time_utc(mission)
-    time_change = _time_change_display(current_time_utc, row["utc_datetime"])
+    protected = mission.mission_type == "arrival" and not accepts_eta(mission, "alp")
+    time_change = ("Keep actual Block-In" if mission.actual_block_in_datetime_utc else "Keep manual ETA") if protected else (
+        _time_change_display(current_time_utc, row["utc_datetime"])
+    )
 
     return {
         **row,
@@ -403,7 +406,7 @@ def _matched_row(row, mission):
         ),
         "time_change": time_change,
         "eta_change": time_change,
-        "time_changed": not _same_alp_minute(current_time_utc, row["utc_datetime"]),
+        "time_changed": not protected and not _same_alp_minute(current_time_utc, row["utc_datetime"]),
         "warning": warning,
     }
 
