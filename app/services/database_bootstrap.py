@@ -65,7 +65,7 @@ def _bootstrap_database_once(app, username, email, password, used_fallback):
         verify_neosubzero_schema_contract(db.session.connection())
     gateway = ensure_default_gateway_and_nodes()
     prior_subzero_minimums = neosubzero_management_minimums()
-    ensure_default_permission_rules()
+    ensure_default_permission_rules(bootstrap=True)
     subzero_minimums = neosubzero_management_minimums()
     ensure_sheets_compatibility_setting(gateway)
     ensure_google_motherbrain_live_polling_setting(gateway)

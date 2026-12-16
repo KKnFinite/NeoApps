@@ -17,6 +17,56 @@ ROOT = Path(__file__).resolve().parents[1]
 URI = os.environ.get("NEOERMAC_TEST_POSTGRES_URL")
 
 
+class ReleaseInputs(unittest.TestCase):
+    def test_uncertain_changes_require_bootstrap(self):
+        from unittest.mock import patch
+        from scripts import database_release as release
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(release, "ROOT", Path(directory)):
+            cwd = Path.cwd()
+            os.chdir(directory)
+            try:
+                self.check_git_inputs(release)
+            finally:
+                os.chdir(cwd)
+
+    def check_git_inputs(self, release):
+        from types import SimpleNamespace as receipt
+        git = release.git
+        git("init", "-q")
+        git("config", "user.name", "Fixture")
+        git("config", "user.email", "test@example.invalid")
+        git("config", "commit.gpgsign", "false")
+
+        def commit(path, contents):
+            file = Path(path)
+            file.parent.mkdir(exist_ok=True, parents=True)
+            file.write_text(contents)
+            git("add", ".")
+            git("commit", "-qm", "release input")
+            sha = git("rev-parse", "HEAD").decode().strip()
+            return receipt(sha=sha, digest=release.bootstrap_digest(sha))
+
+        path = "app/services/arrival_variance.py"
+        source = "def utc_instant(value): return value + 1"
+        base = commit(path, source)
+        view = commit(path, source.replace("+ 1", "+ 2"))
+        self.assertTrue(release.runtime_change_only(base, view.sha))
+        self.assertFalse(release.runtime_change_only(receipt(sha=base.sha, digest="0"*64), view.sha))
+        for name, content in [
+            (path, "import json\n" + source), (path, "def utc_instant(value): return repair(value)"),
+            ("app/models/mission.py", "id = 1"), ("app/services/permission_rules.py", "rule = 1"),
+            ("scripts/neoermac_runtime_grants.json", "{}"), ("requirements.txt", "dependency"),
+            ("scripts/database-release-linux-py314.lock", "pins"), ("app/static/new_seed.sql", "seed"),
+            ("app/new_helper.py", "def helper(): pass"), ("unknown.bin", "?"),
+        ]:
+            with self.subTest(name=name):
+                new = commit(name, content)
+                self.assertNotEqual(view.digest, new.digest)
+                self.assertFalse(release.runtime_change_only(view, new.sha))
+                view = new
+
+
 @unittest.skipUnless(URI, "Requires disposable loopback PostgreSQL")
 class ReleaseSequence(unittest.TestCase):
     def setUp(self):
@@ -229,3 +279,87 @@ with create_engine(os.environ['DATABASE_URL']).begin() as conn:
         self.q.execute("SELECT ermac_writer_policy()")
         self.assertEqual(self.q.fetchone()[0], self.env["RELEASE_COORDINATOR"])
         self.assertEqual(self.data(), original)
+
+        # A new SHA must still pass the exact runtime gate even when DDL is unnecessary.
+        for name in ("board.css", "board.js"):
+            (self.repo / "app/static" / name).write_text("/* presentation */")
+        assets = self.commit("CSS and JS only")
+        self.assertIn("schema reused", self.release(assets))
+        self.gate(assets)
+        view = self.repo / "app/services/arrival_variance.py"
+        view.write_text(view.read_text().replace("instant >= start", "start <= instant"))
+        python = self.commit("equivalent calculation in reviewed board code")
+        self.release(python, BOOTSTRAP_ADMIN_USERNAME="missing", ok=False)
+        self.q.execute(sql.SQL("GRANT DELETE ON users TO {}").format(sql.Identifier(self.env["RELEASE_ARCHIVER"])))
+        self.release(python, ok=False)
+        self.gate(assets)
+        self.q.execute(sql.SQL("REVOKE DELETE ON users FROM {}").format(sql.Identifier(self.env["RELEASE_ARCHIVER"])))
+        self.assertIn("schema reused", self.release(python))
+        self.gate(python)
+
+        # ROW EXCLUSIVE is compatible with ordinary reads and writes but not with
+        # index creation, trigger replacement, or exclusive table upgrades.
+        pipeline = self.repo / "app/services/database_bootstrap.py"
+        pipeline.write_text(pipeline.read_text().replace('"Sunrise", "Preload"', '"Sunrise", "Preload", "Fixture"'))
+        self.q.execute("DELETE FROM permission_rules WHERE permission_key='neoapps.portal.view'")
+        self.q.execute("""UPDATE permission_rules SET minimum_role='grandmaster', description='custom'
+                          WHERE permission_key='neosubzero.callouts.edit'""")
+        seed = self.commit("add seed to a current schema")
+        with closing(psycopg2.connect(self.migrator)) as busy, busy.cursor() as reader:
+            reader.execute("""LOCK TABLE sort_date_operations, sort_date_missions, sort_date_tail_states,
+                neoermac_uld_requests, neoscorpion_fuel_work_states, neoscorpion_fuel_tank_states,
+                neoscorpion_fueling_events, neoscorpion_fueling_event_tank_snapshots,
+                staffing_people, staffing_work_assignments, staffing_shift_flow_plans, staffing_units,
+                neosubzero_spray_records, neosubzero_audit_entries, frost_document_audits,
+                frost_history_tasks, frost_model_artifacts, frost_model_releases IN ROW EXCLUSIVE MODE""")
+            self.assertIn("bootstrap verified", self.release(seed))
+        self.gate(seed)
+        self.q.execute("""SELECT minimum_role FROM permission_rules
+                          WHERE permission_key IN ('neoapps.portal.view','neosubzero.callouts.edit')
+                          ORDER BY permission_key""")
+        self.assertEqual(self.q.fetchall(), [("watcher",), ("grandmaster",)])
+        self.q.execute("SELECT count(*) FROM staffing_units WHERE name='Fixture'")
+        self.assertEqual(self.q.fetchone(), (1,))
+        self.assertEqual(self.data(), original)
+
+    def test_contended_upgrade_retries_only_after_rollback_and_restores_real_guards(self):
+        initial = self.commit("initialized")
+        self.release(initial)
+        original = self.data()
+        self.q.execute("ALTER TABLE sort_date_missions DISABLE TRIGGER neo_mission_identity")
+        self.q.execute("ALTER TABLE sort_date_missions DROP CONSTRAINT ck_sort_date_missions_arrival_status")
+        self.q.execute("""ALTER TABLE sort_date_missions ADD CONSTRAINT ck_sort_date_missions_arrival_status
+            CHECK (arrival_status IN ('scheduled','en_route','on_ground','arrived','unloaded','cancelled','wrong'))""")
+        self.q.execute("ALTER TABLE neoermac_uld_requests DROP CONSTRAINT uq_neoermac_uld_request_scope_requester")
+        self.q.execute("ALTER TABLE neoscorpion_fuel_work_states ALTER COLUMN visit_number DROP NOT NULL")
+        self.q.execute("ALTER TABLE neorain_operational_settings DROP COLUMN default_planned_fph")
+        path = self.repo / "app/services/schema_sync.py"
+        path.write_text(path.read_text() + "\n# retained installation upgrade\n")
+        upgrade = self.commit("retained schema sync")
+        with closing(psycopg2.connect(self.migrator)) as reader, reader.cursor() as cur:
+            cur.execute("SELECT 1 FROM sort_date_missions")
+            self.assertIn("OperationalError", self.release(upgrade, ok=False))
+            cur.execute("SELECT count(*) FROM sort_date_missions")
+            self.assertEqual(cur.fetchone(), (1,))
+        self.gate(initial)
+        self.gate(upgrade, ok=False)
+        self.q.execute("""SELECT 1 FROM pg_attribute WHERE attrelid='neorain_operational_settings'::regclass
+                           AND attname='default_planned_fph' AND NOT attisdropped""")
+        self.assertIsNone(self.q.fetchone())
+        self.assertIn("bootstrap verified", self.release(upgrade))
+        self.gate(upgrade)
+        self.q.execute("SELECT default_planned_fph FROM neorain_operational_settings")
+        self.q.execute("""SELECT attnotnull FROM pg_attribute WHERE attrelid='neoscorpion_fuel_work_states'::regclass
+                          AND attname='visit_number'""")
+        self.assertEqual(self.q.fetchone(), (True,))
+        self.q.execute("""SELECT tgenabled FROM pg_trigger WHERE tgname='neo_mission_identity'
+                          AND tgrelid='sort_date_missions'::regclass""")
+        self.assertEqual(self.q.fetchone(), ("O",))
+        with self.assertRaises(psycopg2.errors.CheckViolation):
+            self.q.execute("UPDATE sort_date_missions SET arrival_status='wrong'")
+        self.q.execute("""SELECT count(*) FROM pg_constraint WHERE conname='uq_neoermac_uld_request_scope_requester'
+                           AND conrelid='neoermac_uld_requests'::regclass AND convalidated""")
+        self.assertEqual(self.q.fetchone(), (1,))
+        self.assertEqual(self.data(), original)
+        self.command(["git", "checkout", "-q", initial])
+        self.serve()

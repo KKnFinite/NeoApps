@@ -28,16 +28,54 @@ def revision(value):
     return value
 
 
+def _presentation(path):
+    return (path.startswith((b"tests/", b"docs/"))
+            or path.startswith(b"app/templates/") and path.endswith(b".html")
+            or path.startswith(b"app/static/") and path.endswith((b".css", b".js"))
+            or path == b"app/static/css/sequence.json")
+
+
 def bootstrap_digest(sha):
-    # Conservative dependency set: new helpers, dependencies and data are included
-    # automatically. CSS/templates/docs-only changes need no schema/seed work.
-    entries = git("ls-tree", "-r", "-z", sha).split(b"\0")
-    digest = hashlib.sha256()
-    for entry in filter(None, entries):
-        path = entry.split(b"\t", 1)[1]
-        if not path.startswith((b"app/static/", b"app/templates/", b"docs/", b"tests/", b".github/")):
-            digest.update(entry + b"\0")
+    # Keep full Git object identity (including mode and path) for all other inputs.
+    # Changing this contract forces one protected bootstrap on adoption.
+    digest = hashlib.sha256(b"neoapps-release-v2\0")
+    for entry in git("ls-tree", "-r", "-z", sha).split(b"\0"):
+        if entry:
+            path = entry.split(b"\t", 1)[1]
+            if not (entry.startswith(b"100644 blob ") and _presentation(path)):
+                digest.update(entry + b"\0")
     return digest.hexdigest()
+
+
+def runtime_change_only(previous, sha):
+    """Prove a narrow request-only edit against the actual last committed receipt."""
+    from scripts.release_ci import presentation_function_changes
+
+    # No folder-wide Python exemptions. Changes to imports, decorators, signatures,
+    # new call targets, models, permissions, helpers and dependencies default to sync.
+    allowed = {
+        "app/services/arrival_variance.py": {"arrival_variance_minutes", "overnight_arrival_sta", "utc_instant"},
+        "app/services/neosubzero_operations.py": {"departure_presentation", "outbound_quick_actions"},
+        "app/neonodes/neoraiden/routes.py": {"index", "state", "_board", "_revision"},
+        "app/neonodes/neoermac/routes.py": {"door_view_state", "view_outbound_state"},
+        "app/neonodes/neoscorpion/routes.py": {"fuel_dispatch_revision", "fuel_dispatch_live_panel"},
+        "app/services/neoscorpion_dispatch_fragments.py": {"template_context", "panel_content"},
+    }
+    if Path.cwd().resolve() != ROOT or bootstrap_digest(previous.sha) != previous.digest:
+        return False
+    changes = git("diff", "--no-renames", "--raw", "-z", previous.sha, sha, "--").split(b"\0")
+    reviewed = False
+    for info, path in zip(changes[:-1:2], changes[1::2], strict=True):
+        old_mode, new_mode, _, _, status = info.split()
+        if _presentation(path) and old_mode in (b":100644", b":000000") and new_mode in (b"100644", b"000000"):
+            continue
+        if (old_mode, new_mode, status) != (b":100644", b"100644", b"M"):
+            return False
+        name = path.decode("utf-8")
+        if name not in allowed or not presentation_function_changes(previous.sha, sha, name, allowed[name]):
+            return False
+        reviewed = True
+    return reviewed
 
 
 def target(dsn, login):
@@ -95,9 +133,23 @@ def verify():
         conn.close()
 
 
+def verify_bootstrap_inputs(connection, app, *, for_update):
+    from app.models import Gateway, User
+    from sqlalchemy import select
+
+    # Project only retained columns. A full current model might require this upgrade.
+    gateway = select(Gateway.name).filter_by(code=app.config["DEFAULT_GATEWAY_CODE"])
+    admin = select(User.username, User.email).filter_by(
+        username=os.environ["BOOTSTRAP_ADMIN_USERNAME"], email=os.environ["BOOTSTRAP_ADMIN_EMAIL"],
+        is_active=True, role="grandmaster")
+    if for_update:
+        gateway, admin = gateway.with_for_update(), admin.with_for_update()
+    app.config["DEFAULT_GATEWAY_NAME"] = connection.execute(gateway).scalar_one()
+    return connection.execute(admin).one()
+
+
 def migrate_existing(connection, app):
     from app.extensions import db
-    from app.models import Gateway, User
     from app.services.database_bootstrap import _bootstrap_database_once
 
     # An isolated CLI app, never a serving process. Both ORM commits and explicit
@@ -111,13 +163,7 @@ def migrate_existing(connection, app):
     event.listen(connection, "commit", premature_end)
     event.listen(connection, "rollback", premature_end)
     try:
-        # These checks precede schema sync. Hydrating a current ORM object here
-        # would require columns that this very release may need to add.
-        app.config["DEFAULT_GATEWAY_NAME"] = db.session.query(Gateway.name).filter_by(
-            code=app.config["DEFAULT_GATEWAY_CODE"]).with_for_update().one().name
-        user = db.session.query(User.username, User.email).filter_by(
-            username=os.environ["BOOTSTRAP_ADMIN_USERNAME"], email=os.environ["BOOTSTRAP_ADMIN_EMAIL"],
-            is_active=True, role="grandmaster").with_for_update().one()
+        user = verify_bootstrap_inputs(connection, app, for_update=True)
         _bootstrap_database_once(app, user.username, user.email, None, False)
     finally:
         try:
@@ -147,8 +193,12 @@ def apply(sha, digest, app):
                     raise ValueError("Release digest changed for the same commit")
                 return "already verified"
         changed = not previous or previous.digest != digest
-        if changed:
+        migrate_schema = changed and not (previous and runtime_change_only(previous, sha))
+        if migrate_schema:
             migrate_existing(connection, app)
+        elif changed:
+            verify_bootstrap_inputs(connection, app, for_update=False)
+        if changed:
             # Normal releases never install or activate the pilot. For an already
             # commissioned policy, reconcile only the reviewed manifest.
             if connection.scalar(text("SELECT to_regprocedure('ermac_writer_policy()')")):
@@ -158,12 +208,14 @@ def apply(sha, digest, app):
                     if group != os.environ["RELEASE_COORDINATOR"]:
                         raise ValueError("Unexpected coordinator binding")
                     schema = os.environ["RELEASE_SCHEMA"]
-                    configure_operational_login(connection, schema, writer, apply=True)
-                    configure_login(connection, schema, archive, PILOT_ARCHIVE, {}, apply=True)
+                    if migrate_schema:
+                        configure_operational_login(connection, schema, writer, apply=True)
+                        configure_login(connection, schema, archive, PILOT_ARCHIVE, {}, apply=True)
+                    # Recheck both effective manifests even for reviewed Python-only changes.
                     prepare(connection, writer, archive, group)
         connection.execute(text(f"INSERT INTO {LEDGER} (sha,digest,migrated) VALUES (:sha,:digest,:changed)"),
-                           dict(sha=sha, digest=digest, changed=changed))
-    return "bootstrap verified" if changed else "schema reused"
+                           dict(sha=sha, digest=digest, changed=migrate_schema))
+    return "bootstrap verified" if migrate_schema else "schema reused"
 
 
 def migrate():

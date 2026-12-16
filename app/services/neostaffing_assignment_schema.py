@@ -4,6 +4,7 @@ No denormalized sort ID: ancestry checks use the live hierarchy, including
 reparent operations. Checks are scoped to the affected employee; only explicit
 hierarchy edits validate the assignment set.
 """
+from app.services.postgres_schema_guards import ensure_nullability, ensure_trigger
 from sqlalchemy import inspect, text
 
 from app.extensions import db
@@ -60,8 +61,10 @@ def sync_staffing_assignment_schema():
     postgres = connection.dialect.name == "postgresql"
     if postgres:
         connection.execute(text("SELECT pg_advisory_xact_lock(61090142)"))
-        connection.execute(text("ALTER TABLE staffing_work_assignments DROP CONSTRAINT IF EXISTS uq_staffing_work_assignments_person"))
-        connection.execute(text("ALTER TABLE staffing_shift_flow_plans ALTER COLUMN final_door_work_area_id DROP NOT NULL"))
+        if any(item["name"] == "uq_staffing_work_assignments_person"
+               for item in inspector.get_unique_constraints("staffing_work_assignments")):
+            connection.execute(text("ALTER TABLE staffing_work_assignments DROP CONSTRAINT uq_staffing_work_assignments_person"))
+        ensure_nullability(connection, "staffing_shift_flow_plans", "final_door_work_area_id", nullable=True)
     else:
         if any(item["column_names"] == ["person_id"] for item in inspector.get_unique_constraints("staffing_work_assignments")):
             _rebuild_sqlite(StaffingWorkAssignment)
@@ -102,8 +105,7 @@ def install_assignment_guards(connection):
         for table, action in (("staffing_work_assignments", "INSERT OR UPDATE"),
                               ("staffing_people", "UPDATE OF classification")):
             name = f"{table}_validate"
-            connection.execute(text(f"DROP TRIGGER IF EXISTS {name} ON {table}"))
-            connection.execute(text(f"CREATE TRIGGER {name} AFTER {action} ON {table} FOR EACH ROW EXECUTE FUNCTION staffing_assignment_validate()"))
+            ensure_trigger(connection, f"CREATE TRIGGER {name} AFTER {action} ON {table} FOR EACH ROW EXECUTE FUNCTION staffing_assignment_validate()")
         connection.execute(text("""CREATE OR REPLACE FUNCTION staffing_topology_lock() RETURNS trigger AS $$
         DECLARE subtree_ids integer[]; parent_ids integer[];
                 locked_subtree integer[] := '{}'; locked_parents integer[] := '{}';
@@ -146,10 +148,9 @@ def install_assignment_guards(connection):
           ) ORDER BY id FOR UPDATE;
           RETURN NEW;
         END $$ LANGUAGE plpgsql"""))
-        connection.execute(text("DROP TRIGGER IF EXISTS staffing_topology_lock ON staffing_units"))
-        connection.execute(text("""CREATE TRIGGER staffing_topology_lock BEFORE UPDATE OF parent_id ON staffing_units
-          FOR EACH ROW WHEN (OLD.parent_id IS DISTINCT FROM NEW.parent_id)
-          EXECUTE FUNCTION staffing_topology_lock()"""))
+        ensure_trigger(connection, """CREATE TRIGGER staffing_topology_lock BEFORE UPDATE OF parent_id ON staffing_units
+          FOR EACH ROW WHEN (old.parent_id IS DISTINCT FROM new.parent_id)
+          EXECUTE FUNCTION staffing_topology_lock()""")
         affected = """w.person_id IN (
           WITH RECURSIVE subtree(id) AS (
             SELECT n.id FROM topology_new n JOIN topology_old o USING(id)
@@ -166,10 +167,9 @@ def install_assignment_guards(connection):
           IF EXISTS ({topology_invalid}) THEN RAISE EXCEPTION 'Reparent would duplicate a Sort assignment.' USING ERRCODE='23514'; END IF;
           RETURN NULL;
         END $$ LANGUAGE plpgsql"""))
-        connection.execute(text("DROP TRIGGER IF EXISTS staffing_topology_validate ON staffing_units"))
-        connection.execute(text("""CREATE TRIGGER staffing_topology_validate AFTER UPDATE ON staffing_units
+        ensure_trigger(connection, """CREATE TRIGGER staffing_topology_validate AFTER UPDATE ON staffing_units
           REFERENCING OLD TABLE AS topology_old NEW TABLE AS topology_new
-          FOR EACH STATEMENT EXECUTE FUNCTION staffing_topology_validate()"""))
+          FOR EACH STATEMENT EXECUTE FUNCTION staffing_topology_validate()""")
         connection.execute(text(f"""CREATE OR REPLACE FUNCTION staffing_flow_home_validate() RETURNS trigger AS $$
         BEGIN
           IF EXISTS (SELECT 1 FROM staffing_shift_flow_plans
@@ -179,10 +179,9 @@ def install_assignment_guards(connection):
           END IF;
           RETURN NULL;
         END $$ LANGUAGE plpgsql"""))
-        connection.execute(text("DROP TRIGGER IF EXISTS staffing_flow_home_validate ON staffing_shift_flow_plans"))
-        connection.execute(text("""CREATE CONSTRAINT TRIGGER staffing_flow_home_validate
+        ensure_trigger(connection, """CREATE CONSTRAINT TRIGGER staffing_flow_home_validate
         AFTER INSERT OR UPDATE ON staffing_shift_flow_plans DEFERRABLE INITIALLY DEFERRED
-        FOR EACH ROW EXECUTE FUNCTION staffing_flow_home_validate()"""))
+        FOR EACH ROW EXECUTE FUNCTION staffing_flow_home_validate()""")
         connection.execute(text(f"""CREATE OR REPLACE FUNCTION staffing_flow_home_sync() RETURNS trigger AS $$
         DECLARE affected integer;
         BEGIN
@@ -192,11 +191,10 @@ def install_assignment_guards(connection):
           WHERE staffing_person_id=affected AND sort_start_work_area_id <> ({HOME});
           RETURN NULL;
         END $$ LANGUAGE plpgsql"""))
-        connection.execute(text("DROP TRIGGER IF EXISTS staffing_flow_home_sync ON staffing_work_assignments"))
         # ORM lifecycle work runs during flush. The database backstop runs at
         # commit, after those changes, so it does not delete/update the same
         # plan halfway through SQLAlchemy's unit of work.
-        connection.execute(text("CREATE CONSTRAINT TRIGGER staffing_flow_home_sync AFTER INSERT OR UPDATE OR DELETE ON staffing_work_assignments DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION staffing_flow_home_sync()"))
+        ensure_trigger(connection, "CREATE CONSTRAINT TRIGGER staffing_flow_home_sync AFTER INSERT OR DELETE OR UPDATE ON staffing_work_assignments DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION staffing_flow_home_sync()")
     else:
         for table in ("staffing_work_assignments", "staffing_people", "staffing_units"):
             for action in ("INSERT", "UPDATE"):
