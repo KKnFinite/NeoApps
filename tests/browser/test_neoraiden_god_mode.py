@@ -15,6 +15,7 @@ from app.extensions import db
 from app.models import Gateway, NeoSubZeroDepartureDeiceEvent, NeoSubZeroOperationContext, NeoSubZeroPretreatState, SortDateMission, SortDateParkingAssignment
 from app.services import frost_auto, krfd_observations, neosubzero_weather
 from tests.browser import test_mobile_drawer as shell_tests
+from tests.test_neorain_sort_refresh import configure_sort_window
 from tests.neoraiden_fixtures import busy_sort, record_attendance, record_departure_milestones, record_pull_roster
 
 
@@ -114,7 +115,9 @@ class GodModeBrowser(unittest.TestCase):
                 visible(el) && /^[-–—]$/.test(el.textContent.trim())).map(el => el.outerHTML);
             return {bold, placeholders};
         }""")
-        self.assertEqual(audit, {"bold": [["TD", "rd-removed-total"]] * 2, "placeholders": []})
+        expect(overview.locator('.rd-routing[data-route="EAST"]')).to_have_css("font-weight", "600")
+        self.assertEqual(audit, {"bold": [["TD", "rd-routing"]] + [["TD", "rd-removed-total"]] * 2,
+                                 "placeholders": []})
         metrics = overview.evaluate("""el => {
             const ctx = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
             function luminance(color) {
@@ -278,9 +281,14 @@ class GodModeBrowser(unittest.TestCase):
                 }),
                 fonts: [...new Set(values.map(cell => parseFloat(getComputedStyle(cell).fontSize)))],
                 cellPadding: parseFloat(getComputedStyle(fields[0]).paddingInlineStart),
-                overviewFonts: [...new Set([...document.querySelectorAll('.rd-overview :is(tbody td,dd,.rd-mission-count)')]
+                uldWidth: document.querySelector('.rd-uld table').getBoundingClientRect().width,
+                uldFonts: [...new Set([...document.querySelectorAll('.rd-uld td:not(.rd-routing)')]
                     .map(cell => parseFloat(getComputedStyle(cell).fontSize)))],
-                overviewLabels: [...new Set([...document.querySelectorAll('.rd-overview :is(th,dt,.rd-count-label)')]
+                uldLabels: [...new Set([...document.querySelectorAll('.rd-uld th, .rd-routing')]
+                    .map(cell => parseFloat(getComputedStyle(cell).fontSize)))],
+                overviewFonts: [...new Set([...document.querySelectorAll('.rd-overview :is(tbody td,dd,.rd-mission-count)')].filter(cell => !cell.closest('.rd-uld'))
+                    .map(cell => parseFloat(getComputedStyle(cell).fontSize)))],
+                overviewLabels: [...new Set([...document.querySelectorAll('.rd-overview :is(th,dt,.rd-count-label)')].filter(cell => !cell.closest('.rd-uld'))
                     .map(cell => parseFloat(getComputedStyle(cell).fontSize)))],
                 overviewHeight: document.querySelector('.rd-overview').getBoundingClientRect().height,
                 toolbarSpread: Math.max(...verticalCenters) - Math.min(...verticalCenters),
@@ -300,6 +308,13 @@ class GodModeBrowser(unittest.TestCase):
         expected = (31, 22) if tv and height >= 2160 else (23, 16) if tv and height >= 1080 else (17, 14)
         self.assertEqual(state["overviewFonts"], [expected[0]], state)
         self.assertEqual(state["overviewLabels"], [expected[1]], state)
+        # Narrow ULD panels scale counts and labels independently of the other panels.
+        box = state["uldWidth"]
+        uld_expected = (min(13, max(11, .05 * box)),
+                        min(11, max(10, .0435 * box))) if box <= 300 else expected
+        for key, size in zip(("uldFonts", "uldLabels"), uld_expected):
+            self.assertEqual(len(state[key]), 1, state)
+            self.assertAlmostEqual(state[key][0], size, delta=.1, msg=state)
         self.assertLessEqual(state["toolbarSpread"], 2, state)
         self.assertEqual(state["scrollboxes"], 0, state)
         self.assertLessEqual(state["width"], width + 1, state)
@@ -347,6 +362,8 @@ class GodModeBrowser(unittest.TestCase):
                 krfd_observations.refresh(fixture_schedule, lambda: fetch_time)
                 fetch.assert_called_once()
             operation = busy_sort(Gateway.query.one(), extra_arrivals=29, extra_departures=29)
+            configure_sort_window(operation.gateway, operation.sort_date)
+            board_time = datetime.combine(operation.sort_date, time(21), ZoneInfo("America/Chicago"))
             fixture.app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = datetime.combine(operation.sort_date, time(21))
             db.session.add(NeoSubZeroOperationContext(sort_date_operation_id=operation.id, active_precipitation="Light snow"))
             record_attendance(operation)
@@ -383,6 +400,7 @@ class GodModeBrowser(unittest.TestCase):
             with self.subTest(engine=engine), getattr(fixture.pw, engine).launch() as browser:
                 page = browser.new_page(viewport={"width":390, "height":844}, service_workers="block")
                 fixture().login(page)
+                page.clock.set_fixed_time(board_time)
                 fixture().ready(page, f"/neoraiden?gateway=RFD&operation_id={op_id}")
                 expect(page.locator(".operational-mobile-header .neo-mobile-product-name .node-word")).to_have_css("color", RAIDEN_BLUE)
                 mobile_fonts = {}
