@@ -105,11 +105,12 @@ def serve():
 
 
 @contextmanager
-def meter(dsn, delay_ms):
+def meter(dsn, delay_ms, *, on_pin=False):
     """Count real PostgreSQL TCP payload bytes. Only delay server-to-release traffic."""
     target = make_url(dsn)
     totals = dict(tx=0, rx=0, queries=0)
     packets = bytearray()
+    replies = bytearray()
     ready = Event()
 
     def copy(src, dest, key):
@@ -119,8 +120,13 @@ def meter(dsn, delay_ms):
                 packets.extend(data)
                 # Full path reaches this after ULD synchronization. The reviewed
                 # Python path goes directly to the writer-policy check.
-                if b"pg_advisory_xact_lock(61090142)" in data or b"to_regprocedure('ermac_writer_policy()')" in data:
+                if on_pin:
+                    if b"SELECT gateways.name" in data or b"SELECT gateways.id AS gateway_id" in data:
+                        ready.set()
+                elif b"pg_advisory_xact_lock(61090142)" in data or b"to_regprocedure('ermac_writer_policy()')" in data:
                     ready.set()
+            else:
+                replies.extend(data)
             if delay_ms and key == "rx":
                 time.sleep(delay_ms / 1000)
             dest.sendall(data)
@@ -146,6 +152,15 @@ def meter(dsn, delay_ms):
             totals["queries"] += int(packets[pos] == ord("Q"))
             pos += 1 + int.from_bytes(packets[pos+1:pos+5], "big")
         assert pos == len(packets) and totals["queries"] > 0
+        # Count PostgreSQL CommandComplete and ReadyForQuery messages separately.
+        # Multiple commands can share one Q round trip. Exclude startup Ready.
+        pos = 0
+        totals.update(commands=0, round_trips=-1)
+        while pos < len(replies):
+            totals["commands"] += int(replies[pos] == ord("C"))
+            totals["round_trips"] += int(replies[pos] == ord("Z"))
+            pos += 1 + int.from_bytes(replies[pos+1:pos+5], "big")
+        assert pos == len(replies) and totals["round_trips"] == totals["queries"]
 
 
 def read(name, port, cookie, url):

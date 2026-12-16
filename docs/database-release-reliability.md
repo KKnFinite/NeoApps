@@ -48,8 +48,10 @@ This proves a causal path on the fixture only.
    Keep the allowlist limited to functions never used by bootstrap. Review it
    if a request helper becomes a seed dependency. Shared access or matrix
    helpers such as those in #288 and #287 deliberately take the full path.
-5. A full release verifies and locks the pinned existing gateway and active
-   administrator using retained fields. `migrate_existing` binds both ORM and
+5. A full release verifies the existing gateway and active administrator
+   using retained fields. [The #299 follow-up](release-writer-safety.md)
+   moves row locking to the final validation just before the receipt.
+   `migrate_existing` binds both ORM and
    explicit schema operations to the same SQLAlchemy connection and forbids
    ending the outer transaction early. Internal session commits do not commit
    the release. Table creation, compatibility sync, evidence guards, contract
