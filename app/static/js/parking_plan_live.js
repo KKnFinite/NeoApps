@@ -534,6 +534,7 @@
     };
 
     const reconcileLatest = async () => {
+        if (!window.NeoLiveUpdates.displayed(page)) return false;
         try {
             const payload = await fetchParkingState({ apply: true, force: true });
             return Boolean(payload);
@@ -1165,6 +1166,7 @@
         });
         controller.setServerStatus({
             auto_refresh_enabled: page.dataset.liveEnabled === "1",
+            resume_at_ms: Number(page.dataset.liveResumeAt) || null,
             reason: page.dataset.liveReason || "outside_ops_window",
             live_status_label: page.dataset.liveLabel || "Live updates off - outside Ops window",
         });

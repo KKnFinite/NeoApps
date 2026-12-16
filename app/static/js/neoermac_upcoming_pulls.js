@@ -54,7 +54,7 @@
     });
 
     const fetchBoard = async cycle => {
-        if (protectedInput()) return;
+        if (protectedInput() || !window.NeoLiveUpdates.displayed(root)) return;
         if (initialStatus.snapshot_operation_id || currentStatus.snapshot_pilot) {
             const close = currentStatus.physical_sort_end_ms ?? initialStatus.physical_sort_end_ms;
             if (currentStatus.auto_refresh_enabled === false || !Number.isFinite(close)
@@ -70,7 +70,7 @@
             headers: {"Accept": "application/json"},
         });
         const payload = await response.json().catch(() => ({}));
-        if (cycle && !cycle.current()) return;
+        if (!window.NeoLiveUpdates.displayed(root) || (cycle && !cycle.current())) return;
         if (payload.reload_required) {
             throw new Error(payload.error || "Reload Upcoming Pulls to resume live updates.");
         }
@@ -211,7 +211,9 @@
     boardHost.addEventListener("focusout", event => {
         if (event.target.dataset.saving === "true") return;
         // Wait for focus to reach its next input before deciding to refresh.
-        setTimeout(refreshAfterEdit, 0);
+        setTimeout(() => {
+            if (window.NeoLiveUpdates.active(root) && currentStatus.auto_refresh_enabled !== false) refreshAfterEdit();
+        }, 0);
     });
     applySide();
 

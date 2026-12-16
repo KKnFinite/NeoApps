@@ -86,7 +86,8 @@
         poll: async cycle => {
             const url = new URL(root.dataset.revisionUrl, location.origin);
             url.searchParams.set("revision", revision);
-            const response = await fetch(url, {signal: cycle.signal, cache: "no-store"});
+            const response = await (window.NeoLiveRevision?.fetch || fetch)(url, {signal: cycle.signal, cache: "no-store"});
+            if (!response.ok || response.redirected) throw new Error("Unable to refresh Pretreat.");
             const payload = await response.json();
             if (!cycle.current()) return;
             controller.setServerStatus(payload.refresh || {});

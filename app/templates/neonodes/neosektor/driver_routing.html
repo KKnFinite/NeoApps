@@ -96,8 +96,8 @@
     </main>
 </section>
 
-<script src="{{ url_for('static', filename='js/neosektor_live.js', v=config.STATIC_ASSET_VERSION, live='tv-123') }}"></script>
-<script src="{{ url_for('static', filename='js/neosektor_routing_watch.js', watch='20261121-hours') }}"></script>
+<script src="{{ url_for('static', filename='js/neosektor_live.js', v=config.STATIC_ASSET_VERSION, live='tv-123', visibility='293') }}"></script>
+<script src="{{ url_for('static', filename='js/neosektor_routing_watch.js', watch='20261121-hours', visibility='293') }}"></script>
 <script nonce="{{ csp_nonce() }}">
 (() => {
     const root = document.querySelector("[data-driver-routing]");

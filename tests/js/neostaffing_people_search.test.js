@@ -19,7 +19,7 @@ test('People search waits for typeahead, does not submit while typing, and clear
     URL, URLSearchParams, FormData: class { constructor(){} },
     AbortController: class { abort(){} get signal(){return {}} },
     fetch: async()=>{fetches++;return {ok:true,json:async()=>({results:[]})}},
-    window:{clearTimeout(){},setTimeout:fn=>{timer=fn;return 1;},location:{pathname:'/neostaffing/people',href:'http://local/neostaffing/people',assign(){}}},
+    window:{NeoPageActions:{onPause(){},visible:()=>true},clearTimeout(){},setTimeout:fn=>{timer=fn;return 1;},location:{pathname:'/neostaffing/people',href:'http://local/neostaffing/people',assign(){}}},
     document:{querySelector:()=>form,addEventListener(){}},
   });
   inputListeners.input({isComposing:false});

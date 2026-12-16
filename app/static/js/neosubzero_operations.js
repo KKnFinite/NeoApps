@@ -1072,7 +1072,7 @@
         url.searchParams.set('mode',root.dataset.mode);
         if (media.matches) url.searchParams.set('presentation','inline');
         const requestEpoch = epoch;
-        const response = await fetch(url,{cache:'no-store',signal:cycle.signal});
+        const response = await (window.NeoLiveRevision?.fetch || fetch)(url,{cache:'no-store',signal:cycle.signal});
         if (!response.ok) throw new Error('Unable to refresh operations.');
         const payload = await response.json();
         if (!cycle.current() || requestEpoch !== epoch) return;

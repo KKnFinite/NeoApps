@@ -31,7 +31,8 @@
         if (away || frozen || retired || document.hidden || document.prerendering) return false;
         if (!root || root === document) return true;
         if (root.isConnected === false || root.closest?.('[hidden], [aria-hidden="true"], [data-live-inactive="true"]')) return false;
-        if (root.checkVisibility) return root.checkVisibility({visibilityProperty: true});
+        if (root.checkVisibility && root.checkVisibility({visibilityProperty: true})) return true;
+        // A display:contents wrapper has no box but can own a visible view.
         for (let el = root; el && window.getComputedStyle; el = el.parentElement) {
             const style = window.getComputedStyle(el);
             if (style.display === "none" || style.visibility === "hidden") return false;
@@ -66,7 +67,7 @@
             let live = visible && now >= start && now < end;
             let boundary = end;
             if (options.physical !== false) {
-                const period = physicalWindows.find(([a,b]) => b > Math.max(now, start) && a < end);
+                const period = physicalWindows.find(([a, b]) => b > Math.max(now, start) && a < end);
                 live = Boolean(live && period && now >= period[0]);
                 boundary = period ? (live ? Math.min(end, period[1]) : Math.max(start, period[0])) : Infinity;
             }
@@ -163,9 +164,15 @@
 
         setServerStatus(status) {
             this.serverStatus = status || {};
-            const opening = this.serverStatus.resume_at_ms;
-            const waiting = this.serverStatus.reason === "before_ops_window" && Number.isFinite(opening);
-            this.setEnabled(this.serverStatus.auto_refresh_enabled !== false, waiting ? opening : null);
+            const {reason, resume_at_ms, poll_windows} = this.serverStatus;
+            let opening = reason === "before_ops_window" ? resume_at_ms : null;
+            if (reason === "outside_sort_window" && Array.isArray(poll_windows)) {
+                // Sektor Ops may start earlier than the selected physical Sort.
+                opening = poll_windows.find(([start, end]) => start > Date.now() && start < end)?.[0];
+            }
+            const allowed = !Array.isArray(poll_windows) || poll_windows.length > 0;
+            this.setEnabled(this.serverStatus.auto_refresh_enabled !== false,
+                allowed && Number.isFinite(opening) ? opening : null);
         }
 
         setIntervalMs(value) {
@@ -308,7 +315,7 @@
                     return false;
                 })
                 .finally(() => {
-                    if (window.NeoLiveRevision?.denied?.(read.signal)) {
+                    if (!read.signal.aborted && window.NeoLiveRevision?.denied?.(read.signal)) {
                         this.setEnabled(false);
                         this.renderStatus("session_changed", "Access changed. Reopen this screen.");
                     }

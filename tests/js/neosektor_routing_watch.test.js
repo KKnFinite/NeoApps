@@ -146,3 +146,14 @@ test('failed full fetch keeps version unacknowledged for later polling', async (
     await h.next(); await h.hint('v2'); assert.equal(h.full.length, 2);
     await h.finish(signal('v2'));
 });
+
+test('session loss ends the version loop alongside canonical refresh', async () => {
+    const h = harness();
+    h.context.window.NeoLiveRevision = {revision: async () => {
+        throw Object.assign(new Error('Sign-in changed'), {sessionChanged:true});
+    }};
+    await h.next();
+    await h.event('pagehide'); await h.event('pageshow');
+    assert.equal(h.timers.size, 0);
+    assert.equal(h.full.length, 0);
+});

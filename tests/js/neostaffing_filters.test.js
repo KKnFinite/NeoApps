@@ -26,7 +26,7 @@ function setup({invalid=false, denied=false, mobile=false, reports=false}={}) {
   }[s])};
   vm.runInNewContext(fs.readFileSync('app/static/js/neostaffing_filters.js','utf8'),{
     URL, setTimeout:fn=>{timers.set(1,fn);return 1;},clearTimeout:id=>timers.delete(id),
-    window:{location:{href:reports ? 'http://local/neostaffing/reports?sort_id=2&report_type=staffing&active=inactive' : 'http://local/neostaffing/people?sort_id=2&work_area_ids=4&work_area_ids=5&page=8&person_id=99'},
+    window:{NeoPageActions:{later:fn=>{timers.set(1,fn);return 1;},cancel:id=>timers.delete(id)},location:{href:reports ? 'http://local/neostaffing/reports?sort_id=2&report_type=staffing&active=inactive' : 'http://local/neostaffing/people?sort_id=2&work_area_ids=4&work_area_ids=5&page=8&person_id=99'},
       matchMedia:()=>({matches:mobile,addEventListener(){}})},
     document:{querySelector:s=>reports && s === '[data-staffing-secondary]' ? null : bar,body:{classList:{add(){}}},
       createElement:()=>({append(){}}),querySelectorAll:s=>({

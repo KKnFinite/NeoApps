@@ -629,7 +629,7 @@
             const response = await (window.NeoLiveRevision?.fetch || fetch)(url, {
                 cache: "no-store", credentials: "same-origin", signal: abort.signal, headers,
             });
-            if (response.redirected) {
+            if (response.redirected || [401,403].includes(response.status)) {
                 throw Object.assign(new Error("Sign-in changed. Reopen DUCC to reconnect."), {sessionChanged: true});
             }
             if (!response.ok) throw new Error("Unable to refresh DUCC.");

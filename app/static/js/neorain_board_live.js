@@ -252,7 +252,6 @@
         let refresh = initial;
         let pendingHtml;
         let editGeneration = 0;
-        let active = true;
         const edited = () => { editGeneration++; };
         for (const type of ["input", "change", "submit", "click", "neorain:revision", "neorain:inbound-revision"]) {
             root.addEventListener(type, edited, true);
@@ -263,7 +262,7 @@
             continuousWhileVisible: true,
             root,
             poll: async cycle => {
-                if (!active || !withinSort()) { controller.setEnabled(false); return; }
+                if (!withinSort()) { controller.setEnabled(false); return; }
                 const url = new URL(root.dataset.revisionUrl, location.origin);
                 url.searchParams.set("revision", root.dataset[field]);
                 url.searchParams.set("content", "1");
@@ -283,7 +282,7 @@
                     if (!response.ok || response.redirected) throw new Error("Refresh unavailable.");
                     const payload = await response.json();
                     if (cycle && !cycle.current()) return;
-                    if (!active || !withinSort()) { controller.setEnabled(false); return; }
+                    if (!withinSort()) { controller.setEnabled(false); return; }
                     refresh = payload.refresh || {};
                     controller.setServerStatus({...refresh, auto_refresh_enabled: withinSort()});
                     if (!withinSort() || !refresh.auto_refresh_enabled || before !== editGeneration) return;
@@ -328,7 +327,6 @@
             });
         };
         window.addEventListener("pagehide", () => {
-            active = false;
             if (board === "planner") {
                 content.replaceChildren();
                 pendingHtml = null;
@@ -336,9 +334,6 @@
                 status.textContent = "Reopen Load Planner to check current assignments.";
                 status.hidden = false;
             }
-        });
-        window.addEventListener("pageshow", event => {
-            if (event.persisted) active = true;
         });
         resume();
     }

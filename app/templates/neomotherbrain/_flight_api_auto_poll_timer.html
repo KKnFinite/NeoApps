@@ -268,7 +268,7 @@
     );
     if (Number.isFinite(initial.physical_sort_end_ms)) deadline = initial.physical_sort_end_ms;
     let started = false;
-    window.NeoLiveUpdates.watch(null, live => {
+    window.NeoLiveUpdates.watch(widget.closest?.("main"), live => {
         clearTimer();
         clearInactivityTimer();
         if (stopped) return;

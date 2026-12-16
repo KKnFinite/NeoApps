@@ -39,7 +39,7 @@ function setup(refresh = {}) {
                     clear(control) { delete control.error; },
                 }),
             },
-            NeoLiveUpdates: {insidePhysicalSort: () => true, create(options) {
+            NeoLiveUpdates: {active: () => true, displayed: () => true, insidePhysicalSort: () => true, create(options) {
             poll = options.poll; return {setServerStatus() {}};
         }}},
         fetch(url, options) {return new Promise(resolve => pending.push({url: String(url), options,

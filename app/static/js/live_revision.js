@@ -3,14 +3,14 @@
     "use strict";
     const scope = document.querySelector('meta[name="live-poll-scope"]')?.content;
     const entries = new Map();
-    const fields = ['ok', 'current_operation', 'operation_id', 'revision', 'version', 'tail_revision', 'tail_notes_revision', 'can_edit', 'remaining_fueling_assignments'];
+    const fields = ['ok', 'current_operation', 'operation_id', 'revision', 'version', 'tail_revision', 'tail_notes_revision', 'can_edit', 'remaining_fueling_assignments', 'sort_missions_revision', 'fueler_on_break'];
     const primitive = value => value === null || typeof value === 'boolean'
         || (typeof value === 'number' && Number.isFinite(value))
         || (typeof value === 'string' && value.length <= 160);
     let channel = null;
     let freshResume = true;
     let resumedAt = 0;
-    try { if (scope && window.BroadcastChannel) channel = new BroadcastChannel(`neo-revision-v1:${scope}`); } catch (_) { /* independent polling */ }
+    try { if (scope && window.BroadcastChannel) channel = new BroadcastChannel(`neo-revision-v2:${scope}`); } catch (_) { /* independent polling */ }
     const entryFor = key => {
         if (!entries.has(key)) {
             if (entries.size >= 16) entries.delete(entries.keys().next().value);
@@ -206,7 +206,7 @@
     window.addEventListener("pageshow", event => {
         if (!event.persisted || !scope || channel || !window.BroadcastChannel) return;
         try {
-            channel = new BroadcastChannel("neo-revision-v1:" + scope);
+            channel = new BroadcastChannel("neo-revision-v2:" + scope);
             channel.onmessage = receive;
         } catch (_) { /* Independent authorized fetches remain available. */ }
     });

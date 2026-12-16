@@ -68,7 +68,10 @@
         }
     };
     if (window.NeoLiveUpdates?.watch) {
-        window.NeoLiveUpdates.watch(null, sync, {physical: false, local: true});
+        const bind = () => window.NeoLiveUpdates.watch(document.querySelector("main.content"), sync,
+            {physical: false, local: true});
+        if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bind, {once:true});
+        else bind();
     } else {
         // Static pages have no Sort metadata, live scripts or recurring work.
         const update = () => sync(!away && !document.hidden);

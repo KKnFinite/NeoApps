@@ -61,6 +61,10 @@ window.NeoSektorRoutingWatch = {
                 // unchanged. Acknowledge once, but never acknowledge a failure.
                 if (!superseded()) snapshot = {...snapshot, version: payload.version};
             } catch (error) {
+                if (error?.sessionChanged || window.NeoLiveRevision?.denied?.(read.signal)) {
+                    enabled = false;
+                    return;
+                }
                 delay = Number.isFinite(error?.retryAt)
                     ? Math.max(5000, error.retryAt - Date.now()) : 5000;
                 // No fallback/full fetch merely because a hint failed.

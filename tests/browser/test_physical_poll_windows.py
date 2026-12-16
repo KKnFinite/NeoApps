@@ -72,6 +72,7 @@ class PhysicalWindowBrowserTest(TestCase):
 
                 def resume_events():
                     page.evaluate("""() => {
+                        window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true}));
                         document.dispatchEvent(new Event('visibilitychange'));
                         window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}));
                     }""")
