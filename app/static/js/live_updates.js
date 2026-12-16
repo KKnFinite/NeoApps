@@ -11,8 +11,10 @@
     function readPhysicalWindows() {
         try {
             const periods = JSON.parse(document.querySelector('meta[name="physical-sort-windows"]')?.content || "[]");
-            return periods.filter(pair => Array.isArray(pair) && pair.length === 2 &&
-                pair.every(Number.isSafeInteger) && pair[1] > pair[0]);
+            return periods.filter(pair => Array.isArray(pair) && pair.length === 2)
+                .map(pair => pair.map(value => typeof value === "string" && /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(value)
+                    ? Date.parse(value) : value))
+                .filter(pair => pair.every(Number.isSafeInteger) && pair[1] > pair[0]).sort((a,b) => a[0] - b[0]);
         } catch (_) {
             return [];
         }
@@ -20,6 +22,81 @@
     const physicalWindows = readPhysicalWindows();
     const insidePhysicalSort = (at = Date.now()) => physicalWindows.some(([start, end]) => start <= at && at < end);
     const nextPhysicalOpening = (at = Date.now()) => physicalWindows.find(([start]) => start > at)?.[0];
+    // One source of document and view eligibility. Keyboard focus is deliberately
+    // irrelevant, including for visible TV windows on a second display.
+    const watchers = new Set();
+    let away = false, frozen = false, retired = false;
+    let offline = window.navigator?.onLine === false;
+    const displayed = root => {
+        if (away || frozen || retired || document.hidden || document.prerendering) return false;
+        if (!root || root === document) return true;
+        if (root.isConnected === false || root.closest?.('[hidden], [aria-hidden="true"], [data-live-inactive="true"]')) return false;
+        if (root.checkVisibility) return root.checkVisibility({visibilityProperty: true});
+        for (let el = root; el && window.getComputedStyle; el = el.parentElement) {
+            const style = window.getComputedStyle(el);
+            if (style.display === "none" || style.visibility === "hidden") return false;
+        }
+        return true;
+    };
+    const active = root => displayed(root) && !offline && insidePhysicalSort();
+    const syncViews = () => {
+        for (const sync of watchers) sync();
+    };
+    document.addEventListener("visibilitychange", syncViews);
+    document.addEventListener("prerenderingchange", syncViews);
+    document.addEventListener("freeze", () => { frozen = true; syncViews(); });
+    document.addEventListener("resume", () => { frozen = false; syncViews(); });
+    window.addEventListener?.("pagehide", () => { away = true; syncViews(); });
+    window.addEventListener?.("pageshow", () => { away = frozen = false; syncViews(); });
+    window.addEventListener?.("offline", () => { offline = true; syncViews(); });
+    window.addEventListener?.("online", () => { offline = false; syncViews(); });
+    window.addEventListener?.("neo-tv:leaving", () => { retired = true; syncViews(); });
+    window.addEventListener?.("neo-tv:hosting", () => { retired = true; syncViews(); });
+
+    // No interval or discovery request. Only a visible subscriber can hold a
+    // one-shot alarm for a configured opening/closing instant.
+    function watch(root, changed, options = {}) {
+        let previous, timer, observer;
+        const sync = () => {
+            window.clearTimeout(timer);
+            const now = Date.now();
+            const start = options.from ?? -Infinity;
+            const end = options.until ?? Infinity;
+            const visible = displayed(root) && (options.local || !offline);
+            let live = visible && now >= start && now < end;
+            let boundary = end;
+            if (options.physical !== false) {
+                const period = physicalWindows.find(([a,b]) => b > Math.max(now, start) && a < end);
+                live = Boolean(live && period && now >= period[0]);
+                boundary = period ? (live ? Math.min(end, period[1]) : Math.max(start, period[0])) : Infinity;
+            }
+            if (visible && Number.isFinite(boundary) && boundary > now && start < end) {
+                timer = window.setTimeout(sync, Math.min(boundary - now, 2147483647));
+            }
+            if (live !== previous) {
+                previous = live;
+                changed(live);
+            }
+        };
+        watchers.add(sync);
+        if (root && root !== document && window.MutationObserver) {
+            observer = new window.MutationObserver(sync);
+            for (let el = root; el; el = el.parentElement) {
+                observer.observe(el, {attributeFilter: ["hidden", "aria-hidden", "data-live-inactive", "style", "class"],
+                    childList: el !== root});
+            }
+            window.addEventListener("resize", sync);
+        }
+        sync();
+        const stop = () => {
+            window.clearTimeout(timer);
+            watchers.delete(sync);
+            observer?.disconnect();
+            window.removeEventListener?.("resize", sync);
+        };
+        stop.sync = sync;
+        return stop;
+    }
     const USER_ACTIVITY_EVENTS = Object.freeze([
         ["pointerdown", true],
         ["mousedown", true],
@@ -57,10 +134,22 @@
             this.statusLabelElement = null;
             this.monitorButton = null;
             this.monitorStateElement = null;
-            this.onVisibilityChange = this.onVisibilityChange.bind(this);
+            this.root = options.root;
+            this.read = null;
+            this.pendingWake = false;
+            this.eligible = false;
+            this.opening = null;
+            const controller = this;
+            this.unwatch = watch(this.root, live => this.onVisibilityChange(live), {
+                get from() { return controller.opening ?? controller.serverStatus.sort_start_ms; },
+                get until() {
+                    return controller.enabled || controller.opening
+                        ? controller.serverStatus.physical_sort_end_ms ?? controller.serverStatus.sort_end_ms
+                        : 0;
+                },
+            });
             this.onUserActivity = this.onUserActivity.bind(this);
             this.onInactivityTimeout = this.onInactivityTimeout.bind(this);
-            document.addEventListener("visibilitychange", this.onVisibilityChange);
             if (!this.continuousWhileVisible) {
                 USER_ACTIVITY_EVENTS.forEach(([eventName, capture]) => {
                     document.addEventListener(eventName, this.onUserActivity, {
@@ -74,14 +163,9 @@
 
         setServerStatus(status) {
             this.serverStatus = status || {};
-            this.setEnabled(this.serverStatus.auto_refresh_enabled !== false);
             const opening = this.serverStatus.resume_at_ms;
-            if (!this.enabled && this.serverStatus.reason === "before_ops_window" &&
-                    Number.isFinite(opening) && opening > Date.now()) {
-                this.timer = window.setTimeout(() => {
-                    if (!this.destroyed && insidePhysicalSort()) this.setEnabled(true);
-                }, opening - Date.now());
-            }
+            const waiting = this.serverStatus.reason === "before_ops_window" && Number.isFinite(opening);
+            this.setEnabled(this.serverStatus.auto_refresh_enabled !== false, waiting ? opening : null);
         }
 
         setIntervalMs(value) {
@@ -91,13 +175,23 @@
             if (!this.running) this.schedule();
         }
 
-        setEnabled(enabled) {
+        setEnabled(enabled, opening = null) {
+            if (this.destroyed) return;
             const wasEnabled = this.enabled;
+            this.opening = !enabled ? opening : null;
             this.enabled = Boolean(enabled);
+            this.configuring = true;
+            this.unwatch.sync();
+            this.configuring = false;
             this.updateMonitorControl();
+            if (this.opening && this.eligible) {
+                this.opening = null;
+                this.setEnabled(true);
+                if (!this.immediate) this.refreshNow({force: true});
+                return;
+            }
             if (!this.enabled) {
-                this.clearTimer();
-                this.clearInactivityTimer();
+                this.pause();
                 this.inactivityPaused = false;
                 this.renderStatus(
                     this.serverStatus.reason || "outside_ops_window",
@@ -107,31 +201,44 @@
                 );
                 return;
             }
-
             if (this.inactivityPaused) {
                 this.renderInactiveStatus();
                 return;
             }
-
+            if (!this.eligible) return;
             this.renderStatus("active", "Live updates on");
             if (!wasEnabled) {
                 this.armInactivityTimer();
-            }
-            if (!wasEnabled && !document.hidden) {
-                if (this.immediate) {
-                    this.refreshNow({force: true});
-                } else {
-                    this.schedule();
-                }
+                if (this.immediate) this.refreshNow({force: true});
+                else this.schedule();
             }
         }
 
         insideServerWindow() {
-            const end = this.serverStatus.physical_sort_end_ms;
-            return !Number.isFinite(end) || Date.now() < end;
+            const end = this.serverStatus.physical_sort_end_ms ?? this.serverStatus.sort_end_ms;
+            return (!Number.isFinite(end) || Date.now() < end)
+                && (!Number.isFinite(this.serverStatus.sort_start_ms) || Date.now() >= this.serverStatus.sort_start_ms);
+        }
+
+        pause() {
+            this.pendingWake = false;
+            this.clearTimer();
+            this.clearInactivityTimer();
+            this.read?.abort();
+        }
+
+        restart() {
+            if (!this.enabled || this.destroyed || !active(this.root)) return;
+            if (!this.running) return this.refreshNow({force: true});
+            this.pendingWake = true;
+            this.read.abort();
         }
 
         refreshNow(options = {}) {
+            if (this.destroyed) return Promise.resolve(false);
+            this.configuring = true;
+            this.unwatch.sync();
+            this.configuring = false;
             if (this.enabled && !this.insideServerWindow()) {
                 this.clearTimer();
                 this.renderStatus("outside_sort_window", "Live updates off - outside Sort hours");
@@ -141,16 +248,12 @@
                 !this.enabled
                 || this.running
                 || this.destroyed
-                || document.hidden
+                || !this.eligible
                 || this.inactivityPaused
             ) {
                 return Promise.resolve(false);
             }
             if (this.retryAt > Date.now()) { this.schedule(); return Promise.resolve(false); }
-            if (!insidePhysicalSort()) {
-                this.schedule();
-                return Promise.resolve(false);
-            }
             const elapsed = Date.now() - this.lastRefreshStartedAt;
             if (!options.force && this.lastRefreshStartedAt && elapsed < MINIMUM_REFRESH_INTERVAL_MS) {
                 this.clearTimer();
@@ -162,11 +265,18 @@
             }
             this.clearTimer();
             this.running = true;
+            const read = this.read = new AbortController();
+            const cycle = {
+                signal: read.signal,
+                current: () => this.read === read && !read.signal.aborted && this.enabled
+                    && !this.destroyed && active(this.root) && this.insideServerWindow(),
+            };
             this.lastRefreshStartedAt = Date.now();
             if (options.force) window.NeoLiveRevision?.resume();
             return Promise.resolve()
-                .then(() => this.insideServerWindow() && insidePhysicalSort() && this.poll())
+                .then(() => cycle.current() && this.poll(cycle))
                 .then(() => {
+                    if (!cycle.current()) return false;
                     this.failures = 0;
                     if (this.enabled && !this.inactivityPaused) {
                         this.renderStatus("active", "Live updates on");
@@ -174,7 +284,12 @@
                     return true;
                 })
                 .catch((error) => {
-                    if (error?.sessionChanged) this.renderStatus('session_changed', error.message);
+                    if (!cycle.current()) return false;
+                    if (error?.sessionChanged || [401, 403].includes(error?.status)) {
+                        this.setEnabled(false);
+                        this.renderStatus("session_changed", error.message);
+                        return false;
+                    }
                     if (Number.isFinite(error?.retryAt)) {
                         this.retryAt = error.retryAt;
                         if (this.staggerOnThrottle) {
@@ -193,8 +308,16 @@
                     return false;
                 })
                 .finally(() => {
+                    if (window.NeoLiveRevision?.denied?.(read.signal)) {
+                        this.setEnabled(false);
+                        this.renderStatus("session_changed", "Access changed. Reopen this screen.");
+                    }
+                    this.read = null;
                     this.running = false;
-                    this.schedule();
+                    if (this.pendingWake) {
+                        this.pendingWake = false;
+                        this.refreshNow({force: true});
+                    } else this.schedule();
                 });
         }
 
@@ -203,7 +326,7 @@
             if (
                 !this.enabled
                 || this.destroyed
-                || document.hidden
+                || !this.eligible
                 || this.inactivityPaused
             ) {
                 return;
@@ -213,12 +336,7 @@
                 return;
             }
             const cooldown = Math.max(0, this.retryAt - Date.now());
-            if (!insidePhysicalSort()) {
-                this.renderStatus("outside_sort_window", "Live updates off - outside Sort hours");
-                const opening = nextPhysicalOpening();
-                if (opening) this.timer = window.setTimeout(() => this.refreshNow(), Math.max(0, opening - Date.now()));
-                return;
-            }
+            if (!active(this.root)) return;
             const delay = this.staggerOnThrottle ? this.intervalMs + cooldown : Math.max(this.intervalMs, cooldown);
             this.timer = window.setTimeout(() => this.refreshNow(), Math.min(2147483647, delay));
         }
@@ -242,7 +360,7 @@
             if (
                 !this.enabled
                 || this.destroyed
-                || document.hidden
+                || !this.eligible
                 || this.inactivityPaused
                 || this.monitorMode
                 || this.continuousWhileVisible
@@ -260,7 +378,7 @@
             if (
                 !this.enabled
                 || this.destroyed
-                || document.hidden
+                || !this.eligible
                 || this.monitorMode
                 || this.continuousWhileVisible
             ) {
@@ -276,7 +394,7 @@
                 this.continuousWhileVisible
                 || event?.isTrusted === false
                 || !this.enabled
-                || document.hidden
+                || !this.eligible
             ) {
                 return;
             }
@@ -308,17 +426,24 @@
             this.armInactivityTimer();
         }
 
-        onVisibilityChange() {
-            if (document.hidden) {
-                this.clearTimer();
-                this.clearInactivityTimer();
+        onVisibilityChange(live) {
+            this.eligible = live;
+            if (!live) {
+                this.pause();
                 return;
             }
-            if (this.enabled) {
+            if (this.configuring || this.destroyed) return;
+            window.NeoLiveRevision?.resume(true);
+            if (this.opening) {
+                this.opening = null;
+                this.setEnabled(true);
+                if (!this.immediate) this.refreshNow({force: true});
+            } else if (this.enabled) {
                 this.inactivityPaused = false;
                 this.renderStatus("active", "Live updates on");
                 this.armInactivityTimer();
-                this.refreshNow({force: true});
+                if (this.running) this.pendingWake = true;
+                else this.refreshNow({force: true});
             }
         }
 
@@ -406,7 +531,8 @@
             this.destroyed = true;
             this.clearTimer();
             this.clearInactivityTimer();
-            document.removeEventListener("visibilitychange", this.onVisibilityChange);
+            this.pause();
+            this.unwatch();
             if (!this.continuousWhileVisible) {
                 USER_ACTIVITY_EVENTS.forEach(([eventName, capture]) => {
                     document.removeEventListener(eventName, this.onUserActivity, capture);
@@ -810,6 +936,7 @@
     };
 
     window.NeoLiveUpdates = Object.freeze({
+        watch, active, displayed,
         insidePhysicalSort,
         nextPhysicalOpening,
         create: (options) => new LiveUpdateController(options),

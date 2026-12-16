@@ -9,6 +9,7 @@
         || (typeof value === 'string' && value.length <= 160);
     let channel = null;
     let freshResume = true;
+    let resumedAt = 0;
     try { if (scope && window.BroadcastChannel) channel = new BroadcastChannel(`neo-revision-v1:${scope}`); } catch (_) { /* independent polling */ }
     const entryFor = key => {
         if (!entries.has(key)) {
@@ -18,7 +19,8 @@
         return entries.get(key);
     };
     const send = message => { try { channel?.postMessage(message); } catch (_) { /* local fallback */ } };
-    if (channel) channel.onmessage = ({data}) => {
+    const receive = ({data}) => {
+        if (document.hidden) return;
         if (!data || typeof data.key !== 'string' || data.key.length > 1000) return;
         const entry = entryFor(data.key);
         if (data.type === 'request') {
@@ -40,6 +42,26 @@
             entry.value = data.value;
         }
     };
+    if (channel) channel.onmessage = receive;
+    const denied = new WeakSet();
+    const linked = signal => {
+        const controller = new AbortController();
+        if (signal?.aborted) controller.abort();
+        else signal?.addEventListener("abort", () => controller.abort(), {once: true});
+        return controller;
+    };
+    const delay = (ms, signal) => new Promise((resolve, reject) => {
+        const stop = () => {
+            window.clearTimeout(timer);
+            reject(new DOMException("Automatic request paused", "AbortError"));
+        };
+        const timer = window.setTimeout(() => {
+            signal?.removeEventListener("abort", stop);
+            resolve();
+        }, ms);
+        if (signal?.aborted) stop();
+        else signal?.addEventListener("abort", stop, {once: true});
+    });
     const throttled = until => Object.assign(new Error('Live refresh cooling down; retrying automatically.'), {retryAt: until, status: 429});
     const cooldownKey = target => `cooldown:${target.origin}${target.pathname}`;
     const verifyScope = response => {
@@ -58,12 +80,15 @@
         const date = Number.isFinite(seconds) ? Date.now() + Math.max(0, seconds) * 1000 : Date.parse(raw);
         return Number.isFinite(date) ? Math.max(Date.now() + 1000, date) : Date.now() + 5000;
     };
-    const fetchLive = async (url, options = {}) => {
+    const fetchLive = async (url, options = {}, owner = options.signal) => {
         if (String(options.method || 'GET').toUpperCase() !== 'GET') return fetch(url, options);
         const key = cooldownKey(new URL(url, window.location.href));
         const entry = entryFor(key);
         if (entry.until > Date.now()) throw throttled(entry.until);
+        if (options.signal?.aborted) throw new DOMException("Automatic request paused", "AbortError");
         const response = await fetch(url, options);
+        if (owner && (response.redirected || [401, 403].includes(response.status))) denied.add(owner);
+        if (options.signal?.aborted) throw new DOMException("Obsolete read", "AbortError");
         if (response.status === 429) {
             entry.until = retryAfter(response);
             send({type: 'cooldown', key, until: entry.until});
@@ -75,17 +100,18 @@
     const fetchRevision = async (url, options = {}, intervalMs = 5000, operationId = "none") => {
         const {manual = false, ...requestOptions} = options;
         const assertOpen = () => {
-            if (!manual && window.NeoLiveUpdates && !window.NeoLiveUpdates.insidePhysicalSort()) {
+            if (options.signal?.aborted || (!manual && (document.hidden || (window.NeoLiveUpdates &&
+                    !(window.NeoLiveUpdates.active || window.NeoLiveUpdates.insidePhysicalSort)())))) {
                 throw new DOMException("Outside physical Sort hours", "AbortError");
             }
         };
         assertOpen();
         const target = new URL(url, window.location.href);
         if (!channel || target.origin !== window.location.origin) {
-            const abort = new AbortController();
+            const abort = linked(options?.signal);
             const timer = window.setTimeout(() => abort.abort(), 10000);
             try {
-                const response = await fetchLive(url, {...requestOptions, signal: abort.signal});
+                const response = await fetchLive(url, {...requestOptions, signal: abort.signal}, options.signal);
                 if (target.origin === window.location.origin) verifyScope(response);
                 await response.clone().json().catch(() => null);
                 return response;
@@ -101,17 +127,18 @@
             const started = Date.now();
             const until = Math.max(entry.until, entryFor(cooldownKey(target)).until);
             if (until > Date.now()) throw throttled(until);
-            if (entry.value && Date.now() >= entry.at && Date.now() - entry.at < maxAge) {
+            if (entry.value && entry.at >= resumedAt && Date.now() >= entry.at && Date.now() - entry.at < maxAge) {
                 return new Response(JSON.stringify(entry.value), {headers: {'Content-Type': 'application/json'}});
             }
-            const abort = new AbortController();
+            const abort = linked(options?.signal);
             const timer = window.setTimeout(() => abort.abort(), 10000);
             try {
-                const response = await fetchLive(url, {...requestOptions, signal: abort.signal});
+                const response = await fetchLive(url, {...requestOptions, signal: abort.signal}, options.signal);
                 const currentScope = verifyScope(response);
                 // A login redirect/403/error is never a shared successful fingerprint.
                 if (response.ok && !response.redirected && currentScope === scope) {
                     const value = await response.clone().json().catch(() => null);
+                    assertOpen();
                     if (value && (Object.prototype.hasOwnProperty.call(value, 'revision')
                             || (target.pathname === '/neosektor/driver-routing/version'
                                 && typeof value.version === 'string')) && value.ok !== false) {
@@ -127,7 +154,7 @@
             } finally { window.clearTimeout(timer); }
         };
         if (navigator.locks?.request) {
-            const abort = new AbortController();
+            const abort = linked(options?.signal);
             const timer = window.setTimeout(() => abort.abort(), 2000);
             let entered = false;
             try {
@@ -135,7 +162,7 @@
                     entered = true;
                     window.clearTimeout(timer);
                     // Broadcast delivery is queued separately from Web Lock release.
-                    await new Promise(resolve => window.setTimeout(resolve, 25));
+                    await delay(25, options.signal);
                     return read();
                 });
             } catch (error) {
@@ -150,13 +177,13 @@
     // request start times only; the storage slot contains no operational data.
     const pacedState = async (url, options, eligible) => {
         const requireVisibleSort = () => {
-            if (document.hidden || !eligible()) throw new DOMException('Automatic state read is paused', 'AbortError');
+            if (options?.signal?.aborted || document.hidden || !eligible()) throw new DOMException('Automatic state read is paused', 'AbortError');
         };
         requireVisibleSort();
         const target = new URL(url, window.location.href);
         if (scope && target.origin === window.location.origin && navigator.locks?.request) {
             const key = 'neo-state-slot:' + target.pathname;
-            const abort = new AbortController();
+            const abort = linked(options?.signal);
             const timeout = window.setTimeout(() => abort.abort(), 30000);
             try {
                 await navigator.locks.request(key, {signal: abort.signal}, async () => {
@@ -164,7 +191,7 @@
                     try { previous = JSON.parse(window.localStorage.getItem(key)); } catch (_) { return; }
                     const elapsed = Date.now() - previous?.at;
                     if (previous?.scope === scope && elapsed >= 0 && elapsed < 5100) {
-                        await new Promise(resolve => window.setTimeout(resolve, 5100 - elapsed));
+                        await delay(5100 - elapsed, options?.signal);
                     }
                     requireVisibleSort();
                     try { window.localStorage.setItem(key, JSON.stringify({scope, at: Date.now()})); }
@@ -176,6 +203,14 @@
         return fetchLive(url, options);
     };
     window.addEventListener('pagehide', () => { channel?.close(); channel = null; entries.clear(); });
+    window.addEventListener("pageshow", event => {
+        if (!event.persisted || !scope || channel || !window.BroadcastChannel) return;
+        try {
+            channel = new BroadcastChannel("neo-revision-v1:" + scope);
+            channel.onmessage = receive;
+        } catch (_) { /* Independent authorized fetches remain available. */ }
+    });
     window.NeoLiveRevision = Object.freeze({fetch: fetchLive, revision: fetchRevision, pacedState,
-        resume: () => { freshResume = true; }});
+        denied: signal => denied.has(signal),
+        resume: (wake = false) => { freshResume = true; if (wake) resumedAt = Date.now(); }});
 })();

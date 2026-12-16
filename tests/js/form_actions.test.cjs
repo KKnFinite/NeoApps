@@ -13,7 +13,7 @@ function harness() {
     class Select { matches() { return true; } }
     let allowed = true;
     vm.runInNewContext(source, {
-        window: {confirm(message) { confirms.push(message); return allowed; }},
+        window: {addEventListener(){}, confirm(message) { confirms.push(message); return allowed; }},
         HTMLFormElement: Form, HTMLSelectElement: Select,
         document: {addEventListener(name, listener) { events[name] = listener; }, createElement() { return {}; }}
     });

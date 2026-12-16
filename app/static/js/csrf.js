@@ -42,9 +42,10 @@
         }
         output.textContent = error.message || String(error);
     };
+    const canSchedule = () => !document.hidden && (!window.NeoLiveUpdates?.active || window.NeoLiveUpdates.active());
     const schedule = () => {
         clearTimeout(timer);
-        if (!token() || meta.dataset.authenticated !== 'true' || document.hidden || blocked || window.NeoErmacScheduled?.closed()) return;
+        if (!token() || meta.dataset.authenticated !== 'true' || !canSchedule() || blocked || window.NeoErmacScheduled?.closed()) return;
         if (!window.NeoLiveUpdates?.insidePhysicalSort()) {
             const opening = window.NeoLiveUpdates?.nextPhysicalOpening();
             if (opening) timer = setTimeout(renewIfDue, Math.max(1000, opening - Date.now()));
@@ -60,8 +61,13 @@
         }
         if (Date.now() < refreshAt) return token();
         if (blocked || Date.now() < retryAt) throw lastError;
-        scopedRenewal = Boolean(scheduled && window.NeoErmacScheduled);
+        scopedRenewal = scheduled;
         renewing = Promise.resolve().then(async () => {
+            if (scheduled && !canSchedule()) {
+                renewing = null;
+                scopedRenewal = false;
+                return '';
+            }
             const controller = new AbortController();
             const timeout = setTimeout(() => controller.abort(), 10000);
             try {
@@ -100,7 +106,7 @@
         return renewing;
     };
     async function renewIfDue() {
-        if (document.hidden || !token() || meta.dataset.authenticated !== 'true' || window.NeoErmacScheduled?.closed()) return;
+        if (!canSchedule() || !token() || meta.dataset.authenticated !== 'true' || window.NeoErmacScheduled?.closed()) return;
         if (!window.NeoLiveUpdates?.insidePhysicalSort()) { schedule(); return; }
         try { await ensureFresh(true); }
         catch (error) { feedback(error); }
@@ -113,8 +119,10 @@
         const url = input instanceof Request ? input.url : input;
         if (!token() || !unsafe.has(method) || !sameOrigin(url)) return originalFetch(input, init);
         // Resolve before sending anything; concurrent autosaves share renewal.
-        try { await ensureFresh(Boolean(window.NeoErmacScheduled?.isHeartbeat(url))); }
+        const automatic = init.neoAutomatic;
+        try { await ensureFresh(Boolean(automatic || window.NeoErmacScheduled?.isHeartbeat(url))); }
         catch (error) { feedback(error); throw error; }
+        if (automatic && (!canSchedule() || !automatic())) throw new DOMException('Automatic work paused', 'AbortError');
         const signal = init.signal || (input instanceof Request ? input.signal : null);
         if (signal?.aborted) throw new DOMException('The request was aborted.', 'AbortError');
         const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
@@ -163,8 +171,9 @@
             pendingForms.delete(form); restoreBusy(); feedback(error);
         });
     }, true);
-    document.addEventListener('visibilitychange', () => {
-        if (document.hidden) clearTimeout(timer); else void renewIfDue();
+    window.NeoLiveUpdates?.watch?.(null, live => {
+        if (!live) clearTimeout(timer);
+        else void renewIfDue();
     });
     window.addEventListener('neo-tv:hosting', () => {
         clearTimeout(timer);
@@ -172,6 +181,5 @@
     });
     window.addEventListener('focus', () => { void renewIfDue(); });
     window.addEventListener('pageshow', () => { void renewIfDue(); });
-    window.addEventListener('online', () => { retryAt = 0; void renewIfDue(); });
     schedule();
 })();
