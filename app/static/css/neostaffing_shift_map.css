@@ -10,7 +10,7 @@
 .shift-map button[aria-pressed="true"] { background:#1a403d; border-color:#69c6bc; }
 .shift-staffing-legend { color:#98b5b7; font-size:.7rem; margin:8px 0; }
 .shift-route-workspace { display:grid; grid-template-columns:210px minmax(0,1fr); gap:12px; align-items:start; }
-.shift-route-roster { max-height:76vh; overflow:auto; scrollbar-width:thin; scrollbar-color:#365b59 #0a161c; }
+.shift-route-roster { max-height:76vh; overflow:auto; }
 .shift-route-roster h2 { margin:0; padding:7px; font-size:.7rem; color:#a6cfca; background:#10242b; }
 .shift-route-roster h2 small { float:right; }
 .shift-staffing-person { display:grid; grid-template-columns:25px minmax(0,1fr); gap:2px 7px; padding:8px 5px; color:#dce9e9; text-decoration:none; overflow-wrap:anywhere; border-bottom:1px solid #294049; line-height:1.35; cursor:pointer; }
@@ -25,7 +25,7 @@
 .shift-staffing-needs p,.shift-staffing-warnings { font-size:.7rem; padding:5px; }
 .shift-staffing-warnings { color:#e3bf83; margin:8px 0; }
 .shift-route-main { min-width:0; }
-.shift-staffing-scroll { overflow-y:auto; overflow-x:hidden; max-width:100%; max-height:76vh; scrollbar-width:thin; scrollbar-color:#365b59 #0a161c; }
+.shift-staffing-scroll { overflow-y:auto; overflow-x:hidden; max-width:100%; max-height:76vh; }
 .shift-route-grid { --route-columns:17; --route-stage-height:68px; min-width:0; width:100%; }
 .shift-route-location-head,.shift-route-stage { display:grid; grid-template-columns:88px repeat(var(--route-columns),minmax(0,1fr)); }
 .shift-route-location-head { position:sticky; top:0; z-index:3; background:#12312f; }
@@ -88,7 +88,7 @@
 
 /* The roster owns both scroll axes so Door headers can stick within it. */
 .shift-door-roster { --roster-columns:12; min-width:0; }
-.shift-roster-scroll { width:100%; max-width:100%; max-height:min(74vh,720px); box-sizing:border-box; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#365b59 #0a161c; }
+.shift-roster-scroll { width:100%; max-width:100%; max-height:min(74vh,720px); box-sizing:border-box; overflow:auto; overscroll-behavior:contain; }
 .shift-roster-layout { display:grid; grid-template-columns:minmax(0,1fr) 176px; gap:0 12px; min-width:calc(var(--roster-columns) * 116px + 188px); }
 .shift-roster-layout>section { min-width:0; grid-column:1; }
 .shift-roster-rail { grid-column:2; grid-row:1 / span 2; min-width:0; }
@@ -98,7 +98,7 @@
 .shift-roster-rail section h2 { margin:0 0 6px; font-size:11px; color:#cdb37c; }
 .shift-roster-rail section h2 small { display:inline; margin-left:4px; font-size:10px; }
 .shift-roster-rail .shift-roster-unassigned h2 { color:#9fc9cd; }
-.shift-roster-rail section>div { max-height:32vh; overflow-y:auto; scrollbar-width:thin; }
+.shift-roster-rail section>div { max-height:32vh; overflow-y:auto; }
 .shift-roster-rail small,.shift-roster-rail p { font-size:10px; line-height:1.4; color:#a9a290; }
 .shift-roster-rail .shift-door-person { padding:6px 0; }
 .shift-roster-feedback { position:fixed; bottom:80px; right:20px; z-index:100; max-width:min(320px,80vw); padding:9px 13px; border:1px solid #537f71; border-radius:5px; background:#19332b; color:#d5e8df; font-size:12px; box-shadow:0 4px 18px #0006; }

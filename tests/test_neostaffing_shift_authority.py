@@ -213,7 +213,7 @@ class ShiftAuthorityTest(unittest.TestCase):
         self.assertIn('grid-template-columns:repeat(var(--roster-columns),minmax(0,1fr))', css)
         self.assertIn('.shift-roster-layout', css)
         self.assertIn('min-width:calc(var(--roster-columns)', css)
-        self.assertIn('scrollbar-color:', css)
+        self.assertNotIn('scrollbar-color:', css)  # Shared node palette owns this rail.
         self.assertIn('min-height:44px', css)
         self.assertIn('data-final-door-target', template)
         self.assertNotIn('data-flow-lines', template)

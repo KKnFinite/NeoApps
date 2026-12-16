@@ -44,7 +44,7 @@
     <link rel="preload" href="{{ url_for('static', filename='fonts/neofontlite/NeoFontLite.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/neofontlite.css', v=config.STATIC_ASSET_VERSION, tracking='20261001-no-fout-v1') }}"{% if not (is_rfd_hub_page or is_neosektor_page) %} media="(min-width: 901px)"{% endif %}>
     {% endif %}
-    {% set chrome_revisions = {'css/base.css': '20ca1b8170c9', 'css/15-shared.css': 'navigation-267', 'css/13-shared.css': 'operational-density-258', 'css/26-neoscorpion.css': 'dispatch-density-258'} %}
+    {% set chrome_revisions = {'css/base.css': 'ea344fd37ba9', 'css/02-shared.css': '2cf37ce1c057', 'css/11-neoermac.css': '14c4eea3c1b0', 'css/18-neostaffing.css': '4be4ac75a2bd', 'css/20-neostaffing.css': 'd0d2ce2f7e66', 'css/15-shared.css': 'navigation-267', 'css/13-shared.css': 'operational-density-258', 'css/26-neoscorpion.css': '27bf8ccb03ed'} %}
     {% for stylesheet in page_stylesheets %}
     <link rel="stylesheet" href="{{ url_for('static', filename=stylesheet, rev=chrome_revisions.get(stylesheet), staffing='20261123-settings' if stylesheet in ['css/20-neostaffing.css', 'css/21-shared.css'] else none, subzero='deicer-tabs-195' if stylesheet == 'css/23-neosubzero.css' else none, rain='hide-cancelled-224' if stylesheet == 'css/22-neorain.css' else none, discharge='20260911-controls-v1' if stylesheet == 'css/16-neosektor.css' else none, v=config.STATIC_ASSET_VERSION, ucc='20261103-palette-v1' if stylesheet == 'css/25-neosubzero.css' else none, ermac='20260910-cleanup-v1' if stylesheet in ['css/01-neoermac.css', 'css/03-neoermac.css', 'css/05-neoermac.css', 'css/11-neoermac.css'] else none, sektor='20260907-shared-geometry-v2' if is_sektor_dashboard and stylesheet == 'css/17-shared.css' else none, feedback='sektor-feedback-191' if stylesheet == 'css/13-shared.css' else none, dock='20260907-viewport-v1' if stylesheet in ['css/13-shared.css', 'css/23-neosubzero.css', 'css/28-shared.css'] else none, viewport='20260907-shared-v1' if stylesheet in ['css/13-shared.css', 'css/17-shared.css'] else none, desktop='20260909-gateway-fade-v3' if stylesheet == 'css/28-shared.css' else '20260909-hero-v1' if stylesheet == 'css/06-shared.css' else none, scorpion='20261021-responsive-v1' if stylesheet == 'css/14-neoscorpion.css' else 'feedback-191-dispatch' if stylesheet == 'css/26-neoscorpion.css' else none, shiftflow='20261007-editor-rail-v1' if stylesheet == 'css/18-neostaffing.css' else none, attendance='20261111-scope-here-v1' if request.endpoint == 'neostaffing.attendance' and stylesheet in ['css/18-neostaffing.css', 'css/20-neostaffing.css'] else none) }}">
     {% endfor %}
@@ -62,7 +62,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/portal_navigation.css', v=config.STATIC_ASSET_VERSION, rev='267') }}">
     {% endif %}
     {% if request.endpoint == 'neostaffing.shift_flow' %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/neostaffing_shift_map.css', v='20261119-v11-desktop') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/neostaffing_shift_map.css', v='4b24dc59f122') }}">
     {% endif %}
     {% if request.endpoint in ['neostaffing.org_chart', 'neostaffing.hierarchy'] %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/neostaffing_org_explorer.css', v='20261012-top-down-v1') }}">
@@ -76,7 +76,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile_drawer.css', v=config.STATIC_ASSET_VERSION, dock='20260907-viewport-v1') }}">
     {% endif %}
     {% if uses_operational_shell %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/operational_node_shell.css', v=config.STATIC_ASSET_VERSION, rev='aae81daaef83') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/operational_node_shell.css', v=config.STATIC_ASSET_VERSION, rev='76eb60572908') }}">
     {% endif %}
     {% if is_sektor_dashboard %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/neosektor_dashboard.css', v=config.STATIC_ASSET_VERSION, sektor='20260913-employees-v7') }}">
@@ -160,7 +160,7 @@
     {% endif %}
     {% endif %}
     {% if is_neostaffing_page %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/neostaffing_shell.css', v='430968f22910', attendance='20261110-autosave-v1' if request.endpoint == 'neostaffing.attendance' else none) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/neostaffing_shell.css', v='086edf78889a', attendance='20261110-autosave-v1' if request.endpoint == 'neostaffing.attendance' else none) }}">
     <script defer src="{{ url_for('static', filename='js/neostaffing_filters.js', v='20261001-report-state') }}"></script>
     <script defer src="{{ url_for('static', filename='js/staffing_people.js', v=config.STATIC_ASSET_VERSION, csrf='20261031-renewal-v1', seniority='20261104-seasonal-v1') }}"></script>
     {% if request.endpoint == 'neostaffing.reports' %}

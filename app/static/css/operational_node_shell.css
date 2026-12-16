@@ -41,7 +41,6 @@
         overflow-x: hidden;
         overflow-y: auto;
         overscroll-behavior-y: contain;
-        scrollbar-width: thin;
     }
     .operational-sidebar-primary > * { flex: 0 0 auto; }
     .node-secondary-tools summary {
