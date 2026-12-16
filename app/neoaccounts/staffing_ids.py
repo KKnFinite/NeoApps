@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import contains_eager
 
 from app.auth import bp
-from app.auth.accounts import _tabs
+from app.neoaccounts.accounts import _tabs
 from app.extensions import db
 from app.models import StaffingPerson, User
 from app.services.account_security import lock_administration, record_security_change
@@ -61,7 +61,7 @@ def staffing_id_errors():
         if row.user_id == lookup_user and lookup_id:
             matches.extend(p for p in people if p.employee_id == lookup_id and p not in matches)
         choices.append((row, matches))
-    return render_template("auth/accounts/id_errors.html", entries=choices, **_tabs("id-errors", identity_error_count=len(rows)))
+    return render_template("neoaccounts/id_errors.html", entries=choices, **_tabs("id-errors", identity_error_count=len(rows)))
 
 
 @bp.post("/accounts/id-errors/<int:user_id>")

@@ -1107,7 +1107,9 @@ def register_blueprints(app):
     from app.neostaffing import bp as neostaffing_bp
     from app.neonodes.neoscorpion.vendor_routes import bp as scorpion_vendor_bp
 
+    from app.neoaccounts import bp as neoaccounts_bp
     app.register_blueprint(auth_bp)
+    app.register_blueprint(neoaccounts_bp)
     app.register_blueprint(google_motherbrain_bp)
     app.register_blueprint(neomotherbrain_bp)
     app.register_blueprint(neonodes_bp, url_prefix="/nodes")

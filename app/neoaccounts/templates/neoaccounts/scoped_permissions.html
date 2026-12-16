@@ -3,7 +3,7 @@
 
 {% block content %}
 <section class="aa-workspace">
-    {% include "auth/accounts/_scope_nav.html" %}
+    {% include "neoaccounts/_scope_nav.html" %}
     <form method="post" class="aa-section" data-contextual-post="scoped-permissions">
         {{ csrf_field() }}
         <input type="hidden" name="policy_token" value="{{ policy_token }}">
@@ -27,7 +27,7 @@
         {% else %}
         <p>No configurable rules in this scope.</p>
         {% endfor %}
-        {% if active %}<button class="aa-button" type="submit">Save permitted thresholds</button>{% endif %}
+        {% if can_save %}<button class="aa-button" type="submit">Save permitted thresholds</button>{% endif %}
     {{ receipts('scoped-permissions') }}</form>
 </section>
 {% endblock %}

@@ -17,6 +17,9 @@ from app.services.accounts_workspace import review_token,verify_review
 from app.services.auth_session_security import rotate_user_session_version
 
 
+NODE_CHOICES = ("disabled", "watcher", "operator", "simulator", "master")
+
+
 def require_active():
     if not scoped_active():raise FoundationNotActivated('Scoped administration is awaiting the complete protected cutover.')
 
@@ -35,7 +38,23 @@ def validate_scope(scope):
         raise ValueError('Unknown or inactive node.')
 
 
-def role_guard(actor,target,scope,existing,selected,*,granting=True,commissioning=False):
+def protected_parents(users, scope):
+    """Parent oversight is protected even when the local role is missing."""
+    ids = [user.id for user in users]
+    if not ids or scope.kind != "node":
+        return set()
+    app = db.session.query(PortalAppAccess.user_id).filter(
+        PortalAppAccess.user_id.in_(ids), PortalAppAccess.app_code == "neogateway",
+        PortalAppAccess.is_active.is_(True), PortalAppAccess.status == "approved",
+        PortalAppAccess.role == "grandmaster")
+    if scoped_active():
+        app = app.union(db.session.query(AccountScopedRole.user_id).filter(
+            AccountScopedRole.user_id.in_(ids), AccountScopedRole.scope_key == f"gateway:{scope.gateway_id}",
+            AccountScopedRole.is_active.is_(True), AccountScopedRole.role == "grandmaster"))
+    return {row[0] for row in app}
+
+
+def role_guard(actor,target,scope,existing,selected,*,granting=True,commissioning=False,protected=None):
     if selected not in ROLE_LEVELS and selected!='disabled':raise FormFieldError('role', 'Choose a valid scoped role.')
     evidence=authority(actor)
     if not evidence.can_administer(scope):raise ValueError('No administration authority in this scope.')
@@ -44,6 +63,9 @@ def role_guard(actor,target,scope,existing,selected,*,granting=True,commissionin
     if target.id==actor.id and not (active and granting and selected==prior):raise ValueError('Self role changes require a separate protected procedure.')
     platform=platform_grandmaster(actor)
     if target.role=='grandmaster' and not platform:raise ValueError('Protected platform administrator.')
+    if not platform and scope.kind == "node":
+        if target.id in (protected if protected is not None else protected_parents([target], scope)):
+            raise ValueError("Protected parent administrator.")
     if scope.kind=='neoapps' and (prior=='grandmaster' or selected=='grandmaster'):
         raise ValueError('Platform Grandmaster commissioning/removal requires the protected procedure.')
     if scope.kind=='node' and selected=='grandmaster':raise ValueError('NeoNode Grandmaster is retired. Select Master or lower.')
@@ -66,18 +88,54 @@ def scoped_roles(scope):
         query=query.filter(or_(User.portal_app_accesses.any(app_code=scope.app_code),
             User.id.in_(select(AccountAccessRequest.user_id).where(AccountAccessRequest.app_code==scope.app_code,AccountAccessRequest.state=='pending'))))
     elif scope.kind in {'gateway','node'}:
-        query=query.join(GatewayMembership,GatewayMembership.user_id==User.id).join(PortalAppAccess,PortalAppAccess.user_id==User.id).filter(
-            GatewayMembership.gateway_id==scope.gateway_id,GatewayMembership.status=='approved',GatewayMembership.is_active.is_(True),
-            PortalAppAccess.app_code=='neogateway',PortalAppAccess.status=='approved',PortalAppAccess.is_active.is_(True))
+        from sqlalchemy import and_, or_
+        approved = and_(PortalAppAccess.status == "approved", PortalAppAccess.is_active.is_(True))
+        if not scoped_active():
+            approved = or_(approved, PortalAppAccess.id.is_(None))
+        query = (query.join(GatewayMembership, GatewayMembership.user_id == User.id)
+                 .outerjoin(PortalAppAccess, and_(PortalAppAccess.user_id == User.id,
+                                                  PortalAppAccess.app_code == "neogateway"))
+                 .filter(GatewayMembership.gateway_id == scope.gateway_id, GatewayMembership.status == "approved",
+                         GatewayMembership.is_active.is_(True), approved))
     return query.order_by(User.last_name,User.first_name,User.id)
 
 
-def existing_role(user,scope):
-    if scope.kind=='neoapps':return user
-    if scope.kind=='application':return PortalAppAccess.query.filter_by(user_id=user.id,app_code=scope.app_code).first()
-    if scope.kind=='gateway':return AccountScopedRole.query.filter_by(user_id=user.id,kind='gateway',gateway_id=scope.gateway_id).first()
-    member=GatewayMembership.query.filter_by(user_id=user.id,gateway_id=scope.gateway_id).first()
-    return GatewayNodeRole.query.filter_by(gateway_membership_id=member.id,node_id=scope.node_id).first() if member else None
+def directory_roles(users, scope):
+    """Read explicit rows for a scoped page, preserving disabled grants and absent defaults."""
+    if scope.kind == "neoapps":
+        return {user.id: user for user in users}
+    ids = [user.id for user in users]
+    if not ids:
+        return {}
+    if scope.kind == "application":
+        return {row.user_id: row for row in PortalAppAccess.query.filter(
+            PortalAppAccess.user_id.in_(ids), PortalAppAccess.app_code == scope.app_code)}
+    if scope.kind == "gateway":
+        return {row.user_id: row for row in AccountScopedRole.query.filter(
+            AccountScopedRole.user_id.in_(ids), AccountScopedRole.kind == "gateway",
+            AccountScopedRole.gateway_id == scope.gateway_id)}
+    rows = db.session.query(GatewayMembership.user_id, GatewayNodeRole).join(
+        GatewayMembership, GatewayMembership.id == GatewayNodeRole.gateway_membership_id
+    ).filter(GatewayMembership.user_id.in_(ids), GatewayMembership.gateway_id == scope.gateway_id,
+             GatewayNodeRole.node_id == scope.node_id)
+    return dict(rows.all())
+
+
+def existing_role(user, scope):
+    return directory_roles([user], scope).get(user.id)
+
+
+def pending_attempts(users, scope):
+    from app.models import AccountAccessRequest
+
+    ids = [user.id for user in users]
+    if not ids or scope.kind != "application":
+        return {}
+    attempts = {}
+    for row in AccountAccessRequest.query.filter(AccountAccessRequest.user_id.in_(ids),
+            AccountAccessRequest.app_code == scope.app_code, AccountAccessRequest.state == "pending"):
+        attempts.setdefault(row.user_id, []).append(row)
+    return attempts
 
 
 @atomic_account_change
@@ -176,15 +234,19 @@ def policy_review(scope):
     return URLSafeTimedSerializer(current_app.secret_key,salt='scoped-policy-v1').dumps(sha256(json.dumps(payload,sort_keys=True,default=str).encode()).hexdigest())
 
 
-@atomic_account_change
-def set_policy(scope,token,updates):
-    require_active();actor=lock_administration();require_active()
-    validate_scope(scope)
+def verify_policy_review(scope, token):
     try:
         serializer=URLSafeTimedSerializer(current_app.secret_key,salt='scoped-policy-v1')
         reviewed=serializer.loads(token,max_age=1200)
         if reviewed!=serializer.loads(policy_review(scope)):raise AccountConflict('Policy or authority changed. Reload before editing.')
     except BadSignature:raise AccountConflict('Policy review expired.') from None
+
+
+@atomic_account_change
+def set_policy(scope,token,updates):
+    require_active();actor=lock_administration();require_active()
+    validate_scope(scope)
+    verify_policy_review(scope, token)
     from app.services.permission_thresholds import validate_threshold
     for rule_id,selected in updates:
         rule=PermissionRule.query.filter_by(id=rule_id).populate_existing().with_for_update().one_or_none()

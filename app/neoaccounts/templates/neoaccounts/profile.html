@@ -2,7 +2,7 @@
 {% from "_form_feedback.html" import feedback, receipts %}
 {% block content %}
 <section class="aa-workspace">
-{% include "auth/accounts/_nav.html" %}
+{% include "neoaccounts/_nav.html" %}
 <header class="aa-profile-heading"><div><a class="aa-eyebrow" href="{{ url_for('auth.accounts_people', **people_args) }}">PEOPLE / ACCOUNT {{ target_user.id }}</a><h2>{{ target_user.display_name }}</h2><p>{{ target_user.email }} · {{ account_type_labels[current_account_type] }}</p></div><span class="aa-state">{{ 'Deleted' if deletion else 'Active' if target_user.is_active else 'Inactive' }}</span></header>
 <nav class="aa-tabs" aria-label="Account profile">{% for tab,label in [('identity','Identity'),('access','Access & Roles'),('security','Security'),('history','History')] %}<a href="{{ url_for('auth.account_profile', user_id=target_user.id, tab=tab, **people_args) }}" {% if tab == profile_tab %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
 {% if profile_tab == 'identity' %}
@@ -19,7 +19,7 @@
 {% else %}<dl class="aa-facts"><div><dt>Employee / UPS ID</dt><dd>{{ target_user.employee_id or 'Not recorded' }}</dd></div><div><dt>Work area</dt><dd>{{ target_user.work_area or 'Not recorded' }}</dd></div></dl><p class="aa-muted">{{ 'Correct the Employee / UPS ID in Access & Roles; no account conversion is required.' if target_user.scorpion_vendor else 'You have read-only access to this profile.' }}</p>{% endif %}
 </section>
 {% elif profile_tab == 'access' %}
-{% include 'auth/accounts/_account_type.html' %}
+{% include 'neoaccounts/_account_type.html' %}
 <section class="aa-section aa-app-access"><h3>Application access</h3>
 {% for row in app_access_rows %}
 {% set access=row.access %}

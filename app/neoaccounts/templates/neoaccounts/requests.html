@@ -2,7 +2,7 @@
 {% from "_form_feedback.html" import receipts %}
 {% block content %}
 <section class="aa-workspace">
-{% include "auth/accounts/_nav.html" %}
+{% include "neoaccounts/_nav.html" %}
 {% if current_user.role == 'grandmaster' %}<details class="aa-section"{% if get_flashed_messages(category_filter=['form:account-invitation:success', 'form:account-invitation:error']) %} open{% endif %}><summary>Send NeoApps Signup Invitation</summary><form class="aa-scope-form" method="post" action="{{ url_for('auth.fuel_driver_signup_invitation') }}" data-field-validation data-contextual-post="account-invitation">{{ csrf_field() }}<label><span>Email</span><input name="email" type="email" maxlength="255" required></label><button class="aa-button secondary" type="submit">Send NeoApps Signup Invitation</button>{{ receipts('account-invitation') }}</form><p class="aa-muted">Shared signup only. No account, password or access is created.</p></details>{% endif %}
 <form class="aa-filters" method="get">
   <label class="aa-search"><span>Search requests</span><input type="search" name="q" value="{{ search }}" maxlength="160" placeholder="Name or email"></label>
@@ -14,6 +14,6 @@
 <article class="aa-request"><div><strong>{{ row.User.display_name }}</strong><small>{{ row.User.email }}</small></div><div><strong>{{ row.app_code|replace('neogateway','NeoGateway')|replace('neostaffing','NeoStaffing') }}</strong><small>{{ 'Existing account request' if row.source == 'legacy' else 'Application request' }} · {{ row.created_at.strftime('%b %d, %Y') }}</small></div><span class="aa-state">{{ row.state|title }}</span><a class="aa-button secondary" href="{{ url_for('auth.account_profile', user_id=row.user_id, tab='access') }}">Review</a></article>
 {% else %}<p class="aa-empty">No requests in this view.</p>{% endfor %}
 </div>
-{% include "auth/accounts/_pagination.html" %}
+{% include "neoaccounts/_pagination.html" %}
 </section>
 {% endblock %}

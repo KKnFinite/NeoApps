@@ -6,6 +6,8 @@ Staged roles are evaluated separately; old and new rights are never unioned.
 """
 from dataclasses import dataclass
 
+from sqlalchemy import and_, literal, select, union_all
+
 from app.extensions import db
 from app.models import AccountScopedRole, Gateway, GatewayMembership, GatewayNodeRole, NeoNode, PortalAppAccess, User
 from app.models.neoscorpion_vendor import NeoScorpionVendorAccount
@@ -63,6 +65,8 @@ class Authority:
     applications: frozenset[str]
     gateways: frozenset[int]
     nodes: frozenset[int]
+    gateway_codes: tuple = ()
+    node_codes: tuple = ()
 
     def role(self, scope):
         if not self.active or self.restricted:
@@ -98,46 +102,62 @@ def read_authority(user_id, *, proposed=False):
     with db.session.no_autoflush:
         from app.services.account_scope_runtime import scoped_active
         explicit=scoped_active()
-        user = db.session.query(User.id, User.role, User.is_active, User.auth_session_version,
-            NeoScorpionVendorAccount.user_id.label("vendor_id")).outerjoin(
-                NeoScorpionVendorAccount, NeoScorpionVendorAccount.user_id == User.id
-            ).filter(User.id == user_id).one()
-        restricted = user.vendor_id is not None
-        apps = db.session.query(PortalAppAccess.app_code, PortalAppAccess.status, PortalAppAccess.is_active, PortalAppAccess.role).filter_by(user_id=user_id).all()
-        memberships = db.session.query(GatewayMembership.id, GatewayMembership.gateway_id, GatewayMembership.status,
-                                       GatewayMembership.is_active, Gateway.is_active.label("gateway_active"))\
-            .join(Gateway, Gateway.id == GatewayMembership.gateway_id).filter(GatewayMembership.user_id == user_id).all()
-        nodes = db.session.query(NeoNode.id, NeoNode.is_active).all()
-        grants = db.session.query(GatewayNodeRole.node_id, GatewayNodeRole.role, GatewayNodeRole.is_active,
-                                  GatewayMembership.gateway_id).join(GatewayMembership).filter(GatewayMembership.user_id == user_id).all()
-        entitled_apps = {r.app_code for r in apps if r.status == "approved" and r.is_active}
-        gateways = {m.gateway_id for m in memberships if m.status == "approved" and m.is_active and m.gateway_active}
+        # One consistent statement. Keep the projections additive rather than
+        # multiplying application rows by memberships and node grants.
+        records = [
+            select(literal("user").label("kind"), User.id.label("id"), User.role.label("role"),
+                   User.is_active.label("is_active"), User.auth_session_version.label("reference"),
+                   NeoScorpionVendorAccount.user_id.is_not(None).label("flag"), literal("").label("code"))
+            .outerjoin(NeoScorpionVendorAccount, NeoScorpionVendorAccount.user_id == User.id)
+            .where(User.id == user_id),
+            select(literal("gateway"), Gateway.id, None, Gateway.is_active, None,
+                   and_(GatewayMembership.status == "approved", GatewayMembership.is_active.is_(True)), Gateway.code)
+            .outerjoin(GatewayMembership, and_(GatewayMembership.gateway_id == Gateway.id,
+                                                GatewayMembership.user_id == user_id)),
+            select(literal("node"), NeoNode.id, None, NeoNode.is_active, None, False, NeoNode.code),
+            select(literal("grant"), GatewayNodeRole.node_id, GatewayNodeRole.role, GatewayNodeRole.is_active,
+                   GatewayMembership.gateway_id, False, None)
+            .join(GatewayMembership).where(GatewayMembership.user_id == user_id),
+        ]
+        # Pair each approved application with its role without losing explicit
+        # denial/revocation rows needed to suppress the legacy fallback.
+        records.append(select(literal("application"), PortalAppAccess.id,
+                              PortalAppAccess.role, PortalAppAccess.is_active,
+                              None, PortalAppAccess.status == "approved", PortalAppAccess.app_code).where(PortalAppAccess.user_id == user_id))
+        if explicit:
+            records.append(select(literal("rank"), AccountScopedRole.gateway_id, AccountScopedRole.role,
+                                  AccountScopedRole.is_active, None, False, None)
+                           .where(AccountScopedRole.user_id == user_id, AccountScopedRole.kind == "gateway"))
+        rows = db.session.execute(union_all(*records)).all()
+        user = next(r for r in rows if r.kind == "user")
+        memberships = [r for r in rows if r.kind == "gateway" and r.is_active]
+        nodes = [r for r in rows if r.kind == "node" and r.is_active]
+        apps = {r.code: r for r in rows if r.kind == "application"}
+        entitled_apps = {code for code, r in apps.items() if r.is_active and r.flag}
+        gateways = {m.id for m in memberships if m.flag}
         # Preserve the live adapter's documented legacy app fallback ONLY on the
         # current side of comparison. An explicit denial/tombstone always wins.
-        app_roles = {r.app_code: r.role for r in apps if r.app_code in entitled_apps}
-        if not explicit and not any(r.app_code == "neogateway" for r in apps) and gateways:
+        app_roles = {code: apps[code].role for code in entitled_apps}
+        if not explicit and "neogateway" not in apps and gateways:
             entitled_apps.add("neogateway")
             app_roles["neogateway"] = user.role
         roles = {"neoapps": user.role}
         roles.update({"app:" + code: role for code, role in app_roles.items()})
-        grant_map = {(r.gateway_id, r.node_id): r for r in grants}
-        if explicit:
-            roles.update({r.scope_key:r.role for r in db.session.query(AccountScopedRole.scope_key,AccountScopedRole.role)
-                          .filter_by(user_id=user_id,kind='gateway',is_active=True).all()})
+        roles.update({f"gateway:{r.id}": r.role for r in rows if r.kind == "rank" and r.is_active})
+        grant_map = {(r.reference, r.id): r for r in rows if r.kind == "grant"}
         for gateway_id in gateways:
-            # Membership has no rank column. Do not invent a gateway admin rank
-            # from the app role; its future mapping requires explicit review.
             for node in nodes:
-                existing = grant_map.get((gateway_id, node.id))
-                role = effective_node_role(existing) if node.is_active else None
+                role = effective_node_role(grant_map.get((gateway_id, node.id)))
                 if role:
                     roles[f"node:{gateway_id}:{node.id}"] = role
         if proposed and not explicit:
             roles = {r.scope_key: r.role for r in db.session.query(AccountScopedRole.scope_key, AccountScopedRole.role)
                      .filter_by(user_id=user_id, is_active=True).all()}
-        return Authority(user.id, user.auth_session_version, user.is_active, restricted,
+        return Authority(user.id, user.reference, user.is_active, user.flag,
                          tuple(sorted(roles.items())), frozenset(entitled_apps), frozenset(gateways),
-                         frozenset(n.id for n in nodes if n.is_active))
+                         frozenset(n.id for n in nodes),
+                         tuple((m.id, m.code) for m in memberships),
+                         tuple((n.id, n.code) for n in nodes))
 
 
 def compare_authority(user_id, scopes):

@@ -3,6 +3,7 @@
 Request attempts/decisions reuse Phase 2 history. Entitlements are still changed
 only by the existing, Phase 1 protected application/membership services.
 """
+from collections import defaultdict
 from datetime import datetime
 from hashlib import sha256
 import json
@@ -59,33 +60,64 @@ def preference(user):
     return db.session.get(AccountPreference, user.id)
 
 
-def _snapshot(user_id):
-    """Hash persisted fields, including legacy writers, without provisioning grants."""
-    user = db.session.execute(User.__table__.select().where(User.id == user_id)).mappings().one()
-    memberships = db.session.execute(GatewayMembership.__table__.select().where(GatewayMembership.user_id == user_id).order_by(GatewayMembership.id)).mappings().all()
-    grants = db.session.execute(GatewayNodeRole.__table__.select().where(
-        GatewayNodeRole.gateway_membership_id.in_([m["id"] for m in memberships])).order_by(GatewayNodeRole.id)).mappings().all()
-    apps = db.session.execute(PortalAppAccess.__table__.select().where(PortalAppAccess.user_id == user_id).order_by(PortalAppAccess.id)).mappings().all()
-    from app.models import AccountScopedRole,AccountAuthorizationState
-    scopes=db.session.execute(AccountScopedRole.__table__.select().where(AccountScopedRole.user_id==user_id).order_by(AccountScopedRole.id)).mappings().all()
-    attempts = db.session.execute(AccountAccessRequest.__table__.select().where(AccountAccessRequest.user_id == user_id).order_by(AccountAccessRequest.id)).mappings().all()
-    pref = db.session.execute(AccountPreference.__table__.select().where(AccountPreference.user_id == user_id)).mappings().first()
-    # Last-login changes do not make an administrator's independent review stale.
-    identity = dict(user)
-    identity.pop("last_login", None)
-    driver = db.session.execute(FuelDriverIdentity.__table__.select().where(FuelDriverIdentity.user_id == user_id)).mappings().first()
-    affiliations = db.session.execute(FuelVendorMembership.__table__.select().where(FuelVendorMembership.user_id == user_id).order_by(FuelVendorMembership.id)).mappings().all()
-    companies = db.session.execute(FuelVendorCompany.__table__.select().where(FuelVendorCompany.id.in_([m['company_id'] for m in affiliations])).order_by(FuelVendorCompany.id)).mappings().all()
-    state=db.session.get(AccountAuthorizationState,1)
-    payload = [(state.active,state.version) if state else None,identity, [dict(m) for m in memberships], [dict(g) for g in grants], [dict(a) for a in apps], [dict(a) for a in attempts], dict(pref) if pref else None,
-        dict(driver) if driver else None, [dict(m) for m in affiliations], [dict(c) for c in companies], [dict(s) for s in scopes]]
-    return sha256(json.dumps(payload, default=str, sort_keys=True).encode()).hexdigest()
+def _snapshots(user_ids):
+    """Read persisted fields once per table. Keep the original per-account digest and ordering."""
+    from app.models import AccountAuthorizationState, AccountScopedRole
+
+    if not user_ids:
+        return {}
+
+    def rows(model, key, ids, order):
+        if not ids:
+            return ()
+        statement = model.__table__.select().where(key.in_(ids)).order_by(order)
+        return db.session.execute(statement).mappings()
+
+    def by_user(model):
+        grouped = defaultdict(list)
+        for row in rows(model, model.user_id, user_ids, model.id):
+            grouped[row["user_id"]].append(dict(row))
+        return grouped
+
+    identities = {r["id"]: dict(r) for r in rows(User, User.id, user_ids, User.id)}
+    memberships = by_user(GatewayMembership)
+    owners = {m["id"]: uid for uid, group in memberships.items() for m in group}
+    grants = defaultdict(list)
+    for grant in rows(GatewayNodeRole, GatewayNodeRole.gateway_membership_id, owners.keys(), GatewayNodeRole.id):
+        grants[owners[grant["gateway_membership_id"]]].append(dict(grant))
+    apps = by_user(PortalAppAccess)
+    scopes = by_user(AccountScopedRole)
+    attempts = by_user(AccountAccessRequest)
+    preferences = {r["user_id"]: dict(r) for r in rows(
+        AccountPreference, AccountPreference.user_id, user_ids, AccountPreference.user_id)}
+    drivers = {r["user_id"]: dict(r) for r in rows(
+        FuelDriverIdentity, FuelDriverIdentity.user_id, user_ids, FuelDriverIdentity.user_id)}
+    affiliations = by_user(FuelVendorMembership)
+    company_ids = {uid: sorted({m["company_id"] for m in group}) for uid, group in affiliations.items()}
+    companies = {r["id"]: dict(r) for r in rows(
+        FuelVendorCompany, FuelVendorCompany.id, {cid for ids in company_ids.values() for cid in ids}, FuelVendorCompany.id)}
+    state = db.session.get(AccountAuthorizationState, 1)
+    snapshots = {}
+    for uid, identity in identities.items():
+        # Last-login changes do not make an administrator's independent review stale.
+        identity.pop("last_login", None)
+        payload = [(state.active, state.version) if state else None, identity, memberships[uid], grants[uid],
+                   apps[uid], attempts[uid], preferences.get(uid), drivers.get(uid), affiliations[uid],
+                   [companies[cid] for cid in company_ids.get(uid, ())], scopes[uid]]
+        snapshots[uid] = sha256(json.dumps(payload, default=str, sort_keys=True).encode()).hexdigest()
+    return snapshots
+
+
+def review_tokens(users):
+    """Sign the current directory page without per-subject reads or cross-request caching."""
+    snapshots = _snapshots([user.id for user in users])
+    serializer = URLSafeTimedSerializer(current_app.secret_key, salt="accounts-workspace-v1")
+    return {uid: serializer.dumps({"actor": current_user.id, "session": current_user.auth_session_version,
+                                   "target": uid, "state": digest}) for uid, digest in snapshots.items()}
 
 
 def review_token(target):
-    return URLSafeTimedSerializer(current_app.secret_key, salt="accounts-workspace-v1").dumps(
-        {"actor": current_user.id, "session": current_user.auth_session_version,
-         "target": target.id, "state": _snapshot(target.id)})
+    return review_tokens([target])[target.id]
 
 
 def verify_review(target, token):
@@ -97,7 +129,7 @@ def verify_review(target, token):
     except (BadSignature, SignatureExpired, TypeError):
         raise AccountConflict("This review expired. Reload and review the current account before retrying.") from None
     if value != {"actor": current_user.id, "session": current_user.auth_session_version,
-                 "target": target.id, "state": _snapshot(target.id)}:
+                 "target": target.id, "state": _snapshots([target.id]).get(target.id)}:
         raise AccountConflict("The account or request changed. No changes saved; review the current state.")
 
 

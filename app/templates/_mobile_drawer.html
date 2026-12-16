@@ -1,7 +1,7 @@
 {% from "neomotherbrain/_gateway_sort_control.html" import sort_control with context %}
 {% from "_neo_brand.html" import neo_brand %}
-{% set drawer_name = node_header_name if uses_operational_shell else ("NeoStaffing" if is_neostaffing_page else ("NeoGateway" if is_rfd_hub_page else "NeoPortal")) %}
-{% set drawer_home = node_home_endpoint if uses_operational_shell else ("neomotherbrain.rfd_hub" if is_rfd_hub_page else "auth.portal_dashboard") %}
+{% set drawer_name = "NeoAccounts" if accounts_shell else node_header_name if uses_operational_shell else ("NeoStaffing" if is_neostaffing_page else ("NeoGateway" if is_rfd_hub_page else "NeoPortal")) %}
+{% set drawer_home = "neoaccounts.home" if accounts_shell else node_home_endpoint if uses_operational_shell else ("neomotherbrain.rfd_hub" if is_rfd_hub_page else "auth.portal_dashboard") %}
 {% set drawer_is_gateway = is_rfd_hub_page or (uses_operational_shell and not is_neostaffing_page) %}
 {# Bottom controls belong to this same modal region, never to an inert background. #}
 <div class="neo-mobile-navigation" data-mobile-navigation data-menu-title="{{ drawer_name }} menu" aria-label="{{ drawer_name }} navigation">
@@ -31,7 +31,10 @@
             <strong>{{ drawer_name }}</strong>
             {% if uses_operational_shell %}{% if node_header_logo %}<img src="{{ url_for('static', filename=node_header_logo) }}" alt="" width="48" height="48">{% endif %}{% endif %}
         </header>
-        {% if uses_operational_shell %}
+        {% if accounts_shell %}
+        {% from "neoaccounts/_shell_links.html" import links with context %}
+        <nav class="neo-drawer-links" aria-label="NeoAccounts screens">{{ links(false) }}</nav>
+        {% elif uses_operational_shell %}
         <nav class="neo-drawer-links" aria-label="{{ node_header_name }} screens">
             {% include "neonodes/_node_navigation_items.html" %}
         </nav>

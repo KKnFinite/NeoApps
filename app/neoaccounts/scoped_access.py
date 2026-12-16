@@ -10,10 +10,12 @@ from app.services.account_authority import Scope
 from app.services.account_scope_runtime import PATH_NODES,scoped_active,can_administer,can_configure
 from app.services.access_control import get_current_gateway, is_restricted_driver
 from app.services import scoped_access_management as management
-from app.services.accounts_workspace import review_token
+from app.services.accounts_workspace import review_token, review_tokens
+from app.neoaccounts.navigation import destinations, origin
+from app.neoaccounts import legacy
 from app.services.account_foundation import AccountConflict,FoundationNotActivated
 from app.services.permission_thresholds import THRESHOLD_ROLES, threshold_field
-from app.services.account_security import platform_grandmaster
+from app.services.account_security import guard_node_change, may_manage_permission, platform_grandmaster
 from app.services.auth_rate_limits import client_ip_for_request,login_is_limited,record_login_failure
 from app.services.grandmaster_commissioning import ReauthenticationFailed,may_initiate_commissioning
 from app.services.form_feedback import contextual_form_error, flash_form_feedback
@@ -38,6 +40,15 @@ def _resolve_scope(owner, *, application=False):
 
 
 def scope_for(owner, *, application=False):
+    if request.endpoint.startswith("auth.neoaccounts_"):
+        from flask import current_app
+        application = application or request.args.get("kind") == "application" or owner == "neostaffing"
+        gateway = "" if application or owner == "neoapps" else current_app.config["DEFAULT_GATEWAY_CODE"]
+        for destination in destinations().values():
+            if (destination.owner == owner and destination.gateway == request.args.get("gateway", gateway)
+                    and application == (destination.scope.kind == "application")):
+                return destination.scope
+        abort(403)
     scope = _resolve_scope(owner, application=application)
     if scope is None:
         abort(404)
@@ -51,6 +62,8 @@ def _can_open_scope(scope):
 
 
 def _guard(scope):
+    if request.endpoint.startswith("auth.neoaccounts_") and scope.key in destinations():
+        return
     if not _can_open_scope(scope):
         abort(403)
 
@@ -70,16 +83,11 @@ def _error(error, retry_form=None):
             return retry_form(message, field), status
     if g.get("contextual_form_key"):
         return contextual_form_error(error, message, status)
-    from app.auth.accounts import _tabs
-    return render_template('auth/accounts/conflict.html',target_user=None,
+    from app.neoaccounts.accounts import _tabs
+    return render_template('neoaccounts/conflict.html',target_user=None,
         error=message,
         draft={k:v for k,v in request.form.items() if 'password' not in k.lower() and k not in {'csrf_token','review_token','policy_token'}},
         **_tabs('')), status
-
-
-def scope_links():
-    return [owner for owner in ('neoapps', 'neogateway', 'neostaffing', *PATH_NODES)
-            if _can_open_scope(_resolve_scope(owner))]
 
 
 def _subjects(scope):
@@ -96,94 +104,122 @@ def _subjects(scope):
 @bp.app_context_processor
 def scoped_navigation():
     def local_admin_link():
-        if (not current_user.is_authenticated or is_restricted_driver(current_user)
-                or not (scoped_active() or platform_grandmaster(current_user))):
-            return None
-        owner = request.path.strip('/').split('/')[0]
-        if request.endpoint == 'auth.scoped_permissions' or request.endpoint == 'auth.scoped_roles':
-            owner = request.view_args['owner']
-        if owner == 'rfd':
-            owner = 'neogateway'
-        if owner not in {'neoapps', 'neogateway', 'neostaffing', *PATH_NODES}:
-            return None
-        return url_for('auth.scoped_permissions', owner=owner) if _can_open_scope(_resolve_scope(owner)) else None
+        target = origin()
+        return target.url() if target else None
 
-    return dict(local_scope_admin_link=local_admin_link,scoped_authorization_active=scoped_active,
-        scope_can_manage_app=lambda owner: owner in {'neogateway', 'neostaffing'}
-        and _can_open_scope(_resolve_scope(owner, application=True)))
+    return dict(local_scope_admin_link=local_admin_link, scoped_authorization_active=scoped_active)
 
 
+@bp.route("/neoaccounts/<owner>/permissions", methods=["GET", "POST"], endpoint="neoaccounts_permissions")
 @bp.route('/<owner>/permissions',methods=['GET','POST'])
 @login_required
 def scoped_permissions(owner):
     scope=scope_for(owner);_guard(scope)
+    standalone = request.endpoint.startswith("auth.neoaccounts_")
+    original = standalone and not scoped_active()
     if request.method=='POST':
         try:
             updates=[(int(id_),request.form.get('minimum_role_'+id_)) for id_ in request.form.getlist('rule_ids')]
-            management.set_policy(scope,request.form.get('policy_token',''),updates);db.session.commit()
+            if original:
+                legacy.set_policy(scope)
+            else:
+                management.set_policy(scope,request.form.get('policy_token',''),updates)
+            db.session.commit()
         except (ValueError,SQLAlchemyError) as error:return _error(error)
         flash_form_feedback("scoped-permissions", "Scoped permission rules saved.")
-        return redirect(url_for('auth.scoped_permissions',owner=owner))
+        return redirect(request.full_path if standalone else url_for('auth.scoped_permissions',owner=owner))
     active = scoped_active()
-    return render_template('auth/accounts/scoped_permissions.html',scoped_workspace=True,owner=owner,scope=scope,scope_links=scope_links(),
-        active=active,rules=management.rules_for(scope),policy_token=management.policy_review(scope),
+    rules = management.rules_for(scope)
+    def editable(rule):
+        if original:
+            return may_manage_permission(current_user, rule.permission_key)
+        return active and can_configure(current_user, scope, rule.permission_key)
+    return render_template('neoaccounts/scoped_permissions.html',scoped_workspace=True,owner=owner,scope=scope,
+        active=active, original=original, can_save=any(map(editable, rules)), rules=rules,policy_token=management.policy_review(scope),
         threshold_roles=THRESHOLD_ROLES,
         threshold=lambda rule: threshold_field(
-            rule.permission_key, management.effective_minimum(scope,rule), scoped=True,
-            may_edit=active and can_configure(current_user,scope,rule.permission_key),
+            rule.permission_key, rule.minimum_role if original else management.effective_minimum(scope,rule),
+            scoped=not original, may_edit=editable(rule),
         ),
         browser_tab_title=f'{owner} Permissions | NeoApps')
 
 
+@bp.route("/neoaccounts/<owner>/roles", methods=["GET", "POST"], endpoint="neoaccounts_roles")
 @bp.route('/<owner>/roles',methods=['GET','POST'])
 @login_required
 def scoped_roles(owner):
     scope=scope_for(owner);_guard(scope)
+    standalone = request.endpoint.startswith("auth.neoaccounts_")
+    original = standalone and not scoped_active()
+    if standalone and (scope.kind == "application" or original and scope.kind != "node"):
+        abort(403)
     if request.method=='POST':
         try:
-            management.set_role(request.form.get('user_id',type=int),scope,request.form.get('role',''),request.form.get('review_token',''),request.form.get('reason',''));db.session.commit()
+            if original:
+                legacy.set_role(scope)
+            else:
+                management.set_role(request.form.get("user_id", type=int), scope, request.form.get("role", ""),
+                                    request.form.get("review_token", ""), request.form.get("reason", ""))
+            db.session.commit()
         except (ValueError,SQLAlchemyError) as error:return _error(error)
         flash_form_feedback(f"scoped-role-{request.form.get('user_id', type=int)}", "Scoped role saved; affected sessions invalidated.")
+        if standalone:
+            return redirect(request.full_path)
         return redirect(url_for('auth.scoped_roles', owner=owner, q=request.args.get("q"), page=request.args.get("page")))
     rows=[];page=_subjects(scope)
+    existing_by_user = management.directory_roles(page.items, scope)
+    tokens = review_tokens(page.items)
+    protected = set() if platform_grandmaster(current_user) else management.protected_parents(page.items, scope)
+    node = db.session.get(NeoNode, scope.node_id) if original and scope.kind == "node" else None
     for user in page.items:
-        existing=management.existing_role(user,scope);choices=[]
-        for choice in ('disabled','watcher','operator','simulator','master'):
-            if user.id==current_user.id:continue
-            try:management.role_guard(current_user,user,scope,existing,choice)
+        existing=existing_by_user.get(user.id);choices=[]
+        for choice in management.NODE_CHOICES:
+            if user.id == current_user.id or (original and node is None):
+                continue
+            try:
+                if original:
+                    guard_node_change(current_user, user, node, existing, choice, protected=protected)
+                else:
+                    management.role_guard(current_user, user, scope, existing, choice, protected=protected)
             except ValueError:continue
             choices.append(choice)
         selected = (existing.role if existing.is_active else "disabled") if existing else (
             management.DEFAULT_NODE_ROLE if scope.kind == "node" else None
         )
-        rows.append(dict(user=user,existing=existing,selected=selected,choices=choices,review=review_token(user)))
-    return render_template('auth/accounts/scoped_roles.html',scoped_workspace=True,owner=owner,scope=scope,rows=rows,page=page,
-        active=scoped_active(),scope_links=scope_links(),browser_tab_title=f'{owner} Roles | NeoApps')
+        rows.append(dict(user=user,existing=existing,selected=selected,choices=choices,review=tokens[user.id]))
+    return render_template('neoaccounts/scoped_roles.html',scoped_workspace=True,owner=owner,scope=scope,rows=rows,page=page,
+        active=scoped_active() or node is not None,browser_tab_title=f'{owner} Roles | NeoApps')
 
 
+@bp.route("/neoaccounts/<owner>/accounts", methods=["GET", "POST"], endpoint="neoaccounts_application_access")
 @bp.route('/<owner>/accounts',methods=['GET','POST'])
 @login_required
 def scoped_application_access(owner):
     if owner not in {'neogateway','neostaffing'}:abort(404)
     scope=scope_for(owner,application=True);_guard(scope)
+    if request.endpoint == 'auth.neoaccounts_application_access' and not scoped_active():abort(403)
     if request.method=='POST':
         try:
             management.decide_application(request.form.get('user_id',type=int),scope,request.form.get('role',''),request.form.get('outcome',''),request.form.get('review_token',''),request.form.get('reason',''));db.session.commit()
         except (ValueError,SQLAlchemyError) as error:return _error(error)
         flash_form_feedback(f"scoped-app-{request.form.get('user_id', type=int)}", "Application decision saved.")
+        if request.endpoint == 'auth.neoaccounts_application_access':
+            return redirect(request.full_path)
         return redirect(url_for('auth.scoped_application_access', owner=owner, q=request.args.get("q"), page=request.args.get("page")))
-    from app.models import AccountAccessRequest
     rows=[];page=_subjects(scope)
+    attempts = management.pending_attempts(page.items, scope)
+    existing_by_user = management.directory_roles(page.items, scope)
+    tokens = review_tokens(page.items)
     for user in page.items:
-        existing=management.existing_role(user,scope);choices=[]
+        existing=existing_by_user.get(user.id);choices=[]
         for choice in ('watcher','operator','simulator','master'):
             try:management.role_guard(current_user,user,scope,existing,choice)
             except ValueError:continue
             if user.id!=current_user.id:choices.append(choice)
-        rows.append(dict(user=user,existing=existing,choices=choices,review=review_token(user),
-            attempts=AccountAccessRequest.query.filter_by(user_id=user.id,app_code=owner,state='pending').all()))
-    return render_template('auth/accounts/scoped_app_access.html',scoped_workspace=True,owner=owner,scope=scope,rows=rows,page=page,
-        active=scoped_active(),scope_links=scope_links(),browser_tab_title=f'{owner} Access | NeoApps')
+        rows.append(dict(user=user,existing=existing,choices=choices,review=tokens[user.id],
+            attempts=attempts.get(user.id, ())))
+    return render_template('neoaccounts/scoped_app_access.html',scoped_workspace=True,owner=owner,scope=scope,rows=rows,page=page,
+        active=scoped_active(),browser_tab_title=f'{owner} Access | NeoApps')
 
 
 @bp.route('/accounts/security/scoped-cutover',methods=['GET','POST'])
@@ -203,7 +239,7 @@ def scoped_cutover():
         except (ValueError, SQLAlchemyError) as error:
             def retry(message, field):
                 return render_template(
-                    "auth/accounts/scoped_cutover.html", retry_form=True, is_rollback=is_rollback,
+                    "neoaccounts/scoped_cutover.html", retry_form=True, is_rollback=is_rollback,
                     reviewed_token=request.form.get("review_token", ""),
                     confirmation_draft=request.form.get("confirmation", ""),
                     form_error=message, form_field=field,
@@ -212,11 +248,12 @@ def scoped_cutover():
             return _error(error, retry)
         flash_form_feedback("scoped-cutover", "Protected authorization change committed.")
         return redirect(url_for('auth.scoped_cutover'))
-    return render_template('auth/accounts/scoped_cutover.html',plan=review() if state is None else None,state=state,
+    return render_template('neoaccounts/scoped_cutover.html',plan=review() if state is None else None,state=state,
         rollback=rollback_review(),
         browser_tab_title='Scoped Authorization Cutover | NeoApps')
 
 
+@bp.route("/neoaccounts/<owner>/commission-scope", methods=["GET", "POST"], endpoint="neoaccounts_commission")
 @bp.route('/<owner>/commission-scope',methods=['GET','POST'])
 @login_required
 def scoped_commission(owner):
@@ -232,13 +269,18 @@ def scoped_commission(owner):
         except (ValueError, SQLAlchemyError) as error:
             def retry(message, field):
                 return render_template(
-                    "auth/accounts/scoped_commission.html", scoped_workspace=True, owner=owner, scope=scope,
-                    target_user=target, active=True, scope_links=(),
+                    "neoaccounts/scoped_commission.html", scoped_workspace=True, owner=owner, scope=scope,
+                    target_user=target, active=True,
                     review=request.form.get("review_token", ""), form_error=message, form_field=field,
                     reason_draft=request.form.get("reason", ""), confirmation_draft=request.form.get("confirmation", ""),
                 )
             return _error(error, retry)
         flash_form_feedback("scoped-commission", "Scoped Grandmaster commissioned; existing platform role preserved.")
+        if request.endpoint == "auth.neoaccounts_commission":
+            destination = destinations().get(scope.key)
+            if not destination:
+                abort(403)
+            return redirect(destination.url("application_access" if scope.kind == "application" else "roles"))
         return redirect(url_for('auth.scoped_roles',owner=owner))
-    return render_template('auth/accounts/scoped_commission.html',scoped_workspace=True,owner=owner,scope=scope,target_user=target,
-        review=review_token(target),active=scoped_active(),scope_links=scope_links())
+    return render_template('neoaccounts/scoped_commission.html',scoped_workspace=True,owner=owner,scope=scope,target_user=target,
+        review=review_token(target),active=scoped_active(),)

@@ -112,7 +112,7 @@ def accounts_people():
             User.id.in_(vendor_ids), supervisor | legacy_supervisor).all()
         types.update(dict.fromkeys(vendor_ids, "fuel_driver"))
         types.update({row.id: "vendor_supervisor" for row in supervisors})
-    return render_template("auth/accounts/people.html", page=page, people=users, grants=grants,account_types=types,account_type_labels=TYPES,
+    return render_template("neoaccounts/people.html", page=page, people=users, grants=grants,account_types=types,account_type_labels=TYPES,
         search=search, selected_status=state, selected_type=kind, selected_app=app,
         nodes=nodes, gateway=gateway, minimum_roles=MINIMUM_ROLES, selected_node=node,
         minimum_role=minimum_role, matching_roles=matches,
@@ -156,7 +156,7 @@ def accounts_requests():
     if app in codes:
         query = query.filter(source.c.app_code == app)
     page = query.order_by(source.c.created_at.asc(), source.c.user_id.asc(), source.c.reference.asc()).paginate(page=_page(), per_page=25, error_out=False)
-    return render_template("auth/accounts/requests.html", page=page, requests=page.items,
+    return render_template("neoaccounts/requests.html", page=page, requests=page.items,
         selected_status=state, selected_app=app, search=search, pending_counts=pending_counts,
         applications=available_applications(), **_tabs("requests"))
 
@@ -167,7 +167,7 @@ def accounts_security():
     if not platform_grandmaster(current_user):
         abort(403)
     events = AccountSecurityEvent.query.order_by(AccountSecurityEvent.id.desc()).paginate(page=_page(), per_page=25, error_out=False)
-    return render_template("auth/accounts/security.html", page=events, **_tabs("security"))
+    return render_template("neoaccounts/security.html", page=events, **_tabs("security"))
 
 
 def _inherited_app_access(target, code, membership):
@@ -216,7 +216,7 @@ def _profile(user_id, status=200, error=None, *, account_type_feedback=None):
     tab = request.args.get("tab", "identity")
     if tab not in {"identity", "access", "security", "history"}:
         tab = "identity"
-    return render_template("auth/accounts/profile.html", target_user=target, gateway=gateway, membership=membership,
+    return render_template("neoaccounts/profile.html", target_user=target, gateway=gateway, membership=membership,
         node_rows=legacy._node_role_rows(target, membership), app_access_rows=app_rows,
         attempts=attempts, decisions=_decisions(attempts), events=events, profile_tab=tab, review=review_token(target),
         form=legacy._user_edit_form_from_request(target),
@@ -386,7 +386,7 @@ def account_action(user_id, action):
         elif action == "node":
             node = db.get_or_404(NeoNode, request.form.get("node_id", type=int))
             membership = legacy._current_gateway_membership_for_user(target, get_current_gateway())
-            if not legacy._membership_is_approved_active(membership) or not node.is_active:
+            if not legacy._valid_role_subject(target, membership) or not node.is_active:
                 raise ValueError("Active gateway membership and node are required.")
             existing = GatewayNodeRole.query.filter_by(gateway_membership_id=membership.id, node_id=node.id).with_for_update().first()
             role = request.form.get("role", "")
@@ -416,7 +416,7 @@ def account_action(user_id, action):
         if g.get("contextual_form_key"):
             return contextual_form_error(error, str(error) if isinstance(error, ValueError) else "Nothing was saved. Please retry.", code)
         # Do not replace a stale review token with an actionable fresh one while retaining stale input.
-        return render_template("auth/accounts/conflict.html", target_user=target,
+        return render_template("neoaccounts/conflict.html", target_user=target,
             error=str(error) if isinstance(error, ValueError) else "Nothing was saved. Please retry.",
             draft={key: value for key, value in request.form.items() if key not in {"csrf_token", "review_token"} and "password" not in key.lower()},
             **_tabs("people")), code
@@ -433,7 +433,7 @@ def my_account():
     apps = [] if restricted else available_applications()
     accesses = {a.app_code: a for a in PortalAppAccess.query.filter_by(user_id=current_user.id).all()} if not restricted else {}
     attempts = AccountAccessRequest.query.filter_by(user_id=current_user.id).order_by(AccountAccessRequest.id.desc()).limit(40).all() if not restricted else []
-    return render_template("auth/accounts/my_account.html", applications=apps, accesses=accesses, attempts=attempts,
+    return render_template("neoaccounts/my_account.html", applications=apps, accesses=accesses, attempts=attempts,
         browser_tab_title="My Account | NeoApps",
         decisions=_decisions(attempts), authorized=authorized_applications(current_user), preference=preference(current_user), restricted=restricted,
         review=None if restricted else review_token(current_user), request_key=str(uuid4()),
@@ -457,7 +457,7 @@ def my_account_request():
         if g.get("contextual_form_key"):
             return contextual_form_error(error, str(error) if isinstance(error, ValueError) else "Request could not be saved. Try again.",
                                          409 if isinstance(error, AccountConflict) else 400)
-        return render_template("auth/accounts/conflict.html", target_user=None,
+        return render_template("neoaccounts/conflict.html", target_user=None,
             error=str(error) if isinstance(error, ValueError) else "Request could not be saved. Try again.",
             draft={"reason": request.form.get("reason", "")}, **_tabs("")), 409 if isinstance(error, AccountConflict) else 400
     flash_form_feedback(f"account-request-{request.form.get('app_code')}", "Application access requested. Your previous decisions remain in history.")
@@ -478,6 +478,6 @@ def my_account_preferences():
         status = 409 if isinstance(error, AccountConflict) else 400
         if g.get("contextual_form_key"):
             return contextual_form_error(error, message, status)
-        return render_template("auth/accounts/conflict.html", target_user=None, error=message, draft={}, **_tabs("")), status
+        return render_template("neoaccounts/conflict.html", target_user=None, error=message, draft={}, **_tabs("")), status
     flash_form_feedback("account-preferences", "Preferences saved.")
     return redirect(url_for("auth.my_account", _anchor="preferences"))

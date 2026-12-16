@@ -1,0 +1,15 @@
+{% from "_sidebar_navigation.html" import collapse %}
+{% from "neoaccounts/_shell_links.html" import links with context %}
+<header class="aa-app-header">
+    <a href="{{ url_for('neoaccounts.home') }}" class="aa-app-brand" aria-label="NeoAccounts">{{ neo_brand('Accounts', 'apps') }}</a>
+    <select data-account-scope aria-label="Administration scope">
+    {% for item in accounts_shell.scopes %}
+        <option value="{{ item.url() }}" {% if item == accounts_shell.selected %}selected{% endif %}>{{ item.label }}</option>
+    {% endfor %}
+    </select>
+    {% include "_header_controls.html" %}
+</header>
+<aside class="aa-sidebar" aria-label="NeoAccounts navigation" data-operational-sidebar>
+    {{ collapse("NeoAccounts") }}
+    <nav class="operational-sidebar-primary" aria-label="NeoAccounts screens">{{ links(true) }}</nav>
+</aside>
