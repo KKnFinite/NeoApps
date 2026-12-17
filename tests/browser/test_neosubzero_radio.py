@@ -24,6 +24,7 @@ class RadioBrowserTest(unittest.TestCase):
             with case.app.app_context():
                 operation=db.session.get(SortDateOperation,case.operation_id)
                 save_live_screen_refresh_override(operation.gateway, OUTBOUND_REFRESH_KEY, "5")
+                save_live_screen_refresh_override(operation.gateway, "neosubzero.ucc_tv", "5")
                 fixture=fixtures.NeoSubZeroUccTest();fixture.operation=operation
                 gone=fixture._departure('UPS-GONE','N-GONE','DEN',1);gone_id=gone.id
                 gone.actual_block_out_datetime_utc=datetime.utcnow()
@@ -44,6 +45,12 @@ class RadioBrowserTest(unittest.TestCase):
                 p=context.new_page();p.on('pageerror',lambda e:errors.append(str(e)));return p
             desktop=page();case.login(desktop);case.ready(desktop,'/neosubzero/ucc')
             phone=page();phone.set_viewport_size({'width':390,'height':844});case.ready(phone,'/neosubzero/ucc?view=ramp&ramp=Alpha')
+            tv = page()
+            tv.add_init_script("localStorage.setItem('neoapps.neosubzero.ucc.tv-mode', '1')")
+            case.ready(tv, '/neosubzero/ucc')
+            wall = tv.locator('.ucc-tv-wallboard')
+            expect(wall).to_be_visible()
+            tv_pad = wall.locator('.ucc-tv-pad')
             dispatch = page()
             ops.OperationsBrowserTest.ready(case, dispatch, f'/neosubzero/coordinator?ramp=Alpha&mission={case.missions[0]}')
             self.assertEqual(dispatch.url, f'{case.origin}/neosubzero/operations?mode=outbound&ramp=Alpha&mission={case.missions[0]}')
@@ -97,6 +104,8 @@ class RadioBrowserTest(unittest.TestCase):
                 f"{readback}. Your start time is {start} local. "
                 "You're clear to follow our marshaller. Rockford De-ice.")
             expect(script.locator('strong')).to_have_text([fluid, start])
+            expect(script).to_have_css('font-weight', '400')
+            expect(script.locator('strong').first).to_have_css('font-weight', '600')
             expect(detail.locator('button[value="radio_complete"]')).to_be_visible()
             expect(detail.locator('button[value="undo_clear"]')).to_be_hidden()
             expect(detail.locator('.ops-inline-notes')).to_be_hidden()
@@ -126,6 +135,9 @@ class RadioBrowserTest(unittest.TestCase):
                 else:
                     self.assertEqual(pad.locator('.state-radio-pending .ucc-plane-icon').evaluate('e=>getComputedStyle(e).color'),'rgb(240, 45, 159)')
                 p.screenshot(path=str(EVIDENCE/f'{engine}-ducc-{p.viewport_size["width"]}-pending.png'))
+            pending = tv_pad.locator(f'.state-radio-pending[data-ucc-projected-aircraft="{case.missions[0]}"]')
+            expect(pending).to_be_visible(timeout=10000)
+            self.assertEqual(pending.locator('.ucc-tv-plane-icon').evaluate('e=>getComputedStyle(e).backgroundColor'), 'rgb(240, 45, 159)')
             board=page();ops.OperationsBrowserTest.ready(case,board,'/neosubzero/operations?mode=outbound')
             for width in (320,375,390,430,1366,1920):
                 board.set_viewport_size({'width':width,'height':900})
@@ -182,12 +194,20 @@ class RadioBrowserTest(unittest.TestCase):
                 source=db.session.get(SortDateMission,case.missions[0])
                 source.assigned_tail_number=old_tail;source.actual_block_out_datetime_utc=old_block_out;db.session.commit()
             expect(phone.locator('[data-ucc-ramp="Alpha"] [data-ucc-deice-pad] [data-ucc-aircraft]')).to_have_attribute('data-ucc-aircraft',str(case.missions[0]),timeout=10000)
+            # A sleeping TV must recover the committed change without a reload.
+            expect(pending).to_be_visible(timeout=10000)
+            tv.evaluate("document.dispatchEvent(new Event('freeze'))")
             ops.OperationsBrowserTest.submit(case, dispatch, detail.locator('button[value="radio_complete"]'))
+            expect(pending).to_be_visible()
+            tv.evaluate("document.dispatchEvent(new Event('resume'))")
             for p in (desktop,phone):
                 pad=p.locator('[data-ucc-ramp="Alpha"] [data-ucc-deice-pad] [data-ucc-aircraft]')
                 expect(pad).to_have_attribute('data-ucc-aircraft',str(case.missions[1]),timeout=10000)
                 expect(p.locator('[data-ucc-ramp="Alpha"] [data-ucc-queue-position="1"] [data-ucc-aircraft]')).to_have_attribute('data-ucc-aircraft',str(case.missions[2]))
             expect(board.locator(f'[data-ops-row][data-mission-id="{case.missions[0]}"]')).to_have_attribute('data-status','gone',timeout=10000)
+            expect(tv_pad.locator(f'[data-ucc-projected-aircraft="{case.missions[1]}"]')).to_be_visible(timeout=10000)
+            expect(wall.locator(f'[data-ucc-projected-aircraft="{case.missions[0]}"]')).to_have_count(0)
+            expect(wall.locator(f'[data-ucc-projected-aircraft="radio-{event_id}"]')).to_have_count(0)
             states = board.locator('[data-ops-row][data-ramp="Alpha"]:visible').evaluate_all('rows => rows.map(row => row.dataset.status)')
             self.assertEqual(states[states.index('gone'):], ['gone'] * states.count('gone'))
             expect(treatment(form, 'pass1_start')).to_have_value('22:16')

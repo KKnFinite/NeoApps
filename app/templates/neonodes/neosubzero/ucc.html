@@ -45,6 +45,8 @@
                 <div><dt>{{ label }}</dt><dd><span data-observation-value>{{ value(observed[field]) }}</span></dd></div>
                 {% endfor %}
                 <div data-metric="wind"><dt>Wind</dt><dd>{{ wind(observed.wind_parts) }}</dd></div>
+                <div data-metric="sky"><dt>Sky Conditions</dt><dd><span data-observation-value>{{ value(observed.sky_conditions) }}</span></dd></div>
+                <div data-metric="ceiling"><dt>Ceiling</dt><dd><span data-observation-value>{{ value(observed.ceiling) }}</span></dd></div>
                 <div data-metric="metar-precip"><dt>METAR Precip.</dt><dd><span data-observation-value>{{ value(observed.metar_precip) }}</span></dd></div>
                 <div class="is-human-precip"><dt aria-label="Active Precipitation, human entered" title="Human entered">Active Precip.</dt><dd>{{ value(application_context.active_precipitation) }}</dd></div>
             </dl>
@@ -116,6 +118,6 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/observed_weather.css', v='weather-117') }}">
 <script defer src="{{ url_for('static', filename='js/observed_weather.js', v='weather-153', visibility='293') }}"></script>
 <script src="{{ url_for('static', filename='js/neosubzero_ucc.js', v=STATIC_ASSET_VERSION, ucc='ducc-229-230', visibility='293') }}" defer></script>
-<script src="{{ url_for('static', filename='js/neosubzero_board_view.js', v='ducc-229-230', visibility='293') }}" defer></script>
+<script src="{{ url_for('static', filename='js/neosubzero_board_view.js', v='tv-325', visibility='293') }}" defer></script>
 {% endif %}
 {% endblock %}

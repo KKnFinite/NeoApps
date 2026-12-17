@@ -89,6 +89,19 @@ class NeoSubZeroWeatherTest(unittest.TestCase):
                            rawOb=f"METAR KRFD 020354Z 27018G28KT {weather}")
                 self.assertEqual(parse_aviation_weather_metar([row])["metar_precip"], expected)
 
+    def test_observed_sky_and_ceiling(self):
+        for raw, sky, ceiling in (
+            ("FEW022 SCT080 OVC095", "Overcast", "9,500 ft"),
+            ("-SN BKN006 OVC012", "Overcast", "600 ft"),
+            ("SCT020 RMK BKN002", "Scattered", "None reported"),
+            ("VV003", "Obscured", "300 ft"),
+            ("VV///", "Obscured", "Unavailable"),
+            ("CLR", "Clear", "None reported"),
+            ("", "Unavailable", "Unavailable"),
+        ):
+            current = parse_aviation_weather_metar([{"rawOb": "METAR KRFD " + raw}])
+            self.assertEqual((current["sky_conditions"], current["ceiling"]), (sky, ceiling))
+
     def test_aviation_weather_metar_parsing(self):
         current = parse_aviation_weather_metar(
             [
@@ -120,6 +133,8 @@ class NeoSubZeroWeatherTest(unittest.TestCase):
         self.assertEqual(current["visibility"], "10+ SM")
         self.assertEqual(current["conditions"], "-SN")
         self.assertEqual(current["sky"], "BKN 1,800 · OVC 3,500")
+        self.assertEqual(current["sky_conditions"], "Overcast")
+        self.assertEqual(current["ceiling"], "1,800 ft")
         self.assertEqual(current_weather_theme(current), "snow")
 
     def test_retired_heuristic_never_claims_a_model_prediction(self):

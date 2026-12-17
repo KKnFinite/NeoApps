@@ -948,7 +948,10 @@
     display:block; margin-block:.55em;
 }
 .neosubzero-operations .ops-readback [data-radio-script] :is(strong,b) {
-    font:inherit; font-weight:600; color:#ffaddc;
+    font:inherit; color:#ffaddc;
+}
+@layer neo-type {
+    .neosubzero-operations .ops-readback [data-radio-script] :is(strong,b) { font-weight:600 !important; }
 }
 .neosubzero-operations .ops-readback form,
 .neosubzero-operations .ops-readback button[value="radio_complete"] { width:100%; }
