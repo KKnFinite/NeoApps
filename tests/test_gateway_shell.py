@@ -78,7 +78,7 @@ class GatewayShellTest(unittest.TestCase):
         state = {"operations": [operation]}
         node_access = node_access or (lambda _user, _gateway, _node: True)
         with patch("app.neomotherbrain.routes._current_sort_state", return_value=state), patch(
-            "app.neomotherbrain.routes.user_can_access_node", side_effect=node_access
+            "app.neomotherbrain.routes.user_can_access_node", side_effect=lambda u, g, n, **kw: node_access(u, g, n)
         ):
             return self.client.get(f"/rfd?operation_id={operation.id}")
 
@@ -106,7 +106,7 @@ class GatewayShellTest(unittest.TestCase):
         self.assertIn(b"Load Planning Ops", response.data)
         self.assertIn(b"Deice Ops \xc2\xb7 FROST", response.data)
         self.assertIn(b"Ramp Ops", response.data)
-        self.assertIn(b"Coming Soon", response.data)
+        self.assertIn(b'href="/neoreptile"', response.data)
         self.assertNotIn(b">Available<", response.data)
         self.assertIn(b"js/mobile_drawer.js", response.data)
         self.assertIn(b'images/optimized/hero_gateway.webp', response.data)
@@ -174,13 +174,13 @@ class GatewayShellTest(unittest.TestCase):
 
         response = self._hub_with_operation(
             operation,
-            node_access=lambda _user, _gateway, node: node != "sektor",
+            node_access=lambda _user, _gateway, node: node not in ("sektor", "reptile"),
         )
 
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"gateway-node-sektor gateway-node-disabled", response.data)
         self.assertIn(b"No Access", response.data)
-        self.assertIn(b"gateway-node-reptile gateway-node-coming-soon", response.data)
+        self.assertIn(b"gateway-node-reptile gateway-node-disabled", response.data)
         self.assertNotIn(f'href="/neosektor?operation_id={operation.id}"'.encode(), response.data)
 
     def test_gateway_shell_does_not_change_portal_or_staffing_shells(self):

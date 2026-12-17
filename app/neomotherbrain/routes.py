@@ -422,7 +422,7 @@ def rfd_hub():
     prime_user_node_roles_for_request(
         current_user,
         gateway.code,
-        ("motherbrain", "sektor", "ermac", "scorpion", "rain"),
+        ("motherbrain", "sektor", "ermac", "scorpion", "rain", "reptile"),
     )
 
     current_state = _current_sort_state(gateway)
@@ -451,6 +451,7 @@ def rfd_hub():
         can_launch_sektor=user_can_access_node(current_user, gateway.code, "sektor"),
         can_launch_ermac=user_can_access_node(current_user, gateway.code, "ermac"),
         can_launch_scorpion=user_can_access_node(current_user, gateway.code, "scorpion"),
+        can_launch_reptile=user_can_access_node(current_user, gateway.code, "reptile", minimum_role="operator"),
         can_launch_rain=user_can_access_node(current_user, gateway.code, "rain"),
         can_launch_subzero=user_can_access_node(current_user, gateway.code, "subzero"),
     )
@@ -543,12 +544,40 @@ def system_settings():
         INTEGRATIONS_EDIT_PERMISSION
     )
 
+    from app.models import Gateway, RampEdit, RampState
+    from app.neonodes.neoreptile.services import LEADS, digest
+    ramp_view = user_can(SORT_TIMELINE_VIEW_PERMISSION)
+    ramp_edit = ramp_view and user_can(SORT_TIMELINE_EDIT_PERMISSION)
+    saving_leads = request.method == 'POST' and request.form.get('action') == 'ramp_leads'
+    if saving_leads:
+        if not ramp_edit:
+            abort(403)
+        Gateway.query.filter_by(id=gateway.id).with_for_update().one()
+    record = db.session.get(RampState, (gateway.id, 'node')) if ramp_view else None
+    leads = {**LEADS, **(record.data.get('leads', {}) if record else {})}
+    if saving_leads:
+        if request.form.get('version') != digest(leads):
+            abort(409)
+        for model in LEADS:
+            v = request.form.get('lead_'+model,'')
+            if not re.fullmatch('[0-9]{1,3}',v):
+                abort(400)
+            leads[model] = int(v)
+        if not record:
+            record = RampState(gateway_id=gateway.id, scope='node', data={})
+            db.session.add(record)
+        record.data = {**record.data, 'leads':leads}
+        db.session.add(RampEdit(gateway_id=gateway.id,actor=current_user.id,
+                                change={'field':'leads','value':leads}))
+        db.session.commit()
+        return redirect(url_for('neomotherbrain.system_settings'))
     if request.method == "POST":
         return _handle_integration_settings(gateway, can_edit)
     return render_template(
         "neomotherbrain/system_settings_dashboard.html",
         gateway=gateway,
         can_edit_system_settings=can_edit,
+        ramp_leads=leads if ramp_view else {}, ramp_edit=ramp_edit, ramp_version=digest(leads),
     )
 
 

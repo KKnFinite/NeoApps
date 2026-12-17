@@ -325,7 +325,7 @@ def register_template_helpers(app):
                 "node_code": "reptile",
                 "node_word": "Reptile",
                 "endpoint": "neoreptile.index",
-                "minimum_role": "watcher",
+                "minimum_role": "operator",
                 "path_prefixes": ("/neoreptile",),
                 "icon_src": "images/logos/newlogo_reptile_small.png",
             },
@@ -681,6 +681,7 @@ def _is_operational_gateway_path(path):
         "/neoermac",
         "/neosektor",
         "/neoscorpion",
+        "/neoreptile",
         "/nodes",
     )
     return any(path == prefix or path.startswith(f"{prefix}/") for prefix in prefixes)
@@ -1013,8 +1014,8 @@ def _pwa_manifest_definitions():
         "reptile": {
             "name": "NeoReptile",
             "short_name": "NeoReptile",
-            "description": "NeoReptile placeholder.",
-            "start_url": "/nodes/",
+            "description": "Ramp crew assignments.",
+            "start_url": "/neoreptile",
             "theme_color": "#70e13b",
             "icon_folder": "reptile",
         },
@@ -1115,6 +1116,8 @@ def register_blueprints(app):
     app.register_blueprint(neonodes_bp, url_prefix="/nodes")
     app.register_blueprint(neoermac_bp, url_prefix="/neoermac")
     app.register_blueprint(neoraiden_bp, url_prefix="/neoraiden")
+    from app.neonodes.neoreptile import bp as reptile_bp
+    app.register_blueprint(reptile_bp, url_prefix="/neoreptile")
     app.register_blueprint(neorain_bp, url_prefix="/neorain")
     app.register_blueprint(subzero_blueprint(), url_prefix="/neosubzero")
     app.register_blueprint(neosektor_bp, url_prefix="/neosektor")
