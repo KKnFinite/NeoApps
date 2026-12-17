@@ -345,7 +345,8 @@ def apply(b, page, change):
             require(not value or (len(value) == len(actual) and set(value) == set(actual)))
             b.local.setdefault("orders", {})[key] = value
         else:
-            r = next((r for r in b.rows if r["id"] == change.get("mission")), None)
+            require(type(change.get("mission")) is int, "Choose a mission.")
+            r = next((r for r in b.rows if r["id"] == change["mission"]), None)
             if not r and page == "mine":
                 abort(403)
             require(r, "Refresh this Sort.")

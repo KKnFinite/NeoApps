@@ -103,27 +103,30 @@ def stamp(value):
 
 
 class Board:
-    def __init__(self, gateway, op, user, editor, *, lock=False, personal=False):
+    def __init__(self, gateway, op, user, editor, *, lock=False, page='sim'):
         self.gateway, self.op, self.user, self.editor = gateway, op, user, editor
         self.masters = {}
         self.scope = "sort:" + str(op.id if op else 0)
         self.pref = "user:" + str(user.id)
+        settings = page == "settings"
+        scopes = ["node"] if settings else ["node", self.scope, self.pref]
         self.records = {
             r.scope: r
             for r in RampState.query.filter(
-                RampState.gateway_id == gateway.id, RampState.scope.in_(["node", self.scope, self.pref])
+                RampState.gateway_id == gateway.id, RampState.scope.in_(scopes)
             )
         }
         self.node, self.local, self.prefs = [
             deepcopy(self.records[k].data) if k in self.records else {}
             for k in ("node", self.scope, self.pref)
         ]
-        person = linked_person(user)
+        personal = page == "mine"
+        person = linked_person(user) if personal else None
         self.me = "p" + str(person.id) if person else ""
         self.links = {**self.node.get("links", {}), **self.local.get("links", {})}
         self.reverse = {v: k for k, v in self.links.items()}
         self.crew, self.missions, self.rows = {}, {}, []
-        if personal and self.me not in self.links:
+        if settings or (personal and self.me not in self.links):
             return
         if not personal:
             self.add_people(people())
@@ -295,6 +298,7 @@ class Board:
             master.gateway_id not in (None, self.gateway.id)
             or master.gateway_code != self.gateway.code
             or master.sort_name != self.op.sort_name
+            or master.mission_type != m.mission_type
         ):
             master = None
         model = aircraft_family(
@@ -397,10 +401,21 @@ class Board:
         rows = self.rows
         orders = self.local.get("orders", {})
         if page == "mine":
-            rows = [r for r in rows if self.me and self.me in r["slots"].values()]
+            rows = []
+            for row in self.rows:
+                if not self.me or self.me not in row["slots"].values():
+                    continue
+                # A peer's report time is not part of a rolling assignment.
+                personal = dict(row)
+                personal.pop("default", None)
+                if row["slots"].get(TOP) != self.me:
+                    personal.pop("report", None)
+                    personal["fields"] = {k: v for k, v in row["fields"].items() if k != "report"}
+                rows.append(personal)
             ids = {key for r in rows for key in r["slots"].values()}
             roster = {k: v for k, v in roster.items() if k in ids}
-            orders = {self.me: orders.get(self.me, [])}
+            owned = {f"{r['id']}:{s}" for r in rows for s, k in r["slots"].items() if k == self.me}
+            orders = {self.me: [k for k in orders.get(self.me, []) if k in owned]}
         reports = []
         if page == "settings":
             self.masters = {

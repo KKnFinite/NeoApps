@@ -49,7 +49,7 @@ def context(page, write=False):
         now = datetime.now(timezone.utc).timestamp() * 1000
         if not any(start <= now < end for start, end in windows):
             abort(409)
-    return Board(g, op, current_user, edit, lock=write, personal=page == "mine"), windows
+    return Board(g, op, current_user, edit, lock=write, page=page), windows
 
 
 def snapshot(page, html=False):

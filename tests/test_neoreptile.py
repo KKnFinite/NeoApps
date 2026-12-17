@@ -114,6 +114,26 @@ class RampTests(unittest.TestCase):
         self.assertEqual(response.status_code, status, response.data[:180])
         return (response.get_json(silent=True) or {}).get("data", {})
 
+    def test_settings_skip_operational_rows_and_do_not_conflict_with_live_edits(self):
+        with patch("app.neonodes.neoreptile.services.Board.load_missions", side_effect=AssertionError):
+            config = self.get("settings")
+            self.assertFalse(config["data"]["rows"])
+            self.assertFalse(config["data"]["crew"])
+        self.edit("slot", "p1", section="topside")
+        self.edit("travel", "8", page="settings", version=config["version"])
+
+    def test_personal_report_requires_topside_and_exact_mission_id(self):
+        self.edit("slot", "p1", 4, "front_p")
+        self.edit("slot", "p2", 4, "topside")
+        self.edit("report", "21:23", 4)
+        row = self.get("mine")["data"]["rows"][0]
+        self.assertNotIn("report", row)
+        self.assertNotIn("report", row["fields"])
+        self.assertNotIn("default", row)
+        self.edit("slot", "p1", 4, "topside")
+        self.assertEqual(self.get("mine")["data"]["rows"][0]["report"], "21:23")
+        self.edit("slot", "p1", True, "topside", status=400)
+
     def test_roster(self):
         self.edit("nick", "Ace", page="crews", key="p1")
         self.edit("nick", "ACE", page="crews", key="p2", status=400)
