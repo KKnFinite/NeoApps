@@ -150,3 +150,41 @@ body.gateway-shell-page .neo-responsive-gateway-header {
     .reactor-copy small { font-size:min(1.2cqw,3.6cqh); }
     .reactor-name { font-size:min(1.75cqw,5.4cqh); }
 }
+
+/* Give the size-contained scene a definite viewport height even in standalone
+   Safari. Neither the cards nor their type can establish its intrinsic height. */
+@media (max-width:900px) {
+    body.gateway-shell-page .gateway-reactor {
+        --space:calc(56px + var(--neo-safe-top, 0px) + var(--neo-dock-clearance, 74px));
+        flex:0 0 auto;
+        height:calc(100vh - var(--space));
+        height:calc(100dvh - var(--space));
+        min-height:140px;
+    }
+    body.gateway-shell-page .gateway-hub-sort-status {
+        margin:0; text-align:center; font:12px/20px system-ui;
+    }
+    body.gateway-shell-page .gateway-hub-sort-status + .gateway-reactor {
+        height:calc(100dvh - var(--space) - 20px);
+    }
+    body.gateway-shell-page .neo-responsive-gateway-header {
+        --control-size:clamp(34px,10vw,42px);
+        display:grid; grid-template-columns:minmax(0,1fr) max-content;
+        column-gap:6px; height:56px;
+    }
+    .gateway-shell-page .reactor-controls {
+        grid-template-columns:minmax(0,1fr) minmax(0,1.45fr) var(--control-size);
+        width:100%;
+    }
+    .gateway-shell-page .reactor-controls button,
+    .gateway-shell-page .neo-responsive-gateway-header .neo-header-controls > details,
+    .gateway-shell-page .neo-responsive-gateway-header .neo-header-controls > details > summary {
+        box-sizing:border-box; width:var(--control-size); min-width:0; max-width:var(--control-size);
+        height:42px; min-height:0; flex:0 0 var(--control-size); padding:0; margin:0;
+    }
+    .gateway-shell-page .neo-responsive-gateway-header .neo-header-controls {
+        display:grid; grid-auto-flow:column; grid-auto-columns:var(--control-size);
+        gap:4px; margin:0; width:max-content;
+    }
+    .gateway-shell-page .gateway-mobile-header .motherbrain-alert-count { right:0; bottom:0; }
+}
