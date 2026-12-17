@@ -266,6 +266,9 @@
                 {% endif %}
                 {% if not direct_entry and row.assignment and (not row.administratively_complete or row.is_off) %}
                 <div class="scorpion-fueler-finish">
+                {% if not row.tank_rows and row.assignment.assigned_truck_id and (row.off_ready or row.is_off) and (row.assignment.current_cycle_type or 'fuel') == 'fuel' %}
+                <small>TRUCK OFF records physical release only. Contact Dispatch for tank configuration before final verification.</small>
+                {% endif %}
                 {% if row.is_off %}<strong>TRUCK OFF {{ row.off_time }} · CONFIRMED</strong>{% elif can_edit %}
                 <form method="post" action="{{ fuel_off_url }}" class="neoscorpion-fueler-off-form">{{ csrf_field() }}<input type="hidden" name="expected" value='{{ row.edit_baseline|tojson }}'><input type="hidden" name="assignment_id" value="{{ row.assignment.id }}"><button class="action-button" type="submit" {% if not row.off_ready %}disabled aria-disabled="true" title="{{ row.off_reason }}"{% endif %}>TRUCK OFF</button>{% if not row.off_ready %}<small>{{ row.off_reason }}</small>{% endif %}</form>
                 {% endif %}
