@@ -142,11 +142,14 @@
         if (groups) groups.dataset.mobileView = mobileView;
         const anchors = [];
         const top = window.visualViewport?.offsetTop || 0;
-        // A flight visible below the summary must not pull the reader
-        // away from the weather, counts or controls when it changes rank.
-        const inList = one(".rd-mobile-views")?.getBoundingClientRect().bottom <= top;
+        // A short list can reach its scroll limit with the tabs still visible.
+        // Preserve nearby rows when the list occupies most of the viewport,
+        // but don't follow a flight across the board while reading the summary.
+        const height = window.visualViewport?.height || window.innerHeight;
+        const tabsBottom = one(".rd-mobile-views")?.getBoundingClientRect().bottom;
+        const inList = tabsBottom <= top + height / 3;
         if (inList && !touching && performance.now() >= touchScrollUntil && window.scrollY > 0) {
-            const bottom = top + (window.visualViewport?.height || window.innerHeight);
+            const bottom = top + height;
             for (const row of board.querySelectorAll(".rd-mission")) {
                 const rect = row.getBoundingClientRect();
                 if (rect.height && rect.bottom > top && rect.top < bottom) anchors.push([row, rect.top]);
@@ -158,8 +161,10 @@
         // Skip removed flights and never reposition an active touch gesture.
         const anchor = anchors.find(([row]) => row.isConnected && row.getClientRects().length);
         if (anchor) {
-            const [row, top] = anchor;
-            const delta = row.getBoundingClientRect().top - top;
+            const [row, previousTop] = anchor;
+            const rect = row.getBoundingClientRect();
+            const delta = rect.top - previousTop;
+            if (tabsBottom > top && Math.abs(delta) > rect.height + 1) return;
             if (Math.abs(delta) > 1) window.scrollBy(0, delta);
         }
     }

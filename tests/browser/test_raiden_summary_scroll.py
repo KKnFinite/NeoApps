@@ -41,6 +41,19 @@ class TestRaidenSummaryScroll(unittest.TestCase):
                     page.evaluate("moveFirst()")
                     self.assertEqual(page.evaluate("window.scrollY"), 180)
                     self.assertEqual(page.locator("td").first.inner_text(), "Flight 1")
+                    # When most of the screen is flights, a one-row insertion
+                    # must not displace the first flight even with tabs in view.
+                    page.evaluate("window.scrollTo(0, 400)")
+                    first = page.locator("td").first.element_handle()
+                    before = first.bounding_box()["y"]
+                    page.evaluate("""() => {
+                        const root = document.querySelector('[data-raiden]');
+                        const copy = root.querySelector('[data-board]').cloneNode(true);
+                        const body = copy.querySelector('tbody');
+                        body.prepend(body.lastElementChild);
+                        root.dispatchEvent(new CustomEvent('raiden:updated',{detail:copy.innerHTML}));
+                    }""")
+                    self.assertAlmostEqual(first.bounding_box()["y"], before, delta=1)
                     page.evaluate("""() => {
                         window.scrollTo(0, 840);
                         document.dispatchEvent(Object.assign(new Event('touchend'), {touches:[]}));
