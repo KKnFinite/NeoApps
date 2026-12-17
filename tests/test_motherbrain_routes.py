@@ -2527,6 +2527,41 @@ class MotherBrainRoutesTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertLess(html.index("DEP2334"), html.index("DEP0043"))
 
+    def test_revised_eta_reorders_board_and_planning_among_scheduled_arrivals(self):
+        operation = self._operation(sort_date=date(2026, 12, 7))
+        revised = self._mission(
+            operation, "arrival", "UPS1387", origin="MEM", assigned_tail_number="N468UP",
+            arrival_status="en_route", eta_source="alp",
+            planned_datetime_local=datetime(2026, 12, 8, 0, 11),
+            planned_datetime_utc=datetime(2026, 12, 8, 6, 11),
+            eta_datetime_utc=datetime(2026, 12, 8, 5, 52),
+        )
+        db.session.add_all([operation, revised])
+        for flight, hour, minute in (("EARLY", 23, 57), ("CENTRE", 0, 22), ("LATER", 1, 5)):
+            local = datetime(2026, 12, 7 if hour == 23 else 8, hour, minute)
+            db.session.add(self._mission(
+                operation, "arrival", flight, planned_datetime_local=local,
+                planned_datetime_utc=local + timedelta(hours=6),
+            ))
+        db.session.commit()
+
+        def check_order(order, clock, delta):
+            for path in ("arrivals", "alp/arrival"):
+                with self.subTest(path=path, clock=clock):
+                    response = self.client.get(f"/motherbrain/operations/{operation.id}/{path}")
+                    self.assertEqual(response.status_code, 200)
+                    html = response.get_data(as_text=True)
+                    self.assertIn(clock, html)
+                    if path == "arrivals":
+                        self.assertIn(delta, html)
+                    positions = [html.index(">" + flight + "<") for flight in order]
+                    self.assertEqual(positions, sorted(positions))
+
+        check_order(["UPS1387", "EARLY", "CENTRE", "LATER"], "23:52", "-19")
+        revised.eta_datetime_utc = datetime(2026, 12, 8, 6, 43)
+        db.session.commit()
+        check_order(["EARLY", "CENTRE", "UPS1387", "LATER"], "00:43", "+32")
+
     def test_arrival_board_night_sort_orders_late_night_before_after_midnight(self):
         operation = self._operation(sort_name="night")
         db.session.add(operation)
