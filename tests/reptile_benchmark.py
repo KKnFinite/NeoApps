@@ -1,6 +1,7 @@
 """Run with python -m tests.reptile_benchmark on an empty loopback test database."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime
 from os import environ
 from threading import Barrier
@@ -118,6 +119,44 @@ async def browser_wave(t, clients, oid, statements, windows):
     server.shutdown()
 
 
+@contextmanager
+def measure_loopback(url):
+    """Count TCP payloads on disposable PostgreSQL without saving packet contents."""
+    import socket
+    from select import select
+    from socketserver import BaseRequestHandler, ThreadingTCPServer
+    from threading import Lock, Thread
+
+    totals = [0, 0]
+    lock = Lock()
+
+    class Relay(BaseRequestHandler):
+        def handle(self):
+            with socket.create_connection(("127.0.0.1", url.port or 5432)) as server:
+                peers = [self.request, server]
+                for peer in peers:
+                    peer.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                while True:
+                    for source in select(peers, [], [])[0]:
+                        data = source.recv(65536)
+                        if not data:
+                            return
+                        side = peers.index(source)
+                        with lock:
+                            totals[side] += len(data)
+                        peers[1 - side].sendall(data)
+
+    with ThreadingTCPServer(("127.0.0.1", 0), Relay) as proxy:
+        proxy.daemon_threads = True
+        thread = Thread(target=proxy.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield url.set(port=proxy.server_address[1]), totals
+        finally:
+            proxy.shutdown()
+            thread.join()
+
+
 def run():
     url = make_url(environ["NEOSTAFFING_TEST_POSTGRES_URL"])
     if (
@@ -128,6 +167,11 @@ def run():
         or inspect(create_engine(url)).get_table_names()
     ):
         raise RuntimeError("Use an empty loopback neostaffing_test_reptile database.")
+    with measure_loopback(url) as (measured, totals):
+        run_fixture(measured, totals)
+
+
+def run_fixture(url, totals):
     create = fixtures.create_app
 
     def create_test(config):
@@ -187,6 +231,7 @@ def run():
     path = "/neoreptile/state/mine"
 
     def wave(title, versions=None, expected=200):
+        totals[:] = [0, 0]
         barrier = Barrier(50)
         statements.clear()
 
@@ -220,6 +265,12 @@ def run():
             sum(statements),
             "HTTP body B",
             sum(r[1] for r in results),
+            "PG sent/received B",
+            *totals,
+            "p50 ms",
+            sorted(results)[24][0],
+            "max ms",
+            max(results)[0],
             "p95 ms",
             sorted(results)[47][0],
             flush=True,
@@ -304,6 +355,7 @@ def run():
         windows.return_value = []
         assert clients[0].get(path, headers={"X-Reptile-Live": "1"}).status_code == 409
         print("revocation, two sessions and physical close passed")
+    engine.dispose()
 
 
 if __name__ == "__main__":

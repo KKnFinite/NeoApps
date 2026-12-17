@@ -46,6 +46,22 @@ All 50 Chromium tabs displayed the new window within 1,289 ms of simulated resum
 
 All 25 focused unit tests passed across Reptile, Gateway shell and request policy. The permission source contract passed. In broader regression tests the navigation suite reported 21 assertion failures and two errors, all reproduced on the main baseline `8c79a85f`. That baseline also had two older launcher failures. The Sort, authorization, shell and Rain group passed 76 of 77 tests. The remaining heartbeat text assertion also failed on the baseline. These shared test discrepancies remain open. Recheck the protected workflow on the latest commit before release. No production or hosted data was used.
 
+## Integrated review of the simulator branch
+
+This follow-up started from draft 4796dca7. It retains the existing shared shell, authority services, exact mission and Sort checks and the visibility-managed 30-second refresh. The crew picker searches locally on touch and keyboard and disambiguates duplicate initials. Settings skips the mission projection and mission locks. My Assignments omits peers' report times. An arrival's ETA slipping past its departure no longer blanks the scheduled destination. Repeating the same assignment preserves its timestamp and manual position. Carry-forward read the three-departure fixture with two crew queries, including the previous Sort.
+
+The 50-account run below includes a loopback TCP counter in the **test harness only**. It counts protocol bytes in each direction without retaining packets. The replay uses one departure per supervisor, 100 total missions and the same controlled operation and physical clock as the prior run. HTTP bytes cover response bodies. Times in ms include the local relay, with other tests running on the machine. Use these measurements for workload sizing. They do not establish deployment latency or a before/after speed change.
+
+| 50 simultaneous reads | SQL | PG sent B | PG received B | HTTP body B | Median ms | p95 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial | 550 | 763634 | 539304 | 45806 | 960 | 1255 | 1309 |
+| Unchanged | 550 | 763430 | 537756 | 0 | 822 | 1377 | 1421 |
+| Window changed | 550 | 763430 | 537956 | 45839 | 1127 | 1362 | 1365 |
+
+All 50 linked Chromium tabs reflected the changed window within 1935 ms of simultaneous resume, with 50 requests and 550 statements. The hidden interval and post-close interval each recorded zero HTTP and SQL. No JavaScript errors occurred. The duplicate write race returned 200 and 409. Revocation applied to both sessions. The 304 response still costs 11 statements per viewer in this fixture. At 50 constantly visible devices and two checks per minute, the measured unchanged payload extrapolates to about 156 MB of combined PostgreSQL TCP traffic per hour. This estimate excludes operational discovery, real-world assignment density, TLS differences and user actions. Verify resource headroom before authorizing production.
+
+The 29 focused tests and permission source contract passed. Authenticated Playwright checks exercised five screens across nine widths in Chromium and WebKit, checked for horizontal overflow, and verified desktop and mobile priority moves, completion, reset on resume, duplicate initials and temporary crews. The simulator's ordered rows stayed in place. The stale-save test deliberately caused a 409, reviewed the latest state, and submitted a fresh edit. WebKit exposed a resize observer feedback loop during development. Both engines passed after layout writes moved outside observer delivery. Rerun the commands above to generate local screenshots including Picker320, Priority, PersonalOrder and PersonalNext.
+
 ## Protected rollout
 
 1. Check the exact PR head and all protected checks. Review release receipts and grants. Preserve one worker, suspended SPEAR and FROST, and the paused Ermac pilot.
