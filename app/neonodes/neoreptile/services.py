@@ -356,6 +356,12 @@ class Board:
             else {},
         )
         if inbound:
+            # Filter only the projected copy, never the stored evidence.
+            walk = RampState.walk_for_tail(facts, tail)
+            for name in ("walk_tail", "prior_walks", "walk"):
+                facts.pop(name, None)
+            if walk:
+                facts["walk"] = walk
             at = estimate or base
             block = local(m.actual_block_in_datetime_utc)
             result.update(
@@ -370,18 +376,21 @@ class Board:
         else:
             win = timing.get("effective_window_minutes") or 0
             etd = estimate or base
-            at = apply_window_minutes(etd, win)
+            # As in Rain, only the scheduled fallback needs the window.
+            at = estimate or apply_window_minutes(base, win)
             lead = self.node.get("leads", {}).get(model, LEADS.get(model))
             target = etd - timedelta(minutes=lead) if etd and lead is not None else None
             out = local(m.actual_block_out_datetime_utc)
             actual = local(m.ramp_load_completed_at_utc)
             default = self.node.get("reports", {}).get(str(master.id), "") if master else ""
+            if self.local.get("source", {}).get(str(m.id)) == "carry" and slots.get(TOP):
+                result["inherited_topside"] = True
             result.update(
                 eta=clock(etd),
                 win=win,
                 adjusted=clock(at) if win else "",
                 target=clock(target),
-                wind=clock(apply_window_minutes(target, win)) if target and win else "",
+                wind=clock(at - timedelta(minutes=lead)) if target and win else "",
                 report=facts.get("report", default),
                 default=default,
                 master=master.id if master else None,

@@ -299,8 +299,7 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None, ramp_staff
             (arrival_evidence if inbound else departure_evidence).append((mission, row["variance"]))
         if inbound:
             evidence = walked.get(str(mission.id), {})
-            if (mission.arrival_status == "arrived" and tail and evidence.get("walk")
-                    and normalized_tail(evidence.get("walk_tail", tail)) == tail):
+            if mission.arrival_status == "arrived" and RampState.walk_for_tail(evidence, tail):
                 row["status"] = "unloaded"
             row["wave"] = normalize_wave(mission.wave)
             instant = _arrival_sort_time(mission, planned, window)
