@@ -198,6 +198,193 @@ function crewBuilder(){
     }
     draw();body.replaceChildren(el("div","rp-deck",left,detail));
 }
-function render(){controls.replaceChildren();if(page==='crews')crewBuilder()}
+// Each direction projects the same controls into the row or its expanded details.
+const bellies=[
+    ["Belly 31","v31 Vol 36","belly_31 Crew 50"],
+    ["Belly 34/AB","v34 Vol 36","aft Crew 50"]
+];
+const unload=[
+    ["Arrival","flight Flight 84","tail Tail 64","station Orig 43","pos Pos 39"],
+    ["Timing","scheduled STA 47","eta ETA 47","block_in IN 51","variance +/− 35","status Status 84"],
+    ["Topside","voids Voids 40","empties MTs 34"],
+    ["P sections","front FV 31","rear RV 31","pmt MTs 40"],
+    ["APU","apu INOP 36"],["Crew","topside TOP 49","front_p FP 48","rear_p RP 48","walk Walk 51"],
+    ...bellies,["Tail","next Dest 44"],["GSE","gpu GPU 35","hc H/C 34"],["Omni","omni Unit 40"]
+];
+const load=[
+    ["Departure","flight Flight 84","tail Tail 64","station Dest 44","pos Pos 40","eta ETD 48",
+        "win Win 36","adjusted Adj 48","status Status 99","apu APU 35"],
+    ["Topside","topside Sup 51","report Report 55","target Target 51","wind Wind 48","rlc R-LC 53"],
+    ["P sections","front_p FP 56","rear_p RP 56"],["Xtra","other CR 46"],...bellies,
+    ["Load planning","planner Planner 117","channel CH 37"]
+];
+const titles={block_in:"Block-In",rlc:"Actual R-LC",target:"R-LC target",wind:"Adjusted target",
+    apu:"APU INOP",v31:"31 volume",v34:"34/AB volume",front_p:"Front P",rear_p:"Rear P",
+    other:"Extra crew",belly_31:"31 crew",aft:"34/AB crew",pmt:"P section empties",...{topside:"Topside"}};
+function assign(r,k,title){
+    const id=r.slots[k]||"";
+    const settled=r.sections.filter(x=>rolling(x)&&eligible(r,x)).every(x=>done(r,x)||r.slots[x]==="VOID");
+    if(k==="other"&&!id&&(r.complete||settled||r.out))return name(el("span","off"),r.flight+" Extra crew not needed");
+    if(!eligible(r,k))return el("span","off","—");
+    const finished=done(r,k);
+    const box=el("div","rp-slot"+(id==="VOID"||finished?" off":""));
+    const s=personSelect(title,id,v=>send({mission:r.id,field:"slot",section:k,value:v}),true);
+    s.disabled=!state.editor||!!finished||r.complete||r.cancel;
+    box.append(s);
+    if(id&&id===focusCrew)s.className="hit";
+    if(id&&state.crew[id]){
+        const risks=conflicts(r,id);
+        if(risks.length){
+            s.title+=" · "+risks.map(x=>x[1]).join(", ");
+            s.classList.add(risks.some(x=>x[0]==="late")?"rp-clash":"rp-short");
+        }
+        if(label(id).length>3||s.selectedOptions[0]?.text.length>4){
+            const visible=el("span","rp-label",s.selectedOptions[0]?.text||label(id));
+            const wrap=el("div","rp-long",visible,s);box.replaceChildren(wrap);
+        }
+        if(!r.inbound&&rolling(k)&&!r.cancel){
+            if(id===focusCrew&&!finished&&state.editor){
+                const keys=queue(id), from=keys.indexOf(keyOf(r,k));
+                const rank=choices(title+" priority",keys.map((_,i)=>[i+1,i+1]),from+1,n=>{
+                    keys.splice(+n-1,0,...keys.splice(from,1));
+                    send({field:"order",key:id,value:keys});
+                });
+                rank.className="rp-rank";box.append(rank);
+            }
+            if(state.editor){
+                const b=name(button(finished?"✓":"○",()=>send({mission:r.id,field:"done",section:k,value:true})), "Complete "+title);
+                b.disabled=!!finished;box.append(b);
+            }
+        }
+    }
+    return box;
+}
+function cell(r,key,title){
+    const k=key==="aft"?(r.model==="757"?"belly_34":"ab"):key;
+    const labelText=r.flight+" "+(titles[key]||title);
+    const change=(value,next)=>send({field:k,mission:r.id,value},next);
+    if(k==="flight"){
+        const open=expanded.has(r.id);
+        const b=button((open?"− ":"+ ")+r.flight,()=>{if(open)expanded.delete(r.id);else expanded.add(r.id);drawRows();},"rp-flight");
+        b.setAttribute("aria-expanded",open);return b;
+    }
+    if(k in parts)return assign(r,k,labelText);
+    let e;
+    if(["front","rear","pmt"].includes(k)&&!r.sections.includes("front_p"))return el("span","off","—");
+    if(["apu","gpu","hc"].includes(k)){
+        e=name(el("input"),labelText);e.type="checkbox";e.checked=!!r.equipment[k];
+        e.disabled=!r.tail;e.onchange=()=>change(e.checked);
+    }else if(k==="omni"){
+        e=choices(labelText,["","T1","T2","T3"].map(v=>[v,v]),r.fields[k]||"",change);
+    }else if(["v31","v34"].includes(k)){
+        const match=r.sections.find(x=>volume(x)===k);
+        if(!match)return el("span","off","—");
+        e=input(labelText,r.fields[k],change,"number");e.disabled=!!done(r,match);
+        if(r.fields[k]===0)e.className="off";
+    }else if(["block_in","rlc","walk","report","default"].includes(k)){
+        e=input(labelText,r[k]??r.fields[k],change,"time");e.disabled=!!r.out;
+    }else if(["voids","empties","front","rear","pmt"].includes(k)){
+        e=input(labelText,r.fields[k],change,k==="pmt"?"text":"number");
+        if(k==="pmt")e.maxLength=8;
+    }else{
+        let v=r[k]??"";
+        if(k==="win")v=v?(v>0?"+":"")+v:"";
+        if(k==="variance"&&v>0)v="+"+v;
+        const css=k==="variance"?(r[k]>0?"late":"green"):k==="status"?
+            (r.cancel?"late":r.complete||r.block_in?"green":"blue"):"";
+        return el("span",css,String(v));
+    }
+    e.disabled=e.disabled||r.cancel||(!state.editor&&page!=="mine");
+    return e;
+}
+function dynamic(rows,inbound){
+    const pending=rows.filter(r=>!r.cancel&&!r.complete&&!r.out).sort(byTime);
+    if(inbound){
+        const waves=pending.filter(r=>+r.wave).sort((a,b)=>+a.wave-+b.wave||byTime(a,b));
+        let n=0;
+        pending.forEach((r,i)=>{if(+r.wave)pending[i]=waves[n++];});
+    }
+    return pending.concat(rows.filter(r=>!r.cancel&&(r.complete||r.out)).sort(byTime),rows.filter(r=>r.cancel).sort(byTime));
+}
+let drawRows, breakpoint;
+function layout(){return [1050,730,480,0].find(x=>root.clientWidth>=x);}
+function sim(){
+    breakpoint=layout();
+    const inbound=direction==="unload",dyn=state.prefs[direction];
+    const rows=state.rows.filter(r=>r.inbound===inbound);
+    const sorted=dyn?dynamic(rows,inbound):rows;
+    const tabs=["unload","load"].map(d=>button(d==="load"?"Load":"Unload",()=>{
+        direction=d;query="";render();
+    },direction===d?"on":""));
+    const toolbar=bar(...tabs,search("Flight, tail, station or position",()=>drawRows()),
+        personSelect("Highlight supervisor",focusCrew,id=>{focusCrew=id;render();}),
+        button(dyn?"Dynamic":"Fixed",()=>preference(direction,!dyn),dyn?"enabled":""),
+        button("Expand All",()=>{rows.forEach(r=>expanded.add(r.id));drawRows();}),
+        button("Collapse All",()=>{expanded.clear();drawRows();}));
+    if(!inbound&&state.editor){
+        toolbar.append(button("Carry Topside "+(state.carry?"ON":"OFF"),()=>send({field:"carry",value:!state.carry}),state.carry?"enabled":""));
+        if(focusCrew)toolbar.append(button("Reset Order",()=>send({field:"order",key:focusCrew,value:[]})));
+    }
+    const count=fn=>rows.filter(fn).length;
+    const stats=bar(el("strong","",state.label),...[
+        ["Scheduled",rows.length],[inbound?"Arrived":"Load complete",count(r=>!r.cancel&&(inbound?r.block_in:r.complete))],
+        [inbound?"Unloaded":"Departed",count(r=>!r.cancel&&(inbound?r.complete:r.out))],
+        ["Remaining",count(r=>!r.complete&&!r.cancel&&!r.out)],["Cancelled",count(r=>r.cancel)]
+    ].map(([t,n])=>el("span","",t+" ",el("b","green",String(n)))));
+    stats.classList.add("rp-stats");controls.replaceChildren(toolbar,stats);
+    const windows=rows.some(r=>r.win);
+    const compact=["flight","station","pos","status","topside",...(inbound?["block_in","scheduled"]:["eta","rlc"])];
+    if(breakpoint>=480)compact.push("tail","eta","adjusted","walk");
+    if(breakpoint>=730)compact.push("front_p","rear_p","walk","report","wind","target","apu","variance");
+    const cols=[],hidden=[],groups=el("tr"),headers=el("tr");
+    for(const [group,...fields] of (inbound?unload:load)){
+        let n=0;
+        for(const field of fields){
+            const [key,title,size]=field.split(" ");
+            if(!windows&&["win","adjusted","wind"].includes(key))continue;
+            if(breakpoint<1050&&!compact.includes(key)){hidden.push([key,group+" · "+title]);continue;}
+            cols.push([key,title,+size]);headers.append(name(el("th","",title),titles[key]||title));n++;
+        }
+        if(n){const th=el("th","",group);th.colSpan=n;groups.append(th);headers.lastChild.className="edge";cols.at(-1).push("edge");}
+    }
+    const total=cols.reduce((n,c)=>n+c[2],0);
+    const widths=el("colgroup");
+    for(const c of cols){const col=el("col");col.style.width=c[2]*100/total+"%";widths.append(col);}
+    const tbody=el("tbody");
+    const table=el("table","rp-table",widths,el("thead","",groups,headers),tbody);
+    const scroll=el("div","rp-scroll",table);
+    const top=body.firstChild?.scrollTop||0;
+    body.replaceChildren(scroll);
+    drawRows=()=>{
+        const y=scroll.scrollTop;
+        tbody.replaceChildren();
+        for(const r of sorted){
+            if(![r.flight,r.station,r.tail,r.pos,r.planner,r.status].join(" ").toLowerCase().includes(query.toLowerCase()))continue;
+            const tr=el("tr",r.cancel?"cancel":r.complete?"finished":"");
+            tr.dataset.flight=r.flight;
+            for(const [k,t,,edge] of cols)tr.append(el("td",edge,cell(r,k,t)));
+            tbody.append(tr);
+            if(expanded.has(r.id)){
+                const detail=el("div","rp-detail");
+                for(const [k,t] of hidden)detail.append(el("label","",el("small","",t),cell(r,k,t)));
+                if(!inbound)for(const [k,v] of [["Shift doors",r.doors.join(", ")],["Pure pull",r.pure],["Mix pull",r.mix]]){
+                    detail.append(el("div","",el("small","",k),v||"—"));
+                }
+                if(inbound)detail.append(el("div","",el("small","","Wave"),String(r.wave||"—")));
+                for(const id of new Set(Object.values(r.slots))){
+                    for(const [cls,msg] of conflicts(r,id))detail.append(el("div",cls,label(id)+" · "+msg));
+                }
+                const td=el("td","",detail);td.colSpan=cols.length;tbody.append(el("tr","",td));
+            }
+        }
+        if(!tbody.rows.length){
+            const td=el("td","","No matching missions");td.colSpan=cols.length;tbody.append(el("tr","",td));
+        }
+        scroll.scrollTop=y;
+    };
+    drawRows();scroll.scrollTop=top;
+}
+function render(){controls.replaceChildren();if(page==="crews")crewBuilder();if(page==="sim")sim();}
 render();
+new ResizeObserver(()=>{if(page==="sim"&&layout()!==breakpoint&&!editing&&!saving)sim();}).observe(root);
 })();
