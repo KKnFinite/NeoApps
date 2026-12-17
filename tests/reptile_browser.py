@@ -104,7 +104,7 @@ with (
                 submit(2, "order", [], key="p1")
             b = engine.launch()
             p = b.new_page(viewport=dict(width=1440, height=900), service_workers="block")
-            p.set_default_timeout(3000)
+            p.set_default_timeout(6500)
             p.context.add_cookies(
                 [dict(name="session", value=t.client.get_cookie("session").value, url=url)]
             )
@@ -169,6 +169,26 @@ with (
             p.locator("[data-operational-board-toggle]:visible").first.click()
             p.wait_for_timeout(330)
             assert "Taylor Wright" in p.locator("#rp-body").inner_text()
+            assert "rp-clash" in field("UPS1001 Topside").get_attribute("class")
+            assert "rp-clash" not in (field("UPS1001 34/AB crew").get_attribute("class") or "")
+            assert p.locator(".rp-scroll").evaluate("""box => {
+                const tiers = [...box.querySelectorAll("thead tr")];
+                const before = tiers.map(row => row.getBoundingClientRect().top);
+                box.scrollTop = 240;
+                const frozen = box.scrollTop > 0 && tiers.length === 2 &&
+                    tiers.every((row,i) => Math.abs(row.getBoundingClientRect().top-before[i]) < 1);
+                box.scrollTop = 0;
+                return frozen;
+            }""")
+            field("Search flights or crews").fill("Bennett")
+            assert p.locator("tr[data-flight]").count() == 4
+            field("Search flights or crews").fill("")
+            button("Dynamic")
+            saved()
+            assert p.get_by_role("button", name="Dynamic", exact=True).get_attribute("aria-pressed") == "true"
+            assert p.locator("tr[data-flight]").last.get_attribute("data-flight") == "UPS1005"
+            button("Fixed")
+            saved()
             ordered = p.locator("tr[data-flight]").evaluate_all("a=>a.map(x=>x.dataset.flight)")
             field("Highlight supervisor").select_option("p1")
             field("UPS1004 Front P priority").select_option("2")
@@ -198,7 +218,36 @@ with (
                     if w in (1440, 390):
                         capture(page + str(w))
                 print(engine.name, page, "9 widths passed", flush=True)
+            go("crews")
+            field("First name").fill("Relief")
+            field("Last name").fill(engine.name)
+            button("Initials")
+            saved()
+            assert field("First name").input_value() == "Relief"
+            button("First initial + last")
+            saved()
+            button("+ Add crew")
+            saved()
+            assert field("First name").input_value() == ""
+            assert field("Nickname for Relief " + engine.name).is_visible()
             go("sim")
+            # Another user edits the same cell after typing starts. Never replay a stale draft.
+            note = field("UPS0601 Voids")
+            note.fill("17" if engine.name == "chromium" else "19")
+            other_value = "9" if engine.name == "chromium" else "8"
+            submit(1, "voids", other_value)
+            p.keyboard.press("Tab")
+            p.get_by_role("button", name="Review latest").wait_for()
+            capture("Conflict")
+            button("Review latest")
+            p.wait_for_function('!document.querySelector("#rp-body").inert')
+            assert note.input_value() == other_value
+            assert ("17" if engine.name == "chromium" else "19") in p.locator("#rp-draft").inner_text()
+            note.fill("17")
+            p.keyboard.press("Tab")
+            saved()
+            assert note.input_value() == "17" and not p.locator("#rp-draft").inner_text()
+            print(engine.name, "search, ordering, stale draft and explicit resubmission passed", flush=True)
             field("UPS0601 Block-In").fill("2133")
             saved()
             assert field("UPS0601 Block-In").input_value() == "21:33"

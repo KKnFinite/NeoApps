@@ -5,6 +5,7 @@ const root = $("reptile"), body = $("rp-body"), controls = $("rp-controls"), fee
 let state = JSON.parse($("rp-state").textContent), version = root.dataset.version;
 const page = state.page;
 let selected = "", focusCrew = "", query = "", direction = "unload";
+let draft = null;
 let editing = false, saving = false, blocked = false, epoch = 0;
 const expanded = new Set();
 const parts = {topside:"Topside",front_p:"FP",rear_p:"RP",other:"XTRA",belly_31:"31",belly_34:"34",ab:"AB"};
@@ -100,6 +101,53 @@ function input(title,value,save,type="text"){
 function error(message){
     feedback.replaceChildren(message," ",button("Reload",()=>location.reload()));
 }
+function clearDraft(){
+    draft=null;
+    $("rp-draft").replaceChildren();
+}
+function remember(change){
+    const row=state.rows.find(r=>r.id===change.mission);
+    const field=change.section?parts[change.section]:titles[change.field]||change.field;
+    const crew=state.crew[change.key];
+    const subject=row?.flight||(crew&&full(crew))||state.reports.find(r=>String(r.master)===change.key)?.flight||"";
+    const value=change.field==="slot"?label(change.value):Array.isArray(change.value)?
+        change.value.map(v=>state.crew[v]?full(state.crew[v]):v).join(", "):String(change.value);
+    draft=change;
+    $("rp-draft").replaceChildren(
+        el("span","","Check before re-entering · "+[subject,field,value||"Blank"].filter(Boolean).join(" · ")),
+        button("Dismiss",clearDraft)
+    );
+}
+function deny(){
+    blocked=true;
+    draft=null;
+    root.replaceChildren("Access changed. Reopen NeoReptile.");
+    live.setEnabled(false);
+}
+function review(message,change){
+    blocked=true;
+    remember(change);
+    body.inert=controls.inert=true;
+    const reviewButton=button("Review latest",async()=>{
+        reviewButton.disabled=true;
+        try{
+            const res=await fetch(root.dataset.url,{cache:"no-store"});
+            if(res.redirected||[401,403].includes(res.status)){deny();return;}
+            if(!res.ok)throw new Error();
+            const result=await res.json();
+            if(result.data.operation!==state.operation||result.data.gateway!==state.gateway){
+                error("Sort changed. Reopen this screen before editing.");return;
+            }
+            blocked=false;
+            body.inert=controls.inert=false;
+            accept(result);
+        }catch{
+            reviewButton.disabled=false;
+            feedback.replaceChildren("Could not retrieve current values. ",reviewButton);
+        }
+    });
+    feedback.replaceChildren(message+" ",reviewButton);
+}
 function accept(result){
     state=result.data;version=result.version;editing=false;feedback.replaceChildren();render();
 }
@@ -112,11 +160,13 @@ async function send(change,next){
         const res=await fetch(root.dataset.url,{method:"POST",headers:{
             "Content-Type":"application/json","X-CSRF-Token":document.querySelector('meta[name="csrf-token"]').content
         },body:JSON.stringify({version,change})});
-        if(res.redirected||res.status===403){root.replaceChildren("Access changed. Reopen NeoReptile.");blocked=true;return;}
+        if(res.redirected||[401,403].includes(res.status)){deny();return;}
         const result=await res.json();
-        if(!res.ok){blocked=res.status===409;error(result.error||"Edit was not saved.");return;}
+        if(!res.ok){review(result.error||"Edit was not saved.",change);return;}
+        if(change.field==="add")body.querySelector("form")?.reset();
+        if(draft&&["mission","field","section","key"].every(k=>draft[k]===change[k]))clearDraft();
         accept(result);
-    }catch{blocked=true;error("Save not confirmed. Review before retrying.");}
+    }catch{review("Save not confirmed. Check the latest values before retrying.",change);}
     finally{saving=false;root.inert=false;}
     if(next)body.querySelector('[aria-label="'+CSS.escape(next)+'"]')?.focus();
 }
@@ -157,7 +207,7 @@ function crewBuilder(){
         const e=name(el("input"),t);e.placeholder=t;e.required=true;e.maxLength=50;form.append(e);
     }
     form.append(el("button","on","+ Add crew"));
-    form.oninput=()=>{editing=true;};
+    form.oninput=()=>{editing=[...form.querySelectorAll("input")].some(e=>e.value);};
     form.onsubmit=e=>{e.preventDefault();send({field:"add",value:[...form.querySelectorAll("input")].map(x=>x.value)});};
     const list=el("div"), detail=el("div","rp-panel");
     const left=el("div","rp-panel",bar(el("h2","","Crew Builder"),keys.filter(k=>state.crew[k].active).length+" active",
@@ -234,12 +284,12 @@ function assign(r,k,title){
     box.append(s);
     if(id&&id===focusCrew)s.className="hit";
     if(id&&state.crew[id]){
-        const risks=conflicts(r,id);
+        const risks=r.inbound||k==="topside"?conflicts(r,id):[];
         if(risks.length){
             s.title+=" · "+risks.map(x=>x[1]).join(", ");
             s.classList.add(risks.some(x=>x[0]==="late")?"rp-clash":"rp-short");
         }
-        if(label(id).length>3||s.selectedOptions[0]?.text.length>4){
+        if(label(id).length>2||s.selectedOptions[0]?.text.length>3){
             const visible=el("span","rp-label",s.selectedOptions[0]?.text||label(id));
             const wrap=el("div","rp-long",visible,s);box.replaceChildren(wrap);
         }
@@ -299,11 +349,11 @@ function cell(r,key,title){
     return e;
 }
 function dynamic(rows,inbound){
-    const pending=rows.filter(r=>!r.cancel&&!r.complete&&!r.out).sort(byTime);
+    let pending=rows.filter(r=>!r.cancel&&!r.complete&&!r.out).sort(byTime);
     if(inbound){
-        const waves=pending.filter(r=>+r.wave).sort((a,b)=>+a.wave-+b.wave||byTime(a,b));
-        let n=0;
-        pending.forEach((r,i)=>{if(+r.wave)pending[i]=waves[n++];});
+        const second=pending.find(r=>+r.wave===2);
+        const group=r=>+r.wave||(second&&byTime(r,second)>=0?2:1);
+        pending=pending.sort((a,b)=>group(a)-group(b)||byTime(a,b));
     }
     return pending.concat(rows.filter(r=>!r.cancel&&(r.complete||r.out)).sort(byTime),rows.filter(r=>r.cancel).sort(byTime));
 }
@@ -317,9 +367,14 @@ function sim(){
     const tabs=["unload","load"].map(d=>button(d==="load"?"Load":"Unload",()=>{
         direction=d;query="";render();
     },direction===d?"on":""));
-    const toolbar=bar(...tabs,search("Flight, tail, station or position",()=>drawRows()),
+    const toolbar=bar(search("Search flights or crews",()=>drawRows()),
         personSelect("Highlight supervisor",focusCrew,id=>{focusCrew=id;render();}),
-        button(dyn?"Dynamic":"Fixed",()=>preference(direction,!dyn),dyn?"enabled":""),
+        el("div","rp-order",...["Fixed","Dynamic"].map((title,i)=>{
+            const on=!!dyn===!!i;
+            const b=button(title,()=>{if(!on)preference(direction,!!i);},on?"enabled":"");
+            b.setAttribute("aria-pressed",on);
+            return b;
+        })),
         button(state.prefs.format?"J. Last":"Initials",()=>preference("format",!state.prefs.format)),
         button("Expand All",()=>{rows.forEach(r=>expanded.add(r.id));drawRows();}),
         button("Collapse All",()=>{expanded.clear();drawRows();}));
@@ -328,12 +383,13 @@ function sim(){
         if(focusCrew)toolbar.append(button("Reset Order",()=>send({field:"order",key:focusCrew,value:[]})));
     }
     const count=fn=>rows.filter(fn).length;
-    const stats=bar(el("strong","",state.label),...[
+    const stats=bar(el("div","rp-order",...tabs),...[
         ["Scheduled",rows.length],[inbound?"Arrived":"Load complete",count(r=>!r.cancel&&(inbound?r.block_in:r.complete))],
         [inbound?"Unloaded":"Departed",count(r=>!r.cancel&&(inbound?r.complete:r.out))],
         ["Remaining",count(r=>!r.complete&&!r.cancel&&!r.out)],["Cancelled",count(r=>r.cancel)]
     ].map(([t,n])=>el("span","",t+" ",el("b","green",String(n)))));
-    stats.classList.add("rp-stats");controls.replaceChildren(toolbar,stats);
+    stats.append(el("strong","",state.label));
+    stats.classList.add("rp-stats");controls.replaceChildren(stats,toolbar);
     const windows=rows.some(r=>r.win);
     const compact=["flight","station","pos","status","topside",...(inbound?["block_in","scheduled"]:["eta","rlc"])];
     if(breakpoint>=480)compact.push("tail","eta","adjusted","walk");
@@ -361,7 +417,14 @@ function sim(){
         const y=scroll.scrollTop;
         tbody.replaceChildren();
         for(const r of sorted){
-            if(![r.flight,r.station,r.tail,r.pos,r.planner,r.status].join(" ").toLowerCase().includes(query.toLowerCase()))continue;
+            if(query){
+                const terms=[r.flight,r.station,r.tail,r.pos,r.planner,r.status];
+                for(const id of Object.values(r.slots)){
+                    const c=state.crew[id];
+                    if(c)terms.push(full(c),label(id),c.first[0]+(c.last[0]||""));
+                }
+                if(!terms.join(" ").toLowerCase().includes(query.trim().toLowerCase()))continue;
+            }
             const tr=el("tr",r.cancel?"cancel":r.complete?"finished":"");
             tr.dataset.flight=r.flight;
             for(const [k,t,,edge] of cols)tr.append(el("td",edge,cell(r,k,t)));
@@ -418,7 +481,8 @@ function personal(){
         const card=el("article","rp-card");
         card.dataset.flight=r.flight;
         const stateText=r.cancel?"Cancelled":r.status;
-        card.append(bar(el("strong","",r.flight),el("b","blue",r.station||"—"),r.pos||"—",r.tail||"",
+        card.append(bar(el("strong","",r.flight),el("b","blue",r.station||"—"),
+            el("b","",r.pos||"—"),el("div","",r.tail||"—"),
             el("span",r.cancel?"late":"green",stateText)));
         const times=r.inbound?[["STA",r.scheduled],["ETA",r.eta],["IN",r.block_in],["Walk",r.fields.walk],["Next",r.next]]:
             [["Report",keys.includes("topside")?r.report:""],["ETD",r.eta],["Adj",r.adjusted],["Target",r.wind||r.target],["R-LC",r.rlc],["Out",r.out]];
@@ -432,7 +496,7 @@ function personal(){
             const complete=done(r,k);
             const line=bar(el("b",complete?"":"green",parts[k]),volume(k)?String(r.fields[volume(k)]??""):"");
             const index=jobs.indexOf(keyOf(r,k));
-            if(index>=0)line.append(el("small","green",index===0?"CURRENT":index===1?"NEXT":"#"+(index+1)));
+            if(index>=0)line.append(el("small","green",index===0?"CURRENT":index===1?"NEXT":"UPCOMING "+(index+1)));
             if(!r.cancel&&!r.out){
                 if(k==="topside"){
                     const title=r.inbound?"Walk":"R-LC";
@@ -467,7 +531,8 @@ function personal(){
     const auto=active[1].filter(x=>x.first>=0).sort((a,b)=>a.first-b.first);
     let i=0;
     const panels=active.map((list,d)=>el("div","rp-panel",el("div","rp-head",(d?"Load":"Unload")+" · "+list.length),
-        ...list.map(x=>x.first>=0?auto[i++].card:x.card)));
+        ...list.map(x=>x.first>=0?auto[i++].card:x.card),
+        ...(!list.length?[bar("No active assignments.")]:[])));
     closed.append(el("summary","rp-head","Completed · "+past.length),...past);
     cancelled.append(el("summary","rp-head","Cancelled · "+voided.length),...voided);
     controls.append(bar(el("h2","","My Assignments"),state.label,changedOrder?el("b","warn","Order updated"):""));
@@ -476,8 +541,13 @@ function personal(){
     body.replaceChildren(...(!me?[bar("No linked supervisor account.")]:[]),el("div","rp-deck",...panels),closed,cancelled);
 }
 function render(){
+    const formValues=page==="crews"?[...body.querySelectorAll("form input")].map(e=>e.value):[];
     controls.replaceChildren();
     ({crews:crewBuilder,sim,mine:personal,settings})[page]();
+    if(formValues.some(Boolean)){
+        body.querySelectorAll("form input").forEach((e,i)=>{e.value=formValues[i];});
+        editing=true;
+    }
 }
 render();
 new ResizeObserver(()=>{if(page==="sim"&&layout()!==breakpoint&&!editing&&!saving)sim();}).observe(root);
@@ -492,16 +562,22 @@ const live=window.NeoLiveUpdates.create({
             const res=await fetch(root.dataset.url,{signal:cycle.signal,headers:{"If-None-Match":'"'+version+'"',"X-Reptile-Live":"1"}});
             if(!cycle.current()||before!==epoch)return;
             if(res.redirected||[401,403].includes(res.status)){
-                blocked=true;root.replaceChildren("Access changed. Reopen NeoReptile.");live.setEnabled(false);return;
+                deny();return;
+            }
+            if(res.status===409){
+                blocked=true;live.setEnabled(false);error("Live updates stopped. Check the current Sort.");return;
             }
             if(res.status===304){if(!editing)feedback.replaceChildren();return;}
             if(!res.ok)throw new Error();
             const result=await res.json();
             if(!cycle.current()||before!==epoch)return;
+            if(result.data.operation!==state.operation||result.data.gateway!==state.gateway){
+                blocked=true;live.setEnabled(false);error("Sort changed.");return;
+            }
             if(editing||root.querySelector("select:focus,input:focus:not(.rp-search)")){
                 feedback.textContent="New data available. Finish your edit to review changes.";return;
             }
-            if(result.data.operation!==state.operation){blocked=true;live.setEnabled(false);error("Sort changed.");return;}
+
             if(page==="mine")changedOrder=JSON.stringify(result.data.orders)!==JSON.stringify(state.orders);
             const searchFocus=document.activeElement?.classList.contains("rp-search");
             accept(result);

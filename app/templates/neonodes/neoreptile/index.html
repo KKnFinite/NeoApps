@@ -6,6 +6,7 @@
     <script type="application/json" id="rp-state">{{ data|tojson }}</script>
     <div id="rp-controls"></div>
     <div role="status" aria-live="polite" id="rp-feedback"></div>
+    <div id="rp-draft" class="warn" role="status"></div>
     <div id="rp-body"></div>
 </section>
 <script defer src="{{ url_for('static', filename='js/neoreptile.js',v=config.STATIC_ASSET_VERSION) }}"></script>
