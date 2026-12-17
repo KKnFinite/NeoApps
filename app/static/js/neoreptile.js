@@ -186,12 +186,13 @@ function crewBuilder(){
             row.ondragover=e=>e.preventDefault();row.ondrop=e=>{e.preventDefault();const k=e.dataTransfer.getData("text/plain");if(keys.includes(k))move(k,i);};
             list.append(row);
         });
-        const assigned=state.rows.filter(r=>owns(r,selected)).sort((a,b)=>(a.start||a.at||Infinity)-(b.start||b.at||Infinity));
+        const when=r=>interval(r,selected)?.[0]??r.start??r.at??Infinity;
+        const assigned=state.rows.filter(r=>owns(r,selected)).sort((a,b)=>when(a)-when(b));
         detail.replaceChildren(bar(el("h2","",selected?full(state.crew[selected]):"No eligible supervisors")),
             el("div","rp-head",assigned.length+" missions"));
         for(const r of assigned){
             const jobs=r.sections.filter(k=>r.slots[k]===selected).map(k=>parts[k]);
-            detail.append(el("div","rp-job",el("time","",r.block_in||r.adjusted||r.eta||r.scheduled||"—"),
+            detail.append(el("div","rp-job",el("time","",r.block_in||(r.slots.topside===selected&&r.report)||r.adjusted||r.eta||r.scheduled||"—"),
                 el("div","",r.flight,el("small",r.inbound?"green":"blue",r.inbound?"ARRIVAL":"DEPARTURE")),
                 el("div","",jobs.join(" + "),el("small","",r.status),...conflicts(r,selected).map(([cls,msg])=>el("small",cls,msg)))));
         }
@@ -319,6 +320,7 @@ function sim(){
     const toolbar=bar(...tabs,search("Flight, tail, station or position",()=>drawRows()),
         personSelect("Highlight supervisor",focusCrew,id=>{focusCrew=id;render();}),
         button(dyn?"Dynamic":"Fixed",()=>preference(direction,!dyn),dyn?"enabled":""),
+        button(state.prefs.format?"J. Last":"Initials",()=>preference("format",!state.prefs.format)),
         button("Expand All",()=>{rows.forEach(r=>expanded.add(r.id));drawRows();}),
         button("Collapse All",()=>{expanded.clear();drawRows();}));
     if(!inbound&&state.editor){
@@ -403,9 +405,11 @@ function settings(){
 let changedOrder=false;
 function personal(){
     const me=state.me, jobs=queue(me);
+    const cancelled=el("details","rp-panel rp-cancelled");
+    cancelled.open=!!body.querySelector(".rp-cancelled[open]");
     const closed=el("details","rp-panel rp-closed");
     closed.open=!!body.querySelector(".rp-closed[open]");
-    const active=[[],[]], past=[];
+    const active=[[],[]], past=[], voided=[];
     for(const r of [...state.rows].sort(byTime)){
         const keys=r.sections.filter(k=>r.slots[k]===me);
         if(!keys.length)continue;
@@ -420,6 +424,9 @@ function personal(){
             [["Report",keys.includes("topside")?r.report:""],["ETD",r.eta],["Adj",r.adjusted],["Target",r.wind||r.target],["R-LC",r.rlc],["Out",r.out]];
         const info=el("div","rp-times");
         for(const [text,time] of times)if(time)info.append(el("div","",el("small","",text),time));
+        for(const [k,title] of Object.entries({apu:"APU INOP",gpu:"GPU",hc:"H/C"})){
+            if(r.equipment[k])info.append(el("b","warn",title));
+        }
         card.append(info);
         for(const k of keys){
             const complete=done(r,k);
@@ -439,25 +446,34 @@ function personal(){
         }
         for(const [cls,msg] of conflicts(r,me))card.append(el("small",cls,msg));
         const extra=el("details","rp-extra",el("summary","","Mission details"));
-        const items=r.inbound?[["Top voids",r.fields.voids],["Top MTs",r.fields.empties],["FV",r.fields.front],
+        const items=r.inbound?[["+/−",r.variance],["Wave",r.wave],["Top voids",r.fields.voids],["Top MTs",r.fields.empties],["FV",r.fields.front],
             ["RV",r.fields.rear],["P MTs",r.fields.pmt],["Omni",r.fields.omni]]:
-            [["Planner",r.planner],["Channel",r.channel],["Shift doors",r.doors.join(", ")],["Pure",r.pure],["Mix",r.mix],["Window",r.win]];
-        for(const [k,title] of Object.entries({apu:"APU INOP",gpu:"GPU",hc:"H/C"}))if(r.equipment[k])items.push([title,"✓"]);
-        for(const k of r.sections)items.push([parts[k],label(r.slots[k])+(volume(k)&&r.fields[volume(k)]!=null?" · "+r.fields[volume(k)]:"")]);
+            [["STD",r.scheduled],["Base target",r.target],["Window target",r.wind],["Planner",r.planner],["Channel",r.channel],["Shift doors",r.doors.join(", ")],["Pure",r.pure],["Mix",r.mix],["Window",r.win]];
+
+        for(const k of r.sections){
+            const pieces=volume(k)&&r.fields[volume(k)]!==undefined?String(r.fields[volume(k)]):"";
+            const crew=label(r.slots[k]);
+            const value=[pieces,crew].filter(Boolean).join(" · ");
+            if(value)extra.append(el("div",r.slots[k]===me?"green":"",parts[k]+" · "+value));
+        }
         for(const [t,v] of items)if(v!==undefined&&v!==null&&v!=="")extra.append(el("div","",t+" · "+v));
         extra.open=expanded.has(r.id);
         extra.ontoggle=()=>{if(extra.isConnected){if(extra.open)expanded.add(r.id);else expanded.delete(r.id);}};
         card.append(extra);
-        if(r.cancel||!live.length)past.push(card);
+        if(r.cancel)voided.push(card);
+        else if(!live.length)past.push(card);
         else active[r.inbound?0:1].push({card,first,row:r});
     }
     const auto=active[1].filter(x=>x.first>=0).sort((a,b)=>a.first-b.first);
     let i=0;
     const panels=active.map((list,d)=>el("div","rp-panel",el("div","rp-head",(d?"Load":"Unload")+" · "+list.length),
         ...list.map(x=>x.first>=0?auto[i++].card:x.card)));
-    closed.append(el("summary","rp-head","Completed & cancelled · "+past.length),...past);
+    closed.append(el("summary","rp-head","Completed · "+past.length),...past);
+    cancelled.append(el("summary","rp-head","Cancelled · "+voided.length),...voided);
     controls.append(bar(el("h2","","My Assignments"),state.label,changedOrder?el("b","warn","Order updated"):""));
-    body.replaceChildren(...(!me?[bar("No linked supervisor account.")]:[]),el("div","rp-deck",...panels),closed);
+    controls.append(bar(...["Unload","Load","Completed","Cancelled"].map((s,i)=>
+        el("small","",s+" "+[...active,past,voided][i].length))));
+    body.replaceChildren(...(!me?[bar("No linked supervisor account.")]:[]),el("div","rp-deck",...panels),closed,cancelled);
 }
 function render(){
     controls.replaceChildren();

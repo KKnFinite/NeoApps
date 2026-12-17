@@ -51,3 +51,12 @@
 .rp details summary{cursor:pointer;padding:8px}.rp details.rp-extra summary{padding:3px 0}
 .rp-extra{color:#b3c5d2;font-size:12px}.rp-extra>div{display:inline-block;margin-right:12px}
 .rp .rp-deck+details{margin-top:8px}
+
+.rp .rp-cancelled{margin-top:8px}.rp .rp-cancelled>summary{background:#372526;color:#ffb9b2}
+.rp .rp-long:has(.rp-clash){outline:1px solid #ff786a}.rp .rp-long:has(.rp-short){outline:1px solid #eabe60}
+.rp .rp-long:has(select:disabled){background:#0a1219}
+.rp .rp-slot.off select{background:#0a1219;color:#829098}
+.rp .rp-table input.off{border-color:#1b2830}
+.rp .rp-detail .rp-slot button,.rp .rp-detail .rp-slot .rp-rank{flex-basis:27px;height:28px;font-size:13px}
+.rp .rp-detail .rp-slot:has(.rp-rank){grid-template-columns:1fr 27px}
+.rp .rp-detail .rp-slot:has(.rp-rank) button{height:26px}

@@ -3,110 +3,317 @@ import unittest
 from unittest.mock import patch
 
 from app.extensions import db
-from app.models import (SortDateOperation, SortDateMission, StaffingPerson, StaffingUnit,
-                         StaffingWorkAssignment, SortDateParkingAssignment, NeoErmacDoorPull)
+from app.models import (
+    SortDateOperation,
+    SortDateMission,
+    StaffingPerson,
+    StaffingUnit,
+    StaffingWorkAssignment,
+    SortDateParkingAssignment,
+    NeoErmacDoorPull,
+)
 from app.models.staffing_account_identity import StaffingAccountIdentity
 from tests import test_gateway_shell as fixtures
 
 
 def seed(g, user, count=8, flights=6):
     day = date(2026, 4, 12)
-    op = SortDateOperation(gateway_id=g.id, gateway_code=g.code, sort_name='night', sort_date=day,
-                           second_wave_window_minutes=15)
-    area = StaffingUnit(name='Ramp', unit_type='work_area')
-    db.session.add_all([op,area])
+    op = SortDateOperation(
+        gateway_id=g.id,
+        gateway_code=g.code,
+        sort_name="night",
+        sort_date=day,
+        second_wave_window_minutes=15,
+    )
+    area = StaffingUnit(name="Ramp", unit_type="work_area")
+    db.session.add_all([op, area])
     db.session.flush()
     for i in range(count):
-        p = StaffingPerson(first_name=['Alex','Casey','Dana','Jamie','Kai','Morgan','Riley','Taylor'][i%8],
-            last_name=['Bennett','Jones','Torres','Shaw','Kim','Reed','James','Wright'][i%8],
-            classification='part_time_supervisor', employee_id=str(10000+i), seniority_date=day)
+        p = StaffingPerson(
+            first_name=["Alex", "Casey", "Dana", "Jamie", "Kai", "Morgan", "Riley", "Taylor"][i % 8],
+            last_name=["Bennett", "Jones", "Torres", "Shaw", "Kim", "Reed", "James", "Wright"][i % 8],
+            classification="part_time_supervisor",
+            employee_id=str(10000 + i),
+            seniority_date=day,
+        )
         db.session.add(p)
         db.session.flush()
-        db.session.add(StaffingWorkAssignment(person_id=p.id,work_area_unit_id=area.id))
+        db.session.add(StaffingWorkAssignment(person_id=p.id, work_area_unit_id=area.id))
         if not i:
-            ident=db.session.get(StaffingAccountIdentity,user.id)
+            ident = db.session.get(StaffingAccountIdentity, user.id)
             if not ident:
-                ident=StaffingAccountIdentity(user_id=user.id)
+                ident = StaffingAccountIdentity(user_id=user.id)
                 db.session.add(ident)
-            ident.state,ident.person_id,ident.evidence='linked',p.id,'test'
+            ident.state, ident.person_id, ident.evidence = "linked", p.id, "test"
     for i in range(flights):
-        tail = f"N{[410,310,510,110][i%4]+i}UP"
-        dest = 'MCI PHX EWR SDF MDT MSP PHL DFW'.split()[i%8]
-        db.session.add(SortDateParkingAssignment(sort_date_operation_id=op.id,tail_number=tail,
-            ramp_code='A',position_code='A%02d'%(i+1)))
-        for outbound in (False,True):
-            planned = datetime(2026,4,12,21,30)+timedelta(minutes=i*8+outbound*125)
-            m=SortDateMission(sort_date_operation_id=op.id,gateway_code=g.code,sort_date=day,sort_name='night',
-                mission_type='departure' if outbound else 'arrival',flight_number='UPS%04d'%(601+outbound*400+i),
-                origin=g.code if outbound else dest,destination=dest if outbound else g.code,
-                assigned_tail_number=tail,planned_datetime_local=planned,planned_datetime_utc=planned+timedelta(hours=5),
-                wave='2' if i>=3 else '1')
+        tail = f"N{[410, 310, 510, 110][i % 4] + i}UP"
+        dest = "MCI PHX EWR SDF MDT MSP PHL DFW".split()[i % 8]
+        db.session.add(
+            SortDateParkingAssignment(
+                sort_date_operation_id=op.id,
+                tail_number=tail,
+                ramp_code="A",
+                position_code="A%02d" % (i + 1),
+            )
+        )
+        for outbound in (False, True):
+            planned = datetime(2026, 4, 12, 21, 30) + timedelta(minutes=i * 8 + outbound * 125)
+            m = SortDateMission(
+                sort_date_operation_id=op.id,
+                gateway_code=g.code,
+                sort_date=day,
+                sort_name="night",
+                mission_type="departure" if outbound else "arrival",
+                flight_number="UPS%04d" % (601 + outbound * 400 + i),
+                origin=g.code if outbound else dest,
+                destination=dest if outbound else g.code,
+                assigned_tail_number=tail,
+                planned_datetime_local=planned,
+                planned_datetime_utc=planned + timedelta(hours=5),
+                wave="2" if i >= 3 else "1",
+            )
             db.session.add(m)
             db.session.flush()
             if outbound:
-                db.session.add(NeoErmacDoorPull(gateway_id=g.id,sort_date_operation_id=op.id,
-                    sort_date_mission_id=m.id,door=str(i+11),destination=dest))
+                db.session.add(
+                    NeoErmacDoorPull(
+                        gateway_id=g.id,
+                        sort_date_operation_id=op.id,
+                        sort_date_mission_id=m.id,
+                        door=str(i + 11),
+                        destination=dest,
+                    )
+                )
     db.session.commit()
     return op
 
 
 class RampTests(unittest.TestCase):
-    tearDown=fixtures.GatewayShellTest.tearDown
+    tearDown = fixtures.GatewayShellTest.tearDown
 
     def setUp(self):
         fixtures.GatewayShellTest.setUp(self)
-        self.op=seed(self.gateway,self.user)
-        stub=patch('app.neonodes.neoreptile.routes.current_operational_sort_operation',return_value=self.op)
+        self.op = seed(self.gateway, self.user)
+        stub = patch(
+            "app.neonodes.neoreptile.routes.current_operational_sort_operation", return_value=self.op
+        )
         stub.start()
         self.addCleanup(stub.stop)
 
-    def get(self,page='sim'):
-        return self.client.get('/neoreptile/state/'+page).get_json()
+    def get(self, page="sim"):
+        return self.client.get("/neoreptile/state/" + page).get_json()
 
-    def edit(self,field,value,mid=2,section='',page='sim',key='',status=200,version=None):
-        response=self.client.post('/neoreptile/state/'+page,json={
-            'version':version or self.get(page)['version'],
-            'change':dict(field=field,value=value,mission=mid,section=section,key=key)})
-        self.assertEqual(response.status_code,status,response.data[:180])
-        return (response.get_json(silent=True) or {}).get('data',{})
+    def edit(self, field, value, mid=2, section="", page="sim", key="", status=200, version=None):
+        response = self.client.post(
+            "/neoreptile/state/" + page,
+            json={
+                "version": version or self.get(page)["version"],
+                "change": dict(field=field, value=value, mission=mid, section=section, key=key),
+            },
+        )
+        self.assertEqual(response.status_code, status, response.data[:180])
+        return (response.get_json(silent=True) or {}).get("data", {})
 
     def test_roster(self):
-        self.edit('nick','Ace',page='crews',key='p1')
-        self.edit('nick','ACE',page='crews',key='p2',status=400)
-        self.edit('add',['Temp','One'],page='crews')
-        self.assertEqual(len(self.get()['data']['crew']),9)
-        self.edit('active',False,page='crews',key='p1')
-        self.edit('slot','p1',section='topside',status=400)
+        self.edit("nick", "Ace", page="crews", key="p1")
+        self.edit("nick", "ACE", page="crews", key="p2", status=400)
+        self.edit("add", ["Temp", "One"], page="crews")
+        self.assertEqual(len(self.get()["data"]["crew"]), 9)
+        self.edit("active", False, page="crews", key="p1")
+        self.edit("slot", "p1", section="topside", status=400)
 
     def test_sections(self):
-        self.edit('slot','p1',section='belly_31',status=400)
-        self.edit('v31','20')
-        self.edit('slot','p1',section='belly_31')
-        self.edit('slot','p2',section='topside')
-        self.assertEqual(len(self.get('mine')['data']['rows']),1)
-        self.edit('done',True,section='belly_31',page='mine')
-        self.edit('done',False,section='belly_31',page='mine')
-        self.edit('v31','0')
-        r=next(x for x in self.get()['data']['rows'] if x['id']==2)
-        self.assertEqual(r['slots'],{'topside':'p2'})
-        self.assertEqual(r['fields']['v31'],0)
+        self.edit("slot", "p1", section="belly_31", status=400)
+        self.edit("v31", "20")
+        self.edit("slot", "p1", section="belly_31")
+        self.edit("slot", "p2", section="topside")
+        self.assertEqual(len(self.get("mine")["data"]["rows"]), 1)
+        self.edit("done", True, section="belly_31", page="mine")
+        self.edit("done", False, section="belly_31", page="mine")
+        self.edit("v31", "0")
+        r = next(x for x in self.get()["data"]["rows"] if x["id"] == 2)
+        self.assertEqual(r["slots"], {"topside": "p2"})
+        self.assertEqual(r["fields"]["v31"], 0)
 
     def test_authority(self):
-        rev=self.get()['version']
-        self.edit('slot','p1',section='topside')
-        self.edit('slot','p2',section='topside',version=rev,status=409)
-        self.edit('rlc','00:01',page='mine')
-        self.assertIsNotNone(db.session.get(SortDateMission,2).ramp_load_completed_at_utc)
-        self.edit('rlc','',page='mine')
-        self.edit('block_in','21:33',1)
-        self.edit('walk','22:20',1)
-        self.edit('walk','',1)
-        self.assertIsNotNone(db.session.get(SortDateMission,1).actual_block_in_datetime_utc)
-        self.edit('walk','21:00',1,page='mine',status=403)
+        rev = self.get()["version"]
+        self.edit("slot", "p1", section="topside")
+        self.edit("slot", "p2", section="topside", version=rev, status=409)
+        self.edit("rlc", "00:01", page="mine")
+        self.assertIsNotNone(db.session.get(SortDateMission, 2).ramp_load_completed_at_utc)
+        self.edit("rlc", "", page="mine")
+        self.edit("block_in", "21:33", 1)
+        self.edit("walk", "22:20", 1)
+        self.edit("walk", "", 1)
+        self.assertIsNotNone(db.session.get(SortDateMission, 1).actual_block_in_datetime_utc)
+        self.edit("walk", "21:00", 1, page="mine", status=403)
 
     def test_operator(self):
-        with patch('app.neonodes.neoreptile.routes.editor',return_value=False):
-            self.assertTrue(self.client.get('/neoreptile').location.endswith('/mine'))
-            self.assertEqual(self.client.get('/neoreptile/crews').status_code,403)
-            self.edit('slot','p2',section='topside',status=403)
-            self.edit('rlc','00:22',page='mine',status=403)
+        with patch("app.neonodes.neoreptile.routes.editor", return_value=False):
+            self.assertTrue(self.client.get("/neoreptile").location.endswith("/mine"))
+            self.assertEqual(self.client.get("/neoreptile/crews").status_code, 403)
+            self.edit("slot", "p2", section="topside", status=403)
+            self.edit("rlc", "00:22", page="mine", status=403)
+
+    def row(self, mid):
+        return next(x for x in self.get()["data"]["rows"] if x["id"] == mid)
+
+    def test_priority_and_completion_race(self):
+        for mid in [4, 6, 8, 12]:
+            self.edit("slot", "p1", mid, "front_p")
+        order = ["4:front_p", "12:front_p", "6:front_p", "8:front_p"]
+        self.edit("order", order, key="p1")
+        self.assertEqual(self.get("mine")["data"]["orders"]["p1"], order)
+        self.edit("done", True, 4, "front_p", page="mine")
+        self.edit("done", False, 4, "front_p", status=400)
+        stale = self.get("mine")["version"]
+        self.edit("rlc", "00:12", 4)
+        self.edit("done", False, 4, "front_p", page="mine", version=stale, status=409)
+        self.edit("done", False, 4, "front_p", page="mine", status=400)
+        self.edit("rlc", "", 4)
+        self.assertIn("front_p", self.row(4)["fields"]["done"])
+        self.edit("done", False, 4, "front_p", page="mine")
+        self.edit("slot", "p2", 4, "front_p")
+        self.edit("done", True, 4, "front_p", page="mine", status=403)
+
+    def test_belly_pairs_and_equipment(self):
+        for mid in [1, 2, 3, 4, 5, 6, 7, 8]:
+            section = "belly_34" if mid < 3 else "ab"
+            self.edit("v34", "10", mid)
+            self.edit("slot", "p1", mid, section)
+            self.edit("v34", "0", mid)
+            self.assertNotIn(section, self.row(mid)["slots"])
+            self.edit("v34", "17", mid)
+            self.edit("slot", "VOID", mid, section)
+            self.edit("v34", "", mid)
+            self.assertEqual(self.row(mid)["slots"][section], "VOID")
+        self.edit("v31", "12", 4, status=400)
+        self.edit("slot", "p1", 2, "other", status=400)
+        self.edit("apu", True, 1)
+        self.edit("hc", True, 1)
+        self.edit("gpu", True, 1)
+        self.assertTrue(all(self.row(2)["equipment"][k] for k in ["apu", "gpu", "hc"]))
+        old = self.get()["version"]
+        a, b = [db.session.get(SortDateMission, i) for i in (2, 4)]
+        a.assigned_tail_number, b.assigned_tail_number = b.assigned_tail_number, a.assigned_tail_number
+        db.session.commit()
+        self.edit("v31", "24", 2, version=old, status=409)
+        self.edit("v31", "24", 2, status=400)
+        self.assertTrue(self.row(4)["equipment"]["apu"])
+        self.assertFalse(self.row(2)["equipment"]["apu"])
+
+    def test_overnight_and_lead_authority(self):
+        from app.neonodes.neoreptile.services import LEADS, digest
+
+        self.assertEqual(self.row(8)["adjusted"], "00:14")
+        self.assertEqual(self.row(8)["wind"], "00:06")
+        values = {
+            "action": "ramp_leads",
+            "version": digest(LEADS),
+            **{"lead_" + k: str(v) for k, v in LEADS.items()},
+        }
+        values["lead_A300"] = "10"
+        url = "/motherbrain/system-settings"
+        self.assertEqual(self.client.post(url, data=values).status_code, 302)
+        self.assertEqual(self.row(8)["wind"], "00:04")
+        self.assertEqual(self.row(8)["target"], "23:49")
+        self.assertEqual(self.row(8)["rlc"], "")
+        self.assertEqual(self.client.post(url, data=values).status_code, 409)
+        self.edit("travel", "7", page="settings")
+        self.assertEqual(self.get()["data"]["travel"], 7)
+
+    def test_carry_generation_manual_blank_and_void(self):
+        from app.neonodes.neoreptile.edits import inherit_new_departures
+
+        self.edit("slot", "p1", 2, "topside")
+        self.edit("slot", "p2", 4, "topside")
+        self.edit("slot", "p3", 6, "topside")
+        self.edit("active", False, page="crews", key="p3")
+        self.edit("carry", True)
+        day = self.op.sort_date + timedelta(days=1)
+        op = SortDateOperation(
+            gateway_id=self.gateway.id, gateway_code=self.gateway.code, sort_name="night", sort_date=day
+        )
+        db.session.add(op)
+        db.session.flush()
+        for num in range(1001, 1004):
+            db.session.add(
+                SortDateMission(
+                    sort_date_operation_id=op.id,
+                    gateway_code=self.gateway.code,
+                    sort_date=day,
+                    sort_name="night",
+                    mission_type="departure",
+                    flight_number="UPS" + str(num),
+                    origin="RFD",
+                    destination="MCI",
+                )
+            )
+        inherit_new_departures(op)
+        db.session.commit()
+        with patch("app.neonodes.neoreptile.routes.current_operational_sort_operation", return_value=op):
+            rows = self.get()["data"]["rows"]
+            self.assertEqual([r["slots"].get("topside") for r in rows], ["p1", "p2", None])
+            self.edit("slot", "", rows[0]["id"], "topside")
+            self.edit("slot", "VOID", rows[1]["id"], "topside")
+            self.edit("carry", False)
+            self.edit("carry", True)
+            self.assertEqual(
+                [r["slots"].get("topside") for r in self.get()["data"]["rows"]], [None, "VOID", None]
+            )
+
+    def test_report_identity_and_master_renumber(self):
+        from app.models import MasterFlightSchedule
+        from datetime import time
+
+        master = MasterFlightSchedule(
+            gateway_id=self.gateway.id,
+            gateway_code="RFD",
+            sort_name="night",
+            mission_type="departure",
+            flight_number="UPS1001",
+            origin="RFD",
+            destination="MCI",
+            planned_time_local=time(23, 35),
+            active_days="mon",
+        )
+        db.session.add(master)
+        db.session.flush()
+        db.session.get(SortDateMission, 2).master_flight_schedule_id = master.id
+        db.session.commit()
+        self.edit("default", "22:55", page="settings", key=str(master.id))
+        self.assertEqual(self.row(2)["report"], "22:55")
+        self.edit("report", "22:32", 2)
+        master.flight_number = "UPS2111"
+        db.session.commit()
+        self.assertEqual(self.row(2)["report"], "22:32")
+        self.assertEqual(self.get("settings")["data"]["reports"][0]["default"], "22:55")
+        self.assertEqual(self.row(4)["report"], "")
+        self.edit("default", "22:55", page="settings", key="1000", status=400)
+
+    def test_cross_gateway_and_old_sort_rejected(self):
+        foreign = SortDateOperation(gateway_code="NOTRFD", gateway_id=9999)
+        with patch(
+            "app.neonodes.neoreptile.routes.current_operational_sort_operation", return_value=foreign
+        ):
+            self.assertEqual(self.client.get("/neoreptile/state/sim").status_code, 403)
+        old = self.get()["version"]
+        with patch(
+            "app.neonodes.neoreptile.routes.current_operational_sort_operation", return_value=None
+        ):
+            self.edit("slot", "p1", 2, "topside", status=409, version=old)
+            self.assertEqual(self.get()["data"]["rows"], [])
+        self.assertEqual(self.row(2)["slots"], {})
+
+    def test_order_and_eligibility_survive_edits(self):
+        keys = list(self.get()["data"]["crew"])[::-1]
+        self.edit("order", keys, page="crews")
+        self.edit("slot", "p1", 2, "topside")
+        self.edit("active", False, page="crews", key="p1")
+        self.assertEqual(self.get()["data"]["order"], keys)
+        self.assertEqual(self.row(2)["slots"]["topside"], "p1")
+        self.edit("slot", "p1", 4, "rear_p", status=400)
+        self.edit("slot", "p2", 4, "rear_p")
+        self.edit("slot", "p2", 4, "front_p")
+        self.edit("preference", True, key="load")
+        self.assertEqual(self.get()["data"]["prefs"], {"load": True})

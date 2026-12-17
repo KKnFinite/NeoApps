@@ -23,6 +23,7 @@ def operation_read_options(gateway_id=None):
                 'neosektor.driver_routing_state', 'neosektor.tunnel_conductor_state',
                 'neosektor.ballmat_state', 'neosektor.live_counts_state', 'neosektor.discharge_state',
                 'neoraiden.index', 'neoraiden.state',
+                'neoreptile.sim', 'neoreptile.mine', 'neoreptile.crews', 'neoreptile.settings', 'neoreptile.state',
                 'neoermac.door_view', 'neoermac.building_lineup', 'neoermac.manage_employees',
                 'neoermac.upcoming_pulls', 'neoermac.view_outbound',
                 'neoermac.door_view_state', 'neoermac.building_lineup_state',
