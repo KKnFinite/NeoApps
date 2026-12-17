@@ -18,6 +18,7 @@ Use an isolated checkout with the repository dependencies and Playwright Chromiu
 python -m tests.permission_gate.source_contract
 python -m unittest tests.test_neoreptile tests.test_gateway_shell
 python -m tests.reptile_browser
+python -m tests.reptile_gateway
 ```
 
 For the concurrency run, provision an empty disposable database named neostaffing_test_reptile at 127.0.0.1. Set NEOSTAFFING_TEST_POSTGRES_URL to its local SQLAlchemy URL and REPTILE_BROWSER_50=1, then run the following.

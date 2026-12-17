@@ -422,7 +422,7 @@ def rfd_hub():
     prime_user_node_roles_for_request(
         current_user,
         gateway.code,
-        ("motherbrain", "sektor", "ermac", "scorpion", "rain"),
+        ("motherbrain", "sektor", "ermac", "scorpion", "rain", "reptile"),
     )
 
     current_state = _current_sort_state(gateway)
