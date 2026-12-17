@@ -91,7 +91,14 @@ body:has(.v11-app) > .shell > .content {
     display: flex; align-items: center; gap: 10px; min-height: 39px; padding: 7px 10px; border-radius: 7px;
 }
 .v11-sidebar nav a:hover, .v11-link-list a:hover { background: var(--v11-surface-3); }
-.v11-sidebar nav a > span, .v11-link-list a > span { color: var(--v11-teal); width: 19px; flex: none; text-align: center; }
+.v11-sidebar nav a > span[aria-hidden="true"], .v11-link-list a > span[aria-hidden="true"] { color: var(--v11-teal); width: 19px; flex: none; text-align: center; }
+.v11-sidebar nav a > .operational-side-link-label,
+.v11-link-list a > .operational-side-link-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
 .v11-nav-group { text-transform: uppercase; letter-spacing: .13em; font-weight: 700; padding: 8px 10px 0; }
 .v11-sidebar-account { border-top: 1px solid var(--v11-border); padding-top: 8px; margin-top: auto; }
 .v11-sidebar-account form { padding-left: 8px; }
