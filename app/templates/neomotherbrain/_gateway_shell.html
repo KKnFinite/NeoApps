@@ -1,12 +1,16 @@
-{% from "neomotherbrain/_gateway_sort_control.html" import sort_control with context %}
-{% from "_neo_brand.html" import neo_brand %}
-
 <header class="gateway-shell-topbar gateway-mobile-header neo-responsive-gateway-header" data-gateway-shell-header data-gateway-mobile-header>
-    <a class="gateway-shell-app-logo gateway-mobile-app-logo" href="{{ url_for('neomotherbrain.rfd_hub') }}" aria-label="NeoGateway">
-        <img src="{{ url_for('static', filename='images/icons/neoapps/inapp/neoapps-inapp-128.png') }}" alt="NeoApps" width="38" height="38" decoding="async">
-    </a>
-    <a class="gateway-context-control neo-nav-desktop-only" href="{{ url_for('neomotherbrain.rfd_hub') }}" aria-label="Current Gateway"><span>Gateway</span><strong>{{ gateway.code }}</strong></a>
-    <div class="neo-nav-desktop-only">{{ sort_control() }}</div>
-    <span class="gateway-mobile-title neo-nav-mobile-only"><strong class="neo-mobile-product-name">{{ neo_brand('Gateway', 'gateway') }}</strong><small>{{ gateway.code }} Operations</small></span>
+    <form class="gateway-page-mobile-context reactor-controls" method="get" action="{{ url_for('neomotherbrain.rfd_hub') }}">
+        <label>Gateway<select aria-label="Gateway"><option>{{ gateway.code }}</option></select></label>
+        <label>Sort
+            <select aria-label="Sort" name="operation_id" data-submit-on-change>
+                {% for operation in gateway_active_sort_operations %}
+                <option value="{{ operation.id }}" {% if gateway_active_sort_operation and operation.id == gateway_active_sort_operation.id %}selected{% endif %}>{{ operation.sort_name|title }} Sort{% if gateway_active_sort_operations|length > 1 and operation.sort_date %} · {{ operation.sort_date.strftime('%m/%d') }}{% endif %}</option>
+                {% else %}
+                <option value="">Night Sort</option>
+                {% endfor %}
+            </select>
+        </label>
+        <button type="button" class="reactor-toggle" aria-label="Pause animation" hidden></button>
+    </form>
     {% include "_header_controls.html" %}
 </header>
