@@ -263,9 +263,11 @@ def mission_edit(b, page, r, field, section, value):
             row.sync_status, row.sync_detail = "NEO_ONLY", "Reptile entry"
     elif field in ("walk", "report"):
         require(inbound == (field == "walk") and not r.get("out"))
-        facts[field] = time_input(value)
         if field == "walk":
-            facts["walk_tail"] = r["tail"] if value else ""
+            require(r["tail"] or not value, "Assign an aircraft before recording WALK.")
+            RampState.record_walk(facts, r["tail"], time_input(value))
+        else:
+            facts[field] = time_input(value)
     elif field in ("apu", "gpu", "hc"):
         require(r["tail"] and type(value) is bool and (inbound or field == "apu"))
         if field == "apu":

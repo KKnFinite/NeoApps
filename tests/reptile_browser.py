@@ -10,10 +10,10 @@ from tests.test_neoreptile import (
     StaffingUnit,
     StaffingWorkAssignment,
 )
-from app.models import MasterFlightSchedule
+from app.models import MasterFlightSchedule, RampState
 from app.models.neorain_load_planner_contact import NeoRainLoadPlannerContact
 from app.neonodes.neorain.services import _LOAD_PLANNER_UNIT_PATH
-from datetime import time
+from datetime import datetime, time
 import time as clock
 from werkzeug.serving import make_server
 import threading
@@ -65,6 +65,8 @@ with (
 ):
 
     def submit(mid, field, value, section="", page="sim", key=""):
+        # A browser save uses its own session. Read its committed version.
+        db.session.expire_all()
         u = "/neoreptile/state/" + page
         v = t.client.get(u).json["version"]
         r = t.client.post(
@@ -143,6 +145,42 @@ with (
 
             def capture(screen):
                 p.screenshot(path=str(output / (engine.name + screen + ".png")))
+
+            # Confirm the same inherited supervisor via the real picker.
+            db.session.expire_all()
+            state = db.session.get(RampState, (t.gateway.id, f"sort:{oid}"))
+            state.data = {**state.data, "source": {**state.data["source"], "8": "carry"}}
+            dep = db.session.get(SortDateMission, 8)
+            dep.eta_datetime_utc = datetime(2026, 4, 13, 5, 30)
+            db.session.commit()
+            go("sim")
+            button("Load")
+            row = p.locator('tr[data-flight="UPS1004"]')
+            assert "00:30" in row.inner_text() and "00:45" not in row.inner_text()
+            field("UPS1004 Topside").click()
+            with p.expect_response(lambda r: r.request.method == "POST"):
+                p.locator('dialog button[value="p2"]').click()
+            saved()
+            db.session.expire_all()
+            assert state.data["source"]["8"] == "manual"
+            dep.eta_datetime_utc = None
+            db.session.commit()
+
+            # A replacement aircraft must still be actionable in both views.
+            submit(1, "walk", "22:20")
+            db.session.expire_all()
+            arrival = db.session.get(SortDateMission, 1)
+            original = arrival.assigned_tail_number
+            arrival.assigned_tail_number = "N444UP"
+            db.session.commit()
+            go("mine")
+            assert "22:20" not in p.locator('article[data-flight="UPS0601"]').inner_text()
+            go("sim")
+            button("Unload")
+            assert field("UPS0601 Walk").input_value() == ""
+            arrival.assigned_tail_number = original
+            db.session.commit()
+            submit(1, "walk", "")
 
             widths = [1440, 320, 375, 390, 430, 768, 1024, 1366, 1920]
             go("sim")

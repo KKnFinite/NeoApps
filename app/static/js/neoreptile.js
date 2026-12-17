@@ -71,7 +71,7 @@ function choices(title,options,value,onchange) {
     for(const [v,n] of options)s.add(new Option(n,v));
     s.value=value;s.onchange=()=>onchange(s.value);return s;
 }
-function personSelect(title,current,fn,assign=false){
+function personSelect(title,current,fn,assign=false,confirmInherited=false){
     const ids=roster();
     const text=assign?(displayNames.get(current)||current):(state.crew[current]?full(state.crew[current]):title);
     const trigger=name(button(text,()=>open(""),"rp-picker"),title);
@@ -92,7 +92,7 @@ function personSelect(title,current,fn,assign=false){
         function option(id,text){
             const b=button(text,()=>{
                 dialog.close();
-                if(id!==current)fn(id);
+                if(id!==current||confirmInherited)fn(id);
             },id===current?"enabled":"");
             b.value=id;
             return b;
@@ -404,7 +404,8 @@ function assign(r,k,title){
     if(!eligible(r,k))return el("span");
     const finished=done(r,k);
     const box=el("div","rp-slot"+(id==="VOID"||finished?" off":""));
-    const s=personSelect(title,id,v=>send({mission:r.id,field:"slot",section:k,value:v}),true);
+    const s=personSelect(title,id,v=>send({mission:r.id,field:"slot",section:k,value:v}),true,
+        k==="topside"&&r.inherited_topside);
     s.disabled=!state.editor||!!finished||r.complete||r.cancel;
     box.append(s);
     if(id&&id===focusCrew)s.classList.add("hit");

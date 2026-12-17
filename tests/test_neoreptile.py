@@ -327,6 +327,72 @@ class RampTests(unittest.TestCase):
         self.assertTrue(self.row(4)["equipment"]["apu"])
         self.assertFalse(self.row(2)["equipment"]["apu"])
 
+    def test_walk_is_bound_to_this_mission_and_its_recorded_tail(self):
+        from app.models import RampState
+        from app.neonodes.neoraiden.services import snapshot
+
+        self.edit("slot", "p1", 1, "topside")
+        self.edit("block_in", "21:30", 1)
+        self.edit("walk", "22:10", 1, page="mine")
+        a, b = (db.session.get(SortDateMission, i) for i in (1, 3))
+        a.arrival_status = "arrived"
+        db.session.commit()
+        block = a.actual_block_in_datetime_utc
+
+        def swap():
+            a.assigned_tail_number, b.assigned_tail_number = b.assigned_tail_number, a.assigned_tail_number
+            db.session.commit()
+
+        def check(walk):
+            for page in ("mine", "sim"):
+                row = next(r for r in self.get(page)["data"]["rows"] if r["id"] == 1)
+                self.assertEqual(row["fields"].get("walk", ""), walk)
+                self.assertEqual(row["complete"], bool(walk))
+                self.assertEqual(row["status"], "Unloaded" if walk else "Arrived")
+            with self.app.test_request_context():
+                arrivals = snapshot(self.user, self.gateway, self.op)["arrivals"]
+            self.assertEqual(next(r["status"] for r in arrivals if r["id"] == 1),
+                             "unloaded" if walk else "arrived")
+            self.assertFalse(self.row(3)["complete"])
+            self.assertEqual(a.actual_block_in_datetime_utc, block)
+
+        check("22:10")
+        old = self.get("mine")["version"]
+        swap()
+        check("")
+        self.edit("walk", "", 1, page="mine", status=409, version=old)
+        evidence = db.session.get(RampState, (self.gateway.id, f"sort:{self.op.id}"))
+        self.assertEqual(evidence.data["missions"]["1"]["walk_tail"], b.assigned_tail_number)
+        self.edit("walk", "22:25", 1, page="mine")
+        check("22:25")
+        swap()
+        check("22:10")
+        self.edit("walk", "", 1, page="mine")
+        check("")
+        swap()
+        check("22:25")
+
+    def test_explicit_etd_is_not_windowed_again_in_shared_views(self):
+        from app.neonodes.neorain.services import departure_display
+
+        self.edit("slot", "p1", 8, "topside")
+        self.edit("report", "23:20", 8)
+        m = db.session.get(SortDateMission, 8)
+        for estimate, expected, target in (
+            (None, "00:14", "00:06"),
+            (datetime(2026, 4, 13, 5, 30), "00:30", "00:22"),
+            (None, "00:14", "00:06"),
+        ):
+            m.eta_datetime_utc = estimate
+            db.session.commit()
+            self.assertEqual(departure_display(m, self.op, {}, "SDF")["etd"], expected)
+            for page in ("sim", "crews", "mine"):
+                row = next(r for r in self.get(page)["data"]["rows"] if r["id"] == 8)
+                self.assertEqual((row["adjusted"], row["wind"], row["report"]), (expected, target, "23:20"))
+                self.assertEqual(row["at"], row["end"])
+                self.assertEqual(row["rlc"], "")
+                self.assertEqual(row["target"], target if estimate else "23:51")
+
     def test_overnight_and_lead_authority(self):
         from app.neonodes.neoreptile.services import LEADS, digest
 
@@ -391,6 +457,20 @@ class RampTests(unittest.TestCase):
         with patch("app.neonodes.neoreptile.routes.current_operational_sort_operation", return_value=op):
             rows = self.get()["data"]["rows"]
             self.assertEqual([r["slots"].get("topside") for r in rows], ["p1", "p2", None])
+            from app.models import SortDateCrewAssignment
+            mid = rows[0]["id"]
+            slot = SortDateCrewAssignment.query.filter_by(sort_date_mission_id=mid, aircraft_section="topside").one()
+            assigned = slot.assigned_at_utc
+            self.assertTrue(rows[0]["inherited_topside"])
+            previous = self.get()["version"]
+            self.edit("slot", "p1", mid, "topside")
+            self.assertFalse(self.row(mid).get("inherited_topside"))
+            self.assertEqual(slot.assigned_at_utc, assigned)
+            self.edit("carry", False, status=409, version=previous)
+            self.edit("carry", False)
+            self.assertEqual(self.row(mid)["slots"]["topside"], "p1")
+            self.assertNotIn("topside", self.row(rows[1]["id"])["slots"])
+            self.edit("carry", True)
             self.edit("slot", "", rows[0]["id"], "topside")
             self.edit("slot", "VOID", rows[1]["id"], "topside")
             self.edit("carry", False)
