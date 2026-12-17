@@ -36,5 +36,7 @@
 {% elif is_neoraiden_page %}
     {{ link("NeoRaiden", raiden_home_url, true, desktop=desktop) }}
 {% elif is_neoreptile_page %}
-    {{ link("Dashboard", url_for('neoreptile.index'), request.endpoint == 'neoreptile.index', desktop=desktop) }}
+    {% for key, label in [("sim","Ramp Simulator"), ("mine","My Assignments"), ("crews","Crew Builder"), ("settings","Settings")] if key in ("sim","mine") or ramp_editor %}
+        {{ link(label, url_for("neoreptile." ~ key), request.endpoint == "neoreptile." ~ key, desktop=desktop) }}
+    {% endfor %}
 {% endif %}

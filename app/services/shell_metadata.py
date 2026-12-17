@@ -312,7 +312,7 @@ def resolve_shell_metadata(
         if endpoint in {"neosubzero.operations", "neosubzero.pretreat", "neosubzero.outbound"}
         else "OPERATIONS"
         if is_neosubzero_page
-        else "DASHBOARD"
+        else {"neoreptile.mine":"MY ASSIGNMENTS", "neoreptile.crews":"CREW BUILDER", "neoreptile.settings":"SETTINGS"}.get(endpoint,"RAMP SIMULATOR")
         if is_neoreptile_page
         else motherbrain_current_label
     )

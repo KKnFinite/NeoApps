@@ -150,7 +150,7 @@
     {% if is_authenticated_app %}
     <script src="{{ url_for('static', filename='js/shared_alerts.js', v=config.STATIC_ASSET_VERSION) }}"></script>
     {% endif %}
-    {% if is_neoraiden_page and poll_windows is defined %}
+    {% if (is_neoraiden_page or is_neoreptile_page) and poll_windows is defined %}
     <meta name="physical-sort-windows" content="{{ poll_windows|tojson }}">
     <script src="{{ url_for('static', filename='js/live_updates.js', v='visibility-293', visibility='293') }}"></script>
     {% elif uses_google_live_poll_heartbeat and not uses_live_update_controller %}

@@ -156,9 +156,9 @@ PWA_INSTALL_TARGETS = (
         "manifest_key": "reptile",
         "icon_folder": "reptile",
         "name": "NeoReptile",
-        "description": "Future NeoReptile workspace.",
-        "start_url": "/nodes/",
-        "minimum_role": "watcher",
+        "description": "Ramp crew assignments.",
+        "start_url": "/neoreptile",
+        "minimum_role": "operator",
     },
     {
         "kind": "node",
