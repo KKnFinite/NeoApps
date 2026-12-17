@@ -3342,40 +3342,13 @@ def mark_fueler_off(gateway, user, assignment_id, *, now_utc=None, dispatcher=Fa
             "assigned_fueler_user_id": assignment.assigned_fueler_user_id,
             "assigned_truck_id": assignment.assigned_truck_id,
         }, {})
-    tank_states_by_code = {state.tank_code: state for state in tank_states}
-    tank_layout = mission_tank_layout(mission, fuel_work_state)
-    if not tank_layout:
-        raise ValueError("Fuel calculation is not configured for this aircraft.")
-    if assignment.assigned_truck_id is None and fuel_work_state.apu_running is None:
-        raise ValueError("Confirm APU Running before OFF.")
-    if (
-        assignment.assigned_truck_id is None and fuel_work_state.apu_running is True
-        and fuel_work_state.apu_source_tank_code
-        not in {code for code, _label in tank_layout}
+    # OFF records physical release only. An unconfigured lease cannot
+    # supply tank readings. Never infer a layout or finalize its fuel here.
+    # Keep unresolved measurements and defuel serviceability under review.
+    if not mission_tank_layout(mission, fuel_work_state) and (
+        tank_states or _assignment_cycle_type(assignment) != "fuel"
     ):
-        raise ValueError("Select a valid APU source tank before OFF.")
-    (
-        remaining_complete,
-        _remaining_total_lbs,
-        actual_complete,
-        _actual_total_lbs,
-        neo_fuel_lbs,
-    ) = _fuel_work_calculation(
-        tank_layout,
-        tank_states_by_code,
-        fuel_work_state.apu_running,
-        _effective_apu_allowance_lbs(fuel_work_state),
-    )
-    if assignment.assigned_truck_id is None and not remaining_complete:
-        raise ValueError("Complete Remaining fuel before OFF.")
-    if assignment.assigned_truck_id is None and (not actual_complete or neo_fuel_lbs is None):
-        raise ValueError("Complete Actual fuel before OFF.")
-    transfer_gallons = assignment.transfer_fuel_gallons
-    if assignment.assigned_truck_id is None:
-        if transfer_gallons not in (None, 0):
-            raise ValueError(
-                "Assign the truck used for positive T/F before OFF."
-            )
+        raise ValueError("Fuel calculation is not configured for this aircraft.")
     if assignment.assigned_truck_id is not None:
         assignments = _assignments_by_mission(operation)
         works = _fuel_work_states_by_assignment_tail(assignments.values())
@@ -7110,12 +7083,16 @@ def _fuel_rows(
             and not effective_hold
             and not work_ended_early
         )
+        layout_review = bool(not tank_layout and (tank_states_by_code or cycle_type != "fuel"))
         off_reason = ("Dispatcher review required before TRUCK OFF." if effective_hold or work_ended_early else
                       (("Assign the truck used for positive T/F before OFF."
                         if assignment.transfer_fuel_gallons not in (None, 0) else
                         "No physical truck is assigned. Use Dispatcher Fuel On Board verification; do not record TRUCK OFF.")
                        if assignment and assignment.assigned_truck_id is None
                        else "Confirm physical TRUCK ON before TRUCK OFF.") if not physical_off_ready else "")
+        if physical_off_ready and layout_review:
+            physical_off_ready = False
+            off_reason = "Tank configuration requires dispatcher review before TRUCK OFF."
         if fuel_on_board_complete:
             fuel_on_board_reason = "COMPLETE"
         elif effective_hold:
