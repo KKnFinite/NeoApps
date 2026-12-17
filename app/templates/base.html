@@ -58,7 +58,7 @@
     {% endif %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/csp_compatibility.css', v='20261031-csp-v1') }}">
     {% if is_rfd_hub_page %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/gateway_launcher.css', v=config.STATIC_ASSET_VERSION, rev='63f8e56354be') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/gateway_launcher.css', v=config.STATIC_ASSET_VERSION, rev='d612213a7487') }}">
     <script nonce="{{ csp_nonce() }}" defer src="{{ url_for('static', filename='js/gateway_reactor.js', rev='232cad8c7591') }}"></script>
     {% endif %}
     {% if request.endpoint == 'auth.portal_dashboard' %}
