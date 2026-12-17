@@ -28,6 +28,24 @@ python -m tests.reptile_benchmark
 
 The benchmark creates fixtures and leaves them in that database. Use a fresh database for the next run. It checks 50 distinct linked accounts against 100 missions, changed and unchanged reads, browser freeze and resume, a simulated physical close, duplicate concurrent writes, revoked permissions and two sessions. The operation resolver and physical clock are controlled. SQL totals exclude production operation discovery. Statement text size is separate from wire traffic. A 304 saves HTTP body transfer but still validates current authorities and operational data. The browser test simulates lifecycle events, not a physical iPhone lock.
 
+## Local validation on December 16, 2026
+
+The desktop run used synthetic RFD data on Windows, Python 3.11 and disposable PostgreSQL 18.6. Chromium and WebKit each exercised Unload, Load, My Assignments, Crew Builder and Settings at 320, 375, 390, 430, 768, 1024, 1366, 1440 and 1920 CSS pixels. The board tests also checked a collapsed sidebar, Board View, pinned headers, search by assigned supervisor, a temporary crew, priority changes, completion, time entry, belly volume release and conflict recovery. In both engines a competing save produced a 409. The proposed value remained visible through review and required a fresh edit to save.
+
+The request replay used 50 linked Operator accounts and 100 missions. Each account owned one departure. Totals below cover a burst of 50 concurrent My Assignments requests. The baseline is the original PR head `0d934a0f`.
+
+| Scenario | SQL statements before / after | SQL text bytes before / after | Response body bytes before / after | p95 ms before / after |
+| --- | ---: | ---: | ---: | ---: |
+| Initial | 800 / 550 | 1,280,750 / 777,050 | 45,756 / 46,456 | 1,414 / 981 |
+| Unchanged | 800 / 550 | 1,280,750 / 777,050 | 0 / 0 | 1,382 / 931 |
+| Window changed | 800 / 550 | 1,280,750 / 777,050 | 45,789 / 46,489 | 1,233 / 778 |
+
+The extra 14 response bytes per departure in this fixture convey which completions the viewer may undo. The unchanged read still checks current access and operational facts. A real Sort with more assigned sections, planners and linked schedules can require additional work. Timings are single local samples. SQL statement bytes exclude result rows and protocol overhead. HTTP body sizes exclude headers and transport encoding.
+
+All 50 Chromium tabs displayed the new window within 1,289 ms of simulated resume, up from a frozen state with zero HTTP requests and zero SQL statements. Each tab made exactly one resume request. After physical close the harness observed zero requests, zero SQL statements and zero JavaScript errors. Duplicate simultaneous submissions returned one success and one stale rejection. The run verified personal landing, read-only board access, management denial, ownership checks, access revocation on two sessions and rejection of an automatic request after close.
+
+All 25 focused unit tests passed across Reptile, Gateway shell and request policy. The permission source contract passed. In broader regression tests the navigation suite reported 21 assertion failures and two errors, all reproduced on the main baseline `8c79a85f`. That baseline also had two older launcher failures. The Sort, authorization, shell and Rain group passed 76 of 77 tests. The remaining heartbeat text assertion also failed on the baseline. These shared test discrepancies remain open. Recheck the protected workflow on the latest commit before release. No production or hosted data was used.
+
 ## Protected rollout
 
 1. Check the exact PR head and all protected checks. Review release receipts and grants. Preserve one worker, suspended SPEAR and FROST, and the paused Ermac pilot.

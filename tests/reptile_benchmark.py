@@ -248,6 +248,23 @@ def run():
 
             asyncio.run(browser_wave(t, clients, oid, statements, windows))
             versions[-1] = clients[-1].get(path).headers["ETag"]
+        # Exercise genuine operator sessions and both route layers before revocation.
+        operator = clients[0]
+        assert operator.get("/neoreptile").location.endswith("/mine")
+        for page in ("crews", "settings"):
+            assert operator.get("/neoreptile/" + page).status_code == 403
+            assert operator.get("/neoreptile/state/" + page).status_code == 403
+        sim = "/neoreptile/state/sim"
+        board = operator.get(sim).json
+        assert not board["data"]["editor"] and len(board["data"]["rows"]) == 100
+        change = {"mission": 2, "field": "slot", "section": "topside", "value": "p3"}
+        assert operator.post(sim, json={"version": board["version"], "change": change}).status_code == 403
+        mine = operator.get(path).json
+        assert operator.post(path, json={"version": mine["version"], "change": change}).status_code == 403
+        assert operator.post(path, json={
+            "version": mine["version"], "change": {"mission": 4, "field": "rlc", "value": "23:40"}
+        }).status_code == 403
+        print("operator landing, simulator visibility, management and ownership boundaries passed")
         another = t.app.test_client()
         another.set_cookie("session", clients[-1].get_cookie("session").value)
         assert another.get(path).headers["ETag"] == versions[-1]
