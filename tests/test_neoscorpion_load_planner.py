@@ -11,7 +11,7 @@ from app.models import (
     StaffingPerson, StaffingUnit, StaffingWorkAssignment,
 )
 from app.services.neoscorpion import (
-    _attach_dispatch_load_planners, _departure_missions, fuel_dispatch_context,
+    _attach_dispatch_load_planners, _dispatch_missions_and_assignments, fuel_dispatch_context,
 )
 from tests import test_neoscorpion_dispatch_planning as dispatch_fixture
 
@@ -91,8 +91,7 @@ class DispatchLoadPlannerTest(unittest.TestCase):
             operation_id = self.operation.id
             event.listen(db.engine, "before_cursor_execute", record)
             try:
-                missions = _departure_missions(type("Scope", (), {"id": operation_id})(),
-                                                include_load_planners=True)
+                missions, _ = _dispatch_missions_and_assignments(type("Scope", (), {"id": operation_id})())
                 rows = [{"mission": mission} for mission in missions]
                 _attach_dispatch_load_planners(rows, missions)
                 self.assertTrue(all(row["load_planner_name"] != "UNASSIGNED" for row in rows))
