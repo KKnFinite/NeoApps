@@ -288,7 +288,12 @@ def mission_edit(b, page, r, field, section, value):
             and not r["complete"]
             and not r["out"]
         )
-        require(type(value) is bool and (value or page == "mine"))
+        require(type(value) is bool and value != (section in done))
+        if value:
+            facts.setdefault("completed_by", {})[section] = b.user.id
+        else:
+            require(page == "mine" and section in r["undoable"], "Only your own completion can be undone.")
+            facts["completed_by"].pop(section)
         facts["done"] = sorted(set(done) | {section} if value else set(done) - {section})
     elif inbound and field in ("voids", "empties", "front", "rear", "pmt", "omni"):
         if field == "omni":

@@ -10,6 +10,7 @@ from app.services.operational_request_policy import (
 class OperationalRequestPolicyTest(unittest.TestCase):
     def test_explicit_live_state_endpoints_are_lightweight_for_reads_only(self):
         expected = {
+            "neoreptile.state",
             "neoermac.door_view_state",
             "neoermac.building_lineup_state",
             "neoermac.upcoming_pulls_state",
@@ -82,6 +83,8 @@ class OperationalRequestPolicyTest(unittest.TestCase):
         )
 
     def test_scope_spec_maps_only_approved_live_endpoints(self):
+        self.assertEqual(lightweight_live_state_scope_spec("neoreptile.state")["node_code"], "reptile")
+        self.assertIsNone(lightweight_live_state_scope_spec("neoreptile.save"))
         parking = lightweight_live_state_scope_spec(
             "neomotherbrain.parking_plan_live_state_endpoint",
             {"operation_id": 42},

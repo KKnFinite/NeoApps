@@ -18,6 +18,7 @@ from app.models import (
     SortDateMission as Mission,
     SortDateCrewAssignment as Slot,
     SortDateParkingAssignment,
+    SortDateTailState,
     StaffingPerson,
     StaffingUnit,
     StaffingWorkAssignment,
@@ -38,8 +39,11 @@ from app.services.flight_rules import (
     resolve_aircraft_type_for_tail_state,
     resolve_ups_aircraft_type,
 )
-from app.services.neorain_load_planner_contacts import planner_contacts_by_mission
-from app.services.sort_date_operations import mission_display_timing_data
+from app.services.neorain_load_planner_contacts import (
+    effective_load_planner_assignment,
+    planner_contacts_by_mission,
+)
+from app.services.sort_date_operations import apply_window_minutes, mission_display_timing_data
 from app.services.staffing_identity import linked_person
 
 TOP = "topside"
@@ -121,7 +125,15 @@ class Board:
         self.crew, self.missions, self.rows = {}, {}, []
         if personal and self.me not in self.links:
             return
-        for p in people():
+        if not personal:
+            self.add_people(people())
+            self.crew.update(self.local.get("temps", {}))
+        if not op:
+            return
+        self.load_missions(person, personal, lock)
+
+    def add_people(self, members):
+        for p in members:
             key = "p" + str(p.id)
             self.crew[key] = dict(
                 first=p.first_name,
@@ -130,9 +142,25 @@ class Board:
                 **self.node.get("names", {}).get(key, {}),
             )
             self.crew[key]["active"] = key not in self.node.get("inactive", [])
-        self.crew.update(self.local.get("temps", {}))
-        if not op:
-            return
+
+    def personal_roster(self, person):
+        # Personal cards need names of assigned peers, never an eligibility picker.
+        keys = {
+            self.reverse.get(slot.crew_id)
+            for m in self.missions.values()
+            for slot in m.crew_assignments
+            if slot.crew and slot.crew.gateway_id == self.gateway.id
+        }
+        self.add_people([person])
+        ids = [int(k[1:]) for k in keys if k and k.startswith("p") and k != self.me]
+        if ids:
+            self.add_people(StaffingPerson.query.filter(StaffingPerson.id.in_(ids)).options(
+                load_only(StaffingPerson.first_name, StaffingPerson.last_name)
+            ))
+        self.crew.update({k: c for k, c in self.local.get("temps", {}).items() if k in keys})
+
+    def load_missions(self, person, personal, lock):
+        op, gateway = self.op, self.gateway
         query = Mission.query.filter_by(
             sort_date_operation_id=op.id,
             gateway_code=gateway.code,
@@ -140,10 +168,31 @@ class Board:
             sort_date=op.sort_date,
             master_retirement=None,
         ).options(
-            joinedload(Mission.aircraft_tail_state),
-            joinedload(Mission.master_flight_schedule),
+            joinedload(Mission.aircraft_tail_state).load_only(
+                SortDateTailState.tail_number, SortDateTailState.aircraft_type,
+                SortDateTailState.aircraft_type_source,
+            ),
+            joinedload(Mission.master_flight_schedule).load_only(
+                MasterFlightSchedule.gateway_id, MasterFlightSchedule.gateway_code,
+                MasterFlightSchedule.sort_name, MasterFlightSchedule.mission_type,
+                MasterFlightSchedule.active, MasterFlightSchedule.aircraft_type,
+                MasterFlightSchedule.load_planner_person_id,
+            ),
             selectinload(Mission.crew_assignments).joinedload(Slot.crew),
         )
+        if not lock:
+            # Keep operational payloads and unrelated import metadata off the read path.
+            query = query.options(load_only(
+                Mission.sort_date_operation_id, Mission.gateway_code, Mission.sort_name,
+                Mission.sort_date, Mission.master_retirement, Mission.mission_type, Mission.wave,
+                Mission.master_flight_schedule_id, Mission.load_planner_person_id, Mission.timezone,
+                Mission.flight_number, Mission.origin, Mission.destination, Mission.assigned_tail_number,
+                Mission.planned_datetime_utc, Mission.planned_datetime_local, Mission.eta_datetime_utc,
+                Mission.actual_block_in_datetime_utc, Mission.actual_block_out_datetime_utc,
+                Mission.pure_pull_time_local, Mission.mix_pull_time_local, Mission.arrival_status,
+                Mission.departure_status, Mission.departure_status_source, Mission.last_uld_enroute_at_utc,
+                Mission.ramp_load_completed_at_utc, Mission.crew_load_completed_at_utc,
+            ))
         if personal:
             # Fetch only owned missions and downstream destinations for their inbound tails.
             mine = select(Slot.sort_date_mission_id).where(Slot.crew_id == self.links[self.me])
@@ -164,6 +213,8 @@ class Board:
         self.missions = {m.id: m for m in query.order_by(Mission.id)}
         if not self.missions:
             return
+        if personal:
+            self.personal_roster(person)
         parking = dict(
             db.session.query(
                 SortDateParkingAssignment.tail_number, SortDateParkingAssignment.position_code
@@ -194,7 +245,12 @@ class Board:
             m = self.missions.get(door.sort_date_mission_id)
             if m and door.destination == m.destination:
                 doors[m.id].add(door.door)
-        contacts = planner_contacts_by_mission(gateway, op, self.missions.values())
+        planned = [
+            m for m in self.missions.values()
+            if (source := effective_load_planner_assignment(m, m.master_flight_schedule))
+            and source.load_planner_person_id
+        ]
+        contacts = planner_contacts_by_mission(gateway, op, planned) if planned else {}
         window = arrival_sort_window(gateway, op)
         for m in self.missions.values():
             r = self.row(m, window)
@@ -248,9 +304,13 @@ class Board:
         )
         if model not in LEADS and master:
             model = aircraft_family(master.aircraft_type)
-        facts = self.local.get("missions", {}).get(str(m.id), {})
+        facts = dict(self.local.get("missions", {}).get(str(m.id), {}))
+        completed_by = facts.pop("completed_by", {})
+        applicable = sections(model, inbound)
         slots = {}
         for slot in m.crew_assignments:
+            if slot.aircraft_section not in applicable:
+                continue
             if slot.crew and slot.crew.gateway_id == self.gateway.id:
                 key = self.reverse.get(slot.crew_id, "c" + str(slot.crew_id))
                 self.crew.setdefault(key, dict(first=slot.crew.name, last="", active=False))
@@ -275,7 +335,7 @@ class Board:
             cancel=status == "cancelled",
             fields=facts,
             slots=slots,
-            sections=sections(model, inbound),
+            sections=applicable,
             equipment={
                 **self.local.get("tails", {}).get(tail, {}),
                 "apu": self.node.get("apu", {}).get(tail, False),
@@ -298,7 +358,7 @@ class Board:
         else:
             win = timing.get("effective_window_minutes") or 0
             etd = estimate or base
-            at = etd + timedelta(minutes=win) if etd else None
+            at = apply_window_minutes(etd, win)
             lead = self.node.get("leads", {}).get(model, LEADS.get(model))
             target = etd - timedelta(minutes=lead) if etd and lead is not None else None
             out = local(m.actual_block_out_datetime_utc)
@@ -309,11 +369,16 @@ class Board:
                 win=win,
                 adjusted=clock(at) if win else "",
                 target=clock(target),
-                wind=clock(target + timedelta(minutes=win)) if target and win else "",
+                wind=clock(apply_window_minutes(target, win)) if target and win else "",
                 report=facts.get("report", default),
                 default=default,
                 master=master.id if master else None,
                 rlc=clock(actual),
+                undoable=[
+                    k for k in facts.get("done", [])
+                    if completed_by.get(k) == self.user.id and slots.get(k) == self.me
+                    and not actual and not out
+                ],
                 complete=bool(actual),
                 out=clock(out),
                 end=stamp(out or at),

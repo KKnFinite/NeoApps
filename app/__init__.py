@@ -681,6 +681,7 @@ def _is_operational_gateway_path(path):
         "/neoermac",
         "/neosektor",
         "/neoscorpion",
+        "/neoreptile",
         "/nodes",
     )
     return any(path == prefix or path.startswith(f"{prefix}/") for prefix in prefixes)

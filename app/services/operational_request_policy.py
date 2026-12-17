@@ -51,6 +51,7 @@ SCORPION_READONLY_LIVE_ENDPOINTS = frozenset({
 
 LIGHTWEIGHT_LIVE_STATE_ENDPOINTS = SCORPION_READONLY_LIVE_ENDPOINTS | frozenset(
     {
+        "neoreptile.state",
         "neoermac.door_view_state",
         "neoermac.building_lineup_state",
         "neoermac.upcoming_pulls_state",
@@ -70,6 +71,7 @@ LIGHTWEIGHT_LIVE_STATE_ENDPOINTS = SCORPION_READONLY_LIVE_ENDPOINTS | frozenset(
 
 LIGHTWEIGHT_LIVE_STATE_NODE_CODES = {
     **dict.fromkeys(SCORPION_READONLY_LIVE_ENDPOINTS, 'scorpion'),
+    "neoreptile.state": "reptile",
     "neoermac.door_view_state": "ermac",
     "neoermac.building_lineup_state": "ermac",
     "neoermac.upcoming_pulls_state": "ermac",

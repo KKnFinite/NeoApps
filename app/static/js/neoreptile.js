@@ -437,7 +437,7 @@ function personal(){
                 if(k==="topside"){
                     const title=r.inbound?"Walk":"R-LC";
                     line.append(el("label","rp-time",title,cell(r,r.inbound?"walk":"rlc",title)));
-                }else if(!r.inbound&&rolling(k)&&!r.complete){
+                }else if(!r.inbound&&rolling(k)&&!r.complete&&(!complete||r.undoable.includes(k))){
                     line.append(button(complete?"Undo":"Complete",()=>send({mission:r.id,field:"done",section:k,value:!complete}),complete?"":"enabled"));
                 }
             }

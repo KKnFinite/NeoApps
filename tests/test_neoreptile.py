@@ -176,6 +176,43 @@ class RampTests(unittest.TestCase):
         self.edit("slot", "p2", 4, "front_p")
         self.edit("done", True, 4, "front_p", page="mine", status=403)
 
+    def test_only_the_original_supervisor_can_undo_a_completion(self):
+        from app.models import RampState
+
+        self.edit("slot", "p1", 4, "front_p")
+        self.edit("done", True, 4, "front_p", page="mine")
+        self.assertEqual(self.row(4)["undoable"], ["front_p"])
+        self.assertNotIn("completed_by", self.row(4)["fields"])
+        self.edit("done", True, 4, "front_p", status=400)
+        # Reproduce a completion recorded by a different account on the simulator.
+        saved = db.session.get(RampState, (self.gateway.id, "sort:" + str(self.op.id)))
+        from copy import deepcopy
+        data = deepcopy(saved.data)
+        data["missions"]["4"]["completed_by"]["front_p"] = self.user.id + 1
+        saved.data = data
+        db.session.commit()
+        self.assertEqual(self.row(4)["undoable"], [])
+        self.edit("done", False, 4, "front_p", page="mine", status=400)
+        self.assertEqual(self.row(4)["fields"]["done"], ["front_p"])
+
+    def test_personal_reads_follow_peer_edits_without_loading_the_eligible_pool(self):
+        self.edit("slot", "p1", 4, "front_p")
+        self.edit("slot", "p2", 4, "rear_p")
+        self.edit("slot", "p3", 6, "topside")
+        self.edit("nick", "Duke", key="p2", page="crews")
+        with patch("app.neonodes.neoreptile.services.people", side_effect=AssertionError):
+            first = self.get("mine")
+            crew = first["data"]["crew"]
+            self.assertEqual(set(crew), {"p1", "p2"})
+            self.assertEqual(crew["p2"]["nick"], "Duke")
+        self.edit("nick", "Ace", key="p2", page="crews")
+        latest = self.get("mine")
+        self.assertNotEqual(first["version"], latest["version"])
+        self.assertEqual(latest["data"]["crew"]["p2"]["nick"], "Ace")
+        self.edit("slot", "p2", 4, "front_p")
+        self.assertFalse(self.get("mine")["data"]["rows"])
+        self.edit("done", True, 4, "front_p", page="mine", version=latest["version"], status=409)
+
     def test_belly_pairs_and_equipment(self):
         for mid in [1, 2, 3, 4, 5, 6, 7, 8]:
             section = "belly_34" if mid < 3 else "ab"
