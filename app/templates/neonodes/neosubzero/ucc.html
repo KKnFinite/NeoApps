@@ -1,5 +1,5 @@
-{% if not live_fragment %}{% extends "base.html" %}
-{% from "_neo_brand.html" import neo_brand %}{% endif %}
+{% if not live_fragment %}{% extends "base.html" %}{% endif %}
+{% from "_neo_brand.html" import neo_brand %}
 {% block title %}{% if not live_fragment %}DUCC | NeoSubZero{% endif %}{% endblock %}
 {% block content %}
 {% set mobile_view = 'ramp' if request.args.get('view') == 'ramp' else 'staffing' %}

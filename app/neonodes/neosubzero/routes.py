@@ -1127,7 +1127,6 @@ def departure_deice_mutate():
         acknowledged_event_id = changed_event.id
         entered_radio_pending = action == 'clear' and not was_radio_pending and radio_pending(changed_event)
         db.session.commit()
-        flash("DEPARTURE DEICE SAVED.", "success")
     except (ValueError, IntegrityError) as exc:
         acknowledged_version = None
         db.session.rollback()

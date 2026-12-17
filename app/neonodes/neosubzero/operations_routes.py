@@ -236,4 +236,4 @@ def operations_mutate():
                        event_id=response.headers.get('X-NeoSubZero-Event-ID'))
     if response.headers.get('X-NeoSubZero-Radio-Pending') == '1':
         receipt['radio_pending'] = True
-    return jsonify(ok=True, message=' '.join(message for _category, message in messages) or 'Saved.', **receipt)
+    return jsonify(ok=True, message=' '.join(message for _category, message in messages) or ('' if receipt else 'Saved.'), **receipt)
