@@ -190,7 +190,9 @@ with (
             button("Fixed")
             saved()
             ordered = p.locator("tr[data-flight]").evaluate_all("a=>a.map(x=>x.dataset.flight)")
-            field("Highlight supervisor").select_option("p1")
+            field("Highlight supervisor").click()
+            field("Filter crew options").fill("AB")
+            p.locator('dialog button[value="p1"]').click()
             field("UPS1004 Front P priority").select_option("2")
             saved()
             assert field("UPS1004 Front P priority").input_value() == "2"
@@ -230,7 +232,29 @@ with (
             saved()
             assert field("First name").input_value() == ""
             assert field("Nickname for Relief " + engine.name).is_visible()
+            if engine.name == "chromium":
+                field("First name").fill("Alex")
+                field("Last name").fill("Bright")
+                button("+ Add crew")
+                saved()
             go("sim")
+            p.set_viewport_size(dict(width=320, height=740))
+            button("Expand All")
+            field("UPS0601 Topside").click()
+            picker = field("Filter crew options")
+            assert p.locator('dialog button[value="VOID"]').is_visible()
+            assert p.locator('dialog button[value=""]').is_visible()
+            picker.fill("AB")
+            assert "Alex Bright" in p.locator("dialog").inner_text()
+            assert "Alex Bennett" in p.locator("dialog").inner_text()
+            for term in ("Duke", "DT", "Dana", "Torres"):
+                picker.fill(term)
+                assert p.locator('dialog button[value="p3"]').is_visible()
+                assert not p.locator('dialog button[value="p1"]').count()
+            verify()
+            capture("Picker320")
+            button("Close")
+            p.set_viewport_size(dict(width=1440, height=900))
             # Another user edits the same cell after typing starts. Never replay a stale draft.
             note = field("UPS0601 Voids")
             note.fill("17" if engine.name == "chromium" else "19")
@@ -259,7 +283,7 @@ with (
             field("UPS0601 31 volume").fill("10")
             p.keyboard.press("Tab")
             saved()
-            assert field("UPS0601 31 crew").input_value() == ""
+            assert field("UPS0601 31 crew").get_attribute("value") == ""
             go("mine")
             reads = []
             p.on(

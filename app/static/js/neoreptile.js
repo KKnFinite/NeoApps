@@ -21,11 +21,27 @@ function label(id) {
     if(!c)return id||"";
     return c.nick || (state.prefs.format ? c.first[0]+". "+c.last : (c.first[0]+(c.last[0]||"")).toUpperCase());
 }
+// Build one search index per accepted board, independent of the number of slots.
+let indexed, ordered, searchNames, displayNames;
 function roster() {
-    const order = state.order;
-    const rank = k => order.includes(k) ? order.indexOf(k) : Infinity;
-    return Object.keys(state.crew).sort((a,b)=>rank(a)-rank(b) ||
-        state.crew[a].last.localeCompare(state.crew[b].last) || full(state.crew[a]).localeCompare(full(state.crew[b])));
+    if(indexed===state)return ordered;
+    indexed=state;
+    const rank=new Map(state.order.map((id,i)=>[id,i]));
+    const alpha=(a,b)=>state.crew[a].last.localeCompare(state.crew[b].last)||full(state.crew[a]).localeCompare(full(state.crew[b]));
+    ordered=Object.keys(state.crew).sort((a,b)=>(rank.get(a)??Infinity)-(rank.get(b)??Infinity)||alpha(a,b));
+    searchNames=new Map();
+    displayNames=new Map();
+    const counts=new Map();
+    for(const id of ordered){
+        const c=state.crew[id], text=label(id).toLowerCase();
+        counts.set(text,(counts.get(text)||0)+1);
+        searchNames.set(id,[full(c),text,c.first[0]+(c.last[0]||"")].join(" ").toLowerCase());
+    }
+    for(const id of ordered){
+        const text=label(id);
+        displayNames.set(id,counts.get(text.toLowerCase())>1?full(state.crew[id]):text);
+    }
+    return ordered;
 }
 function queue(id) {
     const keys = [];
@@ -57,27 +73,49 @@ function choices(title,options,value,onchange) {
     s.value=value;s.onchange=()=>onchange(s.value);return s;
 }
 function personSelect(title,current,fn,assign=false){
-    const ids=roster().filter(k=>!assign||state.crew[k].active||k===current);
-    const opts=[["",assign?"":"Highlight supervisor"]];
-    if(assign)opts.push(["VOID","VOID"]);
-    for(const k of ids){
-        const text=label(k);
-        opts.push([k,assign&&!ids.some(x=>x!==k&&label(x)===text)?text:full(state.crew[k])]);
-    }
-    const s=choices(title,opts,current,fn);
-    let term="",last=0;
-    s.onkeydown=e=>{
-        if(e.key.length!==1||e.altKey||e.ctrlKey||e.metaKey)return;
-        e.preventDefault();
-        const now=Date.now();
-        term=(now-last>1200?"":term)+e.key.toLowerCase();last=now;
-        for(const option of s.options){
-            const c=state.crew[option.value];
-            option.hidden=!!c&&![c.first,c.last,full(c),label(option.value),c.first[0]+c.last[0]].some(x=>x.toLowerCase().includes(term));
+    const ids=roster();
+    const text=assign?(displayNames.get(current)||current):(state.crew[current]?full(state.crew[current]):title);
+    const trigger=name(button(text,()=>open(""),"rp-picker"),title);
+    trigger.value=current;
+    trigger.setAttribute("aria-haspopup","dialog");
+    if(state.crew[current])trigger.title+=" · "+full(state.crew[current]);
+    trigger.onkeydown=e=>{
+        if(e.key.length===1&&e.key!==" "&&!e.altKey&&!e.ctrlKey&&!e.metaKey){
+            e.preventDefault();open(e.key);
         }
     };
-    s.onblur=()=>{term=""; for(const o of s.options)o.hidden=false;};
-    return s;
+    function open(initial){
+        const filter=name(el("input"),"Filter crew options");
+        filter.type="search";filter.placeholder="Name, initials or nickname";filter.value=initial;
+        const list=el("div","rp-options");
+        const dialog=name(el("dialog","rp-panel rp-choose",bar(el("strong","",title),
+            button("Close",()=>dialog.close())),filter,list),title+" options");
+        function option(id,text){
+            const b=button(text,()=>{
+                dialog.close();
+                if(id!==current)fn(id);
+            },id===current?"enabled":"");
+            b.value=id;
+            return b;
+        }
+        function draw(){
+            const term=filter.value.trim().toLowerCase();
+            list.replaceChildren();
+            if(!term)list.append(option("",assign?"Clear assignment":"Clear highlight"));
+            if(assign&&"void".startsWith(term))list.append(option("VOID","VOID"));
+            for(const id of ids){
+                const c=state.crew[id];
+                if((assign&&!c.active)||!searchNames.get(id).includes(term))continue;
+                list.append(option(id,full(c)+" · "+label(id)+(c.temporary?" · This Sort":"")));
+            }
+            if(!list.childElementCount)list.append(el("small","","No matching supervisors"));
+            list.scrollTop=0;
+        }
+        filter.oninput=draw;
+        dialog.onclose=()=>{dialog.remove();fitBoard();};
+        root.append(dialog);draw();dialog.showModal();filter.focus();
+    }
+    return trigger;
 }
 function input(title,value,save,type="text"){
     const e=name(el("input"),title);
@@ -222,7 +260,7 @@ function crewBuilder(){
         list.replaceChildren(el("div","rp-person rp-head",...["Supervisor","Nickname","Active","In / Out / Σ","Order"].map(x=>el("span","",x))));
         keys.forEach((key,i)=>{
             const c=state.crew[key], assignments=state.rows.filter(r=>owns(r,key)&&!r.cancel);
-            if(![full(c),label(key)].join(" ").toLowerCase().includes(query.toLowerCase()))return;
+            if(!searchNames.get(key).includes(query.trim().toLowerCase()))return;
             const n=assignments.filter(r=>r.inbound).length;
             const who=button(c.last+", "+c.first,()=>{selected=key;draw();if(root.clientWidth<850)detail.scrollIntoView({block:"nearest"});},"who");
             who.append(el("small","",label(key)+(c.temporary?" · This Sort":"")));
@@ -282,16 +320,12 @@ function assign(r,k,title){
     const s=personSelect(title,id,v=>send({mission:r.id,field:"slot",section:k,value:v}),true);
     s.disabled=!state.editor||!!finished||r.complete||r.cancel;
     box.append(s);
-    if(id&&id===focusCrew)s.className="hit";
+    if(id&&id===focusCrew)s.classList.add("hit");
     if(id&&state.crew[id]){
         const risks=r.inbound||k==="topside"?conflicts(r,id):[];
         if(risks.length){
             s.title+=" · "+risks.map(x=>x[1]).join(", ");
             s.classList.add(risks.some(x=>x[0]==="late")?"rp-clash":"rp-short");
-        }
-        if(label(id).length>2||s.selectedOptions[0]?.text.length>3){
-            const visible=el("span","rp-label",s.selectedOptions[0]?.text||label(id));
-            const wrap=el("div","rp-long",visible,s);box.replaceChildren(wrap);
         }
         if(!r.inbound&&rolling(k)&&!r.cancel){
             if(id===focusCrew&&!finished&&state.editor){
@@ -550,7 +584,16 @@ function render(){
     }
 }
 render();
-new ResizeObserver(()=>{if(page==="sim"&&layout()!==breakpoint&&!editing&&!saving)sim();}).observe(root);
+// Defer layout writes out of the observer delivery cycle (including WebKit).
+function fitBoard(){
+    if(page==="sim"&&layout()!==breakpoint&&!editing&&!saving&&!root.querySelector("dialog[open]"))sim();
+}
+if(page==="sim"){
+    new ResizeObserver(()=>{
+        if(layout()!==breakpoint)requestAnimationFrame(fitBoard);
+    }).observe(root);
+    root.addEventListener("focusout",()=>{if(layout()!==breakpoint)requestAnimationFrame(fitBoard);});
+}
 
 // Use the shared lifecycle. A write, dirty draft or hidden page invalidates an in-flight read.
 const live=window.NeoLiveUpdates.create({
@@ -574,7 +617,7 @@ const live=window.NeoLiveUpdates.create({
             if(result.data.operation!==state.operation||result.data.gateway!==state.gateway){
                 blocked=true;live.setEnabled(false);error("Sort changed.");return;
             }
-            if(editing||root.querySelector("select:focus,input:focus:not(.rp-search)")){
+            if(editing||root.querySelector("dialog[open],select:focus,input:focus:not(.rp-search)")){
                 feedback.textContent="New data available. Finish your edit to review changes.";return;
             }
 

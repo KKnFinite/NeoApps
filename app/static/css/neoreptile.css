@@ -40,19 +40,17 @@
 .rp .rp-table input[type=checkbox]{height:16px;width:16px;accent-color:var(--green)}
 .rp .rp-table .rp-flight{height:auto;min-height:26px;font-weight:600;color:#eaffdf;background:none;border:none;white-space:normal;overflow-wrap:anywhere}
 .rp-slot{display:flex;align-items:center;gap:1px;flex-wrap:wrap}
-.rp-slot select,.rp-long{flex:1 1 17px}
-.rp .rp-slot button,.rp .rp-slot .rp-rank{flex:0 0 14px;font-size:10px;color:var(--green);height:20px}
+.rp .rp-table .rp-slot .rp-picker{flex:1 1 17px;min-height:28px;height:auto;white-space:normal;overflow-wrap:anywhere}
+.rp .rp-slot button:not(.rp-picker),.rp .rp-slot .rp-rank{flex:0 0 14px;font-size:10px;color:var(--green);height:20px}
 .rp .rp-slot .rp-rank{background:var(--green);color:#132317}
 .rp .rp-table .off,.rp .rp-table .off :is(input,select),.rp-table .cancel,.rp-table .finished{color:#84929a;background:#080f14}
 .rp .off{display:block;padding:4px 1px;border-radius:4px}.rp .rp-slot.off{display:flex;padding:0}
 .rp .rp-table .rp-clash{box-shadow:inset 0 0 0 1px #ff786a}.rp .rp-table .rp-short{box-shadow:inset 0 0 0 1px #eabe60}
 .rp-detail{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;padding:8px;background:#1c302b;align-items:center;font-size:13px}
-.rp-detail small{font-size:11px;margin-bottom:4px}.rp-long{position:relative;padding:5px 1px;background:#20353a;border-radius:4px;overflow-wrap:anywhere}
-.rp-long select{opacity:0;position:absolute;inset:0}.rp-long:focus-within,.rp-long:has(.hit){outline:1px solid var(--green)}
-@container(max-width:729px){.rp-scroll{max-height:65dvh}.rp-bar{gap:4px}.rp-bar :is(button,select,input){font-size:12px;padding:4px}.rp-stats{font-size:11px;gap:4px 9px}.rp .rp-table{font-size:clamp(10px,2.95cqw,13px)}}
+.rp-detail small{font-size:11px;margin-bottom:4px}@container(max-width:729px){.rp-scroll{max-height:65dvh}.rp-bar{gap:4px}.rp-bar :is(button,select,input){font-size:12px;padding:4px}.rp-stats{font-size:11px;gap:4px 9px}.rp .rp-table{font-size:clamp(10px,2.95cqw,13px)}}
 #reptile.rp .rp-table select{background-image:none!important}
 .rp .rp-table .rp-slot:has(.rp-rank){display:grid;grid-template-columns:1fr 15px}
-.rp .rp-table .rp-slot:has(.rp-rank) button{grid-column:1/-1;height:14px}
+.rp .rp-table .rp-slot:has(.rp-rank) button:not(.rp-picker){grid-column:1/-1;height:14px}
 .rp-setting{display:grid;grid-template-columns:1fr 72px 36px;align-items:center;gap:5px;padding:6px;border-top:1px solid var(--border)}
 .rp-card{padding:5px 12px 8px;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
 .rp-card strong{font-size:16px}.rp-card .rp-bar{gap:9px}.rp-card .rp-bar>span{margin-left:auto}
@@ -62,10 +60,15 @@
 .rp .rp-deck+details{margin-top:8px}
 
 .rp .rp-cancelled{margin-top:8px}.rp .rp-cancelled>summary{background:#372526;color:#ffb9b2}
-.rp .rp-long:has(.rp-clash){outline:1px solid #ff786a}.rp .rp-long:has(.rp-short){outline:1px solid #eabe60}
-.rp .rp-long:has(select:disabled){background:#0a1219}
-.rp .rp-slot.off select{background:#0a1219;color:#829098}
+.rp .rp-slot.off .rp-picker{background:#0a1219;color:#829098}
 .rp .rp-table input.off{border-color:#1b2830}
-.rp .rp-detail .rp-slot button,.rp .rp-detail .rp-slot .rp-rank{flex-basis:27px;height:28px;font-size:13px}
+.rp .rp-detail .rp-slot button:not(.rp-picker),.rp .rp-detail .rp-slot .rp-rank{flex-basis:27px;height:28px;font-size:13px}
 .rp .rp-detail .rp-slot:has(.rp-rank){grid-template-columns:1fr 27px}
-.rp .rp-detail .rp-slot:has(.rp-rank) button{height:26px}
+.rp .rp-detail .rp-slot:has(.rp-rank) button:not(.rp-picker){height:26px}
+.rp .rp-picker{height:auto;min-height:32px;overflow-wrap:anywhere;white-space:normal}
+.rp .rp-choose{width:min(350px,94vw);padding:10px;color:inherit;max-height:90dvh;margin:auto}
+.rp .rp-choose::backdrop{background:#020a10b3}
+.rp-choose .rp-bar{justify-content:space-between}
+.rp .rp-choose input{width:100%;font-size:16px;height:40px}
+.rp-options{display:grid;gap:4px;max-height:50dvh;overflow-y:auto;margin-top:6px}
+.rp .rp-options button{min-height:40px;height:auto;text-align:left;white-space:normal;overflow-wrap:anywhere}
