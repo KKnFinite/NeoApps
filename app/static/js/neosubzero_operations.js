@@ -40,24 +40,28 @@
     const searchClear = root.querySelector('[data-ops-search-clear]');
     const searchEmpty = root.querySelector('[data-ops-search-empty]');
     const normalizeSearch = value => value.trim().toLowerCase().replace(/\s+/g,' ');
-    const filterPretreat = () => {
+    const applyMissionSearch = () => {
         if (!searchInput) return;
         const terms = normalizeSearch(searchInput.value).split(' ').filter(Boolean);
         const ramp = media.matches ? root.dataset.rampOverride || root.dataset.ramp : 'All';
         let matches = 0;
         for (const row of root.querySelectorAll('[data-ops-row]')) {
-            const text = normalizeSearch(row.dataset.opsSearchText || '');
-            row.hidden = (ramp !== 'All' && row.dataset.ramp !== ramp) || !terms.every(term => text.includes(term));
-            if (!row.hidden) matches++;
+            const text = isPretreat ? row.dataset.opsSearchText :
+                terms.length ? row.querySelector('.ops-mission-line').textContent + ' ' + row.dataset.ramp : '';
+            const normalized = normalizeSearch(text || '');
+            const match = terms.every(term => normalized.includes(term));
+            if (isPretreat) row.hidden = (ramp !== 'All' && row.dataset.ramp !== ramp) || !match;
+            else row.classList.toggle('ops-search-match', !!terms.length && match);
+            if (match && !row.closest('[hidden]')) matches++;
         }
         searchClear.hidden = !searchInput.value;
         searchEmpty.hidden = !terms.length || matches > 0;
     };
-    searchInput?.addEventListener('input', filterPretreat);
+    searchInput?.addEventListener('input', applyMissionSearch);
     searchClear?.addEventListener('click', () => {
         searchInput.value = '';
         searchInput.focus({preventScroll:true});
-        filterPretreat();
+        applyMissionSearch();
     });
     const autosaveSelector = ':is([data-ops-pretreat-autosave],[data-ops-outbound-autosave])';
     const pendingPretreat = new Set();
@@ -329,7 +333,7 @@
                 board.append(column);
             });
         } else rows.forEach(row => { row.hidden = ramp !== 'All' && row.dataset.ramp !== ramp; });
-        filterPretreat();
+        applyMissionSearch();
         root.querySelectorAll('[data-ops-layout]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.opsLayout === root.dataset.layout)));
     };
     const tagOrder = () => root.querySelectorAll('[data-ops-row]').forEach((row,index) => { row.dataset.order = index; });

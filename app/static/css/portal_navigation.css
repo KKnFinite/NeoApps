@@ -13,7 +13,7 @@ body.portal-shell-page:has(.portal-launcher) > .shell > main.content {
 .portal-shell-page .portal-topbar {
     position: fixed;
     z-index: 1000;
-    inset: calc(var(--neo-safe-top) + 10px) auto auto calc(var(--neo-safe-left) + 12px);
+    inset: calc(var(--neo-safe-top) + 10px) calc(var(--neo-safe-right) + 12px) auto auto;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -35,7 +35,7 @@ body.portal-shell-page:has(.portal-launcher) > .shell > main.content {
     font-size: 11px;
     line-height: 1.4;
 }
-.portal-topbar .neo-header-panel { left: 0; right: auto; }
+.portal-topbar .neo-header-panel { left: auto; right: 0; }
 .portal-shell-page .portal-launcher {
     padding: 0 max(12px,var(--neo-safe-right)) calc(var(--neo-dock-clearance, var(--neo-safe-bottom)) + clamp(8px,2dvh,20px)) max(12px,var(--neo-safe-left));
 }

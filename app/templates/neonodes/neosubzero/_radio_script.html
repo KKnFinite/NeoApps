@@ -1,2 +1,7 @@
 {% set opening, fluid, timing, time, closing = row.script.segments %}
-<p data-radio-script>{{ opening }}<strong>{{ fluid }}</strong>{{ timing }}<strong>{{ time }}</strong>{{ closing }}</p>
+<p data-radio-script>{% if ". " in opening and timing.startswith(". ") %}
+    {%- set intro, separator, treatment = opening.partition(". ") -%}
+    {%- set first, type_one, remainder = treatment.partition("Type 1") -%}
+    {%- set local, stop, signoff = closing.partition(". ") -%}
+    {{ intro }}{{ separator }}<span>{{ first }}{% if type_one %}<b>{{ type_one }}</b>{{ remainder }}{% endif %}<strong>{{ fluid }}</strong>{{ timing[:2] }}</span><span>{{ timing[2:] }}<strong>{{ time }}</strong>{{ local }}{{ stop }}</span>{{ signoff }}
+{%- else %}{{ opening }}<strong>{{ fluid }}</strong>{{ timing }}<strong>{{ time }}</strong>{{ closing }}{% endif %}</p>

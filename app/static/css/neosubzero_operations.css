@@ -934,3 +934,24 @@
         scroll-margin-block-end:var(--neo-dock-clearance, 0px);
     }
 }
+
+.neosubzero-operations .ops-aircraft.ops-search-match {
+    outline:3px solid #ffd351; outline-offset:-3px;
+}
+.neosubzero-operations .ops-mission-workspace .ops-readback {
+    background:#10141e; border:2px solid #f02d9f; padding:12px;
+}
+.neosubzero-operations .ops-readback [data-radio-script] {
+    font:400 1.06rem/1.45 NeoFontPlain,sans-serif; color:white; text-transform:none;
+}
+.neosubzero-operations .ops-readback [data-radio-script] span {
+    display:block; margin-block:.55em;
+}
+.neosubzero-operations .ops-readback [data-radio-script] :is(strong,b) {
+    font:inherit; font-weight:600; color:#ffaddc;
+}
+.neosubzero-operations .ops-readback form,
+.neosubzero-operations .ops-readback button[value="radio_complete"] { width:100%; }
+.neosubzero-operations .ops-readback button[value="radio_complete"] {
+    min-height:46px; background:#f02d9f; color:#12081a; font-size:1rem;
+}

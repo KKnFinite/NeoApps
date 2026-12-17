@@ -120,6 +120,7 @@ class PortalNavigationBrowserTest(TestCase):
                             self.assertTrue(a['y']+a['height'] <= b['y'] or a['x']+a['width'] <= b['x'])
                             self.assertGreaterEqual(header.bounding_box()['y'], top)
                             self.assertGreaterEqual(header.bounding_box()['x'], side)
+                            self.assertAlmostEqual(header.bounding_box()['x'] + header.bounding_box()['width'], width-side-12, delta=1)
                             for selector, family, weight in (
                                 ('.portal-topbar summary', 'NeoFontPlain', '600'),
                                 ('.portal-app-name .neo-brand span', 'NeoFontPlain' if mobile else 'NeoFont',

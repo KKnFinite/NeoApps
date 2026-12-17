@@ -385,3 +385,11 @@
 .neosubzero-weather[data-weather-motion-error="true"] .neosubzero-weather-source button { border-color:#a85656; color:#e4a3a3; }
 .neosubzero-weather.theme-clear-cold { border-color:#4e85a9; background:linear-gradient(135deg,#071827,#10283a); }.neosubzero-weather.theme-snow { border-color:#7ea6bb; background:linear-gradient(135deg,#0c1a25,#203241); }.neosubzero-weather.theme-fog,.neosubzero-weather.theme-freezing-fog { border-color:#7d929d; background:linear-gradient(135deg,#151f26,#29353a); }.neosubzero-weather.theme-rain,.neosubzero-weather.theme-freezing-rain { border-color:#597ca3; background:linear-gradient(135deg,#07131f,#16283d); }.neosubzero-weather.theme-overcast { border-color:#566d7d; background:linear-gradient(135deg,#0b151d,#202b32); }.neosubzero-weather.theme-windy { border-color:#568ca5; background:linear-gradient(135deg,#071722,#153343); }
 .neosubzero-weather-ambient { position:absolute; z-index:0; inset:0; overflow:hidden; pointer-events:none; opacity:.22; }.neosubzero-weather-ambient i { display:none; position:absolute; inset:-30%; }
+
+/* Retain the semantic heading and all scope/actions when the shell supplies the visible title. */
+body[data-operational-shell]:not(.operational-board-view,.neosubzero-ucc-tv-mode) .neosubzero-head:has(> div:first-child .neo-brand) {
+    border:0; padding-bottom:0; justify-content:flex-end;
+}
+body[data-operational-shell]:not(.operational-board-view,.neosubzero-ucc-tv-mode) .neosubzero-head > div:first-child:has(.neo-brand) {
+    position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+}

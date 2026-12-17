@@ -1,5 +1,6 @@
 """Explicit radio confirmation and shared live throat on phone/desktop fixtures."""
 import json
+import re
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -47,6 +48,15 @@ class RadioBrowserTest(unittest.TestCase):
             ops.OperationsBrowserTest.ready(case, dispatch, f'/neosubzero/coordinator?ramp=Alpha&mission={case.missions[0]}')
             self.assertEqual(dispatch.url, f'{case.origin}/neosubzero/operations?mode=outbound&ramp=Alpha&mission={case.missions[0]}')
             expect(dispatch.locator('[data-ops-ramp]')).to_have_value('Alpha')
+            search = dispatch.locator('[data-ops-search]')
+            visible = dispatch.locator('[data-ops-row]:visible')
+            count = visible.count()
+            search.fill(visible.first.get_attribute('data-tail').lower())
+            expect(visible.first).to_have_class(re.compile('ops-search-match'))
+            search.fill('missing-aircraft')
+            expect(visible).to_have_count(count)
+            expect(dispatch.locator('[data-ops-search-empty]')).to_be_visible()
+            dispatch.locator('[data-ops-search-clear]').click()
             expect(dispatch.locator('[data-ops-row]:visible:not([data-ramp="Alpha"])')).to_have_count(0)
             first = dispatch.locator(f'[data-ops-row][data-mission-id="{case.missions[0]}"]')
             detail = first.locator('[data-ops-inline]')
