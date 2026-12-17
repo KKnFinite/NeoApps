@@ -40,6 +40,42 @@ from app.services.schema_sync import (
 
 
 class NeoScorpionFuelerOffTest(unittest.TestCase):
+    def test_lease_truck_off_without_layout_only_records_physical_release(self):
+        import json
+        operation, mission, assignment = self._assignment("N989CM")
+        mission.flight_number = "GXA0677"
+        state = SortDateTailState.query.filter_by(tail_number="N989CM").one()
+        state.aircraft_type = "unknown"
+        dispatcher = self._add_user("lease_dispatcher", "simulator")
+        db.session.commit()
+        _, stock = off_workflow.assign_truck(self, assignment, self.user, dispatcher)
+        self._login(self.user)
+        row = fuel.fueler_context(self.gateway, self.user, assignment_id=assignment.id,
+                                  include_timing=False)["rows"][0]
+        self.assertTrue(row["off_ready"])
+        self.assertFalse(row["tank_rows"])
+        request = dict(data={"expected": json.dumps(row["edit_baseline"])},
+                       headers={"Accept": "application/json"})
+        url = f"/neoscorpion/fueler/assignments/{assignment.id}/off"
+        response = self.client.post(url, **request)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True)[:300])
+        work = NeoScorpionFuelWorkState.query.filter_by(fuel_assignment_id=assignment.id).one()
+        self.assertIsNotNone(work.off_at_utc)
+        self.assertEqual(work.off_by_user_id, self.user.id)
+        self.assertFalse(stock.inventory_verified)
+        self.assertEqual(stock.current_gallons, 1000)
+        self.assertIsNone(assignment.completed_at_utc)
+        self.assertIsNone(work.physical_finalized_at_utc)
+        self.assertIsNone(work.fueler_submitted_at_utc)
+        self.assertFalse(work.tank_states)
+        with self.assertRaisesRegex(ValueError, "Aircraft tank configuration is unavailable"):
+            off_workflow.submit(self, assignment, self.user)
+        db.session.rollback()
+        self.assertEqual(NeoScorpionFuelingEvent.query.count(), 0)
+        rev = off_workflow.revision(operation)
+        self.assertEqual(self.client.post(url, **request).status_code, 200)
+        self.assertEqual(off_workflow.revision(operation), rev)
+
     def setUp(self):
         TestConfig = type(
             "TestConfig",
