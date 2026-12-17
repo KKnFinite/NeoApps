@@ -43,13 +43,13 @@ function roster() {
     }
     return ordered;
 }
-function queue(id) {
+function queue(id,board=state) {
     const keys = [];
-    for(const r of [...state.rows].sort(byTime)){
+    for(const r of [...board.rows].sort(byTime)){
         if(r.inbound || r.cancel)continue;
         for(const k of r.sections)if(rolling(k)&&r.slots[k]===id&&!done(r,k))keys.push(keyOf(r,k));
     }
-    const priority=(state.orders[id]||[]).filter(x=>keys.includes(x));
+    const priority=(board.orders[id]||[]).filter(x=>keys.includes(x));
     return priority.concat(keys.filter(x=>!priority.includes(x)));
 }
 const byTime=(a,b)=>(a.at??Infinity)-(b.at??Infinity);
@@ -414,7 +414,7 @@ function sim(){
         button("Collapse All",()=>{expanded.clear();drawRows();}));
     if(!inbound&&state.editor){
         toolbar.append(button("Carry Topside "+(state.carry?"ON":"OFF"),()=>send({field:"carry",value:!state.carry}),state.carry?"enabled":""));
-        if(focusCrew)toolbar.append(button("Reset Order",()=>send({field:"order",key:focusCrew,value:[]})));
+        if(focusCrew&&queue(focusCrew).length)toolbar.append(button("Reset Order",()=>send({field:"order",key:focusCrew,value:[]})));
     }
     const count=fn=>rows.filter(fn).length;
     const stats=bar(el("div","rp-order",...tabs),...[
@@ -516,7 +516,7 @@ function personal(){
         card.dataset.flight=r.flight;
         const stateText=r.cancel?"Cancelled":r.status;
         card.append(bar(el("strong","",r.flight),el("b","blue",r.station||"—"),
-            el("b","",r.pos||"—"),el("div","",r.tail||"—"),
+            el("b","",r.pos||"—"),el("div","",r.tail||"—"),r.model&&r.model!=="unknown"?el("small","",r.model):"",
             el("span",r.cancel?"late":"green",stateText)));
         const times=r.inbound?[["STA",r.scheduled],["ETA",r.eta],["IN",r.block_in],["Walk",r.fields.walk],["Next",r.next]]:
             [["Report",keys.includes("topside")?r.report:""],["ETD",r.eta],["Adj",r.adjusted],["Target",r.wind||r.target],["R-LC",r.rlc],["Out",r.out]];
@@ -621,7 +621,10 @@ const live=window.NeoLiveUpdates.create({
                 feedback.textContent="New data available. Finish your edit to review changes.";return;
             }
 
-            if(page==="mine")changedOrder=JSON.stringify(result.data.orders)!==JSON.stringify(state.orders);
+            if(page==="mine"){
+                const before=queue(state.me), after=queue(result.data.me,result.data);
+                changedOrder=before.length!==after.length||before.some((job,i)=>job!==after[i]);
+            }
             const searchFocus=document.activeElement?.classList.contains("rp-search");
             accept(result);
             if(searchFocus)root.querySelector(".rp-search")?.focus({preventScroll:true});

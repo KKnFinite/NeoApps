@@ -193,10 +193,16 @@ with (
             field("Highlight supervisor").click()
             field("Filter crew options").fill("AB")
             p.locator('dialog button[value="p1"]').click()
+            if engine.name == "webkit":
+                p.set_viewport_size(dict(width=375, height=844))
+                button("Expand All")
             field("UPS1004 Front P priority").select_option("2")
             saved()
             assert field("UPS1004 Front P priority").input_value() == "2"
             assert p.locator("tr[data-flight]").evaluate_all("a=>a.map(x=>x.dataset.flight)") == ordered
+            verify()
+            field("UPS1004 Front P priority").scroll_into_view_if_needed()
+            capture("Priority")
             go("mine")
 
             def load_jobs():
@@ -208,10 +214,12 @@ with (
                 "UPS1002",
                 "UPS1003",
             ]
+            capture("PersonalOrder")
             button("Complete")
             saved()
             assert "CURRENT" in p.locator('article[data-flight="UPS1004"]').inner_text()
             assert "CURRENT" not in p.locator('article[data-flight="UPS1001"]').inner_text()
+            capture("PersonalNext")
             for page in ["mine", "crews", "settings"]:
                 go(page)
                 for w in widths:
@@ -297,6 +305,7 @@ with (
             p.clock.fast_forward(66000)
             p.wait_for_timeout(150)
             assert not reads, reads
+            submit(2, "order", [], key="p1")
             submit(2, "report", "22:08" if engine.name == "chromium" else "22:16")
             p.evaluate("document.dispatchEvent(new Event('resume'))")
             p.wait_for_function(
@@ -304,6 +313,8 @@ with (
                 arg="22:08" if engine.name == "chromium" else "22:16",
             )
             assert len(reads) == 1, reads
+            assert "Order updated" in p.locator("#rp-controls").inner_text()
+            assert "CURRENT" in p.locator('article[data-flight="UPS1002"]').inner_text()
             p.clock.fast_forward(650000)
             p.wait_for_timeout(150)
             assert len(reads) == 1, reads
