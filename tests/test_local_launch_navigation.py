@@ -815,13 +815,13 @@ class LocalLaunchNavigationTest(unittest.TestCase):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
                 bar = document(response).one('header', **{marker: None})
-                self.assertTrue(bar.findall('img'))
-                self.assertTrue(all(n.attrs['src'].startswith('/static/images/') for n in bar.findall('img')))
-                if path=='/rfd':self.assertEqual(bar.findall('img')[0].attrs['src'],'/static/images/icons/neoapps/inapp/neoapps-inapp-128.png')
-                if path=='/rfd':
-                    self.assertEqual(bar.one('a',**{'aria-label':'Current Gateway'}).attrs['href'],'/rfd')
-                    self.assertEqual(bar.one('a',**{'aria-label':'Current sort'}).attrs['href'],'/motherbrain/manage-sort')
+                if path == '/rfd':
+                    self.assertFalse(bar.findall(cls='gateway-shell-app-logo'))
+                    self.assertEqual(bar.one('select', **{'aria-label':'Gateway'}).text, 'RFD')
+                    self.assertEqual(bar.one('select', **{'aria-label':'Sort'}).attrs['name'], 'operation_id')
                 else:
+                    self.assertTrue(bar.findall('img'))
+                    self.assertTrue(all(n.attrs['src'].startswith('/static/images/') for n in bar.findall('img')))
                     self.assertTrue(bar.findall('a',cls='operational-node-identity'))
                 self.assertEqual(len(bar.findall(**{'data-character-switcher': None})), 1)
                 self.assertIn('KESSLER', bar.text)
@@ -910,8 +910,11 @@ class LocalLaunchNavigationTest(unittest.TestCase):
             response = self.client.get(f'/rfd?operation_id={operation.id}')
         root, drawer, dock = assert_mobile_drawer(self, response)
         header = root.one('header', **{'data-gateway-mobile-header': None})
-        self.assertEqual(header.one('img').attrs['src'], '/static/images/icons/neoapps/inapp/neoapps-inapp-128.png')
-        self.assertEqual(header.one('small').text, 'RFD Operations')
+        self.assertFalse(header.findall(cls='gateway-mobile-title'))
+        self.assertEqual(len(header.findall('select')), 2)
+        self.assertEqual(len(root.findall(cls='reactor-controls')), 1)
+        self.assertEqual(len(header.findall(cls='reactor-toggle')), 1)
+        self.assertEqual(len(header.findall(**{'data-header-controls': None})), 1)
         launcher = root.one(cls='gateway-node-launcher')
         self.assertEqual(launcher.one('a', 'gateway-launch-desktop').attrs['href'], f'/motherbrain?operation_id={operation.id}')
         self.assertEqual(launcher.one('a', 'gateway-launch-mobile').attrs['href'], f'/motherbrain/manage-sort?operation_id={operation.id}')
@@ -933,7 +936,7 @@ class LocalLaunchNavigationTest(unittest.TestCase):
         self.assertEqual(len(launcher.findall(cls='gateway-node-motherbrain')), 2)
         self.assertEqual(len(grid.findall(cls='gateway-node-coming-soon')), 0)
         self.assertFalse(root.findall(**{'data-operational-sidebar': None}))
-        self.assertIn(b'images/optimized/hero_gateway_small.webp', response.data)
+        self.assertIn(b'images/hero/gateway-reactor.webp', response.data)
         self.assertNotIn(b'rfd-node-column-left', response.data)
 
     def test_reptile_rain_and_subzero_launch(self):

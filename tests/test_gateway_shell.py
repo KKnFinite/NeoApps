@@ -1,7 +1,5 @@
-from tests.css_contracts import stylesheet_source
 import unittest
 from datetime import date
-from pathlib import Path
 from unittest.mock import patch
 
 from app import create_app
@@ -91,7 +89,7 @@ class GatewayShellTest(unittest.TestCase):
         self.assertIn(b"gateway-mobile-header", response.data)
         self.assertIn(b"gateway-mobile-bottom-nav", response.data)
         self.assertIn(b"gateway-page-mobile-context", response.data)
-        self.assertIn(b"gateway-node-mobile-title", response.data)
+        self.assertIn(b"reactor-name", response.data)
         self.assertIn(b"gateway-node-title--short", response.data)
         self.assertIn(b"gateway-node-title--medium", response.data)
         self.assertIn(b"gateway-node-title--long", response.data)
@@ -109,11 +107,11 @@ class GatewayShellTest(unittest.TestCase):
         self.assertIn(b'href="/neoreptile"', response.data)
         self.assertNotIn(b">Available<", response.data)
         self.assertIn(b"js/mobile_drawer.js", response.data)
-        self.assertIn(b'images/optimized/hero_gateway.webp', response.data)
-        self.assertIn(b'images/optimized/hero_gateway_small.webp', response.data)
+        self.assertIn(b'images/hero/gateway-reactor.webp', response.data)
+        self.assertIn(b'js/gateway_reactor.js', response.data)
         self.assertIn(b'css/gateway_launcher.css', response.data)
-        self.assertIn(b'width="2172" height="724"', response.data)
-        self.assertEqual(response.data.count(b'class="gateway-dashboard-hero"'), 1)
+        self.assertIn(b'width="368" height="512"', response.data)
+        self.assertEqual(response.data.count(b'class="reactor-core"'), 1)
         self.assertNotIn(b'Choose a system to enter', response.data)
         self.assertNotIn(b'gateway-page-identity', response.data)
 
@@ -130,18 +128,15 @@ class GatewayShellTest(unittest.TestCase):
         self.assertIn(b'name="operation_id" data-submit-on-change', response.data)
         self.assertIn(f'href="/motherbrain/manage-sort?operation_id={selected.id}"'.encode(), response.data)
 
-    def test_gateway_mobile_hero_keeps_its_title_in_a_separate_row(self):
-        css = stylesheet_source()
-
-        self.assertIn(
-            ".gateway-node-motherbrain { grid-column:1 / -1; grid-template-rows:auto minmax(0, 1fr) auto;",
-            css,
-        )
-        self.assertIn(".gateway-node-motherbrain .gateway-node-mobile-title { display:block; }", css)
-        self.assertIn(
-            ".gateway-node-motherbrain .gateway-node-card-copy .gateway-node-desktop-title { display:none; }",
-            css,
-        )
+    def test_reactor_uses_shared_authorization_and_real_controls(self):
+        html = self.client.get("/rfd").data
+        self.assertIn(b'<select aria-label="Gateway"><option>RFD</option>', html)
+        self.assertIn(b'<select aria-label="Sort"', html)
+        self.assertEqual(html.count(b'class="reactor-traces"'), 1)
+        self.assertEqual(html.count(b'class="reactor-toggle"'), 1)
+        self.assertIn(b'gateway-node-reptile" href="/neoreptile"', html)
+        self.assertNotIn(b'Coming Soon', html)
+        self.assertNotIn(b'hero_gateway_small.webp', html)
 
     def test_gateway_preserves_operation_forwarding_for_node_launches(self):
         operation = SortDateOperation(
