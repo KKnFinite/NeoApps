@@ -7678,20 +7678,44 @@ def _attach_spear_plan(rows, truck_visuals, plan):
             )
 
 
+def _work_with_tanks(assignment_ids):
+    """Read work and tank evidence together, sending the wide parent only once."""
+    work, tank = NeoScorpionFuelWorkState, NeoScorpionFuelTankState
+    # Rank narrow keys first. The outer join keeps visits without readings.
+    # Both joins below share one statement snapshot, even during a fueler save.
+    keys = (
+        db.select(work.id.label("owner"), tank.id.label("reading"),
+                  db.func.row_number().over(partition_by=work.id, order_by=tank.id).label("ordinal"))
+        .outerjoin(tank, tank.fuel_work_state_id == work.id)
+        .where(work.fuel_assignment_id.in_(assignment_ids))
+        .subquery()
+    )
+    rows = db.session.execute(
+        db.select(work, tank).select_from(keys)
+        .outerjoin(work, db.and_(work.id == keys.c.owner, keys.c.ordinal == 1))
+        .outerjoin(tank, tank.id == keys.c.reading)
+        .options(joinedload(work.physical_truck), joinedload(work.physical_fueler))
+        .order_by(keys.c.owner, keys.c.ordinal)
+        .execution_options(populate_existing=True)
+    )
+    works, readings = [], {}
+    for parent, reading in rows:
+        if parent is not None:
+            works.append(parent)
+        if reading is not None:
+            readings.setdefault(reading.fuel_work_state_id, []).append(reading)
+    for parent in works:
+        # Populate the relationship as loaded, never as an edit or orphan removal.
+        set_committed_value(parent, "tank_states", readings.get(parent.id, []))
+    return works
+
+
 def _fuel_work_states_by_assignment_tail(assignments):
     assignments = list(assignments)
     assignment_ids = [assignment.id for assignment in assignments]
     if not assignment_ids:
         return {}
-    work_states = db.session.scalars(
-        db.select(NeoScorpionFuelWorkState).filter(
-            NeoScorpionFuelWorkState.fuel_assignment_id.in_(assignment_ids)
-        )
-        .options(joinedload(NeoScorpionFuelWorkState.tank_states),
-                 joinedload(NeoScorpionFuelWorkState.physical_truck),
-                 joinedload(NeoScorpionFuelWorkState.physical_fueler))
-        .execution_options(populate_existing=True)
-    ).unique().all()
+    work_states = _work_with_tanks(assignment_ids)
     from app.services.neoscorpion_participation import owner_id, hydrate_legacy_owners
     by_assignment = {a.id:a for a in assignments}
     hydrate_legacy_owners([w for w in work_states if w.physical_sequence_number is not None
