@@ -200,6 +200,6 @@ class Board:
         return dict(gateway=self.gateway.id, operation=op.id if op else None, page=page,
             label=f'{self.gateway.code} · {op.sort_date} · {op.sort_name.title()}' if op else 'No current Sort',
             me=self.me, editor=self.editor, prefs=self.prefs, crew=roster, rows=rows, orders=orders,
-            order=[k for k in self.node.get('order', []) if k in roster],
+            order=[k for k in self.local.get('order',self.node.get('order', [])) if k in roster],
             carry=self.node.get('carry', False), travel=self.node.get('travel',5),
             duration=self.node.get('duration',45))
