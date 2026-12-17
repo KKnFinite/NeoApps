@@ -72,3 +72,7 @@
 .rp .rp-choose input{width:100%;font-size:16px;height:40px}
 .rp-options{display:grid;gap:4px;max-height:50dvh;overflow-y:auto;margin-top:6px}
 .rp .rp-options button{min-height:40px;height:auto;text-align:left;white-space:normal;overflow-wrap:anywhere}
+
+.rp .rp-table .rp-retained{color:#aab7c0;overflow-wrap:anywhere}
+.rp .rp-table tbody .rp-wave{position:static;text-align:left;background:#19342a;color:#b4ee9e;padding:4px 8px}
+.rp [data-edit][aria-invalid=true]{outline:2px solid #ff786a;outline-offset:-2px}

@@ -211,7 +211,7 @@ body.blueprint-neoraiden .raiden select:not([multiple]) {
     .raiden:not(.rd-tv) .rd-missions {font-size:clamp(10px,2.65cqw,11.5px)}
     .raiden:not(.rd-tv) .rd-missions :is(thead,tbody) {display:block}
     .raiden:not(.rd-tv) .rd-missions tr {display:grid; grid-template-columns:1.15fr 1fr .85fr .95fr .8fr 1.25fr}
-    .raiden:not(.rd-tv) #rd-arrivals tr {grid-template-columns:.64fr 1.17fr .98fr .76fr .85fr 1.15fr .70fr 1.18fr}
+    .raiden:not(.rd-tv) #rd-arrivals tr {grid-template-columns:.59fr 1.17fr .98fr .71fr .78fr 1.32fr .70fr 1.18fr}
     .raiden:not(.rd-tv) .rd-missions :is(th,td) {min-width:0; padding:3px 2px; align-content:center}
     .raiden:not(.rd-tv) #rd-arrivals .rd-missions tbody :is(th,td) {padding-block:4px}
     .raiden:not(.rd-tv) .rd-missions :is([data-field="tail"],[data-field="route"],[data-field="pos"],[data-field="variance"],.rd-status),

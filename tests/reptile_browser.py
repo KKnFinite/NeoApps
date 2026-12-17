@@ -130,7 +130,7 @@ with (
                 return p.get_by_label(title, exact=True)
 
             def saved():
-                p.wait_for_function('!document.querySelector("#reptile").inert')
+                p.wait_for_function('!document.querySelector("#reptile").hasAttribute("aria-busy") && !Number(document.querySelector("#reptile").dataset.pending)')
                 assert not p.locator("#rp-feedback").inner_text(), p.locator("#rp-feedback").inner_text()
 
             def verify():
@@ -159,7 +159,7 @@ with (
                     if w in (390, 1440):
                         capture(direction + str(w))
                     button("Collapse All")
-                print(engine.name, direction, "9 widths passed", flush=True)
+                print(engine.name, direction, len(widths), "widths passed", flush=True)
             p.locator("[data-operational-sidebar-toggle]").first.click()
             p.wait_for_timeout(330)
             verify()
@@ -227,7 +227,7 @@ with (
                     verify()
                     if w in (1440, 390):
                         capture(page + str(w))
-                print(engine.name, page, "9 widths passed", flush=True)
+                print(engine.name, page, len(widths), "widths passed", flush=True)
             go("crews")
             field("First name").fill("Relief")
             field("Last name").fill(engine.name)
@@ -263,22 +263,37 @@ with (
             capture("Picker320")
             button("Close")
             p.set_viewport_size(dict(width=1440, height=900))
+            assert p.locator(".rp-wave").all_text_contents() == ["1st Wave", "2nd Wave"]
+            assert p.locator('[data-flight=UPS0602] input').count() == 0
+            posts = []
+            p.on("request", lambda r: posts.append(r.post_data_json) if "/neoreptile/state/" in r.url and r.method == "POST" else None)
+            # Rapid edits coalesce. An unrelated update must not require intervention.
+            note = field("UPS0601 Voids")
+            other = field("UPS0601 MTs")
+            for text in ["1", "2"]:
+                note.fill(text)
+                p.keyboard.press("Tab")
+            other.fill("0" if engine.name == "chromium" else "3")
+            p.keyboard.press("Tab")
+            submit(5, "voids", "4" if engine.name=="chromium" else "3")
+            assert not posts
+            p.wait_for_function("document.querySelector('#reptile').dataset.pending==='0'", timeout=12000)
+            assert len(posts)==2 and all(len(post["changes"])==2 for post in posts), posts
+            assert other.input_value()==("0" if engine.name == "chromium" else "3") and note.input_value()=="2"
             # Another user edits the same cell after typing starts. Never replay a stale draft.
             note = field("UPS0601 Voids")
             note.fill("17" if engine.name == "chromium" else "19")
             other_value = "9" if engine.name == "chromium" else "8"
             submit(1, "voids", other_value)
             p.keyboard.press("Tab")
-            p.get_by_role("button", name="Review latest").wait_for()
+            p.get_by_role("button",name="Use my entry").wait_for(timeout=10000)
             capture("Conflict")
-            button("Review latest")
-            p.wait_for_function('!document.querySelector("#rp-body").inert')
-            assert note.input_value() == other_value
-            assert ("17" if engine.name == "chromium" else "19") in p.locator("#rp-draft").inner_text()
-            note.fill("17")
-            p.keyboard.press("Tab")
+            assert "Saved: " + other_value in p.locator("#rp-draft").inner_text()
+            mine = "17" if engine.name == "chromium" else "19"
+            assert note.input_value()==mine and note.get_attribute("aria-invalid")=="true"
+            button("Use my entry")
             saved()
-            assert note.input_value() == "17" and not p.locator("#rp-draft").inner_text()
+            assert note.input_value()==mine and not p.locator("#rp-draft").inner_text()
             print(engine.name, "search, ordering, stale draft and explicit resubmission passed", flush=True)
             field("UPS0601 Block-In").fill("2133")
             saved()

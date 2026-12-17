@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/observed_weather.css', v='weather-117') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/neoraiden.css', v=config.STATIC_ASSET_VERSION, rev='wordmark-235') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/neoraiden.css', v=config.STATIC_ASSET_VERSION, rev='efac5332aef7') }}">
 <section class="raiden" data-raiden data-theme="dark" aria-label="NeoRaiden"{% if request.args.get('tv') == '1' %} data-tv-on-load{% endif %}
          data-windows='{{ poll_windows|tojson }}' data-revision="{{ revision }}" data-interval-ms="{{ refresh_interval_ms }}"
          data-state="{{ url_for('neoraiden.state', gateway=gateway.code, operation_id=selected_id) }}">
@@ -26,6 +26,6 @@
 </section>
 <script defer src="{{ url_for('static', filename='js/observed_weather.js', v='weather-153', visibility='293') }}"></script>
 {% include "neonodes/_tv_switch_assets.html" %}
-<script defer src="{{ url_for('static', filename='js/neoraiden_workspace.js', v=config.STATIC_ASSET_VERSION, rev='b81814401470', visibility='293') }}"></script>
+<script defer src="{{ url_for('static', filename='js/neoraiden_workspace.js', v=config.STATIC_ASSET_VERSION, rev='5e23127b4bd3', visibility='293') }}"></script>
 <script defer src="{{ url_for('static', filename='js/neoraiden.js', v=config.STATIC_ASSET_VERSION, rev='mobile-scroll-193', visibility='293') }}"></script>
 {% endblock %}

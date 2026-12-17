@@ -105,20 +105,51 @@ def state(page):
 @bp.post("/state/<page>")
 @access
 def save(page):
-    from .edits import apply
+    from .edits import apply, write_state
 
     body = request.get_json()
-    if not isinstance(body, dict) or not isinstance(body.get("change"), dict):
+    if not isinstance(body, dict):
         abort(400)
+    batch = "changes" in body
+    changes = body.get("changes", [body.get("change")])
+    if not isinstance(changes, list) or not 1 <= len(changes) <= 256:
+        abort(400)
+    seen = set()
+    for change in changes:
+        if not isinstance(change, dict):
+            abort(400)
+        if batch:
+            field = change.get("field")
+            mission = change.get("mission")
+            if (page not in ("sim", "mine") or type(mission) is not int
+                    or field not in ("walk", "rlc", "block_in", "report", "v31", "v34",
+                                     "voids", "empties", "front", "rear", "pmt", "omni")
+                    or (mission, field) in seen):
+                abort(400)
+            seen.add((mission, field))
     board, _ = context(page, True)
-    if body.get("version") != digest(board.payload(page)):
-        return jsonify(error="The board changed. Review current values before saving."), 409
+    data = board.payload(page)
+    version = digest(data)
+    if body.get("version") != version:
+        return jsonify(error="The board changed. Review current values before saving.",
+                       data=data, version=version), 409
     try:
-        apply(board, page, body["change"])
+        for index, change in enumerate(changes):
+            if batch:
+                row = next((row for row in data["rows"] if row["id"] == change["mission"]), None)
+                if not row:
+                    abort(403)
+                if page == "sim" and (row["cancel"] or row["complete"] or row.get("out")):
+                    raise ValueError("This mission is no longer active.")
+            apply(board, page, change, defer_state=batch)
+        if batch:
+            write_state(board, "node", board.node)
+            write_state(board, board.scope, board.local)
         db.session.commit()
     except (ValueError, IntegrityError) as exc:
         db.session.rollback()
         return jsonify(
+            index=index,
             error=str(exc) if isinstance(exc, ValueError) else "Assignment changed. Reload the board."
         ), 400
     return snapshot(page)
