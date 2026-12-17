@@ -264,6 +264,8 @@ def mission_edit(b, page, r, field, section, value):
     elif field in ("walk", "report"):
         require(inbound == (field == "walk") and not r.get("out"))
         facts[field] = time_input(value)
+        if field == "walk":
+            facts["walk_tail"] = r["tail"] if value else ""
     elif field in ("apu", "gpu", "hc"):
         require(r["tail"] and type(value) is bool and (inbound or field == "apu"))
         if field == "apu":
@@ -332,7 +334,7 @@ def mission_edit(b, page, r, field, section, value):
                     order.remove(token)
 
 
-def apply(b, page, change):
+def apply(b, page, change, *, defer_state=False):
     field, value = change.get("field"), change.get("value")
     key, section = change.get("key", ""), change.get("section", "")
     require(all(isinstance(s, str) for s in (field, key, section)))
@@ -372,8 +374,9 @@ def apply(b, page, change):
                 type(value) is bool if field in ("apu", "gpu", "hc", "done") else isinstance(value, str)
             )
             mission_edit(b, page, r, field, section, value)
-    write_state(b, "node", b.node)
-    write_state(b, b.scope, b.local)
+    if not defer_state:
+        write_state(b, "node", b.node)
+        write_state(b, b.scope, b.local)
     db.session.add(
         RampEdit(
             gateway_id=b.gateway.id,

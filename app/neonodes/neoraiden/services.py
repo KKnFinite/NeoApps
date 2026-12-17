@@ -11,7 +11,7 @@ from app.models import (
     NeoScorpionFuelAuditEntry, NeoScorpionFuelTankState, NeoScorpionFuelTruck,
     NeoScorpionFuelWorkState, NeoScorpionFuelingEvent, NeoScorpionFuelingEventTankSnapshot,
     NeoScorpionSettings, NeoScorpionSortTruck, NeoScorpionTailFuelState,
-    SortDateMission, SortDateOperation, SortDateParkingAssignment, SortDateTailState,
+    RampState, SortDateMission, SortDateOperation, SortDateParkingAssignment, SortDateTailState,
     StaffingDailyAttendance, StaffingAttendanceSummary, StaffingUnit,
 )
 from app.models.user import ROLE_LEVELS
@@ -141,6 +141,9 @@ def postgres_board_versions(gateway, operation, access):
     summary_scope = (summary.sort_date_operation_id == op_id, summary.scope_type == "operation")
     columns = [
         func.pg_postmaster_start_time(),
+        select(literal_column("xmin::text")).select_from(RampState).where(
+            RampState.gateway_id == gateway.id, RampState.scope == f"sort:{op_id}"
+        ).scalar_subquery(),
         versions(SortDateMission, SortDateMission.sort_date_operation_id == op_id, SortDateMission.master_retirement.is_(None)),
         versions(SortDateParkingAssignment, SortDateParkingAssignment.sort_date_operation_id == op_id),
         versions(StaffingDailyAttendance, StaffingDailyAttendance.sort_date_operation_id == op_id,
@@ -246,6 +249,13 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None, ramp_staff
                  + (f" · Lane {lane}" if lane and lane != 1 else "")
         for tail, ramp, position, lane in parking if tail and position}
     inbound_missions = [m for m in missions if m.mission_type == "arrival"]
+    # Walk is the ramp supervisor's unload completion. Only project that status,
+    # never crew or equipment data. Read once per changed board with arrivals.
+    walked = {}
+    if any(m.arrival_status == "arrived" for m in inbound_missions):
+        walked = db.session.scalar(db.select(RampState.data["missions"]).where(
+            RampState.gateway_id == gateway.id, RampState.scope == f"sort:{op_id}"
+        )) or {}
     result["routing_labels"] = _routing_labels(uld, inbound_missions)
     departures = [m for m in missions if m.mission_type == "departure"]
     window = arrival_sort_window(gateway, operation)
@@ -288,6 +298,10 @@ def snapshot(user, gateway, operation, *, sources=None, weather=None, ramp_staff
                                else completed_variance_minutes(mission))
             (arrival_evidence if inbound else departure_evidence).append((mission, row["variance"]))
         if inbound:
+            evidence = walked.get(str(mission.id), {})
+            if (mission.arrival_status == "arrived" and tail and evidence.get("walk")
+                    and normalized_tail(evidence.get("walk_tail", tail)) == tail):
+                row["status"] = "unloaded"
             row["wave"] = normalize_wave(mission.wave)
             instant = _arrival_sort_time(mission, planned, window)
             arrivals.append(((instant is None, instant, mission.id), row))

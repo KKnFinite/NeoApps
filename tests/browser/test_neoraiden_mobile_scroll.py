@@ -14,6 +14,55 @@ from tests.browser import test_neoscorpion_fuel_entry_postgres as pg
 
 @skipUnless(pg.URI, "Requires disposable loopback PostgreSQL")
 class RaidenMobileScrollTest(TestCase):
+    def test_walk_changes_arrival_status_on_desktop_mobile_and_tv(self):
+        from app.models import RampState
+        case = pg.FuelEntryBrowserTest()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        planned = case.inside.astimezone(timezone.utc).replace(tzinfo=None)
+        with case.app.app_context():
+            arrival = SortDateMission(
+                sort_date_operation_id=case.operation_id, gateway_code="RFD",
+                sort_date=case.inside.date(), sort_name="night", mission_type="arrival",
+                flight_number="UPS1079", assigned_tail_number="N107UP", origin="SDF", destination="RFD",
+                planned_datetime_utc=planned, actual_block_in_datetime_utc=planned, arrival_status="arrived",
+            )
+            db.session.add(arrival)
+            db.session.commit()
+            mid = arrival.id
+            from app.models import SortDateOperation
+            gateway_id = db.session.get(SortDateOperation, case.operation_id).gateway_id
+            scope = f"sort:{case.operation_id}"
+
+        def walk(time):
+            with case.app.app_context():
+                db.session.merge(RampState(gateway_id=gateway_id, scope=scope,
+                    data={"missions": {str(mid): {"walk": time, "walk_tail": "N107UP"}}}))
+                db.session.commit()
+
+        for mode, engine, width in (("desktop", "chromium", 1440), ("mobile", "webkit", 390),
+                                    ("tv", "chromium", 1280)):
+            with self.subTest(mode=mode), getattr(case.fixture.pw, engine).launch() as browser:
+                mobile = mode == "mobile"
+                page = browser.new_page(viewport={"width": width, "height": 850 if mobile else 720},
+                                        is_mobile=mobile, has_touch=mobile, service_workers="block")
+                case.fixture.login(page)
+                page.clock.install(time=case.inside - timedelta(minutes=1))
+                page.clock.pause_at(case.inside)
+                case.fixture.ready(page, "/neoraiden?gateway=RFD")
+                if mobile:
+                    page.locator('[data-show-missions="arrivals"]').tap()
+                elif mode == "tv":
+                    page.get_by_role("button", name="TV Mode", exact=True).click()
+                row = page.locator(f'[data-mission="{mid}"]:visible, [data-paired-mission="{mid}"]:visible')
+                expect(row.locator('[data-status="arrived"]')).to_be_visible()
+                for time, status in (("22:14", "unloaded"), ("", "arrived")):
+                    walk(time)
+                    with page.expect_response(lambda response: "/neoraiden/state?" in response.url) as received:
+                        page.clock.fast_forward(30000)
+                    self.assertEqual(received.value.status, 200)
+                    expect(row.locator(f'[data-status="{status}"]')).to_be_visible()
+
     def test_cancelled_departure_updates_in_place_on_desktop_mobile_and_tv(self):
         case = pg.FuelEntryBrowserTest()
         case.setUp()

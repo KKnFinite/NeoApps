@@ -114,6 +114,21 @@ class RampTests(unittest.TestCase):
         self.assertEqual(response.status_code, status, response.data[:180])
         return (response.get_json(silent=True) or {}).get("data", {})
 
+    def test_batch_is_atomic_and_stale_edit_returns_current_fields(self):
+        url = "/neoreptile/state/sim"
+        original = self.get()
+        changes = [dict(mission=1, field="voids", value="0"),
+                   dict(mission=1, field="empties", value="invalid")]
+        batch = dict(changes=changes, version=original["version"])
+        self.assertEqual(self.client.post(url, json=batch).status_code, 400)
+        self.assertEqual(self.get(), original)
+        changes[1]["value"] = "7"
+        self.assertEqual(self.client.post(url, json=batch).status_code, 200)
+        stale = self.client.post(url, json=batch)
+        self.assertEqual(stale.status_code, 409)
+        row = next(r for r in stale.json["data"]["rows"] if r["id"] == 1)
+        self.assertEqual((row["fields"]["voids"], row["fields"]["empties"]), (0, 7))
+
     def test_settings_skip_operational_rows_and_do_not_conflict_with_live_edits(self):
         with patch("app.neonodes.neoreptile.services.Board.load_missions", side_effect=AssertionError):
             config = self.get("settings")
@@ -154,6 +169,33 @@ class RampTests(unittest.TestCase):
         r = next(x for x in self.get()["data"]["rows"] if x["id"] == 2)
         self.assertEqual(r["slots"], {"topside": "p2"})
         self.assertEqual(r["fields"]["v31"], 0)
+
+    def test_raiden_uses_mission_scoped_walk_without_changing_arrival(self):
+        from app.neonodes.neoraiden.services import snapshot
+
+        mission = db.session.get(SortDateMission, 1)
+        other = db.session.get(SortDateMission, 3)
+        mission.flight_number = "UPS1079"
+        mission.arrival_status = other.arrival_status = "arrived"
+        other.assigned_tail_number = mission.assigned_tail_number
+        db.session.commit()
+
+        def status():
+            with self.app.test_request_context():
+                board = snapshot(self.user, self.gateway, self.op)
+            return {row["id"]: row["status"] for row in board["arrivals"]}
+
+        self.assertEqual(status()[1], "arrived")
+        self.edit("walk", "21:22", mid=1)
+        self.assertEqual(status()[1], "unloaded")
+        self.assertEqual(status()[3], "arrived")
+        self.assertEqual(mission.arrival_status, "arrived")
+        mission.assigned_tail_number = "N555UP"
+        db.session.commit()
+        self.assertEqual(status()[1], "arrived")
+        mission.arrival_status = "cancelled"
+        db.session.commit()
+        self.assertEqual(status()[1], "cancelled")
 
     def test_authority(self):
         rev = self.get()["version"]

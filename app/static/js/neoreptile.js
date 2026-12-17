@@ -5,7 +5,6 @@ const root = $("reptile"), body = $("rp-body"), controls = $("rp-controls"), fee
 let state = JSON.parse($("rp-state").textContent), version = root.dataset.version;
 const page = state.page;
 let selected = "", focusCrew = "", query = "", direction = "unload";
-let draft = null;
 let editing = false, saving = false, blocked = false, epoch = 0;
 const expanded = new Set();
 const parts = {topside:"Topside",front_p:"FP",rear_p:"RP",other:"XTRA",belly_31:"31",belly_34:"34",ab:"AB"};
@@ -117,97 +116,185 @@ function personSelect(title,current,fn,assign=false){
     }
     return trigger;
 }
-function input(title,value,save,type="text"){
+const drafts=new Map();
+const keyFor=c=>[c.mission,c.field,c.key].join(":");
+let timer, flight, lastEdit=0;
+function current(c,board=state){
+    if(c.field==="nick")return board.crew[c.key]?board.crew[c.key].nick||"":undefined;
+    if(c.field==="default")return board.reports.find(r=>String(r.master)===c.key)?.default;
+    if(!c.mission)return board[c.field];
+    const r=board.rows.find(row=>row.id===c.mission);
+    return r ? String(r[c.field]??r.fields[c.field]??"") : undefined;
+}
+function available(d){
+    const c=d.change;
+    if(!c.mission)return state.editor&&current(c)!==undefined;
+    const row=state.rows.find(r=>r.id===c.mission);
+    return row && row.tail===d.tail && !row.cancel && !row.out &&
+        (page==="mine" ? row.slots.topside===state.me : state.editor&&!row.complete);
+}
+function setBusy(value){
+    saving=value;
+    if(value)root.setAttribute("aria-busy","true");
+    else root.removeAttribute("aria-busy");
+}
+function arm(){
+    clearTimeout(timer);
+    const ready=[...drafts.values()].filter(d=>d.ready&&!d.problem);
+    if(saving||blocked||!ready.length)return;
+    const due=Math.min(lastEdit+5000,...ready.map(d=>d.since+30000));
+    timer=setTimeout(flush,Math.max(0,due-performance.now()));
+}
+function draftInput(title,value,change,type){
+    const key=keyFor(change);
     const e=name(el("input"),title);
-    e.value=value??"";e.autocomplete="off";
+    e.dataset.edit=key;
+    e.autocomplete="off";
+    e.value=drafts.get(key)?.change.value??value??"";
     e.onfocus=()=>e.select();
     if(type!=="text"){e.inputMode="numeric";e.maxLength=type==="time"?5:4;}
+    function stage(ready){
+        const prior=drafts.get(key);
+        const base=String(current(change)??"");
+        lastEdit=performance.now();
+        if(e.value===base&&!flight?.has(key))drafts.delete(key);
+        else drafts.set(key,{
+            change:{...change,value:e.value},title,ready,
+            since:prior?.since??lastEdit,base:prior?.base??base,
+            tail:prior?.tail??state.rows.find(r=>r.id===change.mission)?.tail,
+            problem:prior?.conflict?prior.problem:"",conflict:prior?.conflict
+        });
+        showIssues();arm();
+    }
     e.oninput=()=>{
-        editing=true;
         if(type==="time"&&/^(?:[01]\d|2[0-3])[0-5]\d$/.test(e.value)){
             e.value=e.value.slice(0,2)+":"+e.value.slice(2);
             const fields=[...body.querySelectorAll("input:enabled,select:enabled")];
-            const next=fields[fields.indexOf(e)+1];
-            e.onchange=()=>{if(!saving)save(e.value);};
-            save(e.value,next?.getAttribute("aria-label"));
-        }
+            stage(true);
+            fields[fields.indexOf(e)+1]?.focus();
+        }else stage(false);
     };
-    e.onchange=()=>{if(e.value!==String(value??""))save(e.value);else editing=false;};
-    e.onblur=()=>{if(e.value===String(value??""))editing=false;};
+    e.onblur=()=>{if(e.isConnected&&drafts.has(key)&&!drafts.get(key).ready)stage(true);};
     return e;
 }
-function error(message){
-    feedback.replaceChildren(message," ",button("Reload",()=>location.reload()));
+function showIssues(){
+    const tray=$("rp-draft");
+    tray.replaceChildren();
+    for(const e of body.querySelectorAll("[data-edit]")){
+        const d=drafts.get(e.dataset.edit);
+        if(d?.problem)e.setAttribute("aria-invalid","true");
+        else e.removeAttribute("aria-invalid");
+    }
+    for(const [key,d] of drafts){
+        if(!d.problem)continue;
+        const item=bar(d.title+" · "+d.problem+" · Your entry: "+(d.change.value||"blank"));
+        if(available(d))item.append(button(d.conflict?"Use my entry":"Retry",()=>{
+            d.base=String(current(d.change)??"");d.problem="";d.conflict=false;d.ready=true;
+            showIssues();flush();
+        }));
+        item.append(button("Use saved",()=>{drafts.delete(key);render();showIssues();arm();}));
+        tray.append(item);
+    }
+    root.dataset.pending=String(drafts.size);
 }
-function clearDraft(){
-    draft=null;
-    $("rp-draft").replaceChildren();
-}
-function remember(change){
-    const row=state.rows.find(r=>r.id===change.mission);
-    const field=change.section?parts[change.section]:titles[change.field]||change.field;
-    const crew=state.crew[change.key];
-    const subject=row?.flight||(crew&&full(crew))||state.reports.find(r=>String(r.master)===change.key)?.flight||"";
-    const value=change.field==="slot"?label(change.value):Array.isArray(change.value)?
-        change.value.map(v=>state.crew[v]?full(state.crew[v]):v).join(", "):String(change.value);
-    draft=change;
-    $("rp-draft").replaceChildren(
-        el("span","","Check before re-entering · "+[subject,field,value||"Blank"].filter(Boolean).join(" · ")),
-        button("Dismiss",clearDraft)
-    );
-}
+function error(message){feedback.textContent=message;}
 function deny(){
-    blocked=true;
-    draft=null;
+    blocked=true;clearTimeout(timer);drafts.clear();
     root.replaceChildren("Access changed. Reopen NeoReptile.");
     live.setEnabled(false);
 }
-function review(message,change){
-    blocked=true;
-    remember(change);
-    body.inert=controls.inert=true;
-    const reviewButton=button("Review latest",async()=>{
-        reviewButton.disabled=true;
-        try{
-            const res=await fetch(root.dataset.url,{cache:"no-store"});
-            if(res.redirected||[401,403].includes(res.status)){deny();return;}
-            if(!res.ok)throw new Error();
-            const result=await res.json();
-            if(result.data.operation!==state.operation||result.data.gateway!==state.gateway){
-                error("Sort changed. Reopen this screen before editing.");return;
-            }
-            blocked=false;
-            body.inert=controls.inert=false;
-            accept(result);
-        }catch{
-            reviewButton.disabled=false;
-            feedback.replaceChildren("Could not retrieve current values. ",reviewButton);
+function accept(result,sent){
+    if(result.data.operation!==state.operation||result.data.gateway!==state.gateway){
+        blocked=true;live.setEnabled(false);error("Sort changed. Unsaved entries remain here.");return;
+    }
+    const active=document.activeElement;
+    const focus=active?.dataset.edit;
+    const range=focus?[active.selectionStart,active.selectionEnd]:null;
+    const searchFocus=active?.classList.contains("rp-search");
+    state=result.data;version=result.version;
+    for(const [key,d] of drafts){
+        const acknowledged=sent?.get(key);
+        if(acknowledged===d){drafts.delete(key);continue;}
+        if(acknowledged)d.base=acknowledged.change.value;
+        const saved=String(current(d.change)??"");
+        if(!available(d)){
+            d.problem="No longer editable";d.conflict=true;
+        }else if(saved===d.change.value)drafts.delete(key);
+        else if(saved!==d.base){
+            d.problem="Saved: "+(saved||"blank");d.conflict=true;
         }
-    });
-    feedback.replaceChildren(message+" ",reviewButton);
+    }
+    render();showIssues();
+    const target=focus?body.querySelector('[data-edit="'+CSS.escape(focus)+'"]'):
+        searchFocus?root.querySelector(".rp-search"):null;
+    if(target){
+        target.focus({preventScroll:true});
+        if(range)target.setSelectionRange(...range);
+    }
 }
-function accept(result){
-    state=result.data;version=result.version;editing=false;feedback.replaceChildren();render();
+async function post(payload){
+    const res=await fetch(root.dataset.url,{method:"POST",headers:{
+        "Content-Type":"application/json","X-CSRF-Token":document.querySelector('meta[name="csrf-token"]').content
+    },body:JSON.stringify({version,...payload})});
+    if(res.redirected||[401,403].includes(res.status)){deny();return null;}
+    return {res,result:await res.json()};
 }
-async function send(change,next){
+async function flush(){
     if(saving||blocked)return;
-    saving=true;epoch++;
-    root.inert=true;
-    feedback.textContent="Saving…";
+    const limit=["sim","mine"].includes(page)?256:1;
+    flight=new Map([...drafts].filter(([,d])=>d.ready&&!d.problem).slice(0,limit));
+    if(!flight.size){flight=null;return;}
+    setBusy(true);epoch++;clearTimeout(timer);
     try{
-        const res=await fetch(root.dataset.url,{method:"POST",headers:{
-            "Content-Type":"application/json","X-CSRF-Token":document.querySelector('meta[name="csrf-token"]').content
-        },body:JSON.stringify({version,change})});
-        if(res.redirected||[401,403].includes(res.status)){deny();return;}
-        const result=await res.json();
-        if(!res.ok){review(result.error||"Edit was not saved.",change);return;}
-        if(change.field==="add")body.querySelector("form")?.reset();
-        if(draft&&["mission","field","section","key"].every(k=>draft[k]===change[k]))clearDraft();
-        accept(result);
-    }catch{review("Save not confirmed. Check the latest values before retrying.",change);}
-    finally{saving=false;root.inert=false;}
-    if(next)body.querySelector('[aria-label="'+CSS.escape(next)+'"]')?.focus();
+        for(let attempt=0;attempt<2;attempt++){
+            const changes=[...flight.values()].map(d=>d.change);
+            const response=await post(limit===1?{change:changes[0]}:{changes});
+            if(!response)return;
+            const {res,result}=response;
+            if(res.ok){accept(result,flight);return;}
+            if(res.status===409&&result.data){
+                accept(result);
+                if(blocked)return;
+                for(const [key,d] of flight)if(drafts.get(key)!==d||d.problem)flight.delete(key);
+                if(!flight.size)return;
+                if(!attempt)continue;
+            }
+            const rejected=[...flight.values()][result.index];
+            for(const [key,d] of flight){
+                if(drafts.get(key)===d&&(!rejected||d===rejected))d.problem=result.error||"Save not confirmed";
+            }
+            return;
+        }
+    }catch{
+        for(const [key,d] of flight)if(drafts.get(key)===d)d.problem="Save not confirmed";
+    }finally{
+        setBusy(false);flight=null;
+        if(!blocked){showIssues();arm();}
+    }
 }
+// Commands are deliberate, versioned actions. Never replay a stale command.
+async function send(change){
+    if(blocked)return;
+    if(saving){error("Another update is pending. Try the action again.");return;}
+    setBusy(true);epoch++;clearTimeout(timer);feedback.replaceChildren();
+    try{
+        const response=await post({change});
+        if(!response)return;
+        const {res,result}=response;
+        if(res.ok&&change.field==="add"){
+            const form=body.querySelector("form");
+            if(form&&[...form.querySelectorAll("input")].every((e,i)=>e.value===change.value[i])){
+                form.reset();editing=false;
+            }
+        }
+        if(result.data)accept(result);
+        if(!res.ok)error(result.error||"Action not confirmed.");
+    }catch{error("Action not confirmed. Check the saved state.");}
+    finally{setBusy(false);arm();}
+}
+window.addEventListener("beforeunload",event=>{
+    if(drafts.size||saving||editing){event.preventDefault();event.returnValue="";}
+});
 function preference(key,value){return send({field:"preference",key,value});}
 function bar(...kids){return el("div","rp-bar",...kids);}
 function search(title,fn){
@@ -264,7 +351,7 @@ function crewBuilder(){
             const n=assignments.filter(r=>r.inbound).length;
             const who=button(c.last+", "+c.first,()=>{selected=key;draw();if(root.clientWidth<850)detail.scrollIntoView({block:"nearest"});},"who");
             who.append(el("small","",label(key)+(c.temporary?" · This Sort":"")));
-            const nick=input("Nickname for "+full(c),c.nick,v=>send({field:"nick",key,value:v}));
+            const nick=draftInput("Nickname for "+full(c),c.nick,{field:"nick",key},"text");
             nick.maxLength=24;
             const toggle=button(c.active?"ON":"OFF",()=>send({field:"active",key,value:!c.active}),c.active?"enabled":"");
             const row=el("div","rp-person"+(selected===key?" chosen":""),who,nick,toggle,
@@ -314,7 +401,7 @@ function assign(r,k,title){
     const id=r.slots[k]||"";
     const settled=r.sections.filter(x=>rolling(x)&&eligible(r,x)).every(x=>done(r,x)||r.slots[x]==="VOID");
     if(k==="other"&&!id&&(r.complete||settled||r.out))return name(el("span","off"),r.flight+" Extra crew not needed");
-    if(!eligible(r,k))return el("span","off","—");
+    if(!eligible(r,k))return el("span");
     const finished=done(r,k);
     const box=el("div","rp-slot"+(id==="VOID"||finished?" off":""));
     const s=personSelect(title,id,v=>send({mission:r.id,field:"slot",section:k,value:v}),true);
@@ -347,15 +434,28 @@ function assign(r,k,title){
 function cell(r,key,title){
     const k=key==="aft"?(r.model==="757"?"belly_34":"ab"):key;
     const labelText=r.flight+" "+(titles[key]||title);
-    const change=(value,next)=>send({field:k,mission:r.id,value},next);
+    const target={field:k,mission:r.id};
+    const change=value=>send({...target,value});
     if(k==="flight"){
         const open=expanded.has(r.id);
         const b=button((open?"− ":"+ ")+r.flight,()=>{if(open)expanded.delete(r.id);else expanded.add(r.id);drawRows();},"rp-flight");
         b.setAttribute("aria-expanded",open);return b;
     }
-    if(k in parts)return assign(r,k,labelText);
+    const frozen=page==="sim"&&(r.cancel||r.complete||r.out);
+    const retained=value=>el("span","rp-retained",String(value??""));
+    if(k in parts){
+        if(!frozen)return assign(r,k,labelText);
+        const id=r.slots[k];
+        return retained(id?label(id):"");
+    }
     let e;
-    if(["front","rear","pmt"].includes(k)&&!r.sections.includes("front_p"))return el("span","off","—");
+    if(["front","rear","pmt"].includes(k)&&!r.sections.includes("front_p"))return el("span");
+    if(frozen){
+        if(["apu","gpu","hc"].includes(k))return retained(r.equipment[k]?"✓":"");
+        if(["v31","v34"].includes(k)&&!r.sections.some(x=>volume(x)===k))return retained("");
+        if(["block_in","rlc","walk","report","v31","v34","voids","empties","front","rear","pmt","omni"].includes(k))
+            return retained(r[k]??r.fields[k]);
+    }
     if(["apu","gpu","hc"].includes(k)){
         e=name(el("input"),labelText);e.type="checkbox";e.checked=!!r.equipment[k];
         e.disabled=!r.tail;e.onchange=()=>change(e.checked);
@@ -363,13 +463,13 @@ function cell(r,key,title){
         e=choices(labelText,["","T1","T2","T3"].map(v=>[v,v]),r.fields[k]||"",change);
     }else if(["v31","v34"].includes(k)){
         const match=r.sections.find(x=>volume(x)===k);
-        if(!match)return el("span","off","—");
-        e=input(labelText,r.fields[k],change,"number");e.disabled=!!done(r,match);
+        if(!match)return el("span");
+        e=draftInput(labelText,r.fields[k],target,"number");e.disabled=!!done(r,match);
         if(r.fields[k]===0)e.className="off";
     }else if(["block_in","rlc","walk","report","default"].includes(k)){
-        e=input(labelText,r[k]??r.fields[k],change,"time");e.disabled=!!r.out;
+        e=draftInput(labelText,r[k]??r.fields[k],target,"time");e.disabled=!!r.out;
     }else if(["voids","empties","front","rear","pmt"].includes(k)){
-        e=input(labelText,r.fields[k],change,k==="pmt"?"text":"number");
+        e=draftInput(labelText,r.fields[k],target,k==="pmt"?"text":"number");
         if(k==="pmt")e.maxLength=8;
     }else{
         let v=r[k]??"";
@@ -382,13 +482,8 @@ function cell(r,key,title){
     e.disabled=e.disabled||r.cancel||(!state.editor&&page!=="mine");
     return e;
 }
-function dynamic(rows,inbound){
-    let pending=rows.filter(r=>!r.cancel&&!r.complete&&!r.out).sort(byTime);
-    if(inbound){
-        const second=pending.find(r=>+r.wave===2);
-        const group=r=>+r.wave||(second&&byTime(r,second)>=0?2:1);
-        pending=pending.sort((a,b)=>group(a)-group(b)||byTime(a,b));
-    }
+function dynamic(rows){
+    const pending=rows.filter(r=>!r.cancel&&!r.complete&&!r.out).sort(byTime);
     return pending.concat(rows.filter(r=>!r.cancel&&(r.complete||r.out)).sort(byTime),rows.filter(r=>r.cancel).sort(byTime));
 }
 let drawRows, breakpoint;
@@ -397,7 +492,10 @@ function sim(){
     breakpoint=layout();
     const inbound=direction==="unload",dyn=state.prefs[direction];
     const rows=state.rows.filter(r=>r.inbound===inbound);
-    const sorted=dyn?dynamic(rows,inbound):rows;
+    const order=items=>dyn?dynamic(items):items;
+    const second=rows.filter(r=>+r.wave===2).sort(byTime)[0];
+    const wave=r=>+r.wave||(second&&byTime(r,second)>=0?2:1);
+    const sections=inbound?[1,2].map(n=>order(rows.filter(r=>wave(r)===n))):[order(rows)];
     const tabs=["unload","load"].map(d=>button(d==="load"?"Load":"Unload",()=>{
         direction=d;query="";render();
     },direction===d?"on":""));
@@ -450,33 +548,43 @@ function sim(){
     drawRows=()=>{
         const y=scroll.scrollTop;
         tbody.replaceChildren();
-        for(const r of sorted){
-            if(query){
-                const terms=[r.flight,r.station,r.tail,r.pos,r.planner,r.status];
-                for(const id of Object.values(r.slots)){
-                    const c=state.crew[id];
-                    if(c)terms.push(full(c),label(id),c.first[0]+(c.last[0]||""));
-                }
-                if(!terms.join(" ").toLowerCase().includes(query.trim().toLowerCase()))continue;
+        for(const [index,missions] of sections.entries()){
+            if(inbound){
+                const heading=el("th","rp-wave",index?"2nd Wave":"1st Wave");
+                heading.colSpan=cols.length;
+                tbody.append(el("tr","",heading));
             }
-            const tr=el("tr",r.cancel?"cancel":r.complete?"finished":"");
-            tr.dataset.flight=r.flight;
-            for(const [k,t,,edge] of cols)tr.append(el("td",edge,cell(r,k,t)));
-            tbody.append(tr);
-            if(expanded.has(r.id)){
-                const detail=el("div","rp-detail");
-                for(const [k,t] of hidden)detail.append(el("label","",el("small","",t),cell(r,k,t)));
-                if(!inbound)for(const [k,v] of [["Shift doors",r.doors.join(", ")],["Pure pull",r.pure],["Mix pull",r.mix]]){
-                    detail.append(el("div","",el("small","",k),v||"—"));
+            for(const r of missions){
+                if(query){
+                    const terms=[r.flight,r.station,r.tail,r.pos,r.planner,r.status];
+                    for(const id of Object.values(r.slots)){
+                        const c=state.crew[id];
+                        if(c)terms.push(full(c),label(id),c.first[0]+(c.last[0]||""));
+                    }
+                    if(!terms.join(" ").toLowerCase().includes(query.trim().toLowerCase()))continue;
                 }
-                if(inbound)detail.append(el("div","",el("small","","Wave"),String(r.wave||"—")));
-                for(const id of new Set(Object.values(r.slots))){
-                    for(const [cls,msg] of conflicts(r,id))detail.append(el("div",cls,label(id)+" · "+msg));
+                const tr=el("tr",r.cancel?"cancel":r.complete?"finished":"");
+                tr.dataset.flight=r.flight;
+                const hasDetails=!inbound||hidden.length||Object.values(r.slots).some(id=>conflicts(r,id).length);
+                for(const [k,t,,edge] of cols){
+                    const field=k==="flight"&&!hasDetails?el("span","rp-flight",r.flight):cell(r,k,t);
+                    tr.append(el("td",edge,field));
                 }
-                const td=el("td","",detail);td.colSpan=cols.length;tbody.append(el("tr","",td));
+                tbody.append(tr);
+                if(hasDetails&&expanded.has(r.id)){
+                    const detail=el("div","rp-detail");
+                    for(const [k,t] of hidden)detail.append(el("label","",el("small","",t),cell(r,k,t)));
+                    if(!inbound)for(const [k,v] of [["Shift doors",r.doors.join(", ")],["Pure pull",r.pure],["Mix pull",r.mix]]){
+                        detail.append(el("div","",el("small","",k),v??""));
+                    }
+                    for(const id of new Set(Object.values(r.slots))){
+                        for(const [cls,msg] of conflicts(r,id))detail.append(el("div",cls,label(id)+" · "+msg));
+                    }
+                    const td=el("td","",detail);td.colSpan=cols.length;tbody.append(el("tr","",td));
+                }
             }
         }
-        if(!tbody.rows.length){
+        if(!tbody.querySelector("[data-flight]")){
             const td=el("td","","No matching missions");td.colSpan=cols.length;tbody.append(el("tr","",td));
         }
         scroll.scrollTop=y;
@@ -486,14 +594,14 @@ function sim(){
 function settings(){
     const general=el("div","rp-panel",bar(el("h2","","Conflict warnings")));
     for(const [key,title] of [["duration","Expected unload duration"],["travel","Travel between assignments"]]){
-        const box=input(title,state[key],value=>send({field:key,value}),"number");
+        const box=draftInput(title,state[key],{field:key},"number");
         general.append(el("label","rp-setting",title,box,"min"));
     }
     const times=el("div","rp-panel",bar(el("h2","","Crew Report Times")),
         el("div","rp-head","Departure · Topside default"));
     for(const r of state.reports){
-        const box=input(r.flight+" "+r.sort+" default report",r.default,
-            (value,next)=>send({field:"default",key:String(r.master),value},next),"time");
+        const box=draftInput(r.flight+" "+r.sort+" default report",r.default,
+            {field:"default",key:String(r.master)},"time");
         times.append(el("label","rp-setting",r.flight+" · "+r.station+" · "+r.sort,box,""));
     }
     if(!state.reports.length)times.append(bar("No active master departures."));
@@ -617,17 +725,15 @@ const live=window.NeoLiveUpdates.create({
             if(result.data.operation!==state.operation||result.data.gateway!==state.gateway){
                 blocked=true;live.setEnabled(false);error("Sort changed.");return;
             }
-            if(editing||root.querySelector("dialog[open],select:focus,input:focus:not(.rp-search)")){
-                feedback.textContent="New data available. Finish your edit to review changes.";return;
+            if(editing||root.querySelector("dialog[open],select:focus")){
+                return;
             }
 
             if(page==="mine"){
                 const before=queue(state.me), after=queue(result.data.me,result.data);
                 changedOrder=before.length!==after.length||before.some((job,i)=>job!==after[i]);
             }
-            const searchFocus=document.activeElement?.classList.contains("rp-search");
             accept(result);
-            if(searchFocus)root.querySelector(".rp-search")?.focus({preventScroll:true});
         }catch(err){
             if(cycle.current()&&before===epoch){error("Refresh failed. Data may be stale.");throw err;}
         }
