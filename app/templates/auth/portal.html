@@ -15,7 +15,7 @@
 <section class="portal-launcher" aria-labelledby="portal-launcher-heading">
     <h1 id="portal-launcher-heading" class="portal-launcher-heading">NeoApps Portal</h1>
     <picture class="portal-launcher-hero neo-auth-environment">
-        <source media="(max-width: 900px)" srcset="{{ url_for('static', filename='images/hero/neoapps_login_mobile.png') }}" width="941" height="1672">
+        <source media="(max-width: 900px) and (orientation: portrait)" srcset="{{ url_for('static', filename='images/hero/neoapps_login_mobile.png') }}" width="941" height="1672">
         <img src="{{ url_for('static', filename='images/hero/neoapps_portal_desktop.png') }}"
              width="1672" height="941" alt="NeoApps Portal" fetchpriority="high">
     </picture>

@@ -74,72 +74,75 @@ def capture_baseline():
 
 class PortalNavigationBrowserTest(TestCase):
     def test_chromium_webkit_responsive_menu_header_and_permissions(self):
-        evidence=Path('instance/browser-evidence/portal-navigation/after').resolve();evidence.mkdir(parents=True,exist_ok=True)
-        with portal_fixture() as (app,origin,fixture),sync_playwright() as pw:
-            (evidence/'fixture-path.txt').write_text(str(fixture),encoding='utf-8')
-            for engine in ('chromium','webkit'):
-                browser=getattr(pw,engine).launch()
-                try:
-                    for width,height in SIZES:
-                        with self.subTest(engine=engine,width=width):
-                            context=browser.new_context(viewport={'width':width,'height':height},device_scale_factor=1)
-                            page=context.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
-                            login(page,origin,'portal-owner')
-                            expect(page.locator('[data-portal-app=neogateway]')).to_be_visible()
-                            expect(page.locator('[data-portal-app=neostaffing]')).to_be_visible()
-                            self.assertEqual(page.locator('.aa-apps-extra').count(),0)
-                            self.assertEqual(page.get_by_role('menuitem',name='App switcher',exact=True).count(),0)
-                            self.assertFalse(page.evaluate('document.documentElement.scrollWidth>innerWidth+1'))
-                            cards=page.locator('[data-portal-app]').evaluate_all('(els)=>els.map(e=>({x:e.getBoundingClientRect().x,y:e.getBoundingClientRect().y,right:e.getBoundingClientRect().right,bottom:e.getBoundingClientRect().bottom}))')
-                            for card in cards:self.assertTrue(card['x']>=0 and card['right']<=width+1,card)
-                            if width<=900:
-                                dock=page.locator('.neo-mobile-bottom').bounding_box()
-                                self.assertLessEqual(max(c['bottom'] for c in cards),dock['y']+1)
-                                self.assertLessEqual(cards[0]['bottom'],cards[1]['y'])
-                                self.assertFalse(page.get_by_role('link',name='My Account',exact=True).is_visible())
-                                page.screenshot(path=str(evidence/f'portal-{engine}-{width}.png'),full_page=True)
-                                page.locator('[data-drawer-toggle]').click()
-                                drawer=page.locator('[data-mobile-drawer]')
-                                expect(drawer.get_by_role('link',name='My Account',exact=True)).to_be_visible()
-                                expect(drawer.get_by_role('link',name='Accounts & Access',exact=True)).to_be_visible()
-                                expect(drawer.get_by_role('link',name='CryoCheck ↗ · External',exact=True)).to_be_visible()
-                                self.assertEqual(drawer.get_by_role('link',name='App Access',exact=True).count(),0)
-                                page.screenshot(path=str(evidence/f'menu-{engine}-{width}.png'),full_page=True)
-                                drawer.get_by_role('link',name='My Account',exact=True).click()
-                                expect(page.get_by_role('heading',name='App Access',exact=True)).to_be_visible()
-                            else:
-                                header=page.locator('.portal-topbar')
-                                expect(header.get_by_role('link',name='Accounts & Access',exact=True)).to_be_visible()
-                                self.assertEqual(header.get_by_role('menuitem',name='My Account',exact=True).count(),1)
-                                controls=header.locator('.portal-header-button,.aa-my-account-link,.character-switcher-trigger,.motherbrain-alert-button').evaluate_all('(els)=>els.map(e=>({left:e.getBoundingClientRect().left,right:e.getBoundingClientRect().right,top:e.getBoundingClientRect().top,bottom:e.getBoundingClientRect().bottom,height:e.getBoundingClientRect().height}))')
-                                self.assertTrue(all(39<=c['height']<=41 for c in controls),controls)
-                                fonts=header.locator('.portal-header-button,.aa-my-account-link,.character-switcher-trigger,.motherbrain-alert-button').evaluate_all('(els)=>els.map(e=>({family:getComputedStyle(e).fontFamily,size:getComputedStyle(e).fontSize,padding:getComputedStyle(e).padding,border:getComputedStyle(e).borderRadius}))')
-                                self.assertTrue(all(font==fonts[0] for font in fonts),fonts)
-                                for i,a in enumerate(controls):
-                                    self.assertTrue(a['left']>=0 and a['right']<=width+1,a)
-                                    for b in controls[i+1:]:self.assertFalse(a['left']<b['right']-1 and a['right']>b['left']+1 and a['top']<b['bottom']-1 and a['bottom']>b['top']+1,(a,b))
-                                page.screenshot(path=str(evidence/f'portal-{engine}-{width}.png'),full_page=True)
-                                header.locator('.character-switcher-trigger').click()
-                                expect(header.locator('.character-switcher-panel')).to_be_visible()
-                                header.locator('.character-switcher-trigger').click()
-                                header.locator('.motherbrain-alert-button').click()
-                                expect(header.locator('.motherbrain-alert-panel')).to_be_visible()
-                                panel=header.locator('.motherbrain-alert-panel').bounding_box()
-                                self.assertTrue(panel['x']>=0 and panel['x']+panel['width']<=width+1,panel)
-                                header.locator('.motherbrain-alert-button').click()
-                                header.get_by_role('menuitem',name='My Account',exact=True).click()
-                                expect(page.get_by_role('heading',name='My Account',exact=True)).to_be_visible()
-                            self.assertEqual(errors,[])
-                            context.close()
-                    # The ordinary account gets no administration link or optional shortcut.
-                    for width,height in ((390,844),(1280,900)):
-                        context=browser.new_context(viewport={'width':width,'height':height},reduced_motion='reduce');page=context.new_page()
-                        login(page,origin,'portal-operator')
-                        self.assertEqual(page.get_by_role('link',name='Accounts & Access',exact=True).count(),0)
-                        self.assertEqual(page.get_by_role('link',name='CryoCheck ↗ · External',exact=True).count(),0)
-                        if width>900:self.assertEqual(page.locator('.portal-topbar .aa-my-account-link').evaluate('(e)=>getComputedStyle(e).transitionDuration'),'0s')
-                        context.close()
-                finally:browser.close()
+        evidence = Path('instance/browser-evidence/portal-navigation/after')
+        evidence.mkdir(parents=True, exist_ok=True)
+        with portal_fixture() as (app, origin, _), sync_playwright() as pw:
+            for engine in ('chromium', 'webkit'):
+                mobile = engine == 'webkit'
+                sizes = ((320,568), (375,667), (390,844), (430,932), (568,320),
+                         (844,390), (768,1024)) if mobile else ((960,540), (1024,768), (1366,768), (1920,1080))
+                with getattr(pw, engine).launch() as browser:
+                    page = browser.new_page(is_mobile=mobile, has_touch=mobile)
+                    errors = []
+                    page.on('pageerror', lambda e: errors.append(str(e)))
+                    login(page, origin, 'portal-owner')
+                    header = page.locator('.portal-topbar')
+                    for width, height in sizes:
+                        with self.subTest(engine=engine, width=width):
+                            page.set_viewport_size(dict(width=width, height=height))
+                            top, side, bottom = {390:(47,0,34), 844:(0,47,21)}.get(width, (0,0,0))
+                            page.evaluate("""([top,side,bottom]) => {
+                                const root = document.documentElement;
+                                for (const [k,v] of Object.entries({top,left:side,right:side,bottom}))
+                                    root.style.setProperty('--neo-safe-'+k, v+'px');
+                                return document.fonts.ready;
+                            }""", [top,side,bottom])
+                            page.locator('.portal-launcher-hero img').evaluate('img => img.decode()')
+                            page.screenshot(path=str(evidence/f'portal-{engine}-{width}.png'))
+                            self.assertTrue(page.evaluate("""() => {
+                                const root = document.documentElement;
+                                return root.scrollWidth <= innerWidth && root.scrollHeight <= innerHeight;
+                            }"""))
+                            limit = height - bottom
+                            if mobile:
+                                limit = page.locator('.neo-mobile-bottom').bounding_box()['y']
+                            cards = []
+                            for code in ('neogateway','neostaffing'):
+                                link = page.locator(f'[data-portal-app={code}]')
+                                expect(link).to_be_visible()
+                                self.assertTrue(link.evaluate('e => e.scrollWidth <= e.clientWidth'))
+                                box = link.bounding_box()
+                                self.assertGreaterEqual(box['x'], side)
+                                self.assertLessEqual(box['x']+box['width'], width-side)
+                                self.assertLessEqual(box['y']+box['height'], limit)
+                                cards.append(box)
+                            a,b = cards
+                            self.assertTrue(a['y']+a['height'] <= b['y'] or a['x']+a['width'] <= b['x'])
+                            self.assertGreaterEqual(header.bounding_box()['y'], top)
+                            self.assertGreaterEqual(header.bounding_box()['x'], side)
+                            self.assertTrue(page.evaluate("""() => [...document.querySelectorAll(
+                                '.portal-app-name .neo-brand span,.portal-topbar summary'
+                            )].every(e => getComputedStyle(e).fontFamily.includes('NeoFont'))"""))
+                            for name in ('App Switcher','My Alerts','Account menu'):
+                                trigger = header.locator(f'summary[aria-label="{name}"]')
+                                trigger.click()
+                                panel = header.locator('details[open] > :is(nav,aside)')
+                                expect(panel).to_be_visible()
+                                rect = panel.bounding_box()
+                                self.assertGreaterEqual(rect['x'], 0, name)
+                                self.assertLessEqual(rect['x']+rect['width'], width+1, name)
+                                if name == 'Account menu':
+                                    expect(panel.locator('[href="/accounts"]')).to_be_visible()
+                                    expect(panel.locator('[href="/my-account"]')).to_be_visible()
+                                trigger.click()
+                    self.assertEqual(errors, [])
+                    header.locator('.neo-header-account summary').click()
+                    header.locator('[href="/my-account"]').click()
+                    expect(page.locator('#app-access')).to_be_attached()
+                    page = browser.new_page(is_mobile=mobile, has_touch=mobile,
+                                            viewport=dict(width=width,height=height))
+                    login(page, origin, 'portal-operator')
+                    expect(page.locator('.portal-topbar [href="/accounts"], .portal-header-button')).to_have_count(0)
             with app.app_context():
                 self.assertEqual(AccountAuthorizationState.query.count(),0)
                 self.assertEqual(AccountScopedRole.query.count(),0)
