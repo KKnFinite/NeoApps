@@ -198,6 +198,41 @@ def clear_neosubzero_weather_cache():
         _FAILURES.clear()
 
 
+def _sky_and_ceiling(row):
+    """AviationWeather bases are feet AGL. METAR groups encode hundreds of feet.
+    https://www.weather.gov/asos/METAR.html — ignore remarks and trends.
+    """
+    labels = {"SKC": "Clear", "CLR": "Clear", "FEW": "Few clouds", "SCT": "Scattered",
+              "BKN": "Broken", "OVC": "Overcast", "VV": "Obscured"}
+    layers = []
+    for layer in row.get("clouds") or ():
+        if isinstance(layer, dict):
+            code = str(layer.get("cover") or "").strip().upper()
+            if code in labels:
+                layers.append((code, _number(layer.get("base"))))
+    observation = re.split(r"\b(?:RMK|TEMPO|BECMG)\b", str(row.get("rawOb") or "").upper())[0]
+    raw = []
+    for token in observation.split():
+        group = re.fullmatch(r"(FEW|SCT|BKN|OVC|VV)(\d{3}|///)(?:CB|TCU)?", token)
+        if group:
+            height = group[2]
+            raw.append((group[1], int(height) * 100 if height.isdigit() else None))
+        elif token in ("SKC", "CLR"):
+            raw.append((token, None))
+    if raw:
+        layers = raw
+    if not layers:
+        layers = [(str(row.get("cover") or "").upper(), None)]
+    codes = {code for code, _ in layers}
+    sky = next((labels[c] for c in reversed(labels) if c in codes), "Unavailable")
+    bases = [base for code, base in layers if code in ("BKN", "OVC", "VV")]
+    if not bases:
+        return sky, "Unavailable" if sky == "Unavailable" else "None reported"
+    if any(b is None or not math.isfinite(b) or b < 0 for b in bases):
+        return sky, "Unavailable"
+    return sky, f"{min(bases):,.0f} ft"
+
+
 def parse_aviation_weather_metar(payload):
     """Normalize the latest AviationWeather JSON METAR into display values."""
     row = payload[0] if isinstance(payload, list) and payload else None
@@ -221,6 +256,7 @@ def parse_aviation_weather_metar(payload):
         base = _number(cloud.get("base"))
         if cover:
             clouds.append(f"{cover} {int(base):,}" if base is not None else cover)
+    sky_conditions, ceiling = _sky_and_ceiling(row)
     observed_at = krfd_observations.observed_at(row)
     wind_speed = _number(row.get("wspd"))
     wind_gust = _number(row.get("wgst"))
@@ -244,7 +280,9 @@ def parse_aviation_weather_metar(payload):
         "wind_gust_value": wind_gust,
         "visibility": _visibility_label(row.get("visib")),
         "conditions": str(row.get("wxString") or "None reported").strip(),
-        "sky": " · ".join(clouds) or str(row.get("cover") or "Clear").upper(),
+        "sky": " · ".join(clouds) or str(row.get("cover") or "").upper(),
+        "sky_conditions": sky_conditions,
+        "ceiling": ceiling,
         "flight_category": str(row.get("fltCat") or "-").strip().upper(),
         "raw_observation": str(row.get("rawOb") or "").strip(),
     }
@@ -711,6 +749,8 @@ def _unavailable_current():
         "visibility": "-",
         "conditions": "Unavailable",
         "sky": "-",
+        "sky_conditions": "-",
+        "ceiling": "-",
         "flight_category": "-",
         "raw_observation": "",
     }

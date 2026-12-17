@@ -228,8 +228,10 @@
         const staffedCrews = section => [marshallerView(section), ...[1, 2, 3, 4].map(position => crew(section, position))].filter(Boolean);
         const remoteCrews = staffedCrews(remote);
         const earlyCrews = staffedCrews(tvSource.querySelector("[data-ucc-early-out]"));
-        const remoteAircraft = Array.from(remote?.querySelectorAll(".ucc-parking-place:has(.ucc-plane)") || [],
-            stand => aircraftAt(stand, stand.dataset.uccParking));
+        // Older TV engines throw on :has(), aborting the entire wallboard render.
+        const remoteAircraft = Array.from(remote?.querySelectorAll(".ucc-parking-place") || [])
+            .filter(stand => stand.querySelector(".ucc-plane"))
+            .map(stand => aircraftAt(stand, stand.dataset.uccParking));
         const footer = element("footer", "ucc-tv-footer",
             element("section", "ucc-tv-remote", heading("Remote"),
                 element("div", "ucc-tv-remote-data", ...remoteCrews, ...remoteAircraft)),

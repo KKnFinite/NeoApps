@@ -6,6 +6,7 @@ import os
 import re
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from playwright.sync_api import expect
 from app.extensions import db
@@ -143,7 +144,7 @@ class DuccTvWeatherTest(unittest.TestCase):
             return [parseFloat(css.fontSize), Number(css.fontWeight), css.whiteSpace,
                     field.scrollWidth <= field.clientWidth + 1];
         })""")
-        self.assertTrue(all(weight >= 700 and nowrap == 'nowrap' and fits for _, weight, nowrap, fits in sizes))
+        self.assertTrue(all(weight == 400 and nowrap == 'nowrap' and fits for _, weight, nowrap, fits in sizes), sizes)
         self.assertTrue(all(size > sizes[0][0] for size, *_ in sizes[1:]))
         expect(board.locator('.ucc-tv-ramp').nth(1).locator('.ucc-tv-crew')).to_have_count(0)
         expect(remote.locator('[data-ucc-tv-crew-field="flyer"]')).to_have_count(0)
@@ -158,6 +159,8 @@ class DuccTvWeatherTest(unittest.TestCase):
         expect(panel.locator(".wx-stage")).to_have_text("Stage 1")
         expect(panel.locator(".wx-gust")).to_have_css("color", rgb("#735600" if light else "#f8df75"))
         expect(panel.locator('[data-metric="metar-precip"] dd')).to_have_text("Light snow")
+        expect(panel.locator('[data-metric="sky"] dd')).to_have_text("Overcast")
+        expect(panel.locator('[data-metric="ceiling"] dd')).to_have_text("9,500 ft")
         expect(panel.locator(".is-human-precip dd")).to_have_text("Ice pellets")
         expect(panel.locator(".wx-source time")).to_have_text("2026-08-31 23:00Z")
         for _ in range(4):  # A fast fixture refresh can replace the TV tree during a locator evaluation.
@@ -191,6 +194,10 @@ class DuccTvWeatherTest(unittest.TestCase):
         measurements = []
         try:
             self.seed_wallboard(case)
+            from app.services.neosubzero_weather import parse_aviation_weather_metar
+            metar = parse_aviation_weather_metar([{"rawOb": "METAR KRFD FEW022 SCT080 OVC095"}])
+            case.weather_data["current"].update({k: metar[k] for k in ("sky_conditions", "ceiling")})
+            case.weather_data["current"]["sky"] = "FEW 2,200 · SCT 8,000 · OVC 9,500"
             sample = case.weather_data['future_forecast'][0]
             case.weather_data['future_forecast'] = tuple(
                 dict(copy.deepcopy(sample), date_label=day)
@@ -358,7 +365,16 @@ class DuccTvWeatherTest(unittest.TestCase):
                 Element.prototype.requestFullscreen = undefined;
             })();''')
             page.set_viewport_size({'width':1280, 'height':720})
-            page.reload()
+            # Simulate active Sorts across both DST changes and local midnight.
+            clock_windows = [
+                ["2026-03-08T07:55:00Z", "2026-03-08T08:05:00Z"],
+                ["2026-11-01T06:55:00Z", "2026-11-01T07:05:00Z"],
+                ["2026-12-02T05:55:00Z", "2026-12-02T06:05:00Z"],
+            ]
+            periods = [[int(datetime.fromisoformat(instant.replace("Z", "+00:00")).timestamp() * 1000)
+                        for instant in pair] for pair in clock_windows]
+            with patch.dict(case.app.jinja_env.globals, screen_poll_windows=lambda gateway: periods):
+                page.reload()
             page.locator('[data-ucc-tv-enter]').click()
             expect(board).to_have_attribute('data-ucc-tv-theme', 'dark')
             theme.click()
@@ -372,6 +388,9 @@ class DuccTvWeatherTest(unittest.TestCase):
                 page.clock.set_fixed_time(utc + ":00Z")
                 page.evaluate("document.dispatchEvent(new Event('weather:updated'))")
                 expect(board.locator("[data-weather-clock]")).to_have_text([local, utc[-5:]])
+            page.clock.set_fixed_time("2026-12-02T06:05:00Z")
+            page.evaluate("document.dispatchEvent(new Event('weather:updated'))")
+            expect(board.locator("[data-weather-clock]")).to_have_text(["00:00", "06:00"])
             self.assertFalse(errors, errors)
         finally:
             (EVIDENCE/f'{engine}-measurements.json').write_text(json.dumps(measurements,indent=2))

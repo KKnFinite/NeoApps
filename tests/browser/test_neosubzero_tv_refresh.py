@@ -18,7 +18,6 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
         case = ucc_fixture.UccBrowserTest()
         case.setUpClass()
         self.addCleanup(case.tearDownClass)
-        case.refresh.stop()
         case.app.config["NEOSUBZERO_UNLOAD_LOAD_ATTENDANCE_ENABLED"] = True
         failures = set()
 
@@ -53,9 +52,16 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
         def open_tv(primary=False):
             page = browser.new_page(viewport={"width": 1920, "height": 1080})
             if primary:
+                page.add_init_script("""
+                    const selectAll = Element.prototype.querySelectorAll;
+                    Element.prototype.querySelectorAll = function(selector) {
+                        if (selector.includes(':has(')) throw new DOMException('Unsupported selector', 'SyntaxError');
+                        return selectAll.call(this, selector);
+                    };
+                """)
                 page.set_extra_http_headers({"X-Test-DUCC-Display": "primary"})
             case.login(page)
-            page.clock.install()
+            page.clock.install(time=case.sort_now)
             page.add_init_script("localStorage.setItem('neoapps.neosubzero.ucc.tv-mode','1')")
             requests = []
             page.on("requestfinished", lambda r: requests.append(r) if is_revision(r) or is_fragment(r) else None)
@@ -80,7 +86,9 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
         setting = settings.locator('[data-refresh-screen="neosubzero.ucc_tv"]')
         expect(setting).to_contain_text("30 seconds")
         setting.locator("select").select_option("5")
-        setting.get_by_role("button", name="SAVE").click()
+        with settings.expect_response(lambda r: r.request.method == "POST") as saved:
+            setting.get_by_role("button", name="SAVE").click()
+        self.assertIn(saved.value.status, (200, 302, 303))
         expect(setting.locator("select")).to_have_value("5")
 
         def tick(page, milliseconds):
@@ -112,7 +120,8 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
                 expect(team.locator(".ucc-team-controls:popover-open")).to_be_visible()
                 if role == "truck":
                     position = team.get_attribute("data-ucc-editor").rsplit("-", 1)[1]
-                    expect(select.locator("option:checked")).to_have_text(f"{position}. {select.input_value()}")
+                    expect(form.locator(".ucc-crew-position")).to_have_text(position)
+                    expect(select.locator("option:checked")).to_have_text(select.input_value() or "Truck")
             expect(select).to_be_visible()
             replacement = role != "truck" and bool(value) and bool(select.input_value())
             with work.expect_response(lambda r: r.request.method == "POST", timeout=7000) as result:
@@ -129,7 +138,9 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
                 expect(select).to_be_hidden()
                 if role == "truck":
                     position = team.get_attribute("data-ucc-editor").rsplit("-", 1)[1]
-                    expect(team.locator('[data-ucc-crew-line="truck"] span')).to_have_text(f"{position}. {value}")
+                    truck = team.locator('[data-ucc-crew-line="truck"]')
+                    expect(truck.locator('.ucc-crew-position')).to_have_text(position)
+                    expect(truck.locator('.ucc-crew-value')).to_have_text(value)
                     expect(select).to_have_value(value)
             else:
                 expect(team.locator(".ucc-team-controls:popover-open")).to_have_count(0)
@@ -186,7 +197,7 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
                 tick(tv, 5000)
                 expect(tv_slot).to_have_count(0)
                 self.assertEqual(alpha.locator(".ucc-tv-stands").bounding_box(), geometry)
-        self.assertEqual(work.evaluate("document.documentElement.scrollWidth - innerWidth"), 0)
+        self.assertTrue(work.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"))
         self.assertLessEqual(board.evaluate("el => el.scrollWidth"), 1366)
 
         assign("driver", case.people[1])
@@ -205,7 +216,7 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
         unit.locator('[name="destination_ramp"]').select_option("Bravo")
         unit.locator('[name="destination_position"]').select_option("2")
         unit.locator('button[type="submit"]').click()
-        expect(slot.locator("[data-ucc-management-save]")).to_be_hidden()
+        expect(slot.locator("[data-ucc-management-save]")).to_have_attribute("data-state", "saved")
         tick(tv, 5000)
         bravo = board.locator(".ucc-tv-ramp").filter(has=tv.get_by_role("heading", name="Bravo", exact=True))
         expect(bravo).to_contain_text("2. 12")
@@ -222,7 +233,7 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
         unit.locator('[name="destination_position"]').select_option("1")
         unit.locator('[name="resolution"]').select_option("swap")
         unit.locator('button[type="submit"]').click()
-        expect(bravo_slot.locator("[data-ucc-management-save]")).to_be_hidden()
+        expect(bravo_slot.locator("[data-ucc-management-save]")).to_have_attribute("data-state", "saved")
         tick(tv, 5000)
         expect(alpha).to_contain_text("1. 12")
         expect(bravo).to_contain_text("D · C. Longname-Deicer-0")
