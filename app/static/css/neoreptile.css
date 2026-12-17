@@ -44,3 +44,10 @@
 #reptile.rp .rp-table select{background-image:none!important}
 .rp .rp-table .rp-slot:has(.rp-rank){display:grid;grid-template-columns:1fr 15px}
 .rp .rp-table .rp-slot:has(.rp-rank) button{grid-column:1/-1;height:14px}
+.rp-setting{display:grid;grid-template-columns:1fr 72px 36px;align-items:center;gap:5px;padding:6px;border-top:1px solid var(--border)}
+.rp-card{padding:5px 12px 8px;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+.rp-card strong{font-size:16px}.rp-card .rp-bar{gap:9px}.rp-card .rp-bar>span{margin-left:auto}
+.rp-times{display:flex;gap:6px 15px;flex-wrap:wrap}.rp-time{display:flex;align-items:center;gap:5px;margin-left:auto}.rp-time input{width:66px}
+.rp details summary{cursor:pointer;padding:8px}.rp details.rp-extra summary{padding:3px 0}
+.rp-extra{color:#b3c5d2;font-size:12px}.rp-extra>div{display:inline-block;margin-right:12px}
+.rp .rp-deck+details{margin-top:8px}

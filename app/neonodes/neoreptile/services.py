@@ -6,13 +6,17 @@ from hashlib import sha256
 import json
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import or_, select
 from sqlalchemy.orm import joinedload, selectinload, load_only
 
 from app.extensions import db
 from app.models import (
-    Crew, NeoErmacDoorPull, RampState, SortDateMission as Mission,
+    Crew, MasterFlightSchedule, NeoErmacDoorPull, RampState, SortDateMission as Mission,
     SortDateCrewAssignment as Slot, SortDateParkingAssignment, SortDateOperation,
     StaffingPerson, StaffingUnit, StaffingWorkAssignment,
+)
+from app.services.neoermac_building_lineup import (
+    get_building_lineup_assignments, get_building_lineup_doors_by_master,
 )
 from app.services.arrival_variance import (
     arrival_sort_window, arrival_variance_minutes, arrival_planned_utc,
@@ -71,8 +75,9 @@ def stamp(value):
 
 
 class Board:
-    def __init__(self, gateway, op, user, editor, *, lock=False):
+    def __init__(self, gateway, op, user, editor, *, lock=False, personal=False):
         self.gateway, self.op, self.user, self.editor = gateway, op, user, editor
+        self.masters = {}
         self.scope = 'sort:' + str(op.id if op else 0)
         self.pref = 'user:' + str(user.id)
         self.records = {r.scope: r for r in RampState.query.filter(
@@ -82,29 +87,49 @@ class Board:
             for k in ('node', self.scope, self.pref)]
         person = linked_person(user)
         self.me = 'p' + str(person.id) if person else ''
-        self.crew = {}
+        self.links = {**self.node.get('links', {}), **self.local.get('links', {})}
+        self.reverse = {v: k for k, v in self.links.items()}
+        self.crew, self.missions, self.rows = {}, {}, []
+        if personal and self.me not in self.links:
+            return
         for p in people():
             key = 'p' + str(p.id)
             self.crew[key] = dict(first=p.first_name, last=p.last_name, active=True,
                                   **self.node.get('names', {}).get(key, {}))
             self.crew[key]['active'] = key not in self.node.get('inactive', [])
         self.crew.update(self.local.get('temps', {}))
-        self.links = {**self.node.get('links', {}), **self.local.get('links', {})}
-        self.reverse = {v: k for k, v in self.links.items()}
-        self.missions, self.rows = {}, []
         if not op:
             return
         query = Mission.query.filter_by(sort_date_operation_id=op.id, gateway_code=gateway.code,
             sort_name=op.sort_name, sort_date=op.sort_date, master_retirement=None).options(
             joinedload(Mission.aircraft_tail_state), joinedload(Mission.master_flight_schedule),
             selectinload(Mission.crew_assignments).joinedload(Slot.crew))
+        if personal:
+            # Fetch only owned missions and downstream destinations for their inbound tails.
+            mine = select(Slot.sort_date_mission_id).where(Slot.crew_id == self.links[self.me])
+            inbound = select(Mission.assigned_tail_number).where(
+                Mission.sort_date_operation_id == op.id, Mission.id.in_(mine),
+                Mission.mission_type == 'arrival', Mission.master_retirement.is_(None))
+            query = query.filter(or_(Mission.id.in_(mine),
+                (Mission.mission_type == 'departure') & Mission.assigned_tail_number.in_(inbound)))
         if lock:
             query = query.with_for_update(of=Mission).populate_existing()
         self.missions = {m.id: m for m in query.order_by(Mission.id)}
-        parking = {a.tail_number: a.position_code for a in
-                   SortDateParkingAssignment.query.filter_by(sort_date_operation_id=op.id)}
+        if not self.missions:
+            return
+        parking = dict(db.session.query(SortDateParkingAssignment.tail_number,
+            SortDateParkingAssignment.position_code).filter(
+            SortDateParkingAssignment.sort_date_operation_id == op.id,
+            SortDateParkingAssignment.tail_number.in_({m.assigned_tail_number for m in self.missions.values()})).all())
+        lineup = {}
+        if any(m.master_flight_schedule_id and m.mission_type == 'departure' for m in self.missions.values()):
+            lineup = get_building_lineup_doors_by_master(gateway,
+                assignments=get_building_lineup_assignments(gateway, initialize=False))
         doors = defaultdict(set)
-        for door in NeoErmacDoorPull.query.filter_by(gateway_id=gateway.id, sort_date_operation_id=op.id):
+        for door in db.session.query(NeoErmacDoorPull.sort_date_mission_id, NeoErmacDoorPull.door,
+                NeoErmacDoorPull.destination).filter(NeoErmacDoorPull.gateway_id==gateway.id,
+                NeoErmacDoorPull.sort_date_operation_id==op.id,
+                NeoErmacDoorPull.sort_date_mission_id.in_(self.missions)):
             m = self.missions.get(door.sort_date_mission_id)
             if m and door.destination == m.destination:
                 doors[m.id].add(door.door)
@@ -112,7 +137,7 @@ class Board:
         window = arrival_sort_window(gateway, op)
         for m in self.missions.values():
             r = self.row(m, window)
-            r.update(pos=parking.get(r['tail'], ''), doors=sorted(doors[m.id]))
+            r.update(pos=parking.get(r['tail'], ''), doors=list(lineup.get(r.get('master'), sorted(doors[m.id]))))
             if not r['inbound']:
                 contact = contacts.get(m.id, {})
                 r.update(planner=contact.get('planner_name') or 'UNASSIGNED',
@@ -172,8 +197,8 @@ class Board:
             win = timing.get('effective_window_minutes') or 0
             etd = estimate or base
             at = etd + timedelta(minutes=win) if etd else None
-            lead = LEADS.get(model)
-            target = etd - timedelta(minutes=lead) if etd and lead else None
+            lead = self.node.get('leads', {}).get(model, LEADS.get(model))
+            target = etd - timedelta(minutes=lead) if etd and lead is not None else None
             out = local(m.actual_block_out_datetime_utc)
             actual = local(m.ramp_load_completed_at_utc)
             default = self.node.get('reports', {}).get(str(master.id), '') if master else ''
@@ -196,8 +221,18 @@ class Board:
             ids = {key for r in rows for key in r['slots'].values()}
             roster = {k:v for k,v in roster.items() if k in ids}
             orders = {self.me: orders.get(self.me, [])}
+        reports = []
+        if page == 'settings':
+            self.masters = {m.id:m for m in MasterFlightSchedule.query.filter(
+                MasterFlightSchedule.gateway_code == self.gateway.code,
+                or_(MasterFlightSchedule.gateway_id == self.gateway.id, MasterFlightSchedule.gateway_id.is_(None)),
+                MasterFlightSchedule.mission_type == 'departure', MasterFlightSchedule.active.is_(True),
+                MasterFlightSchedule.deleted_at.is_(None)).order_by(MasterFlightSchedule.sort_name,
+                    MasterFlightSchedule.planned_time_local,MasterFlightSchedule.id)}
+            reports = [dict(master=m.id,flight=m.flight_number,station=m.destination,sort=m.sort_name,
+                             default=self.node.get('reports',{}).get(str(m.id),'')) for m in self.masters.values()]
         op = self.op
-        return dict(gateway=self.gateway.id, operation=op.id if op else None, page=page,
+        return dict(reports=reports,gateway=self.gateway.id, operation=op.id if op else None, page=page,
             label=f'{self.gateway.code} · {op.sort_date} · {op.sort_name.title()}' if op else 'No current Sort',
             me=self.me, editor=self.editor, prefs=self.prefs, crew=roster, rows=rows, orders=orders,
             order=[k for k in self.local.get('order',self.node.get('order', [])) if k in roster],

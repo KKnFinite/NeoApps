@@ -479,7 +479,7 @@ class LocalLaunchNavigationTest(unittest.TestCase):
                     ("/static/images/icons/neoscorpion/pwa/maskable-icon-512x512.png", "512x512", "maskable"),
                 ],
             ),
-            "reptile": ("NeoReptile", "NeoReptile", "/nodes/", "#70e13b", None),
+            "reptile": ("NeoReptile", "NeoReptile", "/neoreptile", "#70e13b", None),
             "subzero": ("NeoSub-Zero", "Sub-Zero", "/neosubzero", "#4db7ff", None),
             "rain": ("NeoRain", "NeoRain", "/neorain", "#7f4dff", None),
         }
@@ -931,24 +931,21 @@ class LocalLaunchNavigationTest(unittest.TestCase):
         self.assertEqual([c.attrs['class'].split()[1] for c in cards],
                          ['gateway-node-' + n for n in ('sektor', 'ermac', 'scorpion', 'rain', 'subzero', 'reptile')])
         self.assertEqual(len(launcher.findall(cls='gateway-node-motherbrain')), 2)
-        self.assertEqual(len(grid.findall(cls='gateway-node-coming-soon')), 1)
+        self.assertEqual(len(grid.findall(cls='gateway-node-coming-soon')), 0)
         self.assertFalse(root.findall(**{'data-operational-sidebar': None}))
-        self.assertIn(b'images/hero/hero_gateway_small.png', response.data)
+        self.assertIn(b'images/optimized/hero_gateway_small.webp', response.data)
         self.assertNotIn(b'rfd-node-column-left', response.data)
 
-    def test_reptile_is_coming_soon_while_rain_and_subzero_launch(self):
+    def test_reptile_rain_and_subzero_launch(self):
         self._asset_test_login()
         response = self.client.get('/rfd')
         self.assertEqual(response.status_code, 200)
         grid = document(response).one(cls='gateway-node-grid')
-        reptile = grid.one('article', 'gateway-node-reptile')
-        self.assertEqual(reptile.attrs['aria-disabled'], 'true')
-        self.assertIn('Coming Soon', reptile.text)
-        self.assertFalse(reptile.findall('a'))
-        self.assertFalse(reptile.findall('button'))
+        reptile = grid.one('a', 'gateway-node-reptile')
+        self.assertEqual(reptile.attrs['href'], '/neoreptile')
         for node in ('reptile', 'rain', 'subzero'):
             card = grid.one(cls=f'gateway-node-{node}')
-            self.assertEqual(card.one('img').attrs['src'], f'/static/images/logos/newlogo_{node}_small.png')
+            self.assertEqual(card.one('img').attrs['src'].split('?')[0], f'/static/images/optimized/newlogo_{node}_small.webp')
         for node in ('rain', 'subzero'):
             self.assertEqual(grid.one('a', f'gateway-node-{node}').attrs['href'], '/neosubzero/' if node == 'subzero' else '/neorain')
 

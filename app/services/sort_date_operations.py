@@ -106,6 +106,8 @@ def generate_sort_date_operation_from_master(
         aircraft_type = tail_state.aircraft_type if tail_state else master_row.aircraft_type
         create_default_crew_assignments_for_mission(mission, aircraft_type)
 
+    from app.neonodes.neoreptile.edits import inherit_new_departures
+    inherit_new_departures(operation)
     db.session.commit()
     return operation
 
@@ -171,6 +173,9 @@ def sync_sort_operation_with_master(operation):
         existing_flight_numbers.add(flight_identity(mission.flight_number))
         added.append(mission)
 
+    if added:
+        from app.neonodes.neoreptile.edits import inherit_new_departures
+        inherit_new_departures(operation, added)
     return {
         "added": added,
         "updated": updated,
@@ -262,6 +267,8 @@ def sync_crew_sections_for_aircraft(mission, aircraft_type):
 
     required = default_required_crew_sections(aircraft_type)
     existing = {slot.aircraft_section: slot for slot in mission.crew_assignments}
+    if mission.mission_type == "departure" and "other" in existing and "other" not in required:
+        required = (*required, "other")
     removing = [slot for section, slot in existing.items() if section not in required]
     if any(slot.crew_id or slot.assigned_at_utc or slot.marked_not_required_at_utc or not slot.required
            for slot in removing):

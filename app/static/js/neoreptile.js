@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const root = $("reptile"), body = $("rp-body"), controls = $("rp-controls"), feedback = $("rp-feedback");
 let state = JSON.parse($("rp-state").textContent), version = root.dataset.version;
 const page = state.page;
-let selected = "", focusCrew = "", query = "", filter = "", direction = "unload";
+let selected = "", focusCrew = "", query = "", direction = "unload";
 let editing = false, saving = false, blocked = false, epoch = 0;
 const expanded = new Set();
 const parts = {topside:"Topside",front_p:"FP",rear_p:"RP",other:"XTRA",belly_31:"31",belly_34:"34",ab:"AB"};
@@ -89,7 +89,7 @@ function input(title,value,save,type="text"){
             e.value=e.value.slice(0,2)+":"+e.value.slice(2);
             const fields=[...body.querySelectorAll("input:enabled,select:enabled")];
             const next=fields[fields.indexOf(e)+1];
-            e.onchange=null;
+            e.onchange=()=>{if(!saving)save(e.value);};
             save(e.value,next?.getAttribute("aria-label"));
         }
     };
@@ -220,7 +220,7 @@ const load=[
 ];
 const titles={block_in:"Block-In",rlc:"Actual R-LC",target:"R-LC target",wind:"Adjusted target",
     apu:"APU INOP",v31:"31 volume",v34:"34/AB volume",front_p:"Front P",rear_p:"Rear P",
-    other:"Extra crew",belly_31:"31 crew",aft:"34/AB crew",pmt:"P section empties",...{topside:"Topside"}};
+    other:"Extra crew",belly_31:"31 crew",aft:"34/AB crew",pmt:"P section empties",topside:"Topside"};
 function assign(r,k,title){
     const id=r.slots[k]||"";
     const settled=r.sections.filter(x=>rolling(x)&&eligible(r,x)).every(x=>done(r,x)||r.slots[x]==="VOID");
@@ -384,7 +384,116 @@ function sim(){
     };
     drawRows();scroll.scrollTop=top;
 }
-function render(){controls.replaceChildren();if(page==="crews")crewBuilder();if(page==="sim")sim();}
+function settings(){
+    const general=el("div","rp-panel",bar(el("h2","","Conflict warnings")));
+    for(const [key,title] of [["duration","Expected unload duration"],["travel","Travel between assignments"]]){
+        const box=input(title,state[key],value=>send({field:key,value}),"number");
+        general.append(el("label","rp-setting",title,box,"min"));
+    }
+    const times=el("div","rp-panel",bar(el("h2","","Crew Report Times")),
+        el("div","rp-head","Departure · Topside default"));
+    for(const r of state.reports){
+        const box=input(r.flight+" "+r.sort+" default report",r.default,
+            (value,next)=>send({field:"default",key:String(r.master),value},next),"time");
+        times.append(el("label","rp-setting",r.flight+" · "+r.station+" · "+r.sort,box,""));
+    }
+    if(!state.reports.length)times.append(bar("No active master departures."));
+    body.replaceChildren(el("div","rp-deck",general,times));
+}
+let changedOrder=false;
+function personal(){
+    const me=state.me, jobs=queue(me);
+    const closed=el("details","rp-panel rp-closed");
+    closed.open=!!body.querySelector(".rp-closed[open]");
+    const active=[[],[]], past=[];
+    for(const r of [...state.rows].sort(byTime)){
+        const keys=r.sections.filter(k=>r.slots[k]===me);
+        if(!keys.length)continue;
+        const live=keys.filter(k=>!done(r,k));
+        const first=jobs.findIndex(x=>live.some(k=>keyOf(r,k)===x));
+        const card=el("article","rp-card");
+        card.dataset.flight=r.flight;
+        const stateText=r.cancel?"Cancelled":r.status;
+        card.append(bar(el("strong","",r.flight),el("b","blue",r.station||"—"),r.pos||"—",r.tail||"",
+            el("span",r.cancel?"late":"green",stateText)));
+        const times=r.inbound?[["STA",r.scheduled],["ETA",r.eta],["IN",r.block_in],["Walk",r.fields.walk],["Next",r.next]]:
+            [["Report",keys.includes("topside")?r.report:""],["ETD",r.eta],["Adj",r.adjusted],["Target",r.wind||r.target],["R-LC",r.rlc],["Out",r.out]];
+        const info=el("div","rp-times");
+        for(const [text,time] of times)if(time)info.append(el("div","",el("small","",text),time));
+        card.append(info);
+        for(const k of keys){
+            const complete=done(r,k);
+            const line=bar(el("b",complete?"":"green",parts[k]),volume(k)?String(r.fields[volume(k)]??""):"");
+            const index=jobs.indexOf(keyOf(r,k));
+            if(index>=0)line.append(el("small","green",index===0?"CURRENT":index===1?"NEXT":"#"+(index+1)));
+            if(!r.cancel&&!r.out){
+                if(k==="topside"){
+                    const title=r.inbound?"Walk":"R-LC";
+                    line.append(el("label","rp-time",title,cell(r,r.inbound?"walk":"rlc",title)));
+                }else if(!r.inbound&&rolling(k)&&!r.complete){
+                    line.append(button(complete?"Undo":"Complete",()=>send({mission:r.id,field:"done",section:k,value:!complete}),complete?"":"enabled"));
+                }
+            }
+            if(complete)line.append(el("small","","Complete"));
+            card.append(line);
+        }
+        for(const [cls,msg] of conflicts(r,me))card.append(el("small",cls,msg));
+        const extra=el("details","rp-extra",el("summary","","Mission details"));
+        const items=r.inbound?[["Top voids",r.fields.voids],["Top MTs",r.fields.empties],["FV",r.fields.front],
+            ["RV",r.fields.rear],["P MTs",r.fields.pmt],["Omni",r.fields.omni]]:
+            [["Planner",r.planner],["Channel",r.channel],["Shift doors",r.doors.join(", ")],["Pure",r.pure],["Mix",r.mix],["Window",r.win]];
+        for(const [k,title] of Object.entries({apu:"APU INOP",gpu:"GPU",hc:"H/C"}))if(r.equipment[k])items.push([title,"✓"]);
+        for(const k of r.sections)items.push([parts[k],label(r.slots[k])+(volume(k)&&r.fields[volume(k)]!=null?" · "+r.fields[volume(k)]:"")]);
+        for(const [t,v] of items)if(v!==undefined&&v!==null&&v!=="")extra.append(el("div","",t+" · "+v));
+        extra.open=expanded.has(r.id);
+        extra.ontoggle=()=>{if(extra.isConnected){if(extra.open)expanded.add(r.id);else expanded.delete(r.id);}};
+        card.append(extra);
+        if(r.cancel||!live.length)past.push(card);
+        else active[r.inbound?0:1].push({card,first,row:r});
+    }
+    const auto=active[1].filter(x=>x.first>=0).sort((a,b)=>a.first-b.first);
+    let i=0;
+    const panels=active.map((list,d)=>el("div","rp-panel",el("div","rp-head",(d?"Load":"Unload")+" · "+list.length),
+        ...list.map(x=>x.first>=0?auto[i++].card:x.card)));
+    closed.append(el("summary","rp-head","Completed & cancelled · "+past.length),...past);
+    controls.append(bar(el("h2","","My Assignments"),state.label,changedOrder?el("b","warn","Order updated"):""));
+    body.replaceChildren(...(!me?[bar("No linked supervisor account.")]:[]),el("div","rp-deck",...panels),closed);
+}
+function render(){
+    controls.replaceChildren();
+    ({crews:crewBuilder,sim,mine:personal,settings})[page]();
+}
 render();
 new ResizeObserver(()=>{if(page==="sim"&&layout()!==breakpoint&&!editing&&!saving)sim();}).observe(root);
+
+// Use the shared lifecycle. A write, dirty draft or hidden page invalidates an in-flight read.
+const live=window.NeoLiveUpdates.create({
+    root,intervalMs:30000,immediate:false,continuousWhileVisible:true,
+    async poll(cycle){
+        if(saving||blocked)return;
+        const before=epoch;
+        try{
+            const res=await fetch(root.dataset.url,{signal:cycle.signal,headers:{"If-None-Match":'"'+version+'"',"X-Reptile-Live":"1"}});
+            if(!cycle.current()||before!==epoch)return;
+            if(res.redirected||[401,403].includes(res.status)){
+                blocked=true;root.replaceChildren("Access changed. Reopen NeoReptile.");live.setEnabled(false);return;
+            }
+            if(res.status===304){if(!editing)feedback.replaceChildren();return;}
+            if(!res.ok)throw new Error();
+            const result=await res.json();
+            if(!cycle.current()||before!==epoch)return;
+            if(editing||root.querySelector("select:focus,input:focus:not(.rp-search)")){
+                feedback.textContent="New data available. Finish your edit to review changes.";return;
+            }
+            if(result.data.operation!==state.operation){blocked=true;live.setEnabled(false);error("Sort changed.");return;}
+            if(page==="mine")changedOrder=JSON.stringify(result.data.orders)!==JSON.stringify(state.orders);
+            const searchFocus=document.activeElement?.classList.contains("rp-search");
+            accept(result);
+            if(searchFocus)root.querySelector(".rp-search")?.focus({preventScroll:true});
+        }catch(err){
+            if(cycle.current()&&before===epoch){error("Refresh failed. Data may be stale.");throw err;}
+        }
+    }
+});
+live.setEnabled(true);
 })();

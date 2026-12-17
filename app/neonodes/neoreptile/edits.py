@@ -85,6 +85,37 @@ def carry_forward(b, enabled):
     b.node['carry'] = enabled
 
 
+def inherit_new_departures(op, added=None):
+    # Called once from generation or master sync. Never change an existing mission on read.
+    from types import SimpleNamespace
+    from app.models import Gateway
+    from .services import people
+    if not op.gateway_id:
+        return
+    node = db.session.get(RampState, (op.gateway_id, 'node'))
+    if not node or not node.data.get('carry'):
+        return
+    db.session.flush()
+    scope = 'sort:'+str(op.id)
+    record = db.session.get(RampState,(op.gateway_id,scope))
+    missions = {m.id:m for m in (added if added is not None else op.missions)
+                if m.mission_type=='departure' and not m.master_retirement}
+    active = {'p'+str(p.id) for p in people()} - set(node.data.get('inactive', []))
+    links = node.data.get('links', {})
+    from copy import deepcopy
+    b = SimpleNamespace(op=op, gateway=db.session.get(Gateway,op.gateway_id),
+        missions=missions, node=dict(node.data), local=deepcopy(record.data) if record else {},
+        records={scope:record}, links=links, reverse={v:k for k,v in links.items()},
+        crew={key:{'active':True} for key in active if key in links}, rows=[])
+    for m in missions.values():
+        b.rows.append(dict(id=m.id, inbound=False, flight=m.flight_number,
+            cancel=m.departure_status=='cancelled', complete=bool(m.ramp_load_completed_at_utc),
+            out=bool(m.actual_block_out_datetime_utc), slots={TOP:any(s.aircraft_section==TOP and
+                (s.crew_id or not s.required) for s in m.crew_assignments)}))
+    carry_forward(b,True)
+    write_state(b,scope,b.local)
+
+
 def roster_edit(b, key, field, value):
     if field == 'add':
         require(b.op and isinstance(value, list) and len(value)==2 and
@@ -139,20 +170,17 @@ def mission_edit(b, page, r, field, section, value):
                 abort(403)
         elif field not in ('walk','rlc') or r['slots'].get(TOP) != b.me:
             abort(403)
-    elif page == 'settings' and field == 'default' and r.get('master'):
-        b.node.setdefault('reports', {})[str(r['master'])] = time_input(value)
-        return
     elif page != 'sim':
         abort(403)
     require(not r['cancel'], 'Cancelled mission.')
     if field in ('block_in','rlc'):
-        require(inbound == (field=='block_in'))
+        require(inbound == (field=='block_in') and not r.get('out'))
         row, changed = edit_override(m,b.op,'block_in' if inbound else 'ramp_load_complete',
                                       time_input(value),b.user,clear=value=='')
         if changed:
             row.sync_status, row.sync_detail = 'NEO_ONLY', 'Reptile entry'
     elif field in ('walk','report'):
-        require(inbound == (field=='walk'))
+        require(inbound == (field=='walk') and not r.get('out'))
         facts[field] = time_input(value)
     elif field in ('apu','gpu','hc'):
         require(r['tail'] and type(value) is bool and (inbound or field=='apu'))
@@ -170,7 +198,9 @@ def mission_edit(b, page, r, field, section, value):
     elif field == 'slot':
         require(section in r['sections'] and section not in done and not r.get('out') and not r['complete'])
         require(section not in BELLY or facts.get(BELLY[section]))
-        require(not (section=='other' and m.mission_type!='departure'))
+        if section=='other' and not r['slots'].get(section):
+            require(any(s in ROLL and (s not in BELLY or facts.get(BELLY[s]))
+                    and r['slots'].get(s)!='VOID' and s not in done for s in r['sections']))
         set_slot(b,m,section,value)
     elif field == 'done':
         require(not inbound and section in ROLL and section in r['sections'] and
@@ -211,6 +241,9 @@ def apply(b, page, change):
     require(not b.op or not b.op.locked_at_utc, 'Sort locked.')
     if page=='crews':
         roster_edit(b,key,field,value)
+    elif page=='settings' and field=='default':
+        require(isinstance(value,str) and key.isdigit() and len(key)<16 and int(key) in b.masters)
+        b.node.setdefault('reports',{})[str(int(key))] = time_input(value)
     elif page=='settings' and field in ('duration','travel'):
         b.node[field] = number(value,240)
     else:
@@ -225,6 +258,8 @@ def apply(b, page, change):
             b.local.setdefault('orders', {})[key] = value
         else:
             r = next((r for r in b.rows if r['id']==change.get('mission')), None)
+            if not r and page=='mine':
+                abort(403)
             require(r, 'Refresh this Sort.')
             require(type(value) is bool if field in ('apu','gpu','hc','done') else isinstance(value,str))
             mission_edit(b,page,r,field,section,value)

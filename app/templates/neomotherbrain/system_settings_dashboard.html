@@ -29,5 +29,21 @@
             {% endif %}
         {% endfor %}
     </nav>
+    {% if ramp_leads %}
+    <section class="mb-section">
+        <h2>Ramp Load Complete targets</h2>
+        <p>Minutes before departure by aircraft family</p>
+        <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="action" value="ramp_leads">
+            <input type="hidden" name="version" value="{{ ramp_version }}">
+            {% for model, value in ramp_leads.items() %}
+            <label>{{ model }} <input type="number" min="0" max="999" required
+                name="lead_{{ model }}" value="{{ value }}" {% if not ramp_edit %}disabled{% endif %}></label>
+            {% endfor %}
+            {% if ramp_edit %}<button type="submit">Save targets</button>{% endif %}
+        </form>
+    </section>
+    {% endif %}
 </section>
 {% endblock %}
