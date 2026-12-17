@@ -1,31 +1,37 @@
 /* Loaded only for /rfd. Keep the shell and its dock outside this scene. */
-body.gateway-shell-page { background:#05070c; }
-body.gateway-shell-page .content { padding-inline:max(8px,env(safe-area-inset-left)) max(8px,env(safe-area-inset-right)); }
+body.rfd-hub-page.gateway-shell-page { background:#05070c; min-height:0; padding:0; }
+body.gateway-shell-page > .shell {
+    height:100vh; height:100dvh; display:flex; flex-direction:column;
+    padding:var(--neo-safe-top) max(6px,var(--neo-safe-right)) var(--neo-dock-clearance,var(--neo-safe-bottom)) max(6px,var(--neo-safe-left));
+}
+body.rfd-hub-page.gateway-shell-page > .shell[data-gateway-dock] > .content {
+    flex:1; min-height:0; padding:0; display:flex; flex-direction:column;
+}
+body.gateway-shell-page .neo-responsive-gateway-header {
+    position:relative; inset:auto; display:flex; flex:none; align-items:center; gap:6px;
+    width:min(100%,1600px); margin:0 auto; min-height:0; height:auto; padding:6px 0;
+    background:none; box-shadow:none; border:0; transform:none;
+}
+.gateway-shell-page .reactor-controls {
+    display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1.45fr) auto;
+    flex:1; min-width:0; max-width:440px; gap:6px; margin:0;
+}
 .gateway-reactor {
-    container-type:inline-size;
-    position:relative;
-    isolation:isolate;
-    margin:auto;
-    width:min(100%,1600px,max(875px,178vh));
+    container-type:size; position:relative; isolation:isolate; flex:1; min-height:0;
+    margin:0 auto; width:min(100%,1600px,184dvh);
     background:radial-gradient(ellipse at center,#3c1119 0%,#130d15 42%,transparent 72%);
 }
 .gateway-reactor .gateway-node-launcher {
-    display:grid;
+    display:grid; height:100%; align-content:center;
     grid-template-columns:31% 1fr 31%;
-    grid-template-rows:repeat(4, minmax(66px,7cqw));
-    padding:11cqw 1.3% 5cqw;
-    gap:1.35cqw 0;
+    grid-template-rows:repeat(4,min(8cqw,20cqh));
+    padding:0 1.3%; gap:min(1.5cqw,3cqh) 0;
 }
 .gateway-reactor .gateway-node-grid { display:contents; }
 .reactor-heading { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
-.gateway-reactor .reactor-controls {
-    position:absolute; inset:2cqw auto auto 4%; z-index:3;
-    display:grid; grid-template-columns:1fr 1.4fr auto; gap:9px;
-    width:clamp(290px,31%,465px); margin:0;
-}
 .reactor-controls label,.reactor-controls button {
     position:relative; display:block; min-width:0; margin:0;
-    height:clamp(50px,5.6cqw,68px); padding:8px 10px;
+    height:50px; padding:8px 10px;
     background:linear-gradient(135deg,#1c232e,#090e15);
     border:1px solid #414958; border-radius:9px;
     color:#bdcbdd; font:bold clamp(9px,1cqw,12px)/1.2 system-ui;
@@ -35,7 +41,7 @@ body.gateway-shell-page .content { padding-inline:max(8px,env(safe-area-inset-le
     content:""; position:absolute; right:10px; top:54%; width:6px; height:6px;
     border:solid #ff655c; border-width:0 2px 2px 0; transform:rotate(45deg); pointer-events:none;
 }
-.gateway-reactor .reactor-controls select {
+.gateway-shell-page .reactor-controls select {
     position:absolute; inset:0; appearance:none; background:transparent;
     width:100%; height:100%; min-width:0; min-height:0; margin:0; padding:16px 21px 0 10px;
     font:650 clamp(16px,1.45cqw,20px) system-ui; text-transform:none; letter-spacing:normal;
@@ -48,7 +54,7 @@ body.gateway-shell-page .content { padding-inline:max(8px,env(safe-area-inset-le
 .reactor-toggle[data-stopped]::before { width:0; height:0; border:8px solid transparent; border-left:12px solid currentColor; transform:translateX(5px); }
 .reactor-controls :is(label,button):focus-within { outline:2px solid #fc695e; }
 .reactor-core {
-    width:36%; aspect-ratio:1; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    width:min(36cqw,71cqh); aspect-ratio:1; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
     pointer-events:none;
 }
 .reactor-core img {
@@ -95,25 +101,52 @@ body.gateway-shell-page .content { padding-inline:max(8px,env(safe-area-inset-le
 .gateway-reactor .gateway-node-card[href]:is(:focus-visible,:hover,:active) { transform:none; background:white; }
 .gateway-reactor .gateway-node-card[href]:is(:focus-visible,:hover,:active)::before { inset:3px; box-shadow:inset 0 0 23px var(--accent); }
 .gateway-reactor .gateway-node-card.gateway-launch-mobile { display:none; }
-.reactor-logo { width:5.5cqw; height:5.5cqw; object-fit:contain; flex:none; border-radius:50%; }
+.reactor-logo { width:min(5.5cqw,17cqh); height:min(5.5cqw,17cqh); object-fit:contain; flex:none; border-radius:50%; }
 .reactor-copy { display:grid; gap:.45cqw; min-width:0; }
 .reactor-name { font:900 1.79cqw/1.1 Arial,sans-serif; white-space:nowrap; letter-spacing:.02em; color:#f1f6ff; }
 .reactor-name b { color:var(--accent); text-shadow:0 0 9px color-mix(in srgb,var(--accent) 30%,transparent); }
 .gateway-reactor .gateway-node-ermac b { text-shadow:0 0 1px #ff7979; -webkit-text-stroke:.6px #f74656; }
 .reactor-copy small { font:700 clamp(9px,.95cqw,15px)/1.15 system-ui; letter-spacing:.07em; color:#c3d0df; }
 @media(max-width:900px) {
-    .gateway-reactor { max-width:490px; }
-    .gateway-reactor .reactor-controls { inset:0 2% auto; width:96%; gap:6px; }
-    .reactor-core { width:62%; top:calc(50px + 32cqw); }
-    .reactor-core img { mask-image:radial-gradient(circle closest-side,black 76%,transparent 100%); }
-    .gateway-reactor .gateway-node-launcher { padding:calc(50px + 64cqw) 7% 9px; grid-template-columns:1fr 2cqw 1fr; grid-template-rows:repeat(4,minmax(85px,25cqw)); gap:2.3cqw 0; }
-    .gateway-reactor .gateway-node-card {
-        --shape:polygon(0 12%,7% 0,93% 0,100% 12%,100% 88%,93% 100%,7% 100%,0 88%);
-        flex-direction:column; justify-content:center; text-align:center; gap:.9cqw; padding:0;
-    }
+    body.gateway-shell-page .neo-responsive-gateway-header { gap:4px; }
+    .gateway-shell-page .reactor-controls { gap:4px; }
+    .reactor-controls label,.reactor-controls button { height:44px; padding:6px; font-size:9px; letter-spacing:.05em; }
+    .reactor-controls button { width:40px; }
+    .gateway-shell-page .reactor-controls select { padding:14px 14px 0 6px; font-size:14px; }
+    .reactor-controls label::after { right:6px; width:4px; height:4px; }
     .gateway-reactor .gateway-node-card.gateway-launch-mobile { display:flex; }
     .gateway-reactor .gateway-node-card.gateway-launch-desktop { display:none; }
-    .reactor-logo { width:12cqw; height:12cqw; }
-    .reactor-name { font-size:3.5cqw; }
-    .reactor-copy small { font-size:clamp(8px,2.35cqw,12px); letter-spacing:.02em; }
+}
+@media(max-width:389px) {
+    .gateway-shell-page .neo-header-controls > details > summary,
+    .gateway-shell-page .gateway-mobile-header :is(.motherbrain-alert-tray,.motherbrain-alert-button) {
+        width:36px; min-width:36px; flex-basis:36px; padding:0;
+    }
+    .reactor-controls button { width:34px; }
+    .gateway-shell-page .reactor-controls select { font-size:13px; }
+}
+@media(max-width:350px) {
+    .gateway-shell-page .neo-header-controls,.gateway-shell-page .reactor-controls { gap:2px; }
+    .gateway-shell-page .reactor-controls select { font-size:12px; padding-left:4px; }
+    .reactor-controls label { padding-inline:4px; font-size:8px; }
+}
+@media(max-width:900px) and (orientation:portrait) {
+    .gateway-reactor { max-width:490px; --core-size:min(64cqw,36cqh); }
+    .reactor-core { width:var(--core-size); top:calc(var(--core-size) / 2); }
+    .reactor-core img { mask-image:radial-gradient(circle closest-side,black 76%,transparent 100%); }
+    .gateway-reactor .gateway-node-launcher {
+        padding:var(--core-size) 7% 2px; grid-template-columns:1fr 2cqw 1fr;
+        grid-template-rows:repeat(4,minmax(0,1fr)); gap:min(2.3cqw,1.35cqh) 0;
+    }
+    .gateway-reactor .gateway-node-card {
+        --shape:polygon(0 12%,7% 0,93% 0,100% 12%,100% 88%,93% 100%,7% 100%,0 88%);
+        flex-direction:column; justify-content:center; text-align:center; gap:min(.9cqw,.55cqh); padding:0;
+    }
+    .reactor-logo { width:min(12cqw,7.6cqh); height:min(12cqw,7.6cqh); }
+    .reactor-name { font-size:min(3.5cqw,2.4cqh); }
+    .reactor-copy small { font-size:min(2.4cqw,1.75cqh); letter-spacing:.02em; }
+}
+@media(max-height:480px) and (orientation:landscape) {
+    .reactor-copy small { font-size:min(1.2cqw,3.6cqh); }
+    .reactor-name { font-size:min(1.75cqw,5.4cqh); }
 }

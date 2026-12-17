@@ -4,9 +4,9 @@
     if (!root) return;
     const traces = root.querySelector('.reactor-traces');
     const core = root.querySelector('.reactor-core');
-    const toggle = root.querySelector('.reactor-toggle');
+    const toggle = document.querySelector('[data-gateway-shell-header] .reactor-toggle');
     const motion = matchMedia('(prefers-reduced-motion: reduce)');
-    const mobile = matchMedia('(max-width: 900px)');
+    const mobile = matchMedia('(max-width: 900px) and (orientation: portrait)');
     const cards = [...root.querySelectorAll('.gateway-node-card')];
     const pulses = new Map();
     let paused = motion.matches;
