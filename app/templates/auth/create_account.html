@@ -1,8 +1,9 @@
 {% extends "base.html" %}
+{% from "_neo_brand.html" import neo_brand %}
 {% from "_form_feedback.html" import feedback, invalid_field %}
 {% block content %}
 <section class="aa-workspace aa-registration">
-<header class="aa-heading"><div><a class="aa-eyebrow" href="{{ url_for('auth.login') }}">NEOAPPS</a><h1>Create your account</h1><p>One identity. Request the applications you need.</p></div><a class="aa-button secondary" href="{{ url_for('auth.login') }}">Sign in</a></header>
+<header class="aa-heading"><div><a class="aa-eyebrow" href="{{ url_for('auth.login') }}">{{ neo_brand('Apps', 'apps') }}</a><h1>Create your account</h1><p>One identity. Request the applications you need.</p></div><a class="aa-button secondary" href="{{ url_for('auth.login') }}">Sign in</a></header>
 <form class="aa-form aa-section" method="post" data-account-registration data-field-validation>
 {{ csrf_field() }}
 <label><span>Account type</span><select name="account_type" {% if form_field == 'account_type' %}{{ invalid_field('registration-' ~ 'account_type') }}{% endif %}><option value="full" {% if form.account_type == 'full' %}selected{% endif %}>Full NeoApps account</option><option value="fuel_driver" {% if form.account_type == 'fuel_driver' %}selected{% endif %}>Fuel Truck Driver</option><option value="vendor_supervisor" {% if form.account_type == 'vendor_supervisor' %}selected{% endif %}>Vendor Supervisor</option></select>{% if form_field == 'account_type' %}{{ feedback(form_error, 'error', 'registration-' ~ 'account_type', true) }}{% endif %}</label>

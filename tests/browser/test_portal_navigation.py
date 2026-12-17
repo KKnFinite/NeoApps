@@ -120,9 +120,14 @@ class PortalNavigationBrowserTest(TestCase):
                             self.assertTrue(a['y']+a['height'] <= b['y'] or a['x']+a['width'] <= b['x'])
                             self.assertGreaterEqual(header.bounding_box()['y'], top)
                             self.assertGreaterEqual(header.bounding_box()['x'], side)
-                            self.assertTrue(page.evaluate("""() => [...document.querySelectorAll(
-                                '.portal-app-name .neo-brand span,.portal-topbar summary'
-                            )].every(e => getComputedStyle(e).fontFamily.includes('NeoFont'))"""))
+                            for selector, family, weight in (
+                                ('.portal-topbar summary', 'NeoFontPlain', '600'),
+                                ('.portal-app-name .neo-brand span', 'NeoFontPlain' if mobile else 'NeoFont',
+                                 '600' if mobile else '700')
+                            ):
+                                for element in page.locator(selector).all():
+                                    expect(element).to_have_css('font-family', family + ', sans-serif')
+                                    expect(element).to_have_css('font-weight', weight)
                             for name in ('App Switcher','My Alerts','Account menu'):
                                 trigger = header.locator(f'summary[aria-label="{name}"]')
                                 trigger.click()

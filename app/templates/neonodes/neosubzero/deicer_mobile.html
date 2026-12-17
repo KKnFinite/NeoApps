@@ -1,10 +1,11 @@
 {% extends "base.html" %}
+{% from "_neo_brand.html" import neo_brand %}
 {% from 'neonodes/neosubzero/_gallons_entry.html' import gallons_entry with context %}
-{% block title %}Deicer | NeoSub-Zero{% endblock %}
+{% block title %}Deicer | NeoSubZero{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/neosubzero_reporting.css',v=STATIC_ASSET_VERSION) }}">
 <section class="neosubzero-shell sz-reporting sz-driver" data-evidence-root data-user-id="{{ current_user.id }}" data-operation-id="{{ operation.id if operation else '' }}" data-subzero-departure-board data-revision="{{ revision }}" data-revision-url="{{ url_for('neosubzero.deicer_mobile_revision_endpoint') }}" data-refresh-interval-ms="{{ refresh_status.live_screen_refresh_interval_ms }}" data-refresh-status="{{ refresh_status|tojson|forceescape }}">
-<header class="neosubzero-head"><div><p>NEOSUB-ZERO</p><h1>DEICER</h1></div><strong>{% if assigned_truck %}TRUCK {{ assigned_truck.truck_number }} · {% endif %}{{ assignment.ramp|upper if assignment else 'EARLIER PARTICIPATION' }}{% if assignment %} · {{ assignment.team_role|upper }}{% endif %}</strong></header>
+<header class="neosubzero-head"><div><p>{{ neo_brand('SubZero', 'subzero') }}</p><h1>DEICER</h1></div><strong>{% if assigned_truck %}TRUCK {{ assigned_truck.truck_number }} · {% endif %}{{ assignment.ramp|upper if assignment else 'EARLIER PARTICIPATION' }}{% if assignment %} · {{ assignment.team_role|upper }}{% endif %}</strong></header>
 {% include "neonodes/neosubzero/_nav.html" %}
 <p data-evidence-feedback role="status" hidden></p>
 <details class="sz-recovery"><summary>Current values / draft recovery</summary><button type="button" data-evidence-reload>RELOAD CURRENT VALUES</button>

@@ -32,7 +32,8 @@ body.portal-shell-page:has(.portal-launcher) > .shell > main.content {
 .portal-topbar .portal-header-button:is(:hover,:focus-visible) { background: #212b3d; }
 .portal-shell-page .portal-topbar :is(.portal-header-button, summary, .motherbrain-alert-button-label, .neo-nav-desktop-only),
 .portal-shell-page .portal-topbar .neo-header-panel :is(a,button) {
-    font: 400 11px/1.4 NeoFont,sans-serif;
+    font-size: 11px;
+    line-height: 1.4;
 }
 .portal-topbar .neo-header-panel { left: 0; right: auto; }
 .portal-shell-page .portal-launcher {
@@ -61,7 +62,8 @@ body.portal-shell-page:has(.portal-launcher) > .shell > main.content {
 .portal-launcher .portal-app-name,
 .portal-launcher .portal-app-name .neo-brand,
 .portal-launcher .portal-app-name .neo-brand span {
-    font: 400 clamp(11px,1.55vw,22px)/1.35 NeoFont,sans-serif;
+    font-size: clamp(11px,1.55vw,22px);
+    line-height: 1.35;
 }
 @media (max-width:900px) {
     .portal-shell-page .portal-launcher-hero {

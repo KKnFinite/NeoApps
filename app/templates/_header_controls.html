@@ -1,3 +1,4 @@
+{% from "_neo_brand.html" import neo_brand_name %}
 {# Common disclosure controls. Host headers retain their identity and scope. #}
 {% if current_user.is_authenticated %}
 {% set restricted_driver = is_restricted_driver(current_user) %}
@@ -15,9 +16,9 @@
             <span class="neo-nav-desktop-only">App Switcher</span>
         </summary>
         <nav class="neo-header-panel" aria-label="Authorized applications">
-            {% if portal_allowed %}<a href="{{ url_for('auth.portal_dashboard') }}"{% if app_context == 'portal' %} aria-current="true"{% endif %}>NeoPortal</a>{% endif %}
+            {% if portal_allowed %}<a href="{{ url_for('auth.portal_dashboard') }}"{% if app_context == 'portal' %} aria-current="true"{% endif %}>{{ neo_brand_name('NeoPortal') }}</a>{% endif %}
             {% for app in apps %}
-            <a href="{{ url_for('auth.open_application', app_code=app.code) }}" data-app-destination="{{ app.code }}"{% if app_context == app.code %} aria-current="true"{% endif %}>{{ app.name }}</a>
+            <a href="{{ url_for('auth.open_application', app_code=app.code) }}" data-app-destination="{{ app.code }}"{% if app_context == app.code %} aria-current="true"{% endif %}>{{ neo_brand_name(app.name) }}</a>
             {% endfor %}
         </nav>
     </details>

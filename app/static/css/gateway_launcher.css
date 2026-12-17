@@ -1,11 +1,11 @@
 /* Loaded only for /rfd. Keep the shell and its dock outside this scene. */
 body.rfd-hub-page.gateway-shell-page { background:#05070c; min-height:0; padding:0; }
-body.gateway-shell-page > .shell {
-    height:100vh; height:100dvh; display:flex; flex-direction:column;
+body.rfd-hub-page.gateway-shell-page > .shell[data-gateway-dock] {
+    height:100vh; height:100dvh; min-height:0; display:flex; flex-direction:column;
     padding:var(--neo-safe-top) max(6px,var(--neo-safe-right)) var(--neo-dock-clearance,var(--neo-safe-bottom)) max(6px,var(--neo-safe-left));
 }
 body.rfd-hub-page.gateway-shell-page > .shell[data-gateway-dock] > .content {
-    flex:1; min-height:0; padding:0; display:flex; flex-direction:column;
+    flex:1; min-height:0; padding:0; display:flex; flex-direction:column; gap:0;
 }
 body.gateway-shell-page .neo-responsive-gateway-header {
     position:relative; inset:auto; display:flex; flex:none; align-items:center; gap:6px;
@@ -156,13 +156,13 @@ body.gateway-shell-page .neo-responsive-gateway-header {
 @media (max-width:900px) {
     body.gateway-shell-page .gateway-reactor {
         --space:calc(56px + var(--neo-safe-top, 0px) + var(--neo-dock-clearance, 74px));
-        flex:0 0 auto;
+        flex:0 1 auto;
         height:calc(100vh - var(--space));
         height:calc(100dvh - var(--space));
         min-height:140px;
     }
-    body.gateway-shell-page .gateway-hub-sort-status {
-        margin:0; text-align:center; font:12px/20px system-ui;
+    body.rfd-hub-page.gateway-shell-page .gateway-hub-sort-status.rfd-hub-sort-status {
+        margin:0; padding-block:0; text-align:center; font-size:12px; line-height:20px;
     }
     body.gateway-shell-page .gateway-hub-sort-status + .gateway-reactor {
         height:calc(100dvh - var(--space) - 20px);
@@ -195,8 +195,7 @@ body.gateway-shell-page .neo-responsive-gateway-header {
 .gateway-shell-page .reactor-controls select,
 .gateway-shell-page .neo-responsive-gateway-header .neo-header-controls > details > summary,
 .gateway-shell-page .neo-responsive-gateway-header .neo-header-controls > details > summary span {
-    font-family:NeoFontLite,NeoFont,sans-serif; font-weight:300;
-    text-transform:uppercase; letter-spacing:.015em;
+    letter-spacing:.015em;
 }
 .gateway-shell-page .reactor-controls label { font-size:10px; }
 .gateway-shell-page .reactor-controls select { font-size:13px; }
@@ -207,7 +206,7 @@ body.gateway-shell-page .neo-responsive-gateway-header {
     }
     .gateway-shell-page .reactor-controls { width:100%; }
     .gateway-shell-page .neo-responsive-gateway-header .neo-header-controls {
-        justify-self:end; --neo-nav-font:300 10px/1.25 NeoFontLite,NeoFont,sans-serif;
+        justify-self:end;
     }
     .gateway-shell-page .neo-responsive-gateway-header .neo-header-controls > details > summary,
     .gateway-shell-page .neo-responsive-gateway-header .neo-header-controls > details > summary span {
@@ -220,7 +219,7 @@ body.gateway-shell-page .neo-responsive-gateway-header {
 }
 @media(max-width:900px) {
     .gateway-reactor .reactor-name,.gateway-reactor .reactor-copy small {
-        font-family:NeoFontLite,NeoFont,sans-serif; font-weight:300; letter-spacing:.01em;
+        letter-spacing:.01em;
     }
     .gateway-shell-page .reactor-controls label { font-size:clamp(7px,1.9vw,10px); }
     .gateway-shell-page .reactor-controls select { font-size:clamp(8px,2.42vw,12px); }

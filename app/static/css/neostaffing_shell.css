@@ -24,7 +24,7 @@ body.blueprint-neostaffing.operational-shell-page {
 .staffing-configure { margin-top:8px; }
 .staffing-configure form { padding:8px 0; border-bottom:1px solid #33434d; }
 body.blueprint-neostaffing .container > section { max-width:100%; min-width:0; }
-body.blueprint-neostaffing :is(.neostaffing-attendance-console,.neostaffing-shift-flow,.neostaffing-vacation-console,.neostaffing-reports-console) { width:100%; margin:0; grid-template-columns:minmax(0,1fr); }
+body.blueprint-neostaffing :is(.neostaffing-attendance-console,.neostaffing-shift-flow,.neostaffing-vacation-console,.neostaffing-reports-console,.neostaffing-settings-console) { width:100%; margin:0; grid-template-columns:minmax(0,1fr); }
 body.blueprint-neostaffing.staffing-controls-ready .neostaffing-people-console { width:100%; margin:0; grid-template-columns:minmax(0,1fr); }
 body.blueprint-neostaffing.staffing-controls-ready .neostaffing-people-detail-empty { display:none; }
 body.blueprint-neostaffing .neostaffing-org-console.org-explorer-operational { width:100%; margin:0; grid-template-columns:minmax(0,1fr); }
@@ -104,4 +104,21 @@ body.blueprint-neostaffing .org-explorer-navigator.neostaffing-side-filter {
     min-height:460px;
     gap:12px;
   }
+}
+
+/* The shared sidebar already owns the left column. Keep fields readable
+   as its remaining workspace narrows. */
+@media (min-width:801px) and (max-width:1100px) {
+    .neostaffing-settings-workspace .neostaffing-settings-add,
+    .neostaffing-settings-workspace .neostaffing-settings-holidays article > form:first-child {
+        grid-template-columns: repeat(3, minmax(0,1fr));
+    }
+}
+
+@media (min-width:901px) {
+    .v11-sidebar .v11-brand .neo-brand { font-size: 13px; }
+    .neostaffing-people-roster-workspace select { padding-inline: 4px; }
+}
+@media (min-width:901px) and (max-width:1050px) {
+    .v11-sidebar .v11-brand .neo-brand { font-size: 10px; }
 }

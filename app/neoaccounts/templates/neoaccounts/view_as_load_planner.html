@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
     <title>Load Planner Preview | NeoRain</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/base.css', v=config.STATIC_ASSET_VERSION) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/neofontplain.css', v=config.STATIC_ASSET_VERSION) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/neofontplain.css', typography='universal-1', v=config.STATIC_ASSET_VERSION) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/22-neorain.css', v=config.STATIC_ASSET_VERSION) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/accounts_view_as.css', rev='rain-board-178') }}">
     <meta name="physical-sort-windows" content='{{ ([[refresh_status.sort_start_ms, refresh_status.sort_end_ms]] if refresh_status.sort_end_ms else []) | tojson }}'>

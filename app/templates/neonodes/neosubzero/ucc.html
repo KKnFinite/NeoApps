@@ -1,5 +1,6 @@
-{% if not live_fragment %}{% extends "base.html" %}{% endif %}
-{% block title %}{% if not live_fragment %}DUCC | NeoSub-Zero{% endif %}{% endblock %}
+{% if not live_fragment %}{% extends "base.html" %}
+{% from "_neo_brand.html" import neo_brand %}{% endif %}
+{% block title %}{% if not live_fragment %}DUCC | NeoSubZero{% endif %}{% endblock %}
 {% block content %}
 {% set mobile_view = 'ramp' if request.args.get('view') == 'ramp' else 'staffing' %}
 {% set ramp_names = ramps|map(attribute='name')|list %}
@@ -7,7 +8,7 @@
 {% set mobile_ramp = requested_ramp if requested_ramp in ramp_names else ramp_names|first|default('Alpha') %}
 <div class="ucc-board-viewport"><section class="neosubzero-shell neosubzero-ucc" data-subzero-ucc data-ucc-mobile-view="{{ mobile_view }}" data-ucc-selected-ramp="{{ mobile_ramp }}" data-revision="{{ revision }}" data-revision-url="{{ url_for('neosubzero.ucc_revision_endpoint') }}" data-refresh-interval-ms="{{ refresh_status.live_screen_refresh_interval_ms }}" data-refresh-status="{{ refresh_status|tojson|forceescape }}" data-tv-default-interval-ms="{{ tv_default_interval_ms }}"{% if request.args.get('tv') == '1' %} data-tv-on-load{% endif %}>
     <header class="neosubzero-head">
-        <div><p>NEOSUB-ZERO</p><h1>DUCC</h1></div>
+        <div><p>{{ neo_brand('SubZero', 'subzero') }}</p><h1>DUCC</h1></div>
         <div class="neosubzero-ucc-head-actions">
             <strong>{{ gateway.code }}{% if operation %} · {{ operation.sort_name|upper }}{% endif %}</strong>
             <button type="button" class="neosubzero-ucc-tv-enter" data-ucc-tv-enter>TV MODE</button>

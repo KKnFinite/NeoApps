@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_neo_brand.html" import neo_brand %}
 {% from "_sidebar_navigation.html" import collapse %}
 {% macro nav_link(label, endpoint, icon="", short="") %}
 <a href="{{ url_for('neostaffing.shift_flow', from_board='1') if short and endpoint == 'neostaffing.board' and mobile_shift_board and 'neostaffing.people' in workspace_primary|map(attribute=1)|list else url_for(endpoint) }}" {% if request.endpoint == endpoint or (request.endpoint == 'neostaffing.shift_flow' and endpoint == 'neostaffing.board') %}aria-current="page"{% endif %}>
@@ -44,7 +45,7 @@
 {% macro workspace_brand(mobile=false) %}
 <a class="v11-brand{% if mobile %} v11-phone-brand{% endif %}" href="{{ url_for('neostaffing.index') }}">
     <img src="{{ url_for('static', filename='images/icons/neostaffing/inapp/neostaffing-inapp-128.png') }}" alt="" width="35" height="35" decoding="async">
-    <span>NeoStaffing<small>
+    <span>{{ neo_brand('Staffing', 'staffing') }}<small>
         <span class="v11-brand-context">Operations{% if workspace_scope.gateway_code %} / {{ workspace_scope.gateway_code }}{% endif %}</span>
         {% if mobile and workspace_scope.operation %} · {{ workspace_scope.operation.sort_name|title }} Sort · {{ workspace_scope.operation.sort_date.strftime('%b %d') }}{% endif %}
     </small></span>
@@ -61,7 +62,7 @@
     <div class="v11-body">
         <header class="v11-top">
             {{ workspace_brand(mobile=true) }}
-            <div class="v11-breadcrumb"><a href="{{ url_for('neostaffing.index') }}">NeoStaffing</a><span aria-hidden="true">›</span><strong>{{ workspace_titles.get(request.endpoint, 'Menu') }}</strong></div>
+            <div class="v11-breadcrumb"><a href="{{ url_for('neostaffing.index') }}">{{ neo_brand('Staffing', 'staffing') }}</a><span aria-hidden="true">›</span><strong>{{ workspace_titles.get(request.endpoint, 'Menu') }}</strong></div>
             <form class="v11-scope" id="staffing-workspace-scope" method="post" action="{{ url_for('neostaffing.save_workspace_scope') }}">
                 {% if workspace_scope.operation %}<span class="v11-sort-chip">{{ workspace_scope.operation.sort_date.strftime('%a %b %d') }} · {{ workspace_scope.operation.sort_name|title }} Sort</span>{% endif %}
                 {{ csrf_field() }}<input type="hidden" name="endpoint" value="{{ request.endpoint }}">
