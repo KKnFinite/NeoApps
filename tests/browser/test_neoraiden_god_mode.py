@@ -482,11 +482,7 @@ class GodModeBrowser(unittest.TestCase):
                             clipped = table.locator("tbody td:visible, tbody th:visible").evaluate_all(
                                 "cells => cells.filter(cell => cell.scrollWidth > cell.clientWidth + 1).map(cell => [cell.innerText, cell.clientWidth, cell.scrollWidth])")
                             mobile_metrics[f"{width}-{theme}"][direction]["clipped"] = clipped
-                            if width == 320 and direction == "Arrivals" and engine == "webkit":
-                                self.assertTrue(all(str(value).startswith("ACT ") and scroll_width - cell_width <= 2
-                                                    for value, cell_width, scroll_width in clipped), clipped)
-                            else:
-                                self.assertEqual(clipped, [])
+                            self.assertEqual(clipped, [])
                             page.screenshot(path=output/f"mobile-{direction.lower()}-{engine}-{width}-{theme}.png")
                 (output/f"mobile-font-{engine}.json").write_text(json.dumps(mobile_fonts, indent=2))
                 (output/f"mobile-metrics-{engine}.json").write_text(json.dumps(mobile_metrics, indent=2))
