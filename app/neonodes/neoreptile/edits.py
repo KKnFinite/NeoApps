@@ -5,6 +5,7 @@ from uuid import uuid4
 from datetime import datetime
 
 from flask import abort
+from sqlalchemy.orm import joinedload
 
 from app.extensions import db
 from app.models import RampState, RampEdit, Crew, SortDateOperation
@@ -54,12 +55,14 @@ def set_slot(b, m, section, key, inherited=False):
             db.session.flush()
             target = b.local if key.startswith("t") else b.node
             target.setdefault("links", {})[key] = b.links[key] = crew_id = c.id
+    if section == TOP and m.mission_type == "departure":
+        b.local.setdefault("source", {})[str(m.id)] = "carry" if inherited else "manual"
+    if slot.id and slot.crew_id == crew_id and slot.required == (key != "VOID"):
+        return
     slot.crew_id = crew_id
     slot.assigned_at_utc = datetime.utcnow() if crew_id else None
     slot.required = key != "VOID"
     slot.marked_not_required_at_utc = None if slot.required else datetime.utcnow()
-    if section == TOP and m.mission_type == "departure":
-        b.local.setdefault("source", {})[str(m.id)] = "carry" if inherited else "manual"
 
 
 def carry_forward(b, enabled):
@@ -116,11 +119,24 @@ def inherit_new_departures(op, added=None):
     db.session.flush()
     scope = "sort:" + str(op.id)
     record = db.session.get(RampState, (op.gateway_id, scope))
-    missions = {
-        m.id: m
-        for m in (added if added is not None else op.missions)
-        if m.mission_type == "departure" and not m.master_retirement
-    }
+    # Generation flushes new missions. Fetch their canonical slots in one batch,
+    # even when SQLAlchemy has expired the relationship on every departure.
+    query = Mission.query.filter_by(
+        sort_date_operation_id=op.id,
+        gateway_code=op.gateway_code,
+        sort_name=op.sort_name,
+        sort_date=op.sort_date,
+        mission_type="departure",
+        master_retirement=None,
+    )
+    if added is not None:
+        ids = [m.id for m in added if m.mission_type == "departure"]
+        if not ids:
+            return
+        query = query.filter(Mission.id.in_(ids))
+    missions = {m.id: m for m in query.options(joinedload(Mission.crew_assignments))}
+    if not missions:
+        return
     active = {"p" + str(p.id) for p in people()} - set(node.data.get("inactive", []))
     links = node.data.get("links", {})
     from copy import deepcopy
@@ -308,7 +324,9 @@ def mission_edit(b, page, r, field, section, value):
         abort(403)
     if field in ("slot", "v31", "v34"):
         token = str(m.id) + ":" + (section if field == "slot" else part)
-        if field == "slot" or not facts[field]:
+        reassigned = field == "slot" and value != r["slots"].get(section, "")
+        released = field != "slot" and not facts[field]
+        if reassigned or released:
             for order in b.local.get("orders", {}).values():
                 if token in order:
                     order.remove(token)

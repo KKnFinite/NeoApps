@@ -233,6 +233,32 @@ class RampTests(unittest.TestCase):
         self.assertFalse(self.get("mine")["data"]["rows"])
         self.edit("done", True, 4, "front_p", page="mine", version=latest["version"], status=409)
 
+    def test_late_eta_keeps_tail_destination_but_cancellation_removes_it(self):
+        arrival = db.session.get(SortDateMission, 1)
+        departure = db.session.get(SortDateMission, 2)
+        arrival.eta_datetime_utc = departure.planned_datetime_utc + timedelta(minutes=18)
+        db.session.commit()
+        self.assertEqual(self.row(1)["next"], "MCI")
+        departure.departure_status = "cancelled"
+        db.session.commit()
+        self.assertEqual(self.row(1)["next"], "")
+
+    def test_identical_assignment_keeps_timestamp_and_order(self):
+        from app.models import SortDateCrewAssignment as Slot
+
+        for mid in (4, 6):
+            self.edit("slot", "p1", mid, "front_p")
+        order = ["6:front_p", "4:front_p"]
+        self.edit("order", order, key="p1")
+        slot = Slot.query.filter_by(sort_date_mission_id=6, aircraft_section="front_p").one()
+        original = slot.assigned_at_utc
+        self.edit("slot", "p1", 6, "front_p")
+        db.session.refresh(slot)
+        self.assertEqual(slot.assigned_at_utc, original)
+        self.assertEqual(self.get("mine")["data"]["orders"]["p1"], order)
+        self.edit("slot", "p2", 6, "front_p")
+        self.assertEqual(self.get("mine")["data"]["orders"]["p1"], order[1:])
+
     def test_belly_pairs_and_equipment(self):
         for mid in [1, 2, 3, 4, 5, 6, 7, 8]:
             section = "belly_34" if mid < 3 else "ab"
@@ -306,7 +332,19 @@ class RampTests(unittest.TestCase):
                     destination="MCI",
                 )
             )
-        inherit_new_departures(op)
+        from sqlalchemy import event
+        selects = []
+
+        def count_slot_reads(conn, cursor, statement, *args):
+            if statement.startswith("SELECT") and "sort_date_crew_assignments" in statement:
+                selects.append(statement)
+
+        event.listen(db.engine, "before_cursor_execute", count_slot_reads)
+        try:
+            inherit_new_departures(op)
+        finally:
+            event.remove(db.engine, "before_cursor_execute", count_slot_reads)
+        self.assertEqual(len(selects), 2)  # current batch and previous Topside assignments
         db.session.commit()
         with patch("app.neonodes.neoreptile.routes.current_operational_sort_operation", return_value=op):
             rows = self.get()["data"]["rows"]

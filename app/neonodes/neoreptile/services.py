@@ -103,7 +103,7 @@ def stamp(value):
 
 
 class Board:
-    def __init__(self, gateway, op, user, editor, *, lock=False, page='sim'):
+    def __init__(self, gateway, op, user, editor, *, lock=False, page="sim"):
         self.gateway, self.op, self.user, self.editor = gateway, op, user, editor
         self.masters = {}
         self.scope = "sort:" + str(op.id if op else 0)
@@ -121,7 +121,7 @@ class Board:
             for k in ("node", self.scope, self.pref)
         ]
         personal = page == "mine"
-        person = linked_person(user) if personal else None
+        person = None if settings else linked_person(user)
         self.me = "p" + str(person.id) if person else ""
         self.links = {**self.node.get("links", {}), **self.local.get("links", {})}
         self.reverse = {v: k for k, v in self.links.items()}
@@ -268,20 +268,28 @@ class Board:
                     channel=contact.get("radio_channel", ""),
                 )
             self.rows.append(r)
-        departures = sorted(
-            (r for r in self.rows if not r["inbound"] and r["tail"] and not r["cancel"]),
-            key=lambda r: r["at"] or 10**12,
-        )
+        # Forecast changes can put a late arrival after its departure's ETD.
+        # Pair by scheduled visit, without making WALK or a moving ETA a prerequisite.
+        departures = defaultdict(list)
+        for row in self.rows:
+            if not row["inbound"] and row["tail"] and not row["cancel"]:
+                departures[row["tail"]].append(row)
         for r in self.rows:
             if r["inbound"]:
-                r["next"] = next(
-                    (
-                        d["station"]
-                        for d in departures
-                        if d["tail"] == r["tail"] and d["at"] and d["at"] >= (r["at"] or 0)
-                    ),
-                    "",
-                )
+                options = departures.get(r["tail"], ())
+                planned = r["fixed"] or r["at"]
+                candidates = [
+                    (d["fixed"] or d["at"], d["station"]) for d in options
+                    if (d["fixed"] or d["at"]) and (d["fixed"] or d["at"]) >= (planned or 0)
+                ]
+                r["next"] = ""
+                if candidates:
+                    earliest = min(t for t, _ in candidates)
+                    stations = {station for t, station in candidates if t == earliest}
+                    if len(stations) == 1:
+                        r["next"] = stations.pop()
+                elif len(options) == 1 and not (options[0]["fixed"] or options[0]["at"]):
+                    r["next"] = options[0]["station"]
         self.rows.sort(key=lambda r: (r["fixed"] is None, r["fixed"] or 0, r["id"]))
 
     def row(self, m, window):
