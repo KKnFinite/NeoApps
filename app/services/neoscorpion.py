@@ -810,12 +810,11 @@ def _manual_fuel_dispatch_context(gateway, *, include_asset_choices=False, compa
             **asset_context,
         }
 
-    missions = _departure_missions(operation, include_load_planners=True)
+    missions, assignments_by_mission = _dispatch_missions_and_assignments(operation)
     (
         apu_rates_by_aircraft_type,
         lateral_imbalance_limits_by_aircraft_type,
     ) = _effective_aircraft_fuel_configuration(gateway.id)
-    assignments_by_mission = _assignments_by_mission(operation)
     fuel_work_states = _fuel_work_states_by_assignment_tail(
         assignments_by_mission.values()
     )
@@ -8192,17 +8191,40 @@ def _eligible_departure():
     )
 
 
-def _departure_missions(operation, *, include_load_planners=False, include_aircraft_state=False):
+def _dispatch_missions_and_assignments(operation):
+    """One request-local snapshot of the board and its physical work owners."""
+    mission, assignment = SortDateMission, NeoScorpionFuelAssignment
+    eligible = _eligible_departure()
+    # Assignment is unique per mission. Keep unassigned departures on the board
+    # and retain work on cancelled/retired missions for truck and segment checks.
+    rows = (
+        db.session.query(mission, assignment, eligible)
+        .outerjoin(assignment, db.and_(
+            assignment.sort_date_mission_id == mission.id,
+            assignment.sort_date_operation_id == operation.id,
+        ))
+        .filter(mission.sort_date_operation_id == operation.id,
+                db.or_(eligible, assignment.id.isnot(None)))
+        .options(
+            mission_aircraft_state_option(),
+            joinedload(mission.load_planner_person),
+            joinedload(mission.master_flight_schedule).joinedload(MasterFlightSchedule.load_planner_person),
+            contains_eager(assignment.sort_date_mission),
+            joinedload(assignment.assigned_fueler),
+            joinedload(assignment.assigned_truck),
+        )
+        .populate_existing()
+        .order_by(mission.planned_datetime_utc, mission.flight_number)
+        .all()
+    )
+    return ([m for m, _, visible in rows if visible],
+            {m.id: a for m, a, _ in rows if a is not None})
+
+
+def _departure_missions(operation, *, include_aircraft_state=False):
     query = departure_mission_query(operation)
     if include_aircraft_state:
         query = query.options(mission_aircraft_state_option())
-    if include_load_planners:
-        query = query.options(
-            joinedload(SortDateMission.load_planner_person),
-            joinedload(SortDateMission.master_flight_schedule).joinedload(
-                MasterFlightSchedule.load_planner_person
-            ),
-        )
     return (
         query.order_by(SortDateMission.planned_datetime_utc, SortDateMission.flight_number)
         .all()

@@ -232,10 +232,10 @@ def load_visits(operation):
             Work.actuals_received_at_utc,Work.physical_finalized_at_utc,Work.physical_cycle_type)
     query=db.session.query(*fields,
         Work.performance_context['on_source'].as_string().label('on_source'),
-        Work.performance_context['resource_timing'].as_json().label('resource_timing'),
+        Work.performance_context['resource_timing']['parking'].as_string().label('work_parking'),
         Work.performance_context['fueler_data_ready'].as_json().label('fueler_data_ready'),
         Event.id.label('event_id'),Event.started_at_utc.label('event_on'),Event.ended_at_utc.label('event_off'),
-        Event.performance_snapshot['resource_timing'].as_json().label('event_resources'),
+        Event.performance_snapshot['resource_timing']['parking'].as_string().label('event_parking'),
         Event.performance_snapshot['on_source'].as_string().label('event_on_source'),
         Event.performance_snapshot['fueler_work_end_at'].as_string().label('event_fueler_release')).outerjoin(
             Event,db.and_(Event.fuel_work_state_id==Work.id,Event.sequence_number==Work.physical_sequence_number)).join(Assignment,Assignment.id==Work.fuel_assignment_id).join(
@@ -249,15 +249,16 @@ def load_visits(operation):
     visits=[]
     for row in works[:5000]:
         work=SimpleNamespace(**{field.key:getattr(row,field.key) for field in fields},
-            performance_context=dict(on_source=row.on_source,resource_timing=row.resource_timing,fueler_data_ready=row.fueler_data_ready))
+            performance_context=dict(on_source=row.on_source,fueler_data_ready=row.fueler_data_ready))
         facts=work.performance_context
         on=row.event_on if row.event_id else work.manual_on_at_utc or (work.confirmed_on_at_utc if facts.get('on_source')=='trusted automatic' else None)
         # Preserve an untrusted legacy occupation as uncertainty, not free time.
         if not on and not row.event_id:on=work.on_at_utc
-        resources=row.event_resources if row.event_id else facts.get('resource_timing')
+        # A posted event is authoritative even when its parking is unknown.
+        parking=row.event_parking if row.event_id else row.work_parking
         visits.append(dict(id=work.id,assignment_id=work.fuel_assignment_id,truck_id=work.physical_truck_id,
             fueler_id=work.physical_fueler_user_id,on=iso(on),off=iso(row.event_off if row.event_id else work.off_at_utc or work.ended_early_at_utc),
-            fueler_release=row.event_fueler_release if row.event_id else iso(fueler_work_end(work)),parking=(resources or {}).get('parking'),
+            fueler_release=row.event_fueler_release if row.event_id else iso(fueler_work_end(work)),parking=parking,
             on_source=row.event_on_source if row.event_id else facts.get('on_source'),tail=work.tail_number,
             finalized=bool(row.event_id or work.physical_finalized_at_utc),interrupted=bool(work.ended_early_at_utc),cycle_type=work.physical_cycle_type))
     return visits, len(works)>5000

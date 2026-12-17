@@ -65,6 +65,52 @@ class DispatchDeltaPostgresTest(cases.DispatchDeltaTest):
                 for row in fuel.fuel_dispatch_context(case.gateway, include_spear=False)["rows"]
             }
 
+    def test_visit_parking_uses_posted_evidence_even_when_missing(self):
+        from app.services.neoscorpion_resource_timing import load_visits
+        c = self.case
+        work = db.session.get(NeoScorpionFuelWorkState, c.assignment.active_work_state_id)
+        work.performance_context = {**work.performance_context, "resource_timing": {"parking": "D05"}}
+        db.session.commit()
+
+        def visit():
+            visits, truncated = load_visits(c.operation)
+            self.assertFalse(truncated)
+            return next(v for v in visits if v["id"] == work.id)
+
+        original = visit()
+        self.assertEqual(original["parking"], "D05")
+        fuel.complete_fueled_assignment(c.gateway, c.dispatcher, c.assignment.id)
+        db.session.commit()
+        posted = NeoScorpionFuelingEvent.query.filter_by(fuel_assignment_id=c.assignment.id).one()
+        posted.performance_snapshot = {**posted.performance_snapshot, "resource_timing": {"parking": "B02"}}
+        db.session.commit()
+        final = visit()
+        self.assertEqual(final["parking"], "B02")
+        posted.performance_snapshot = {**posted.performance_snapshot, "resource_timing": None}
+        db.session.commit()
+        self.assertEqual(visit(), dict(final, parking=None))
+        self.assertEqual(work.performance_context["resource_timing"]["parking"], "D05")
+
+    def test_dispatch_keeps_excluded_work_and_unassigned_missions_in_one_read(self):
+        c = self.case
+        other = c.fixture._mission("1701", "N700UP", 25000, 11)
+        c.mission.departure_status = "cancelled"
+        db.session.commit()
+        oid, mid, other_id = c.operation.id, c.mission.id, other.id
+        db.session.expire_all()
+        queries = []
+        def record(conn, cur, sql, *args):
+            queries.append(sql)
+        event.listen(db.engine, "before_cursor_execute", record)
+        try:
+            missions, assignments = fuel._dispatch_missions_and_assignments(SimpleNamespace(id=oid))
+            self.assertEqual([m.id for m in missions], [other_id])
+            self.assertEqual(set(assignments), {mid})
+            self.assertEqual(assignments[mid].sort_date_mission.departure_status, "cancelled")
+            self.assertEqual(len(queries), 1)
+        finally:
+            event.remove(db.engine, "before_cursor_execute", record)
+
     def test_assumed_here_satisfies_only_aircraft_readiness(self):
         mission, parking, inbound = self._departure_with_parking_and_fuel("UPS128", "N498UP", 240, "09")
         db.session.add(SortDateTailState(
