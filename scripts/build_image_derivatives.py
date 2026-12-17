@@ -24,14 +24,18 @@ def build():
     rows = []
     for source, maximum, lossless in specs:
         target = "images/optimized/" + Path(source).stem + ".webp"
+        # One transparent WebP serves Reptile from 24px menus to the 218px sidebar.
+        quality = 94
+        if source == "images/logos/newlogo_reptile_small.png":
+            lossless, quality = False, 90
         image = Image.open(ROOT / source).convert("RGBA")
         if maximum:
             image.thumbnail((maximum, maximum), Image.Resampling.LANCZOS)
         destination = ROOT / target
         destination.parent.mkdir(parents=True, exist_ok=True)
-        image.save(destination, "WEBP", lossless=lossless, quality=94, method=6, exact=True)
+        image.save(destination, "WEBP", lossless=lossless, quality=quality, method=6, exact=True)
         rows.append(dict(source=source, file=target, width=image.width, height=image.height,
-                         lossless=lossless, quality=94, source_bytes=(ROOT / source).stat().st_size,
+                         lossless=lossless, quality=quality, source_bytes=(ROOT / source).stat().st_size,
                          source_sha256=hashlib.sha256((ROOT / source).read_bytes()).hexdigest(),
                          bytes=destination.stat().st_size,
                          sha256=hashlib.sha256(destination.read_bytes()).hexdigest()))

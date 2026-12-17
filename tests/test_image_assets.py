@@ -104,7 +104,7 @@ class ImageAssetsTest(unittest.TestCase):
 
     def test_wrong_image_version_missing_assets_and_path_escape_are_not_immutable(self):
         client = self.app.test_client()
-        for suffix in ('','?v=old-artwork'):
+        for suffix in ('', '?v=old-artwork', '?v=' + self.app.config['STATIC_ASSET_VERSION']):
             response = client.get('/static/images/optimized/newlogo_scorpion_menu.png'+suffix)
             self.assertEqual(response.status_code, 200)
             self.assertNotIn('immutable', response.headers['Cache-Control'])
@@ -114,6 +114,34 @@ class ImageAssetsTest(unittest.TestCase):
         missing = client.get('/static/images/missing.png?v=old-artwork')
         self.assertEqual(missing.status_code,404)
         self.assertNotIn('immutable',missing.headers.get('Cache-Control',''))
+
+    def test_reptile_logo_uses_one_compact_transparent_asset(self):
+        from app.services.shell_metadata import NODE_IDENTITIES
+
+        identity = NODE_IDENTITIES["reptile"]
+        url = self.image_url(identity["desktop_icon"])
+        self.assertEqual(url, self.image_url(identity["locked_icon"]))
+        target = self.root / urlsplit(url).path.removeprefix("/static/")
+        self.assertLess(target.stat().st_size, 40000)
+        with Image.open(target) as image, Image.open(self.root / identity["locked_icon"]) as source:
+            self.assertEqual(image.size, (256, 256))
+            self.assertEqual(image.getchannel("A").tobytes(), source.getchannel("A").tobytes())
+        with self.app.test_client().get(url) as result:
+            self.assertEqual(result.mimetype, "image/webp")
+            self.assertIn("immutable", result.headers["Cache-Control"])
+
+    def test_literal_public_images_have_bounded_reuse_and_validators(self):
+        client = self.app.test_client()
+        for file in ("neosektor/dashboard_mobile.webp", "neosubzero/ducc-aircraft.svg",
+                     "icons/neoapps/pwa/neoapps-icon-192.png"):
+            url = "/static/images/" + file
+            with client.get(url) as response:
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["Cache-Control"], "public, max-age=3600, must-revalidate")
+                tag = response.headers["ETag"]
+            with client.get(url, headers={"If-None-Match": tag}) as response:
+                self.assertEqual(response.status_code, 304)
+                self.assertFalse(response.data)
 
     def test_authenticated_page_and_service_worker_do_not_gain_immutable_cache(self):
         client = self.app.test_client()

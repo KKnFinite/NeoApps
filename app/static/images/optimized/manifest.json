@@ -138,12 +138,12 @@
       "file": "images/optimized/newlogo_reptile_small.webp",
       "width": 256,
       "height": 256,
-      "lossless": true,
-      "quality": 94,
+      "lossless": false,
+      "quality": 90,
       "source_bytes": 136081,
       "source_sha256": "f973cb45de73d537463dbec2ba8fee537a4b7e95adec91bbaa9a175a037ee498",
-      "bytes": 99908,
-      "sha256": "4424aea9bdfbbf7d0a5dc1d2ea92a185aa1c8a624849a9adef51a7f0b50ab55a"
+      "bytes": 33830,
+      "sha256": "8aa8fd65f6658081e966f671c97f9ef8e8d6621542938922ce6229eed3a82e0b"
     },
     {
       "source": "images/hero/neoapps_login_mobile.png",
