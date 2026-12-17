@@ -824,6 +824,7 @@ def register_pwa_assets(app):
         if (
             request.endpoint == "static"
             and response.status_code == 200
+            and not (request.view_args or {}).get("filename", "").startswith("images/")
             and request.args.get("v")
             == str(app.config.get("STATIC_ASSET_VERSION") or "")
         ):

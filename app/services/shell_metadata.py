@@ -59,7 +59,7 @@ NODE_IDENTITIES = {
         "word": "Reptile",
         "home_endpoint": "neoreptile.index",
         "locked_icon": "images/logos/newlogo_reptile_small.png",
-        "desktop_icon": "images/logos/newlogo_reptile.png",
+        "desktop_icon": "images/logos/newlogo_reptile_small.png",
         "icon_alt": "NeoReptile logo",
     },
     "subzero": {

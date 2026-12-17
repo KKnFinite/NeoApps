@@ -48,9 +48,17 @@ def register_image_assets(app):
     def cache_content_versioned_image(response):
         if request.endpoint != "static" or request.method not in {"GET", "HEAD"} or response.status_code not in {200, 304}:
             return response
-        digest = image_digest(app.static_folder, (request.view_args or {}).get("filename"))
+        filename = (request.view_args or {}).get("filename")
+        digest = image_digest(app.static_folder, filename)
+        if digest and filename.lower().endswith(".webp"):
+            # Some hosts lack a system MIME association for WebP.
+            response.mimetype = "image/webp"
         if digest and request.args.get("v") == digest:
             response.set_etag(digest)
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
             response.make_conditional(request)
+        elif digest and "v" not in request.args:
+            # Literal CSS and install-manifest URLs have no fingerprint. Reuse
+            # briefly, then require validation with the existing file validators.
+            response.headers["Cache-Control"] = "public, max-age=3600, must-revalidate"
         return response

@@ -33,10 +33,10 @@
     {% if request.blueprint == 'neoscorpion' or request.endpoint == 'scorpion_vendor.manage' %}<script src="{{ url_for('static',filename='js/neoscorpion_vendor.js', hours='20261124',v=config.STATIC_ASSET_VERSION, visibility='293') }}" defer></script>{% endif %}
     {% if request.blueprint == 'neoscorpion' or request.endpoint == 'scorpion_vendor.manage' %}<link rel="stylesheet" href="{{ url_for('static',filename='css/neoscorpion_vendor.css',v='20261124-outbound') }}">{% endif %}
     <link rel="manifest" href="{{ url_for('pwa_manifest_by_key', manifest_key=current_pwa_manifest_key(), v=config.STATIC_ASSET_VERSION) }}">
-    <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('apple_touch_icon') }}">
-    <link rel="apple-touch-icon-precomposed" sizes="180x180" href="{{ url_for('apple_touch_icon_precomposed') }}">
-    <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('favicon_32') }}">
-    <link rel="icon" type="image/png" sizes="16x16" href="{{ url_for('favicon_16') }}">
+    <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='images/icons/neoapps/pwa/apple-touch-icon.png') }}">
+    <link rel="apple-touch-icon-precomposed" sizes="180x180" href="{{ url_for('static', filename='images/icons/neoapps/pwa/apple-touch-icon.png') }}">
+    <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='images/icons/neoapps/favicon/favicon-32.png') }}">
+    <link rel="icon" type="image/png" sizes="16x16" href="{{ url_for('static', filename='images/icons/neoapps/favicon/favicon-16.png') }}">
     {% if is_gateway_typography_page or is_authenticated_app %}
     <link rel="preload" href="{{ url_for('static', filename='fonts/neofontplain/NeoFontPlain-Regular.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="{{ url_for('static', filename='fonts/neofontplain/NeoFontPlain-SemiBold.woff2') }}" as="font" type="font/woff2" crossorigin>

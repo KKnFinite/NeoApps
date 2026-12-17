@@ -89,6 +89,36 @@ class ImageDeliveryBrowserTest(unittest.TestCase):
                 context.close();browser.close()
         (self.evidence/'network.json').write_text(json.dumps(results,indent=2))
 
+    def test_service_worker_reuses_shared_images_across_authenticated_screens(self):
+        for engine, width in (("chromium", 1440), ("webkit", 390)):
+            with getattr(self.f.pw, engine).launch() as browser:
+                page = browser.new_page(viewport={"width": width, "height": 900})
+                self.f.login(page)
+                page.wait_for_function("() => !!navigator.serviceWorker.controller")
+                for route in ("/rfd", "/neoreptile/sim", "/neoreptile/mine", "/neoreptile/sim"):
+                    with self.lock:
+                        before = self.counts.copy()
+                    self.f.ready(page, route)
+                    logos = page.locator('img[src*="newlogo_reptile"]')
+                    self.assertGreater(logos.count(), 0)
+                    paths = logos.evaluate_all("items => items.map(i => i.src)")
+                    self.assertEqual(len(set(paths)), 1)
+                    self.assertIn("/optimized/newlogo_reptile_small.webp?v=", paths[0])
+                    self.assertTrue(logos.evaluate_all("items => items.every(i => i.naturalWidth === 256)"))
+                    with self.lock:
+                        extra = self.counts - before
+                    if route == "/rfd":
+                        self.assertEqual(sum(n for (key, _), n in extra.items() if "newlogo_reptile" in key), 1)
+                    else:
+                        self.assertFalse(extra, (engine, route, extra))
+                    self.assertFalse(page.evaluate("document.documentElement.scrollWidth > innerWidth"))
+                self.assertTrue(page.evaluate("""async () => {
+                    const names = (await caches.keys()).filter(key => key.startsWith('neogateway-'));
+                    if (!names.length) return false;
+                    const keys = await Promise.all(names.map(async key => (await caches.open(key)).keys()));
+                    return keys.flat().every(req => new URL(req.url).pathname.startsWith('/static/'));
+                }"""))
+
     def test_real_menu_mobile_desktop_rendering_and_pwa_navigation(self):
         results=[]
         for engine in ('chromium','webkit'):
