@@ -80,14 +80,14 @@ class NeoFontLiteTest(unittest.TestCase):
             tree=ElementTree.parse(path)
             self.assertTrue(tree.find('{http://www.w3.org/2000/svg}path').get('d'))
         css=(ROOT/'app/static/css/neofontlite.css').read_text()
-        self.assertIn('@media (max-width: 900px)',css)
-        self.assertIn('body .gateway-mobile-header .neo-mobile-product-name',css)
+        self.assertIn('font-weight: 300',css)
+        self.assertNotIn('gateway-mobile-header',css)
         self.assertNotIn('!important',css)
         from tests import test_local_launch_navigation as fixtures
         from tests.presentation_contracts import asset
         host=fixtures.LocalLaunchNavigationTest();host.setUp();self.addCleanup(host.tearDown)
         host._asset_test_login()
-        for path,media in (('/rfd',None),('/neosektor',None),('/motherbrain/manage-sort','(min-width: 901px)')):
+        for path in ('/rfd','/neosektor','/motherbrain/manage-sort'):
             with self.subTest(path=path):
                 link=asset(self,host.client.get(path),'css/neofontlite.css',tag='link')
-                self.assertEqual(link.attrs.get('media'),media)
+                self.assertEqual(link.attrs.get('media'),'(min-width: 901px)')

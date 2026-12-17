@@ -1,11 +1,12 @@
 {% extends "base.html" %}
+{% from "_neo_brand.html" import neo_brand %}
 {% from "_form_feedback.html" import feedback, invalid_field, receipts %}
-{% block title %}Settings | NeoSub-Zero{% endblock %}
+{% block title %}Settings | NeoSubZero{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/frost_intelligence.css',v='20261118-v1') }}">
 <section class="neosubzero-shell">
     <header class="neosubzero-head">
-        <div><p>NEOSUB-ZERO</p><h1>SETTINGS</h1></div>
+        <div><p>{{ neo_brand('SubZero', 'subzero') }}</p><h1>SETTINGS</h1></div>
     </header>
     {% include "neonodes/neosubzero/_nav.html" %}
     {% if can_edit %}<p><a href="{{ url_for('neosubzero.frost_vault') }}">FROST VAULT · SOURCE EVIDENCE</a></p>{% endif %}

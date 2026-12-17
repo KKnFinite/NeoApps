@@ -1,15 +1,16 @@
 {% extends "base.html" %}
-{% block title %}Qualifications | NeoSub-Zero{% endblock %}
+{% from "_neo_brand.html" import neo_brand %}
+{% block title %}Qualifications | NeoSubZero{% endblock %}
 {% block content %}
 <section class="neosubzero-shell neosubzero-staffing-shell">
     <header class="neosubzero-head">
-        <div><p>NEOSUB-ZERO</p><h1>QUALIFICATIONS</h1></div>
+        <div><p>{{ neo_brand('SubZero', 'subzero') }}</p><h1>QUALIFICATIONS</h1></div>
         <strong>{{ gateway.code }}</strong>
     </header>
     {% include "neonodes/neosubzero/_nav.html" %}
 
     <form class="neosubzero-staffing-search" method="get">
-        <label for="subzero-qualification-search">ACTIVE NEOSTAFFING EMPLOYEES</label>
+        <label for="subzero-qualification-search">ACTIVE {{ neo_brand('Staffing', 'staffing') }} EMPLOYEES</label>
         <input id="subzero-qualification-search" type="search" name="search" value="{{ search }}" placeholder="Search employee ID or name">
         <button type="submit">SEARCH</button>
     </form>

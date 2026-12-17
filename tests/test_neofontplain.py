@@ -166,7 +166,7 @@ class NeoFontPlainTest(unittest.TestCase):
                 if chr(code) in 'ABDOPQRabdgopq04689':
                     self.assertGreaterEqual(count, 2, chr(code))
 
-    def test_specimen_and_gateway_scoped_workhorse(self):
+    def test_specimen_and_shared_workhorse(self):
         preview = (FONT/'preview.html').read_text(encoding='utf-8')
         for style in self.fonts:
             self.assertIn(f'NeoFontPlain-{style}.woff2', preview)
@@ -186,7 +186,7 @@ class NeoFontPlainTest(unittest.TestCase):
             asset(self,response,'css/neofontplain.css',tag='link')
             self.assertEqual(len([n for n in document(response).findall('link',rel='preload',**{'as':'font'}) if '/neofontplain/' in n.attrs['href']]),2)
         login=host.app.test_client().get('/login')
-        self.assertFalse([n for n in document(login).findall('link',rel='stylesheet') if 'neofontplain.css' in n.attrs['href']])
+        asset(self,login,'css/neofontplain.css',tag='link')
         css = (ROOT/'app/static/css/neofontplain.css').read_text()
         self.assertEqual(css.count('@font-face'), 2)
         self.assertIn('--font-sans: NeoFontPlain, sans-serif', css)

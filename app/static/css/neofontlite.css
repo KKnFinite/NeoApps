@@ -6,13 +6,3 @@
     font-style: normal;
     font-display: block;
 }
-
-/* First use only: product identity in the mobile Gateway header. */
-@media (max-width: 900px) {
-    body .gateway-mobile-header .neo-mobile-product-name {
-        font-family: "NeoFontLite", sans-serif;
-        font-weight: 300;
-        letter-spacing: .05em;
-        font-synthesis: none;
-    }
-}

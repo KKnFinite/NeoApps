@@ -6,7 +6,7 @@
 {% block content %}
 <section class="neostaffing-launch-console theme-staffing" aria-labelledby="neostaffing-launch-title">
     <header class="neostaffing-launch-header">
-        <div><h1 id="neostaffing-launch-title">NEOSTAFFING</h1><span>OPERATIONS WORKSPACE</span></div>
+        <div><h1 id="neostaffing-launch-title">{{ neo_brand('Staffing', 'staffing') }}</h1><span>OPERATIONS WORKSPACE</span></div>
         <div class="neostaffing-launch-header-actions">
             <a class="neostaffing-launch-portal" href="{{ url_for('auth.portal_dashboard') }}">{{ neo_brand("Apps", "apps") }} PORTAL</a>
         </div>

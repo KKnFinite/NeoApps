@@ -1,12 +1,13 @@
 {% extends "base.html" %}
-{% block title %}Deicer Management | NeoSub-Zero{% endblock %}
+{% from "_neo_brand.html" import neo_brand %}
+{% block title %}Deicer Management | NeoSubZero{% endblock %}
 {% block content %}
 <section class="neosubzero-shell neosubzero-staffing-shell" data-deicer-management
          data-state-url="{{ url_for('neosubzero.callouts', tab=tab, state=1) }}"
          data-operation-id="{{ operation.id if operation else '' }}" data-tab="{{ tab }}"
          data-refresh="{{ refresh|tojson|forceescape }}">
     <header class="neosubzero-head">
-        <div><p>NEOSUB-ZERO</p><h1>DEICER MANAGEMENT</h1></div>
+        <div><p>{{ neo_brand('SubZero', 'subzero') }}</p><h1>DEICER MANAGEMENT</h1></div>
         <strong>{{ gateway.code }}{% if operation and tab != 'eligibility' %} · NIGHT · {{ operation.sort_date }}{% endif %}</strong>
     </header>
     {% include "neonodes/neosubzero/_nav.html" %}

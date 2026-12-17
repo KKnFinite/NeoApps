@@ -1,12 +1,13 @@
 {% extends "base.html" %}
+{% from "_neo_brand.html" import neo_brand %}
 {% from "_form_feedback.html" import feedback, invalid_field, receipts %}
-{% block title %}Truck Management | NeoSub-Zero{% endblock %}
+{% block title %}Truck Management | NeoSubZero{% endblock %}
 {% block content %}
 <section class="neosubzero-shell">
     {% set action = truck_draft.get('action') %}
     {% set edited = truck_draft.get('truck_id') %}
     <header class="neosubzero-head">
-        <div><p>NEOSUB-ZERO</p><h1>TRUCK MANAGEMENT</h1></div>
+        <div><p>{{ neo_brand('SubZero', 'subzero') }}</p><h1>TRUCK MANAGEMENT</h1></div>
         <div class="subzero-fleet-counts"><span>{{ in_service }} IN SERVICE</span><span>{{ out_of_service }} OUT OF SERVICE</span></div>
     </header>
     {% include "neonodes/neosubzero/_nav.html" %}

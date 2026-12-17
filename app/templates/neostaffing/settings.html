@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_neo_brand.html" import neo_brand %}
 {% from "_form_feedback.html" import receipts %}
 
 {% block title %}NeoStaffing Settings{% endblock %}
@@ -8,7 +9,7 @@
     {% include "neostaffing/_section_nav.html" %}
     <main class="neostaffing-settings-workspace">
         <header class="neostaffing-settings-header">
-            <div><h1 id="neostaffing-settings-title">SETTINGS</h1><span>NEOSTAFFING OPERATIONAL CONFIGURATION</span></div>
+            <div><h1 id="neostaffing-settings-title">SETTINGS</h1><span>{{ neo_brand('Staffing', 'staffing') }} OPERATIONAL CONFIGURATION</span></div>
             <strong>{{ app_role|role_label }}</strong>
         </header>
 {{ receipts("staffing-configuration") }}

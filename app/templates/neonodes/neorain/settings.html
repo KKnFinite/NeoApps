@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_neo_brand.html" import neo_brand %}
 {% from "_form_feedback.html" import feedback, receipts %}
 
 {% macro setting_input(name, id, current, editable) %}
@@ -20,7 +21,7 @@
 <section class="neorain-outbound-shell" aria-labelledby="neorain-settings-title">
     <header class="neorain-outbound-head mobile-shell-duplicate-title">
         <div>
-            <p>NEORAIN WORKSPACE</p>
+            <p>{{ neo_brand('Rain', 'rain') }} WORKSPACE</p>
             <h1 id="neorain-settings-title">SETTINGS</h1>
         </div>
     </header>

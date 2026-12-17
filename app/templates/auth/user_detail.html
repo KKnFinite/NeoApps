@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_neo_brand.html" import neo_brand %}
 
 {% block title %}{{ target_user.display_name }} | User Management{% endblock %}
 
@@ -11,7 +12,7 @@
 
     <div class="action-row">
         {% if can_commission_grandmaster %}
-        <a class="action-button" href="{{ url_for('auth.commission_platform_grandmaster', user_id=target_user.id) }}">PROMOTE TO NEOAPPS GRANDMASTER</a>
+        <a class="action-button" href="{{ url_for('auth.commission_platform_grandmaster', user_id=target_user.id) }}">PROMOTE TO {{ neo_brand('Apps', 'apps') }} GRANDMASTER</a>
         {% endif %}
         <a class="action-button" href="{{ url_for('auth.edit_user', user_id=target_user.id) }}">EDIT USER</a>
         {% if membership and membership.status == "approved" and membership.is_active and can_edit_user %}
@@ -29,7 +30,7 @@
     </div>
 
     <dl class="detail-list">
-        <div><dt>NEOAPPS PLATFORM ROLE</dt><dd>{{ target_user.role|role_label }}</dd></div>
+        <div><dt>{{ neo_brand('Apps', 'apps') }} PLATFORM ROLE</dt><dd>{{ target_user.role|role_label }}</dd></div>
         <div><dt>FIRST NAME</dt><dd>{{ target_user.first_name or "" }}</dd></div>
         <div><dt>LAST NAME</dt><dd>{{ target_user.last_name or "" }}</dd></div>
         <div><dt>EMAIL</dt><dd>{{ target_user.email or "" }}</dd></div>
@@ -45,7 +46,7 @@
     </dl>
 
     <section class="panel-subsection">
-        <h2>NEOAPPS ACCOUNT TYPE</h2>
+        <h2>{{ neo_brand('Apps', 'apps') }} ACCOUNT TYPE</h2>
         <p><strong>{{ "RESTRICTED FUEL TRUCK DRIVER" if target_user.scorpion_vendor else "FULL NEOAPPS" }}</strong></p>
         {% if can_edit_user and target_user.id != current_user.id %}
         <p class="muted">{{ "Full NeoApps conversion requires renewed role approval; historical driver work is preserved." if target_user.scorpion_vendor else "Fuel Truck Driver conversion revokes general app/node access and requires separate Dispatcher approval for each Sort." }}</p>

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_neo_brand.html" import neo_brand %}
 {% from "_form_feedback.html" import feedback, invalid_field, receipts %}
 
 {% macro integration_result(action, field_error=false) -%}
@@ -39,7 +40,7 @@
         <section class="mb-section" aria-labelledby="google-neo-transition-title">
             <div class="mb-section-title admin-heading">
                 <div>
-                    <h2 id="google-neo-transition-title">NeoSektor</h2>
+                    <h2 id="google-neo-transition-title">{{ neo_brand('Sektor', 'sektor') }}</h2>
                     <p>Live counts and bay status</p>
                 </div>
                 <strong class="system-settings-mode-badge" data-neosektor-mode="{{ neosektor_status.mode }}">{{ neosektor_status.mode_label }}</strong>
@@ -96,7 +97,7 @@
                         <p><strong>NEO ONLY:</strong> Neon owns operational state and NeoSektor performs no Google traffic.</p>
                     </div>
                     {% if can_edit_system_settings %}
-                    <button class="action-button primary-action" type="submit">SAVE NEOSEKTOR MODE</button>
+                    <button class="action-button primary-action" type="submit">SAVE {{ neo_brand('Sektor', 'sektor') }} MODE</button>
                     {{ integration_result('set_neosektor_mode', integration_draft.get('integration_mode', '')|trim|lower not in neosektor_status.modes|map(attribute='value')|list) }}
                     {% else %}
                     <p class="view-only-pill">VIEW ONLY</p>
@@ -136,7 +137,7 @@
         <section class="mb-section" aria-labelledby="neorain-transition-title" data-neorain-integration-status>
             <div class="mb-section-title admin-heading">
                 <div>
-                    <h2 id="neorain-transition-title">NeoRain</h2>
+                    <h2 id="neorain-transition-title">{{ neo_brand('Rain', 'rain') }}</h2>
                     <p>Night Sort · Outbound milestone authority</p>
                 </div>
                 <strong class="system-settings-mode-badge" data-neorain-mode="{{ neorain_status.mode }}">{{ neorain_status.mode_label }}</strong>
@@ -158,7 +159,7 @@
                     {% endif %}
                 </div>
                     {% if can_edit_system_settings %}
-                    <button class="action-button primary-action" type="submit">SAVE NEORAIN MODE</button>
+                    <button class="action-button primary-action" type="submit">SAVE {{ neo_brand('Rain', 'rain') }} MODE</button>
                     {{ integration_result('set_neorain_mode', integration_draft.get('integration_mode', '')|trim|lower not in neorain_status.modes|map(attribute='value')|list) }}
                     {% else %}
                     <p class="view-only-pill">VIEW ONLY</p>

@@ -30,7 +30,8 @@
 .node-splash-brand h1 {
     margin: 0;
     color: var(--splash-accent);
-    font: 400 clamp(1.1rem, 4.5vw, 1.45rem)/1.35 NeoFont, system-ui, sans-serif;
+    font-size: clamp(1.1rem, 4.5vw, 1.45rem);
+    line-height: 1.35;
 }
 
 .node-splash-menu {
@@ -52,7 +53,8 @@
     background: linear-gradient(114deg, var(--splash-glow), transparent 72%), #111923;
     color: #f1f5fa;
     text-decoration: none;
-    font: 400 .875rem/1.45 NeoFontLite, system-ui, sans-serif;
+    font-size: .875rem;
+    line-height: 1.45;
 }
 
 .node-splash-menu a:hover,

@@ -1,9 +1,10 @@
 {% extends "base.html" %}
+{% from "_neo_brand.html" import neo_brand %}
 {% from "neonodes/neosubzero/_pretreat_editor.html" import pretreat_editor with context %}
-{% block title %}Pretreat | NeoSub-Zero{% endblock %}
+{% block title %}Pretreat | NeoSubZero{% endblock %}
 {% block content %}
 <section class="neosubzero-shell" data-subzero-live data-revision="{{ revision }}" data-revision-url="{{ url_for('neosubzero.pretreat_revision_endpoint') }}">
-<header class="neosubzero-head"><div><p>NEOSUB-ZERO</p><h1>PRETREAT</h1></div><strong>{{ gateway.code }}{% if operation %} · {{ operation.sort_name|upper }}{% endif %}</strong></header>
+<header class="neosubzero-head"><div><p>{{ neo_brand('SubZero', 'subzero') }}</p><h1>PRETREAT</h1></div><strong>{{ gateway.code }}{% if operation %} · {{ operation.sort_name|upper }}{% endif %}</strong></header>
 {% include "neonodes/neosubzero/_nav.html" %}
 {% if not operation %}<p class="neosubzero-empty">No current sort.</p>{% elif not rows %}<p class="neosubzero-empty">No current or upcoming departure missions.</p>{% else %}
 <div class="neosubzero-desktop"><table class="neosubzero-table"><thead><tr><th>Tail</th><th>Inbound ETA</th><th>Tail Status</th><th>Outbound STD</th><th>Parking</th><th>Ground Time</th><th>Pretreat</th><th>Configured</th><th>Treatment</th></tr></thead><tbody>

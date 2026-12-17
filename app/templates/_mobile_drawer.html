@@ -1,5 +1,5 @@
 {% from "neomotherbrain/_gateway_sort_control.html" import sort_control with context %}
-{% from "_neo_brand.html" import neo_brand %}
+{% from "_neo_brand.html" import neo_brand, neo_brand_name %}
 {% set drawer_name = "NeoAccounts" if accounts_shell else node_header_name if uses_operational_shell else ("NeoStaffing" if is_neostaffing_page else ("NeoGateway" if is_rfd_hub_page else "NeoPortal")) %}
 {% set drawer_home = "neoaccounts.home" if accounts_shell else node_home_endpoint if uses_operational_shell else ("neomotherbrain.rfd_hub" if is_rfd_hub_page else "auth.portal_dashboard") %}
 {% set drawer_is_gateway = is_rfd_hub_page or (uses_operational_shell and not is_neostaffing_page) %}
@@ -28,7 +28,7 @@
         </section>{% endif %}
         <section data-drawer-view="menu" hidden inert>
         <header class="neo-drawer-identity">
-            <strong>{{ drawer_name }}</strong>
+            <strong>{{ neo_brand_name(drawer_name) }}</strong>
             {% if uses_operational_shell %}{% if node_header_logo %}<img src="{{ url_for('static', filename=node_header_logo) }}" alt="" width="48" height="48">{% endif %}{% endif %}
         </header>
         {% if accounts_shell %}
