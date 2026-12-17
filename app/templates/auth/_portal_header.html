@@ -1,7 +1,4 @@
-<header class="topbar portal-topbar neo-responsive-portal-header" aria-label="NeoApps Portal header" data-mobile-topbar>
-    <a class="portal-header-home" href="{{ url_for('auth.portal_dashboard') }}" aria-label="NeoApps Portal">
-        <img class="portal-header-logo portal-header-logo-icon" src="{{ url_for('static', filename='images/icons/neoapps/inapp/neoapps-inapp-128.png') }}" alt="NeoApps" width="38" height="38" decoding="async">
-    </a>
+<header class="portal-topbar" aria-label="NeoApps Portal controls">
     {% if account_preference and account_preference.show_cryocheck %}<a class="portal-header-button neo-nav-desktop-only" href="{{ cryocheck_url }}" target="_blank" rel="noopener noreferrer">CryoCheck ↗ · External</a>{% endif %}
     {% include "_header_controls.html" %}
 </header>

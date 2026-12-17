@@ -62,7 +62,7 @@
     <script nonce="{{ csp_nonce() }}" defer src="{{ url_for('static', filename='js/gateway_reactor.js', rev='232cad8c7591') }}"></script>
     {% endif %}
     {% if request.endpoint == 'auth.portal_dashboard' %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/portal_navigation.css', v=config.STATIC_ASSET_VERSION, rev='267') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/portal_navigation.css', v=config.STATIC_ASSET_VERSION, rev='splash-1') }}">
     {% endif %}
     {% if request.endpoint == 'neostaffing.shift_flow' %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/neostaffing_shift_map.css', v='4b24dc59f122') }}">
