@@ -35,8 +35,15 @@ def truck_works(operation, truck_id):
 
 
 def physical_interval(operation, truck_id):
-    works = truck_works(operation, truck_id).all()
-    active = NeoScorpionFuelWorkState.query.join(NeoScorpionFuelAssignment,
+    work = NeoScorpionFuelWorkState
+    # The interval is identified by the last release and its physical operator.
+    # Keep OFF before early-end and break equal timestamps by work identity.
+    release = db.func.coalesce(work.off_at_utc, work.ended_early_at_utc)
+    previous = (truck_works(operation, truck_id)
+                .with_entities(work.id, work.physical_fueler_user_id)
+                .filter(release.isnot(None))
+                .order_by(release.desc(), work.id.desc()).first())
+    active = db.session.query(work.id).join(NeoScorpionFuelAssignment,
         NeoScorpionFuelAssignment.id == NeoScorpionFuelWorkState.fuel_assignment_id).filter(
         NeoScorpionFuelAssignment.sort_date_operation_id == operation.id,
         NeoScorpionFuelWorkState.physical_truck_id==truck_id,
@@ -45,9 +52,7 @@ def physical_interval(operation, truck_id):
         NeoScorpionFuelWorkState.physical_finalized_at_utc.is_(None),
         db.or_(NeoScorpionFuelWorkState.manual_on_at_utc.is_not(None),
             NeoScorpionFuelWorkState.confirmed_on_at_utc.is_not(None),
-            NeoScorpionFuelWorkState.on_at_utc.is_not(None))).all()
-    ended = [w for w in works if w.off_at_utc or w.ended_early_at_utc]
-    previous = max(ended, key=lambda w:(w.off_at_utc or w.ended_early_at_utc,w.id), default=None)
+            NeoScorpionFuelWorkState.on_at_utc.is_not(None))).limit(1).all()
     return active, previous
 
 
