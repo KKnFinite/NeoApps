@@ -933,7 +933,7 @@ class LocalLaunchNavigationTest(unittest.TestCase):
         self.assertEqual(len(launcher.findall(cls='gateway-node-motherbrain')), 2)
         self.assertEqual(len(grid.findall(cls='gateway-node-coming-soon')), 0)
         self.assertFalse(root.findall(**{'data-operational-sidebar': None}))
-        self.assertIn(b'images/optimized/hero_gateway_small.webp', response.data)
+        self.assertIn(b'images/hero/gateway-reactor.webp', response.data)
         self.assertNotIn(b'rfd-node-column-left', response.data)
 
     def test_reptile_rain_and_subzero_launch(self):
