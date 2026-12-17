@@ -168,6 +168,26 @@ class MotherBrainLiveCollaborationTest(unittest.TestCase):
         self.assertEqual(second_row["tail_number"], "N910UP")
         self.assertIn(f'data-live-id="mission:{mission.id}"', second_payload["fragments"]["missions"])
 
+    def test_live_eta_change_reorders_both_planning_fragments(self):
+        revised = self._mission("arrival", "UPS1387", eta_source="alp",
+                                eta_datetime_utc=datetime(2026, 8, 11, 4, 52))
+        scheduled = self._mission("arrival", "UPS0712",
+                                  planned_datetime_local=datetime(2026, 8, 11, 0, 22),
+                                  planned_datetime_utc=datetime(2026, 8, 11, 5, 22))
+        db.session.add_all([revised, scheduled])
+        db.session.commit()
+        before = self.client.get(self._state_url("arrival", revision="stale")).get_json()
+        revised.eta_datetime_utc = datetime(2026, 8, 11, 5, 43)
+        db.session.commit()
+        after = self.client.get(self._state_url("arrival", revision=before["revision"])).get_json()
+        self.assertNotEqual(before["revision"], after["revision"])
+        for payload, first, second in ((before, revised, scheduled), (after, scheduled, revised)):
+            self.assertEqual([row["entity_id"] for row in payload["rows"]["missions"]],
+                             [first.id, second.id])
+            for layout in ("missions", "mobile_missions"):
+                html = payload["fragments"][layout]
+                self.assertLess(html.index(first.flight_number), html.index(second.flight_number))
+
     def test_historical_planning_state_is_not_live(self):
         historical = SortDateOperation(
             gateway_id=self.gateway.id,

@@ -112,6 +112,7 @@ from app.services.gateway_matrix import (
 from app.services.night_sorting import (
     master_schedule_sort_key,
     mission_board_sort_key,
+    night_sort_time_key,
     operation_local_datetime,
 )
 from app.services.permission_rules import permission_access, preload_permission_rules, user_can
@@ -2879,6 +2880,7 @@ def arrival_board(operation_id):
     missions = _missions_for_operation(operation, "arrival", include_cancelled=False)
     parking_assignments = _parking_assignments_for_operation(operation)
     rows = [_arrival_row(mission, operation, parking_assignments) for mission in missions]
+    rows.sort(key=_arrival_display_order)
     return render_template(
         "neomotherbrain/arrival_board.html",
         operation=operation,
@@ -4086,14 +4088,9 @@ def _planning_live_collections(
         )
         .all()
     )
-    missions = sorted(
-        (
-            mission
-            for mission in all_missions
-            if mission.mission_type == mission_type
-        ),
-        key=mission_board_sort_key,
-    )
+    missions = [mission for mission in all_missions if mission.mission_type == mission_type]
+    if mission_type != "arrival":
+        missions.sort(key=mission_board_sort_key)
     departure_missions = [
         mission for mission in all_missions if mission.mission_type == "departure"
     ]
@@ -4141,6 +4138,8 @@ def _planning_live_collections(
             )
             for mission in missions
         ]
+        mission_rows.sort(key=_arrival_display_order)
+        missions = [row["mission"] for row in mission_rows]
     else:
         mission_rows = [
             _departure_row(
@@ -6260,7 +6259,18 @@ def _missions_for_operation(operation, mission_type, include_cancelled=True):
     )
     if not include_cancelled:
         missions = [mission for mission in missions if not _is_cancelled_mission(mission)]
+    if mission_type == "arrival":
+        return missions  # Sort on the resolved local clock in arrival_board.
     return sorted(missions, key=mission_board_sort_key)
+
+
+def _arrival_display_order(row):
+    # ETA and Block-In are UTC in storage, STA is local. The projected clock
+    # already includes the applicable runway/taxi adjustment exactly once.
+    mission = row["mission"]
+    clock = row["eta_time"]
+    return (night_sort_time_key(clock.time() if clock else None, mission.sort_name),
+            mission.flight_number or "", mission.id)
 
 
 def _mission_count(operation, mission_type):
