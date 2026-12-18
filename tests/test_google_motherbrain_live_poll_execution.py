@@ -1174,12 +1174,12 @@ class GoogleMotherBrainLivePollExecutionTest(unittest.TestCase):
 
         client = self.app.test_client()
         self._login(client, user)
+        operation = self._ensure_operation()
+        db.session.commit()
         for path in (
-            "/rfd",
-            "/motherbrain",
-            "/neoermac",
-            "/neosektor",
-            "/neoscorpion",
+            f"/motherbrain/parking-plan/{operation.id}",
+            "/neoscorpion/fuel-dispatch",
+            "/neoermac/view-outbound",
         ):
             with self.subTest(path=path):
                 response = client.get(path)
@@ -1195,9 +1195,21 @@ class GoogleMotherBrainLivePollExecutionTest(unittest.TestCase):
                 close = datetime(2026, 6, 19, 5, tzinfo=ZoneInfo("America/Chicago"))
                 self.assertIn(f'data-sort-end-ms="{int(close.timestamp() * 1000)}"', response.text)
 
-        portal = client.get("/portal")
-        self.assertEqual(portal.status_code, 200)
-        self.assertNotIn(b"data-google-live-poll-heartbeat", portal.data)
+        operation.sort_date = self.NOW.replace(day=11).date()
+        db.session.commit()
+        history = client.get(f"/motherbrain/parking-plan/{operation.id}")
+        self.assertEqual(history.status_code, 200)
+        self.assertNotIn(b"data-google-live-poll-heartbeat", history.data)
+        self.assertNotIn(b'name="physical-sort-windows"', history.data)
+
+        with patch("app.services.google_motherbrain_live_poll_execution.google_motherbrain_live_poll_preflight") as preflight:
+            for path in ("/portal", "/rfd", "/motherbrain", "/neoermac", "/neosektor", "/neoscorpion"):
+                with self.subTest(path=path):
+                    response = client.get(path)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertNotIn(b"data-google-live-poll-heartbeat", response.data)
+                    self.assertNotIn(b'name="physical-sort-windows"', response.data)
+            preflight.assert_not_called()
 
     def test_disabled_and_outside_window_pages_do_not_start_heartbeat(self):
         user = User(username="idle-heartbeat-render", role="grandmaster")
@@ -1210,7 +1222,7 @@ class GoogleMotherBrainLivePollExecutionTest(unittest.TestCase):
         self._login(client, user)
 
         self.app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = self.NOW
-        disabled = client.get("/rfd")
+        disabled = client.get("/neoscorpion/fuel-dispatch")
         self.assertNotIn(b"data-google-live-poll-heartbeat", disabled.data)
 
         self._enable()
@@ -1221,7 +1233,7 @@ class GoogleMotherBrainLivePollExecutionTest(unittest.TestCase):
             13,
             59,
         )
-        outside = client.get("/rfd")
+        outside = client.get("/neoscorpion/fuel-dispatch")
         self.assertNotIn(b"data-google-live-poll-heartbeat", outside.data)
 
     def test_terminal_status_stops_new_client_and_legacy_client_is_retired(self):

@@ -152,13 +152,25 @@
     {% if (is_neoraiden_page or is_neoreptile_page) and poll_windows is defined %}
     <meta name="physical-sort-windows" content="{{ poll_windows|tojson }}">
     <script src="{{ url_for('static', filename='js/live_updates.js', v='visibility-293', visibility='293') }}"></script>
-    {% elif uses_google_live_poll_heartbeat and not uses_live_update_controller %}
-    <meta name="physical-sort-windows" content="{{ screen_poll_windows(gateway|default(none))|tojson }}">
-    <script src="{{ url_for('static', filename='js/live_updates.js', v='visibility-293', visibility='293') }}"></script>
     {% elif uses_live_update_controller %}
+    {# Keep local visibility and manual form helpers on passive pages without
+       querying a schedule, opening a revision channel or arming CSRF timers. #}
+    {% set historical = (live_update_status|default({})).reason == 'historical_sort'
+                         or (refresh_status|default({})).reason == 'historical_sort' %}
+    {% if historical %}
+    {% set uses_google_live_poll_heartbeat = false %}
+    {% elif request.endpoint == 'neoscorpion.quick_fuel' %}
+    {# A pending user calculation may resume on wake inside the Sort. #}
+    <meta name="physical-sort-windows" content="{{ screen_poll_windows(gateway|default(none))|tojson }}">
+    {% elif live_screen_consumer or flight_api_auto_poll_timer
+          or (request.endpoint == 'neosubzero.callouts' and operation|default(none))
+          or (live_update_status is defined and operation|default(none))
+          or (is_current|default(false) and refresh_interval_ms|default(0) and refresh_status is defined)
+          or (request.endpoint == 'neosubzero.frost_vault' and config.FROST_PROCESSING_ENABLED) %}
     <meta name="physical-sort-windows" content="{{ screen_poll_windows(gateway|default(none))|tojson }}">
     <meta name="live-poll-scope" content="{{ live_poll_scope(gateway|default(none)) }}">
     <script src="{{ url_for('static', filename='js/live_revision.js', hours='20261121', v='20261122-state-slots', visibility='293') }}"></script>
+    {% endif %}
     <script src="{{ url_for('static', filename='js/live_updates.js', v='20261204-planning-feedback', visibility='293') }}"></script>
     {% if g.ermac_physical_scope %}
     <script src="{{ url_for('static', filename='js/neoermac_scheduled_requests.js', v='physical-cutoff-1', visibility='293') }}"
@@ -178,8 +190,9 @@
     <meta name="csrf-token" content="{{ csrf_token() }}"
           data-renew-url="{{ url_for('auth.renew_csrf') }}"
           data-authenticated="{{ 'true' if current_user.is_authenticated else 'false' }}"
+          {% if request.endpoint == 'neoscorpion.quick_fuel' %}data-on-demand="true"{% endif %}
           data-ttl="{{ config.CSRF_TOKEN_TTL_SECONDS }}">
-    <script src="{{ url_for('static', filename='js/csrf.js', v='ermac-scope-1' if g.ermac_physical_scope else '153-tv-host', visibility='293') }}"></script>
+    <script src="{{ url_for('static', filename='js/csrf.js', v='ermac-scope-1' if g.ermac_physical_scope else '153-tv-host', visibility='293', renewal='on-demand') }}"></script>
     <script src="{{ url_for('static', filename='js/form_actions.js', v='20261031-csp-v1', visibility='293') }}"></script>
     {% if is_authenticated_app %}<link rel="stylesheet" href="{{ url_for('static', filename='css/shared_navigation.css', v=config.STATIC_ASSET_VERSION, rev='nav-size-1') }}">{% endif %}
 </head>

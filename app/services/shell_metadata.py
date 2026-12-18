@@ -6,7 +6,29 @@ between desktop and mobile shell markup.
 """
 
 
+from app.services.live_screen_registry import LIVE_SCREEN_REGISTRY
 from app.services.page_assets import page_stylesheets
+
+
+# A node grant is not a subscription. Only rendered operational surfaces own
+# a network window. Some screens share a refresh setting or a sibling route.
+_REGISTRY_VIEWS = frozenset(item.route_endpoint for item in LIVE_SCREEN_REGISTRY)
+_SHARED_VIEWS = frozenset({
+    "neomotherbrain.parking_plan_operation", "neomotherbrain.optimize_parking_plan",
+    "neomotherbrain.apply_parking_plan_optimizer",
+    "neosektor.ebm", "neosektor.wbm",
+    "neoscorpion.fueling_board", "neoscorpion.truck_driver",
+    "neorain.load_planner", "neosubzero.deice_log",
+})
+# The parking selector has no operation or state URL. Raiden and Reptile
+# supply their own physical windows. Reports opt in only for the current Sort.
+_LIVE_VIEWS = (_REGISTRY_VIEWS | _SHARED_VIEWS) - {
+    "neomotherbrain.parking_plan", "neoraiden.index",
+}
+_GOOGLE_VIEWS = frozenset(
+    endpoint for endpoint in _LIVE_VIEWS
+    if endpoint.startswith(("neomotherbrain.", "neoermac.", "neosektor.", "neoscorpion."))
+) | {"neorain.outbound"}
 
 
 NODE_IDENTITIES = {
@@ -415,20 +437,7 @@ def resolve_shell_metadata(
             "/portal-manage",
         )
     )
-    # MotherBrain imports are shared by operational consumers. Administrative
-    # forms and historical snapshots do not need a live feed or its preflight.
-    uses_google_live_poll_heartbeat = (
-        is_rfd_hub_page
-        or (is_motherbrain_page and not any((
-            is_gateway_matrix_page, is_master_schedule_page, is_sort_timeline_page,
-            is_system_settings_page, is_flight_api_test_page,
-        )))
-        or (is_neoermac_page and not path.startswith(("/neoermac/settings", "/neoermac/finalized")))
-        or (is_neosektor_page and not path.startswith("/neosektor/settings"))
-        or (is_neoscorpion_page and blueprint == "neoscorpion"
-            and not path.startswith(("/neoscorpion/settings", "/neoscorpion/history")))
-        or (is_neorain_page and path.startswith("/neorain/outbound"))
-    )
+    uses_google_live_poll_heartbeat = is_authenticated_app and endpoint in _GOOGLE_VIEWS
     mobile_node_icon = (
         "images/icons/neogateway/inapp/neogateway-inapp-128.png"
         if is_rfd_hub_page
@@ -441,6 +450,7 @@ def resolve_shell_metadata(
         "page_stylesheets": page_stylesheets('neoscorpion' if is_neoscorpion_page else blueprint),
         # Inline operational page controllers consume this API while parsing.
         # Alert/Staffing helpers have independent, smaller asset contracts.
+        "live_screen_consumer": is_authenticated_app and endpoint in _LIVE_VIEWS,
         "uses_live_update_controller": bool(is_authenticated_app and blueprint in (
             "neomotherbrain", "neoermac", "neosektor", "neoscorpion", "neorain", "neosubzero"
         ) and not is_rfd_hub_page),

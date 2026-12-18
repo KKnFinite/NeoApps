@@ -153,8 +153,8 @@ class ShellMetadataTest(unittest.TestCase):
 
     def test_google_live_poll_heartbeat_is_limited_to_operational_gateway_pages(self):
         operational_paths = (
-            "/rfd",
-            "/motherbrain/parking-plan",
+            "/motherbrain/parking-plan/1",
+            "/motherbrain/operations/1/alp/arrival",
             "/neoermac/view-outbound",
             "/neosektor/tunnel-conductor",
             "/neoscorpion/fuel-dispatch",
@@ -162,6 +162,13 @@ class ShellMetadataTest(unittest.TestCase):
         non_operational_paths = (
             "/login",
             "/portal",
+            "/rfd",
+            "/motherbrain",
+            "/motherbrain/parking-plan",
+            "/motherbrain/parking-rules",
+            "/neoermac",
+            "/neoscorpion",
+            "/neosektor",
             "/neostaffing/people",
             "/motherbrain/master-schedule",
             "/motherbrain/master-schedule/1/edit",
@@ -241,7 +248,7 @@ class ShellMetadataTest(unittest.TestCase):
         from unittest.mock import patch
         with patch('app.services.google_motherbrain_live_poll_execution.google_motherbrain_live_poll_preflight',
                    return_value={'status': 'eligible', 'sort_end_ms': 1800000000000}):
-            response=host.client.get('/motherbrain')
+            response=host.client.get('/neoscorpion/fuel-dispatch')
         root=__import__('tests.html_contracts',fromlist=['document']).document(response)
         self.assertEqual(len(root.findall('script',**{'data-google-live-poll-heartbeat':None})),1)
         heartbeat=root.one('script',**{'data-google-live-poll-heartbeat':None})
@@ -252,7 +259,7 @@ class ShellMetadataTest(unittest.TestCase):
         self.assertIn("const token = () => meta.content",csrf)
         self.assertTrue(root.one('meta',name='csrf-token').attrs['content'])
         for needle in ('window.__neoGoogleLivePollHeartbeatActive','const HEARTBEAT_MIN_DELAY_MS = 55_000',
-            'const HEARTBEAT_JITTER_MS = 10_000','payload?.continue_heartbeat !== false',
+            'const HEARTBEAT_JITTER_MS = 10_000','payload?.continue_heartbeat === false',
             '[400, 401, 403, 410].includes(response.status)','runHeartbeat();'):
             self.assertIn(needle,heartbeat.text)
         self.assertEqual(heartbeat.text.count('window.setTimeout'),1)

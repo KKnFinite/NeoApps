@@ -42,7 +42,7 @@
         }
         output.textContent = error.message || String(error);
     };
-    const canSchedule = () => !document.hidden && (!window.NeoLiveUpdates?.active || window.NeoLiveUpdates.active());
+    const canSchedule = () => meta.dataset.onDemand !== "true" && !document.hidden && (!window.NeoLiveUpdates?.active || window.NeoLiveUpdates.active());
     const schedule = () => {
         clearTimeout(timer);
         if (!token() || meta.dataset.authenticated !== 'true' || !canSchedule() || blocked || window.NeoErmacScheduled?.closed()) return;

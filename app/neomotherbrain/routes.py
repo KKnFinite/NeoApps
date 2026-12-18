@@ -1283,7 +1283,6 @@ def parking_plan():
             gateway, None, MOTHERBRAIN_PARKING_PLAN_REFRESH_KEY
         ),
         **context,
-        **_flight_api_auto_poll_timer_context(gateway),
     )
 
 
@@ -1578,7 +1577,6 @@ def parking_rules():
             "blocked_positions": BLOCKED_PARKING_POSITION,
         },
         **context,
-        **_flight_api_auto_poll_timer_context(gateway, operation=operation),
     )
 
 
@@ -2204,7 +2202,6 @@ def manage_sort():
                 or can_manage_system(current_user)
             )
         ),
-        **_flight_api_auto_poll_timer_context(gateway, operation=selected_operation),
     )
 
 
@@ -2697,7 +2694,6 @@ def _render_operation_detail(gateway, operation, **form_feedback):
         can_archive_test_sort=platform_grandmaster(current_user) and user_can(MANAGE_SORT_EDIT_PERMISSION),
         google_reader_status=google_motherbrain_reader_status(),
         **form_feedback,
-        **_flight_api_auto_poll_timer_context(gateway, operation=operation),
     )
 
 
@@ -3625,7 +3621,6 @@ def mission_detail(operation_id, mission_id):
         can_delete=_can_show_mission_delete(operation, gateway, mission.mission_type),
         timing=mission_display_timing_data(mission, operation),
         crew_covered=is_mission_crew_covered(mission.crew_assignments),
-        **_flight_api_auto_poll_timer_context(gateway, operation=operation),
     )
 
 

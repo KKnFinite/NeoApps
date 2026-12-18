@@ -61,7 +61,7 @@ controller.setServerStatus(refresh);
 
 | Surface | Implementation | Evidence |
 |---|---|---|
-| Shared shell, Gateway and RFD | Existing eligible Google lease driver stops when hidden. A submitted import may finish. Ordinary jitter resumes without a catch-up import. Session renewal, navigation preference and installation honor visibility. | Real PostgreSQL heartbeat counts, live template harness, CSRF, shell metadata and legacy 410 tests |
+| Shared shell, Gateway and RFD | Portal, Gateway and static landings have no Google driver. Eligible operational views stop the shared driver when hidden. A submitted import may finish. Ordinary jitter resumes without a catch-up import. Session renewal, navigation preference and installation honor visibility. | Real PostgreSQL heartbeat counts, live template harness, CSRF, shell metadata and legacy 410 tests |
 | MotherBrain | Flight checks intersect provider and physical deadlines. Planning and Parking Plan apply only current reads. Manual saves and verification remain independent. | Flight driver, authorization, physical cutoff, deadline and lifecycle tests |
 | NeoRain | Arrival, Departure, Planner and shared Rainrock/Daily Briefing report state honor visibility and Sort deadlines. The reports share one state response. | Overnight browser boundaries, report draft, conflict and zero-value tests |
 | NeoRaiden | Normal and TV presentation share the server's slots and clock. The superseded TV host stays paused. | PostgreSQL with Chromium and WebKit, changed weather and two resume cycles per mode |
@@ -71,7 +71,7 @@ controller.setServerStatus(refresh);
 | NeoSubZero | DUCC Working/TV, operations, Pretreat, Deicer Management and departure displays stop stale reads and clocks. Shared projection handles display:contents. | Chromium and WebKit Working / TV / Working, weather, off-Sort, responsive and draft cases |
 | NeoStaffing | Delayed filters and drafts pause, obsolete searches and drag animation stop. Submitted transactions keep their own outcomes. | Attendance, filter, search, drag/drop and off-day browser coverage |
 | NeoAccounts, Portal and remaining static screens | No new live controllers or polling. Shared form and navigation safeguards apply. View As follows the authorized target workspace. | Static code inventory, shell checks and restricted View As browser test |
-| Future consumers | No implementation or grant is introduced for NeoReptile. | Scheduling ownership test, lifecycle and browser fixtures |
+| NeoReptile | Simulator, My Assignments and Crew Builder use visible, physical-Sort state reads. Settings use version-checked manual writes and no automatic reads. | Settings and conflict tests, controlled Chromium clock |
 
 These checks exercise representative surfaces and real browser engines. Phone lock,
 background tabs and cache restoration are controlled lifecycle events. The evidence
