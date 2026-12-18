@@ -10,9 +10,12 @@
     {% set active = request.endpoint == endpoint or (request.endpoint == 'neostaffing.shift_flow' and endpoint == 'neostaffing.board') or (endpoint == 'neostaffing.org_chart' and request.endpoint == 'neostaffing.hierarchy') %}
     {{ staffing_link(label, endpoint, active, icon) }}
 {% endfor %}
-{% for item in workspace_secondary if item.endpoint != 'neostaffing.settings' %}
+{% for item in workspace_secondary if not item.under_construction %}
     {{ staffing_link(item.label, item.endpoint, item.active, item.label[0], item.badge) }}
 {% endfor %}
-{% for item in workspace_secondary if item.endpoint == 'neostaffing.settings' %}
+{% for item in workspace_secondary if item.under_construction %}
+    {% if loop.first %}
+    <div class="staffing-nav-section"><span>UNDER CONSTRUCTION</span></div>
+    {% endif %}
     {{ staffing_link(item.label, item.endpoint, item.active, item.label[0], item.badge) }}
 {% endfor %}
