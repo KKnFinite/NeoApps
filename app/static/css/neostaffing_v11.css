@@ -437,12 +437,20 @@ body:has(.v11-app) > .shell > .content {
     .v11-org-layout > :last-child { grid-column: 1 / -1; }
 }
 @media (max-width: 900px) {
+    .v11-top {
+        position: sticky;
+        top: 0;
+        z-index: 90;
+        padding-top: calc(10px + var(--neo-safe-top));
+    }
     .v11-top > .operational-character-switcher { display: none; }
 }
 @media (max-width: 760px) {
     .v11-app { display: block; }
     .v11-sidebar { display: none; }
-    .v11-top { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; gap: 8px; padding: 9px 12px; }
+    .v11-top { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; gap: 8px;
+        padding: calc(9px + var(--neo-safe-top)) max(12px, var(--neo-safe-right)) 9px max(12px, var(--neo-safe-left));
+    }
     .v11-phone-brand { display: flex; }
     .v11-breadcrumb, .v11-sort-chip { display: none; }
     .v11-scope { display: grid; justify-content: stretch; width: 100%; gap: 4px; }
