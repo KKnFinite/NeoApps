@@ -11,7 +11,7 @@ from app.services.access_control import get_current_gateway, user_can_access_nod
 from app.services.gateway_matrix import physical_poll_windows
 from app.services.operation_scope import current_operational_sort_operation
 from . import bp
-from .services import Board, digest
+from .services import BELLY, Board, digest
 
 access = gateway_node_required("reptile", minimum_role="operator")
 
@@ -121,6 +121,14 @@ def save(page):
         if batch:
             field = change.get("field")
             mission = change.get("mission")
+            # Only pair a slot command with its own volume, in that order.
+            if field == "slot":
+                section = change.get("section")
+                if (page != "sim" or len(changes) != 2 or len(seen) != 1
+                        or type(mission) is not int or not isinstance(section, str)
+                        or (mission, BELLY.get(section)) not in seen):
+                    abort(400)
+                continue
             if (page not in ("sim", "mine") or type(mission) is not int
                     or field not in ("walk", "rlc", "block_in", "report", "v31", "v34",
                                      "voids", "empties", "front", "rear", "pmt", "omni")

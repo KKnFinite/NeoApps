@@ -10,7 +10,13 @@ const expanded = new Set();
 const parts = {topside:"Topside",front_p:"FP",rear_p:"RP",other:"XTRA",belly_31:"31",belly_34:"34",ab:"AB"};
 const rolling = k => ["front_p","rear_p","ab","belly_31","belly_34"].includes(k);
 const volume = k => k === "belly_31" ? "v31" : ["ab","belly_34"].includes(k) ? "v34" : "";
-const eligible = (r,k) => r.sections.includes(k) && (!volume(k) || +r.fields[volume(k)]>0);
+function eligible(r,k){
+    if(!r.sections.includes(k))return false;
+    const field=volume(k);
+    if(!field)return true;
+    const value=drafts.get(keyFor({mission:r.id,field}))?.change.value??r.fields[field];
+    return /^[0-9]{1,4}$/.test(value)&&+value>0;
+}
 const done = (r,k) => r.inbound ? r.complete : r.out || (k!=="topside" && (r.complete || r.fields.done?.includes(k)));
 const keyOf = (r,k) => r.id+":"+k;
 const owns = (r,id) => !!id && Object.values(r.slots).includes(id);
@@ -221,7 +227,7 @@ function accept(result,sent){
             d.problem="No longer editable";d.conflict=true;
         }else if(saved===d.change.value)drafts.delete(key);
         else if(saved!==d.base){
-            d.problem="Saved: "+(saved||"blank");d.conflict=true;
+            d.problem="Current value: "+(saved||"blank");d.conflict=true;
         }
     }
     render();showIssues();
@@ -239,8 +245,11 @@ async function post(payload){
     if(res.redirected||[401,403].includes(res.status)){deny();return null;}
     return {res,result:await res.json()};
 }
-async function flush(){
-    if(saving||blocked)return;
+let flushing;
+function flush(){
+    if(!saving&&!blocked)flushing=flushDrafts();
+}
+async function flushDrafts(){
     const limit=["sim","mine"].includes(page)?256:1;
     flight=new Map([...drafts].filter(([,d])=>d.ready&&!d.problem).slice(0,limit));
     if(!flight.size){flight=null;return;}
@@ -273,12 +282,16 @@ async function flush(){
     }
 }
 // Commands are deliberate, versioned actions. Never replay a stale command.
-async function send(change){
+async function send(change,volumeKey){
     if(blocked)return;
     if(saving){error("Another update is pending. Try the action again.");return;}
+    const draft=drafts.get(volumeKey);
+    if(draft?.problem){error("Resolve the volume before assigning a crew.");return;}
+    // A deliberate crew choice commits its pending volume in the same versioned write.
+    if(draft)flight=new Map([[volumeKey,draft]]);
     setBusy(true);epoch++;clearTimeout(timer);feedback.replaceChildren();
     try{
-        const response=await post({change});
+        const response=await post(draft?{changes:[draft.change,change]}:{change});
         if(!response)return;
         const {res,result}=response;
         if(res.ok&&change.field==="add"){
@@ -287,10 +300,10 @@ async function send(change){
                 form.reset();editing=false;
             }
         }
-        if(result.data)accept(result);
+        if(result.data)accept(result,res.ok?flight:null);
         if(!res.ok)error(result.error||"Action not confirmed.");
     }catch{error("Action not confirmed. Check the saved state.");}
-    finally{setBusy(false);arm();}
+    finally{flight=null;setBusy(false);arm();}
 }
 window.addEventListener("beforeunload",event=>{
     if(drafts.size||saving||editing){event.preventDefault();event.returnValue="";}
@@ -404,7 +417,20 @@ function assign(r,k,title){
     if(!eligible(r,k))return el("span");
     const finished=done(r,k);
     const box=el("div","rp-slot"+(id==="VOID"||finished?" off":""));
-    const s=personSelect(title,id,v=>send({mission:r.id,field:"slot",section:k,value:v}),true,
+    const choose=async value=>{
+        const change={mission:r.id,field:"slot",section:k,value};
+        const field=volume(k);
+        if(!field)return send(change);
+        // Blur may already have started the volume save while the picker was open.
+        if(saving)await flushing;
+        const row=state.rows.find(x=>x.id===r.id);
+        if(!row||row.tail!==r.tail||(row.slots[k]||"")!==id||!eligible(row,k)||
+           row.cancel||row.complete||done(row,k)){
+            error("Assignment changed. Review the mission and choose again.");return;
+        }
+        return send(change,keyFor({mission:r.id,field}));
+    };
+    const s=personSelect(title,id,choose,true,
         k==="topside"&&r.inherited_topside);
     s.disabled=!state.editor||!!finished||r.complete||r.cancel;
     box.append(s);
@@ -445,7 +471,11 @@ function cell(r,key,title){
     const frozen=page==="sim"&&(r.cancel||r.complete||r.out);
     const retained=value=>el("span","rp-retained",String(value??""));
     if(k in parts){
-        if(!frozen)return assign(r,k,labelText);
+        if(!frozen){
+            const slot=assign(r,k,labelText);
+            if(volume(k))slot.dataset.belly=keyFor({mission:r.id,field:volume(k)});
+            return slot;
+        }
         const id=r.slots[k];
         return retained(id?label(id):"");
     }
@@ -466,7 +496,15 @@ function cell(r,key,title){
         const match=r.sections.find(x=>volume(x)===k);
         if(!match)return el("span");
         e=draftInput(labelText,r.fields[k],target,"number");e.disabled=!!done(r,match);
-        if(r.fields[k]===0)e.className="off";
+        const syncCrew=()=>{
+            e.classList.toggle("off",e.value!==""&&+e.value===0);
+            const slot=body.querySelector('[data-belly="'+e.dataset.edit+'"]');
+            if(slot&&eligible(r,match)!==slot.classList.contains("rp-slot")){
+                slot.replaceWith(cell(r,k==="v31"?"belly_31":"aft"));
+            }
+        };
+        e.addEventListener("input",syncCrew);
+        e.classList.toggle("off",e.value!==""&&+e.value===0);
     }else if(["block_in","rlc","walk","report","default"].includes(k)){
         e=draftInput(labelText,r[k]??r.fields[k],target,"time");e.disabled=!!r.out;
     }else if(["voids","empties","front","rear","pmt"].includes(k)){

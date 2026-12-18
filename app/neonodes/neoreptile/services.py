@@ -19,6 +19,7 @@ from app.models import (
     SortDateCrewAssignment as Slot,
     SortDateParkingAssignment,
     SortDateTailState,
+    StaffingLeadershipAssignment,
     StaffingPerson,
     StaffingUnit,
     StaffingWorkAssignment,
@@ -80,11 +81,20 @@ def people():
         return False
 
     areas = [u.id for u in units.values() if u.unit_type == "work_area" and eligible(u)]
+    # Management placements use leadership rows. Membership keeps supervisors
+    # unique even when several work areas or both assignment sources match.
+    assigned = select(StaffingWorkAssignment.person_id).where(
+        StaffingWorkAssignment.active.is_(True),
+        StaffingWorkAssignment.work_area_unit_id.in_(areas),
+    )
+    leads = select(StaffingLeadershipAssignment.person_id).where(
+        StaffingLeadershipAssignment.active.is_(True),
+        StaffingLeadershipAssignment.leadership_level == "work_area",
+        StaffingLeadershipAssignment.unit_id.in_(areas),
+    )
     return (
-        StaffingPerson.query.join(StaffingWorkAssignment)
-        .filter(
-            StaffingWorkAssignment.active.is_(True),
-            StaffingWorkAssignment.work_area_unit_id.in_(areas),
+        StaffingPerson.query.filter(
+            StaffingPerson.id.in_(assigned.union_all(leads)),
             StaffingPerson.classification == "part_time_supervisor",
             StaffingPerson.active.is_(True),
             StaffingPerson.employee_status == "active",
