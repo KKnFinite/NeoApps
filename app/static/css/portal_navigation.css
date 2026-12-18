@@ -16,21 +16,15 @@ body.portal-shell-page:has(.portal-launcher) > .shell > main.content {
     inset: calc(var(--neo-safe-top) + 10px) calc(var(--neo-safe-right) + 12px) auto auto;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--nav-control-gap);
 }
 .portal-topbar .portal-header-button {
-    display: inline-flex;
-    align-items: center;
-    min-height: 40px;
-    padding: 0 10px;
     color: #edf3ff;
     background: #101722eb;
-    border: 1px solid #405065;
-    border-radius: 7px;
+    border-color: #405065;
     text-decoration: none;
 }
 .portal-topbar .portal-header-button:is(:hover,:focus-visible) { background: #212b3d; }
-.portal-shell-page .portal-topbar :is(.portal-header-button, summary, .motherbrain-alert-button-label, .neo-nav-desktop-only),
 .portal-shell-page .portal-topbar .neo-header-panel :is(a,button) {
     font-size: 11px;
     line-height: 1.4;

@@ -296,7 +296,7 @@ body.blueprint-neosektor.neosektor-fixed-header .user-chip {
     padding: 6px 9px;
 }
 
-body.blueprint-neosektor.neosektor-fixed-header .character-switcher-trigger,
+body.blueprint-neosektor.neosektor-fixed-header .character-switcher-trigger { border-color: rgba(var(--node-rgb), 0.34); }
 body.blueprint-neosektor.neosektor-fixed-header .logout-link {
     min-height: 36px;
     padding-inline: 9px;
@@ -1441,7 +1441,6 @@ body.blueprint-neosektor.neosektor-fixed-header .nav a {
     .operational-topbar-context strong { font-size: .73rem; font-weight: 900; letter-spacing: .04em; text-transform: uppercase; }
     .operational-topbar-context:hover { color: var(--node-highlight); background: rgba(255,255,255,.035); }
     .operational-topbar-spacer { flex: 1 1 auto; min-width: 12px; }
-    .operational-topbar .character-switcher-trigger,
     .operational-account-menu > summary {
         min-height: 34px;
         padding: 7px 10px;
@@ -1526,11 +1525,6 @@ body.blueprint-neosektor.neosektor-fixed-header .nav a {
     .operational-mobile-identity strong { font-size:.72rem; letter-spacing:.04em; text-transform:uppercase; }
     .operational-mobile-identity small { color:var(--muted); font-size:.57rem; font-weight:850; letter-spacing:.08em; text-transform:uppercase; }
     .operational-mobile-actions { display:flex; align-items:center; gap:5px; min-width:0; }
-    .operational-mobile-header .motherbrain-alert-tray { flex:0 0 40px; width:40px; height:40px; }
-    .operational-mobile-header .motherbrain-alert-button { display:grid; place-items:center; width:40px; min-width:40px; height:40px; min-height:40px; padding:0; border-radius:50%; gap:0; }
-    .operational-mobile-header .motherbrain-alert-button-label { display:none; }
-    .operational-mobile-header .motherbrain-alert-button::before { content:"!"; color:var(--node-highlight); font-size:1rem; font-weight:950; line-height:1; }
-    .operational-mobile-header .motherbrain-alert-count { position:absolute; right:-3px; bottom:-3px; min-width:18px; height:18px; padding:0 5px; font-size:.58rem; }
     .operational-mobile-header .motherbrain-alert-panel { right:0; width:min(330px, calc(100vw - var(--neo-safe-left) - var(--neo-safe-right) - 18px)); max-width:calc(100vw - var(--neo-safe-left) - var(--neo-safe-right) - 18px); }
     body.operational-shell-page .content { width:100%; max-width:none; min-height:100vh; padding:calc(var(--operational-mobile-header-height) + 14px) max(10px, var(--neo-safe-right)) var(--neo-dock-clearance) max(10px, var(--neo-safe-left)); }
     /* Mobile dock geometry belongs to mobile_drawer.css, not this former pill. */

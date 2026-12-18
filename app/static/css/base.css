@@ -1531,12 +1531,6 @@ a {
         white-space: normal;
     }
 
-    .motherbrain-fixed-header .character-switcher-trigger {
-        min-height: 42px;
-        padding: 8px 10px;
-        font-size: 0.64rem;
-    }
-
     .motherbrain-fixed-header .user-chip {
         height: 42px;
         min-height: 42px;

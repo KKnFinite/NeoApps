@@ -9,12 +9,18 @@
     --neo-nav-hover: var(--shell-chrome-hover, rgba(179, 200, 223, .13));
     --neo-nav-font: 500 .82rem/1.24 "NeoFontPlain", system-ui, sans-serif;
 }
+.neo-header-controls,
+.portal-topbar {
+    --nav-control-size: 34px;
+    --nav-control-gap: 8px;
+    --nav-control-text: .62rem;
+}
 .neo-header-controls {
     display: flex;
     flex: 0 0 auto;
     justify-content: flex-end;
     align-items: center;
-    gap: 8px;
+    gap: var(--nav-control-gap);
     margin-inline-start: auto;
     min-width: 0;
 }
@@ -22,21 +28,25 @@
     position: relative;
     flex: 0 0 auto;
     margin: 0;
+    height: var(--nav-control-size);
 }
-.neo-header-controls > details > summary {
+.neo-header-controls > details > summary,
+.portal-topbar .portal-header-button {
     box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    min-width: 40px;
-    min-height: 40px;
+    height: var(--nav-control-size);
+    min-height: var(--nav-control-size);
+    min-width: var(--nav-control-size);
+    vertical-align: top;
     padding: 0 10px;
     border: 1px solid var(--neo-nav-border);
-    border-radius: 7px;
+    border-radius: 4px;
     color: var(--neo-nav-copy);
     background: var(--neo-nav-surface);
-    font: var(--neo-nav-font);
+    font: 600 var(--nav-control-text)/1 NeoFontPlain, sans-serif;
     letter-spacing: normal;
     text-transform: none;
     white-space: nowrap;
@@ -54,7 +64,24 @@
     stroke-width: 1.65;
     stroke-linejoin: round;
 }
-.neo-header-account .neo-header-trigger { padding: 0; }
+.neo-header-controls .neo-header-account > summary {
+    width: var(--nav-control-size);
+    padding: 0;
+}
+.neo-header-controls .character-switcher-trigger::after {
+    flex: none;
+    margin-inline: 0;
+}
+.neo-header-controls .motherbrain-alert-button { position: relative; }
+.neo-header-controls .motherbrain-alert-count {
+    box-sizing: border-box;
+    flex: none;
+    height: 20px;
+    min-width: 20px;
+    padding: 0 5px;
+    font-size: 10px;
+    line-height: 1;
+}
 .neo-header-panel,
 .aa-platform-header .neo-header-panel {
     position: absolute;
@@ -166,17 +193,32 @@
     }
     #sektor-tv .neo-responsive-node-header,
     body.operational-shell-page.operational-board-view .neo-responsive-node-header { display: none; }
-    .neo-header-controls { gap: 4px; }
+    .neo-header-controls {
+        --nav-control-size: clamp(36px, 11vw, 42px);
+        --nav-control-gap: 4px;
+        --nav-control-text: .82rem;
+        gap: var(--nav-control-gap);
+    }
     .neo-header-controls > details > summary {
-        min-width: 42px;
-        width: 42px;
-        min-height: 42px;
-        height: 42px;
+        width: var(--nav-control-size);
         padding: 0;
     }
-    .neo-header-controls .motherbrain-alert-button .motherbrain-alert-button-label { display: none; }
-    .neo-header-controls .motherbrain-alert-button::before { content: "!"; color: var(--neo-nav-accent); font-weight: 750; }
-    .neo-header-controls .motherbrain-alert-count { position: absolute; right: -2px; bottom: -2px; }
+    .neo-header-controls .motherbrain-alert-button-label { display: none; }
+    .neo-header-controls .motherbrain-alert-button::before {
+        content: "!";
+        color: var(--neo-nav-accent);
+        font-size: 18px;
+        line-height: 1;
+    }
+    .neo-header-controls .motherbrain-alert-count {
+        position: absolute;
+        right: 0;
+        bottom: 0;
+        height: 16px;
+        min-width: 16px;
+        padding: 0 3px;
+        font-size: 9px;
+    }
     .neo-header-controls .neo-header-panel :is(a, button) { min-height: 44px; }
     .aa-platform-header .aa-platform-brand { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
     .v11-app header.v11-top { grid-template-columns: minmax(0, 1fr) auto; }
