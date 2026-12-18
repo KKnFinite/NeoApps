@@ -57,13 +57,13 @@ class FillWestBrowserTest(TestCase):
                         url = origin + "/neosektor/tunnel-conductor"
                         conductor.goto(url)
                         control = conductor.locator("[data-discharge-fill-west]")
-                        expect(control).not_to_be_checked()
+                        expect(control).to_be_checked()
                         driver = ctx.new_page()
                         driver.on("pageerror", lambda e: errors.append(str(e)))
                         driver.goto(origin + "/neosektor/driver-routing")
                         first = driver.locator('[data-driver-wave="first"]').first
                         second = driver.locator('[data-driver-wave="second"]').first
-                        expect(first).to_have_attribute("data-direction", "east")
+                        expect(first).to_have_attribute("data-direction", "west")
                         requests = []
                         driver.on("request", lambda r: requests.append(r.url) if r.resource_type in ("xhr","fetch") else None)
 
@@ -78,11 +78,11 @@ class FillWestBrowserTest(TestCase):
 
                         toggle()
                         for wave in (first, second):
-                            expect(wave).to_have_attribute("data-direction", "west", timeout=12000)
+                            expect(wave).to_have_attribute("data-direction", "east", timeout=12000)
                         conductor.goto(origin + "/neosektor")
                         conductor.goto(url)
                         conductor.reload()
-                        expect(control).to_be_checked()
+                        expect(control).not_to_be_checked()
                         for width in (1440, 390, 320):
                             conductor.set_viewport_size({"width": width, "height": 844})
                             row = conductor.locator(".tunnel-back-pickup-row")
@@ -111,7 +111,7 @@ class FillWestBrowserTest(TestCase):
                         self.assertEqual(requests, [])
                         driver.evaluate("setHidden(false);setHidden(false)")
                         for wave in (first, second):
-                            expect(wave).to_have_attribute("data-direction", "east", timeout=8000)
+                            expect(wave).to_have_attribute("data-direction", "west", timeout=8000)
                         self.assertEqual(len([r for r in requests if "/driver-routing/state" in r]), 1)
                         self.assertFalse(driver.evaluate("document.documentElement.scrollWidth > innerWidth"))
                         self.assertEqual(errors, [])

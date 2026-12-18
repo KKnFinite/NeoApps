@@ -47,11 +47,11 @@ class StopSignPostgresTest(TestCase):
     def test_fill_west_race_and_rollback_preserve_pickup_bits(self):
         from tests.test_neosektor_fill_west import fill_command
         self.post("discharge-controls", dict(action="back_pickup", side="west", enabled=True, expected_enabled=False))
-        self.race(fill_command(self.state()["state"]["routing"], True))
-        self.rollback(fill_command(self.state()["state"]["routing"], False))
+        self.race(fill_command(self.state()["state"]["routing"], False))
+        self.rollback(fill_command(self.state()["state"]["routing"], True))
         routing = self.state()["state"]["routing"]
-        self.assertTrue(routing["fill_west_first"])
-        self.assertEqual(routing["fill_west_version"], 1)
+        self.assertFalse(routing["fill_west_first"])
+        self.assertEqual(routing["fill_west_version"], 2)
         self.assertTrue(routing["back_pickups"]["west"])
 
     def race(self, command):
