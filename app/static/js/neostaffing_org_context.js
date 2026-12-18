@@ -5,9 +5,21 @@
     const structure = document.querySelector('[data-org-structure]');
     if (!structure) return;
     const key = `neostaffing.org.structure:${structure.dataset.orgStructure}`;
+    // Only a reload or an edit/selection within this structure continues the visit.
+    let continuing = false;
+    structure.addEventListener('submit', () => { continuing = true; }, true);
+    structure.addEventListener('click', event => {
+        if (!event.ctrlKey && !event.metaKey && !event.shiftKey && event.target.closest('[data-org-tree] a')) {
+            continuing = true;
+        }
+    });
     let saved;
     try {
         saved = JSON.parse(sessionStorage.getItem(key) || '{}');
+        sessionStorage.removeItem(key);
+        const reload = performance.getEntriesByType('navigation')[0]?.type === 'reload';
+        if (!saved.from || (reload ? saved.from !== location.href.split('#')[0]
+                                   : !saved.continuing || document.referrer !== saved.from)) saved = {};
     } catch {
         saved = {};
     }
@@ -19,18 +31,15 @@
     const sections = [...inspector.querySelectorAll('[data-org-section]')];
     const branchState = saved.branches || {};
     const inspectorState = saved.inspectors || {};
-    const selectedLink = tree.querySelector('[aria-current="page"]');
-    const ancestors = branches.filter(branch =>
-        branch.dataset.orgBranch !== selected && branch.contains(selectedLink));
-    const ancestorIds = ancestors.map(branch => branch.dataset.orgBranch);
+    window.addEventListener('pageshow', event => {
+        if (!event.persisted) return;
+        continuing = false;
+        for (const item of [...branches, ...sections]) item.open = false;
+    });
 
     for (const branch of branches) {
         const open = branchState[branch.dataset.orgBranch];
         if (typeof open === 'boolean') branch.open = open;
-    }
-    if (selected && saved.selected === selected && saved.ancestors?.join() !== ancestorIds.join()) {
-        // A moved unit may now sit under a collapsed branch. Reveal only its new path.
-        for (const branch of ancestors) branch.open = true;
     }
     const previousSections = inspectorState[selected] || inspectorState[saved.selected] || {};
     for (const section of sections) {
@@ -62,7 +71,7 @@
         };
         try {
             sessionStorage.setItem(key, JSON.stringify({
-                branches: branchState, inspectors: inspectorState, selected, ancestors: ancestorIds, scroll,
+                from: location.href.split('#')[0], branches: branchState, inspectors: inspectorState, selected, continuing, scroll,
             }));
         } catch {
             // Private browsing or storage limits may prevent saving tab state.

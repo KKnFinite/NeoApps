@@ -39,7 +39,7 @@
 {% set unit = node.unit %}
 {% set selection = url_for('neostaffing.org_chart', view='structure', unit_id=unit.id) %}
     {% if node.children %}
-    <details open data-org-branch="{{ unit.id }}">
+    <details data-org-branch="{{ unit.id }}">
         <summary>{{ unit.name }}{% if not unit.active %} · Inactive{% endif %}</summary>
         <a href="{{ selection }}" {% if selected and selected.id == unit.id %}aria-current="page"{% endif %}>{{ unit.name }} details</a>
         {% for child in node.children %}{{ structure_item(child, selected) }}{% endfor %}
@@ -89,8 +89,8 @@
 <div class="v11-structure-grid">
     {% for operation in sort.children if operation.unit.active or can_edit_structure %}
     <article class="v11-panel">
-        <small>Operation</small><h3><a href="{{ url_for('neostaffing.org_chart', view='structure', unit_id=operation.unit.id) }}" {% if selected and selected.id == operation.unit.id %}aria-current="page"{% endif %}>{{ operation.unit.name }}{% if not operation.unit.active %} · Inactive{% endif %}</a></h3>
-        {% for child in operation.children %}{{ structure_item(child, selected) }}{% endfor %}
+        <small>Operation</small>
+        {{ structure_item(operation, selected) }}
     </article>
     {% else %}<p>No operations in this Sort.</p>{% endfor %}
 </div>
@@ -145,7 +145,7 @@
 </details>{% endif %}
 </aside>
 </div>
-<script defer src="{{ url_for('static', filename='js/neostaffing_org_context.js', v='184-context-1') }}"></script>
+<script defer src="{{ url_for('static', filename='js/neostaffing_org_context.js', v='structure-entry-2') }}"></script>
 {% endif %}
 <script defer src="{{ url_for('static', filename='js/neostaffing_org_layout.js', v=config.STATIC_ASSET_VERSION) }}"></script>
 {% endblock %}
