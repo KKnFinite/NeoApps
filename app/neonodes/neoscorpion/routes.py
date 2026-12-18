@@ -2004,6 +2004,38 @@ def reports():
     )
 
 
+@bp.get("/reports/analytics")
+@gateway_node_required("scorpion")
+def fueling_analytics():
+    from app.services.neoscorpion_analytics import sort_choices
+
+    gateway = get_current_gateway()
+    if not permission_access(HISTORY_VIEW_PERMISSION)["can_view"]:
+        return "Access denied.", 403
+    return render_template("neonodes/neoscorpion/analytics.html", gateway=gateway,
+                           choices=sort_choices(gateway))
+
+
+@bp.get("/reports/analytics/data")
+@gateway_node_required("scorpion")
+def fueling_analytics_data():
+    from app.services.neoscorpion_analytics import generate
+
+    gateway = get_current_gateway()
+    if not permission_access(HISTORY_VIEW_PERMISSION)["can_view"]:
+        return jsonify(error="Access denied."), 403
+    try:
+        ids = set(map(int, request.args.getlist("sort")))
+    except ValueError:
+        return jsonify(error="Invalid selection."), 400
+    try:
+        response = jsonify(generate(gateway, ids))
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @bp.route("/reports/fuel")
 @gateway_node_required("scorpion")
 def fuel_report():

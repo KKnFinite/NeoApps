@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Fueling Analytics | NeoScorpion{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/neoscorpion_analytics.css', v=config.STATIC_ASSET_VERSION) }}">
+<section class="neoscorpion-shell neoscorpion-screen" id="fuel-analysis" data-source="{{ url_for('neoscorpion.fueling_analytics_data') }}">
+    <header class="neoscorpion-screen-head mobile-shell-duplicate-title">
+        {% include "neonodes/neoscorpion/_brand_title.html" %}<h1>Fueling Analytics</h1>
+    </header>
+    {% include "neonodes/neoscorpion/_menu.html" %}
+    <div class="fa-box">
+        <div class="fa-line">
+            <strong class="fa-title">Fueling Analytics</strong>
+            <button type="button" data-quick="2">Last Two</button>
+            <button type="button" data-quick="7">Last 7</button>
+            <button type="button" data-quick="weekday">Same Weekday</button>
+            <button type="button" id="fa-clear">Clear</button>
+            <button type="button" id="fa-go">Generate</button>
+            <button type="button" id="fa-refresh" disabled>Refresh</button>
+        </div>
+        <details id="fa-picker" open>
+            <summary id="fa-selected">Select up to 30 Sorts</summary>
+            <input type="search" aria-label="Find a Sort" placeholder="Search date, Sort or gateway" id="fa-search">
+            <div id="fa-options">
+            {% for item in choices %}
+                <label><input type="checkbox" value="{{ item.id }}" data-day="{{ item.day }}" {% if item.active %}checked{% endif %}>{{ item.label }}{% if item.active %} · Active{% endif %}</label>
+            {% endfor %}
+            </div>
+        </details>
+        <div role="status" id="fa-message">{% if not choices %}No Sorts available.{% endif %}</div>
+    </div>
+    <div id="fa-results" hidden>
+        <div class="fa-box">
+            <div class="fa-line"><strong class="fa-title">Comparison</strong><span id="fa-zone"></span><span>Choose Sorts to show</span></div>
+            <div id="fa-key" class="fa-line"></div>
+            <div class="fa-line fa-clock">
+                <output id="fa-time" for="fa-range"></output>
+                <input id="fa-range" type="range" step="1" aria-label="Comparison time">
+                <button type="button" id="fa-lock" aria-pressed="false">Lock time</button>
+            </div>
+            <div id="fa-summary"></div>
+            <details id="fa-intervals"><summary>Timing and current waits · minutes</summary><div id="fa-times"></div></details>
+            <details><summary>Partial coverage · how to read this report</summary>
+                <p>Each departure counts once. Entry uses the earliest surviving positive request or frozen target observation (*) when the first receipt cannot be verified. Later targets replace earlier pounds. Cleared loads no longer contribute pounds. Missing history can overstate or understate waits. A dash means unavailable.</p>
+                <p>Block-In uses actual aircraft evidence only. Unknown visits or undated loads stay outside the four groups. Waiting means no evidence yet at the cursor. Availability does not authorize fueling. Tail links use the latest documented confirmation or tail edit. Earlier ground time uses up to three days of prior movements. Earlier unsaved identities cannot be reconstructed.</p>
+                <p>Truck timing uses the first recorded assignment audit. Legacy assignment times (*) and uncertain receipts are excluded from exact averages. ON uses physical visits. Completion uses final mission confirmation, including FOB, and can reverse for a follow-up cycle. ON to OFF is per closed visit. Corrected evidence supersedes earlier values.</p>
+                <p>Current physical windows guide the axis. Comparisons end at the earliest available cutoff. Local clocks use the later occurrence of a repeated hour. Archived schedules and missing edits cannot be replayed exactly.</p>
+            </details>
+        </div>
+        {% for key, title in [('loads','Fuel loads entered'),('availability','Fueling availability'),('volume','Requested fuel volume'),('done','Fueling completed')] %}
+        <section class="fa-box fa-chart" data-chart="{{ key }}">
+            <div class="fa-line">
+                <h2>{{ title }}</h2><span class="fa-reading"></span>
+                {% if key == 'availability' %}
+                <select id="fa-metric" aria-label="Availability metric">
+                    <option value="gap">Waiting on load vs. aircraft</option>
+                    <option value="both">Both available</option>
+                    <option value="red">Waiting on fuel load</option>
+                    <option value="yellow">Waiting on aircraft</option>
+                    <option value="neither">Neither available</option>
+                    <option value="ready">Both available, no start</option>
+                </select>
+                {% elif key == 'volume' %}
+                <label><input id="fa-average" type="checkbox"> Average per entered flight</label>
+                {% else %}
+                {% if key == 'done' %}
+                <label><input type="checkbox" id="fa-truck"> Truck assigned – –</label>
+                <label><input type="checkbox" id="fa-on"> Fueling ON ···</label>
+                {% endif %}
+                <label><input type="checkbox" id="fa-{{ key }}-pct"> Percent</label>
+                {% endif %}
+            </div>
+            {% if key == 'availability' %}
+            <div class="fa-line" id="fa-legend"><span class="red">━ Waiting on load</span><span class="yellow">┅ Waiting on aircraft</span><span>Select a count for mission details</span></div>
+            {% endif %}
+            <div class="fa-plot"><canvas role="img" aria-label="{{ title }} by local time"></canvas><div class="fa-cursor"></div></div>
+            <div class="fa-line fa-values"></div>
+            {% if key == 'availability' %}<section id="fa-detail" hidden></section>{% endif %}
+        </section>
+        {% endfor %}
+        <details class="fa-box" id="fa-dest"><summary>Destination comparison · requested lb</summary>
+            <label><input type="checkbox" id="fa-dest-avg"> Average per flight</label>
+            <div id="fa-routes"></div>
+        </details>
+    </div>
+</section>
+<script src="{{ url_for('static', filename='js/neoscorpion_analytics.js', v=config.STATIC_ASSET_VERSION) }}"></script>
+{% endblock %}
