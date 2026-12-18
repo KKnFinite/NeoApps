@@ -5,13 +5,26 @@ from __future__ import annotations
 from flask import g, has_request_context, request
 
 
+def sektor_state_read():
+    return (has_request_context() and request.method == "GET" and request.endpoint in {
+        "neosektor.live_counts_state", "neosektor.ballmat_state",
+        "neosektor.driver_routing_state", "neosektor.tunnel_conductor_state",
+    })
+
+
 def operation_read_options(gateway_id=None):
     """Avoid transferring unused provider history to these read-only screens.
 
-    All operation identity, chronology and revision fields remain loaded. An
+    Sektor state only needs Sort identity and bounds. Other screens retain
+    operation identity, chronology and revision fields. An
     unexpected consumer can still explicitly load the deferred history. Never
     apply this to writes, other NeoNodes, lifecycle jobs or provider workflows.
     """
+    if sektor_state_read():
+        from sqlalchemy.orm import load_only
+        from app.models import SortDateOperation as op
+        return (load_only(op.id, op.gateway_id, op.gateway_code, op.sort_date, op.sort_name,
+                          op.archived_at_utc, op.locked_at_utc),)
     if (has_request_context() and request.method in {'GET', 'HEAD'}
             and request.endpoint in SCORPION_READONLY_LIVE_ENDPOINTS | {
                 'neoscorpion.fuel_assignments_revision', 'neoscorpion.fuel_dispatch_revision',

@@ -72,6 +72,9 @@ class PollQueriesTest(unittest.TestCase):
         self.assertEqual(sum('from sort_timeline_sort_settings' in s for s in old_sql), 1)
         self.assertEqual(sum('from sort_timeline_settings' in s
                              and 'left outer join sort_timeline_sort_settings' in s for s in sql), 1)
+        for unused in ("monthly_api_limit", "mission_removals", "ramp_staffing_observation",
+                       "flight_api_last_poll_snapshot_json"):
+            self.assertFalse(any(unused in s for s in sql), unused)
         # Lifecycle and physical gates share one active matrix projection.
         without_timeline = lambda statements: [s for s in statements
             if 'from sort_timeline_settings' not in s and 'from sort_timeline_sort_settings' not in s]
