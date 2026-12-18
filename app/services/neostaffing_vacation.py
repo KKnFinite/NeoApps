@@ -646,10 +646,9 @@ def management_vacation_context(vacation_year, user, today=None, *, selected_are
         )
         for person in primary_people:
             selected = selections_by_person.get(person.id, [])
-            entitlement = management_vacation_entitlement(
-                person.seniority_date,
-                year,
-            )
+            # Keep the employee visible without granting unverified weeks.
+            entitlement = (management_vacation_entitlement(person.seniority_date, year)
+                           if person.seniority_date else 0)
             remaining = max(0, entitlement - len(selected))
             person_conversions = conversions_by_person.get(person.id, [])
             remaining = max(0, remaining - len(person_conversions))
@@ -5343,6 +5342,8 @@ def _management_active_selections_by_person(vacation_year):
 
 
 def _management_remaining_for_person(person, vacation_year, selections):
+    if person.seniority_date is None:
+        return 0
     return max(
         0,
         management_vacation_entitlement(person.seniority_date, vacation_year)

@@ -3,8 +3,14 @@ from sqlalchemy import inspect, text
 
 from app.extensions import db
 from app.models import StaffingPerson
+from app.models.staffing_person import OPTIONAL_SENIORITY, SENIORITY_CHECK
 
 CONSTRAINT = 'ck_staffing_people_seniority_required'
+
+
+def _current(checks):
+    return any(c["name"] == CONSTRAINT and all(repr(value) in c["sqltext"] for value in OPTIONAL_SENIORITY)
+               for c in checks)
 
 
 def sync_seniority_schema():
@@ -29,17 +35,19 @@ def sync_seniority_schema():
     connection.execute(text('SELECT pg_advisory_xact_lock(7483327341909)'))
     _ensure_classification_constraint(connection, 'staffing_people')
     nullable = next(c['nullable'] for c in inspector.get_columns('staffing_people') if c['name']=='seniority_date')
-    checks = {c['name'] for c in inspector.get_check_constraints('staffing_people')}
-    if nullable and CONSTRAINT in checks:
+    checks = inspector.get_check_constraints('staffing_people')
+    if nullable and _current(checks):
         return
     if connection.dialect.name == 'postgresql':
         connection.execute(text("SET LOCAL lock_timeout='5s'"))
         connection.execute(text('SELECT pg_advisory_xact_lock(61090401)'))
-        checks = {c['name'] for c in inspect(connection).get_check_constraints('staffing_people')}
-        if CONSTRAINT not in checks:
+        if not _current(checks):
+            if any(c["name"] == CONSTRAINT for c in checks):
+                connection.execute(text(f"ALTER TABLE staffing_people DROP CONSTRAINT {CONSTRAINT}"))
             connection.execute(text(f"ALTER TABLE staffing_people ADD CONSTRAINT {CONSTRAINT} "
-                "CHECK (seniority_date IS NOT NULL OR classification = 'seasonal') NOT VALID"))
-        connection.execute(text('ALTER TABLE staffing_people ALTER COLUMN seniority_date DROP NOT NULL'))
+                f"CHECK ({SENIORITY_CHECK}) NOT VALID"))
+        if not nullable:
+            connection.execute(text('ALTER TABLE staffing_people ALTER COLUMN seniority_date DROP NOT NULL'))
         connection.execute(text(f'ALTER TABLE staffing_people VALIDATE CONSTRAINT {CONSTRAINT}'))
 
 
@@ -49,7 +57,7 @@ def _sqlite_needs_upgrade(connection):
         return False
     nullable = next(c['nullable'] for c in inspector.get_columns('staffing_people') if c['name']=='seniority_date')
     checks = inspector.get_check_constraints('staffing_people')
-    return (not nullable or CONSTRAINT not in {c['name'] for c in checks}
+    return (not nullable or not _current(checks)
             or not any(c['name']=='ck_staffing_people_classification' and "'pre_seniority'" in c['sqltext'] for c in checks))
 
 

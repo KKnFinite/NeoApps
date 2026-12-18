@@ -74,13 +74,12 @@ class DesktopNodeNavigationTest(unittest.TestCase):
                                 else:
                                     expect(page.locator("[data-node-desktop-dashboard]")).to_be_visible()
                             if node == "neostaffing":
-                                if desktop:
-                                    tools = page.locator(".v11-sidebar .v11-more")
-                                    expect(tools.locator("summary")).to_have_text("UNDER CONSTRUCTION")
-                                    self.assertFalse(tools.evaluate("e => e.open"))
-                                else:
+                                if not desktop:
                                     env().ready(page, "/neostaffing/menu")
-                                    expect(page.locator(".v11-page .v11-more summary")).to_have_text("More Tools")
+                                menu = page.locator(".v11-sidebar" if desktop else ".v11-menu-list")
+                                expect(menu.locator(".staffing-nav-section")).to_have_text("UNDER CONSTRUCTION")
+                                expect(menu.locator(".staffing-nav-section")).to_be_visible()
+                                expect(menu.locator("[data-staffing-nav]").last).to_be_visible()
                                 continue
                             # Launch from the actual gateway and return with one Back.
                             if node in ("neorain", "neosubzero"):

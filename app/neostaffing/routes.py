@@ -130,6 +130,7 @@ def inject_neostaffing_navigation():
             current_user
         ),
         "staffing_screen_items": items,
+        "optional_seniority": staffing_service.OPTIONAL_SENIORITY,
         "workspace_primary": primary,
         "workspace_secondary": secondary,
     }

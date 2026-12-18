@@ -183,7 +183,22 @@ class EmployeeTransferPostgresTest(contracts.EmployeeTransferTest):
         self.assertEqual(employee.classification, "part_time")
         self.assertFalse(any(row.active for row in employee.leadership_assignments))
 
-    def test_nullable_upgrade_preserves_legacy_rows_and_rejects_undated_nonseasonal(self):
+    def test_upgrade_existing_seasonal_check_for_management(self):
+        db.session.execute(text(f"ALTER TABLE staffing_people DROP CONSTRAINT {CONSTRAINT}"))
+        db.session.execute(text(f"ALTER TABLE staffing_people ADD CONSTRAINT {CONSTRAINT} "
+                                "CHECK (seniority_date IS NOT NULL OR classification = 'seasonal')"))
+        db.session.commit()
+        sync_seniority_schema()
+        db.session.commit()
+        sync_seniority_schema()
+        db.session.commit()
+        for i, classification in enumerate(sorted(staffing.MANAGEMENT_CLASSIFICATIONS)):
+            person = staffing.create_person(dict(employee_id=f"MGMT-{i}", first_name="No",
+                last_name="Date", classification=classification))
+            self.assertIsNone(person.seniority_date)
+        db.session.commit()
+
+    def test_nullable_upgrade_preserves_legacy_rows_and_rejects_undated_union(self):
         person=self.employee();identity=(person.id,person.employee_id,person.seniority_date)
         db.session.execute(text(f'ALTER TABLE staffing_people DROP CONSTRAINT {CONSTRAINT}'))
         db.session.execute(text('ALTER TABLE staffing_people ALTER COLUMN seniority_date SET NOT NULL'))

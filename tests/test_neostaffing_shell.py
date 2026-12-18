@@ -3,6 +3,7 @@ import unittest
 import re
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 from flask import render_template, url_for
 from html.parser import HTMLParser
 
@@ -10,7 +11,7 @@ from tests import test_neostaffing_employee_records as fixture
 from app.extensions import db
 from app.models import StaffingLeadershipAssignment, StaffingReportingRelationship
 from app.services import neostaffing as staffing
-from app.neostaffing.routes import STAFFING_SCREEN_ITEMS, STAFFING_UNDER_CONSTRUCTION_ENDPOINTS
+from app.neostaffing.routes import STAFFING_SCREEN_ITEMS, STAFFING_UNDER_CONSTRUCTION_ENDPOINTS, _workspace_navigation
 
 
 class Forms(HTMLParser):
@@ -129,18 +130,20 @@ class StaffingShellTest(unittest.TestCase):
                                  else None))
                      for label, item_endpoint, permission, _description, _priority, _under_construction in STAFFING_SCREEN_ITEMS
                      if (permission is None and settings) or (permission is not None and permission not in denied)]
+            with patch("app.neostaffing.routes.user_can", return_value=True):
+                primary, secondary = _workspace_navigation(items)
             return render_template('neostaffing/_navigation_items.html',
                 staffing_nav_class='motherbrain-desktop-side-link' if desktop else '',
-                staffing_screen_items=items,
+                workspace_primary=primary, workspace_secondary=secondary,
                 neostaffing_nav={'actionable_requests':3,'unread_notifications':7})
 
     def nav_links(self, html):
         return re.findall(r'<a\b[^>]*data-staffing-nav[^>]*href="([^"]+)"',html)
 
     def test_navigation_exact_order_desktop_split_and_mobile_links(self):
-        endpoints=['people','org_chart','attendance','reports','shift_flow','settings',
+        endpoints=['index','attendance','board','people','org_chart','reports','settings','employee_recovery',
                    'staffing_groups','change_requests','staffing_notifications','bulk_change',
-                   'employee_records','employee_recovery','timecards','accountability','vacation_selection']
+                   'employee_records','timecards','accountability','vacation_selection']
         with self.app.test_request_context():
             expected=[url_for('neostaffing.'+endpoint) for endpoint in endpoints]
         desktop=self.navigation()
@@ -149,8 +152,8 @@ class StaffingShellTest(unittest.TestCase):
         self.assertEqual(self.nav_links(mobile),expected)
         for html in (desktop,mobile):
             self.assertEqual(html.count('UNDER CONSTRUCTION'),1)
-            self.assertLess(html.index(f'href="{expected[5]}"'),html.index('UNDER CONSTRUCTION'))
-            self.assertLess(html.index('UNDER CONSTRUCTION'),html.index(f'href="{expected[6]}"'))
+            self.assertLess(html.index(f'href="{expected[6]}"'),html.index('UNDER CONSTRUCTION'))
+            self.assertLess(html.index('UNDER CONSTRUCTION'),html.index(f'href="{expected[8]}"'))
             self.assertNotIn('>Home<',html)
             self.assertNotIn('aria-disabled',html)
             self.assertIn('aria-label="3 actionable requests">3</strong>',html)
@@ -160,7 +163,7 @@ class StaffingShellTest(unittest.TestCase):
         gates={'neostaffing.staffing_groups.view':['staffing_groups'],
                'neostaffing.change_requests.view':['change_requests','staffing_notifications'],
                'neostaffing.bulk_change.use':['bulk_change'],
-               'neostaffing.people.view':['people','attendance','shift_flow','employee_records','timecards','accountability'],
+               'neostaffing.people.view':['people','attendance','employee_records','timecards','accountability'],
                'neostaffing.vacation_selection.view':['vacation_selection']}
         for desktop in (True,False):
             all_links=self.nav_links(self.navigation(desktop=desktop))
@@ -183,8 +186,13 @@ class StaffingShellTest(unittest.TestCase):
                     link=re.search(r'<a[^>]*href="'+re.escape(href)+r'"[^>]*>',html).group()
                     self.assertIn('aria-current="page"',link)
         html=self.client.get('/neostaffing/people').get_data(as_text=True)
-        rail=html.split('data-operational-sidebar ',1)[1].split('</aside>',1)[0]
-        mobile=html.split('id="neo-mobile-drawer"',1)[1].split('</aside>',1)[0]
+        rail=html.split('data-operational-sidebar',1)[1].split('</aside>',1)[0]
+        menu=self.client.get('/neostaffing/menu').get_data(as_text=True)
+        mobile=menu.split('v11-menu-list"',1)[1].split('</nav>',1)[0]
+        records=self.client.get('/neostaffing/employee-records').get_data(as_text=True)
+        drawer=records.split('id="neo-mobile-drawer"',1)[1].split('</aside>',1)[0]
+        self.assertEqual(drawer.count('UNDER CONSTRUCTION'),1)
+        self.assertEqual(self.nav_links(drawer),self.nav_links(mobile))
         self.assertEqual(rail.count('UNDER CONSTRUCTION'),1)
         self.assertEqual(mobile.count('UNDER CONSTRUCTION'),1)
         self.assertEqual(self.nav_links(rail),self.nav_links(mobile))
@@ -196,7 +204,7 @@ class StaffingShellTest(unittest.TestCase):
             with self.app.test_request_context():
                 recovery = url_for('neostaffing.employee_recovery')
                 timecards = url_for('neostaffing.timecards')
-            self.assertLess(html.index('UNDER CONSTRUCTION'), html.index(f'href="{recovery}"'))
+            self.assertLess(html.index(f'href="{recovery}"'), html.index('UNDER CONSTRUCTION'))
             self.assertLess(html.index(f'href="{recovery}"'), html.index(f'href="{timecards}"'))
             self.assertEqual(html.count('staffing-nav-section'), 1)
 
@@ -207,4 +215,4 @@ class StaffingShellTest(unittest.TestCase):
         for desktop in (True,False):
             html=self.navigation(desktop=desktop,denied=denied)
             self.assertNotIn('UNDER CONSTRUCTION',html)
-            self.assertEqual(len(self.nav_links(html)),3)
+            self.assertEqual(len(self.nav_links(html)),5)

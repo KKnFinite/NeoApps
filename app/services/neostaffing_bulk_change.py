@@ -715,6 +715,9 @@ def _simulate(workspace, bundle):
             changes = staged.get("changes", {})
             old_classification = state["classification"]
             for field, value in changes.items():
+                if (field == "seniority_date" and not value
+                        and changes.get("classification", old_classification) in staffing_service.MANAGEMENT_CLASSIFICATIONS):
+                    continue
                 if field in PERSON_FIELDS:
                     state[field] = value
             person_field_touched.add(ref)
@@ -1463,8 +1466,8 @@ def _validate_person_states(states, bundle):
     errors = []
     employee_ids = defaultdict(list)
     for state in states.values():
-        if not state["seniority_date"] and state["classification"] != "seasonal":
-            errors.append("Seniority Date is required unless the classification is Seasonal.")
+        if not state["seniority_date"] and state["classification"] not in staffing_service.OPTIONAL_SENIORITY:
+            errors.append("Seniority Date is required for this classification.")
         employee_ids[state["employee_id"].strip().lower()].append(state)
         if state["classification"] not in STAFFING_DATABASE_CLASSIFICATIONS:
             errors.append("A staged employee has an unsupported classification.")

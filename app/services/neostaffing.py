@@ -35,6 +35,7 @@ from app.models.staffing_daily_attendance import (
     StaffingUnmarkedAttendanceNote,
 )
 from app.models.staffing_person import (
+    OPTIONAL_SENIORITY, STAFFING_MANAGEMENT_CLASSIFICATIONS,
     STAFFING_CLASSIFICATIONS,
     STAFFING_DATABASE_CLASSIFICATIONS,
     STAFFING_EMPLOYEE_STATUSES,
@@ -153,7 +154,7 @@ WRITABLE_NON_MANAGEMENT_CLASSIFICATIONS = frozenset(
     set(STAFFING_CLASSIFICATIONS) & NON_MANAGEMENT_CLASSIFICATIONS
 )
 MANAGEMENT_CLASSIFICATIONS = frozenset(
-    set(STAFFING_DATABASE_CLASSIFICATIONS) - NON_MANAGEMENT_CLASSIFICATIONS
+    STAFFING_MANAGEMENT_CLASSIFICATIONS
 )
 SUPERVISOR_CLASSIFICATIONS = {
     "part_time_supervisor",
@@ -2304,7 +2305,7 @@ def _person_values(values):
         STAFFING_CLASSIFICATIONS,
         "classification",
     )
-    seniority_date = (None if classification == SEASONAL_CLASSIFICATION
+    seniority_date = (None if classification in OPTIONAL_SENIORITY
                       and not str(values.get("seniority_date") or '').strip()
                       else person_field("seniority_date", parse_seniority_date, values.get("seniority_date")))
     employee_status = person_field(
@@ -2343,7 +2344,8 @@ def _apply_person_values(person, person_values):
     person.employee_id = person_values["employee_id"]
     person.first_name = person_values["first_name"]
     person.last_name = person_values["last_name"]
-    person.seniority_date = person_values["seniority_date"]
+    if person_values["seniority_date"] is not None or person_values["classification"] not in MANAGEMENT_CLASSIFICATIONS:
+        person.seniority_date = person_values["seniority_date"]
     person.phone_number = person_values["phone_number"]
     person.classification = person_values["classification"]
     person.employee_status = person_values["employee_status"]

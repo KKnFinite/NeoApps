@@ -73,15 +73,15 @@ body.blueprint-neostaffing .neostaffing-menu-tile em { white-space:normal; overf
 body.blueprint-neostaffing .org-explorer .neostaffing-org-workspace { width:100%; box-sizing:border-box; }
 
 /* Visual grouping only: all links retain the shared shell's normal behavior. */
-.blueprint-neostaffing .operational-desktop-sidebar .staffing-nav-section {
-  margin-top:4px; padding:8px 10px 2px; border-top:1px solid #33434d;
-  color:#b8cbd1; font-size:.65rem; line-height:1.4; letter-spacing:.06em;
+.blueprint-neostaffing .staffing-nav-section {
+  grid-column:1 / -1; flex:none; margin-top:6px; padding:8px 6px 3px;
+  border-top:1px solid currentColor; color:var(--node-staffing-primary);
+  font:600 .75rem/1.4 var(--font-sans); letter-spacing:.04em;
+  text-align:center; white-space:normal;
 }
-.blueprint-neostaffing .neo-drawer-links .staffing-nav-section {
-  display:block; margin-top:8px; padding:10px 4px 4px; border-top:1px solid #33434d;
-  color:#b8cbd1; font-size:.7rem; font-weight:800; letter-spacing:.08em;
+.blueprint-neostaffing.operational-sidebar-collapsed [data-operational-sidebar] .staffing-nav-section span {
+  display:none;
 }
-
 
 /* Shared compact side filter/navigation rail.
  * People is the visual reference; Attendance and Org Chart reuse the same surface.
