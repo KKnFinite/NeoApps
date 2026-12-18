@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, time, timezone
 import re
+from functools import cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import current_app
@@ -194,18 +195,33 @@ def apply_google_motherbrain_live_mission_batch(
             sort_date_operation_id=operation.id, mission_type=mission_type,
         ).all()
     } if ordered_rows else {}
-    # Keep both directions for identity checks, but do not repeat every wide
-    # mission record once per crew section. Tail changes still see all slots.
-    operation_missions = db.session.scalars(
-        db.select(SortDateMission).filter_by(sort_date_operation_id=operation.id)
-        .options(selectinload(SortDateMission.crew_assignments))
-        .execution_options(populate_existing=True)
+    # Initial correlation needs both directions. On recurring polls only
+    # this direction is editable, including its crew slots for tail swaps.
+    m = SortDateMission
+    scoped = db.select(m).filter_by(sort_date_operation_id=operation.id)
+    recurring = bool(links)
+    batch = scoped.filter_by(mission_type=mission_type) if recurring else scoped
+    loaded = db.session.scalars(
+        batch.options(selectinload(m.crew_assignments)).execution_options(populate_existing=True)
     ).all() if ordered_rows else []
-    missions = {mission.id:mission for mission in operation_missions if mission.mission_type == mission_type}
-    opposite_flights = {}
-    for mission in operation_missions:
-        if mission.mission_type != mission_type:
-            opposite_flights.setdefault(flight_identity(mission.flight_number),[]).append(mission)
+    missions = {row.id: row for row in loaded if row.mission_type == mission_type}
+
+    @cache
+    def opposite_flights():
+        # One batch only. A new or renumbered flight on a repeat poll still
+        # requires cross-direction checks, including stationary HOT evidence.
+        candidates = loaded
+        if recurring:
+            candidates = db.session.execute(scoped.with_only_columns(
+                m.flight_number, m.mission_type, m.origin, m.planned_datetime_utc,
+                m.assigned_tail_number,
+            ).where(m.mission_type != mission_type))
+        index = {}
+        for row in candidates:
+            if row.mission_type != mission_type:
+                index.setdefault(flight_identity(row.flight_number), []).append(row)
+        return index
+
     # Use the same identity as the cross-direction database invariant. An ALP
     # digit extraction would incorrectly identify HOT-N9329UP as flight UPS9329.
     flight_keys = {mission.id: flight_identity(mission.flight_number) for mission in missions.values()}
@@ -355,7 +371,7 @@ def _apply_live_row(
             raise GoogleMotherBrainMissionError("Effective tail is invalid.")
         raise GoogleMotherBrainMissionError("Effective tail is required.")
 
-    opposite = opposite_flights.get(flight_identity(row["flight_number"]),[])
+    opposite = opposite_flights().get(flight_identity(row["flight_number"]), []) if not matches else ()
     if not matches and opposite:
         # MotherBrain echoes a stationary HOT aircraft on both sheets using its
         # inbound flight number. It is NOT a second real flight. Correlate the

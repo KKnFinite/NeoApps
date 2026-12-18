@@ -77,7 +77,13 @@ def completed_scorpion_fuel_by_mission(operation, *, include_identity=False, mis
     if mission_ids is not None and not mission_ids:
         return {}
     rows = (
-        db.session.query(NeoScorpionFuelAssignment, NeoScorpionFuelingEvent)
+        # Display and publication checks use final quantities and identity,
+        # never the historical performance snapshot or the full assignment.
+        db.session.query(
+            NeoScorpionFuelAssignment.sort_date_mission_id, NeoScorpionFuelingEvent.id,
+            NeoScorpionFuelingEvent.neo_fuel_lbs, NeoScorpionFuelingEvent.center_fuel_lbs,
+            NeoScorpionFuelingEvent.tail_number, NeoScorpionFuelingEvent.cycle_number,
+        )
         .join(
             NeoScorpionFuelingEvent,
             NeoScorpionFuelingEvent.fuel_assignment_id == NeoScorpionFuelAssignment.id,
@@ -105,8 +111,8 @@ def completed_scorpion_fuel_by_mission(operation, *, include_identity=False, mis
 
     values = {}
     latest_events = {}
-    for assignment, event in rows:
-        mission_id = assignment.sort_date_mission_id
+    for event in rows:
+        mission_id = event.sort_date_mission_id
         latest_events.setdefault(mission_id, event.id)
         if mission_id in values:
             continue
@@ -132,19 +138,23 @@ def completed_scorpion_fuel_by_mission(operation, *, include_identity=False, mis
     # Direct-entry attestations are a canonical completed source, but never a
     # physical fueling event or inventory transfer. Unknown APU stays unknown.
     from app.services.neoscorpion_direct_entry import completed_values
-    direct_entries = db.session.query(NeoScorpionDirectEntry,SortDateMission).join(
+    direct_entries = db.session.query(
+        NeoScorpionDirectEntry.sort_date_mission_id, NeoScorpionDirectEntry.tail_number,
+        NeoScorpionDirectEntry.snapshot, NeoScorpionDirectEntry.aircraft_type,
+        SortDateMission.assigned_tail_number,
+    ).join(
             SortDateMission,SortDateMission.id==NeoScorpionDirectEntry.sort_date_mission_id).filter(
             NeoScorpionDirectEntry.sort_date_operation_id==operation.id,
             NeoScorpionDirectEntry.gateway_id==operation.gateway_id,
             SortDateMission.fuel_status=='complete')
     if mission_ids is not None:
         direct_entries = direct_entries.filter(SortDateMission.id.in_(mission_ids))
-    for record, mission in direct_entries:
-        if record.tail_number != str(mission.assigned_tail_number or '').strip().upper():
+    for record in direct_entries:
+        if record.tail_number != str(record.assigned_tail_number or '').strip().upper():
             continue
         neo,center=completed_values(record)
-        values.setdefault(mission.id,dict(neo_fuel=_fuel_value(neo),center_fuel=_fuel_value(center),
-            revision=_fuel_revision(mission.id,0,neo,center),is_correction=False,
+        values.setdefault(record.sort_date_mission_id,dict(neo_fuel=_fuel_value(neo),center_fuel=_fuel_value(center),
+            revision=_fuel_revision(record.sort_date_mission_id,0,neo,center),is_correction=False,
             **({'tail':record.tail_number,'cycle':1,'source':'dispatcher_direct_entry'} if include_identity else {})))
     return values
 

@@ -316,6 +316,26 @@ class GoogleMotherBrainLiveMissionTest(unittest.TestCase):
         self.assertEqual(result["results"][1]["mission_id"], original["mission_id"])
         self.assertFalse(result["results"][1]["created"])
 
+    def test_matched_repeat_import_does_not_hydrate_opposite_missions(self):
+        inbound = self._inbound(4, "947", "N457UP")
+        self.assertEqual(self._apply_arrivals(inbound)["applied_count"], 1)
+        self.assertEqual(self._apply_departures(self._outbound(5, "948", "N457UP"))["applied_count"], 1)
+        db.session.commit()
+        db.session.expunge_all()
+        self.operation = SortDateOperation.query.one()
+        loaded = []
+
+        def capture(mission, context):
+            loaded.append(mission.mission_type)
+
+        event.listen(SortDateMission, "load", capture)
+        try:
+            self.assertEqual(self._apply_arrivals(inbound)["applied_count"], 1)
+        finally:
+            event.remove(SortDateMission, "load", capture)
+        self.assertIn("arrival", loaded)
+        self.assertNotIn("departure", loaded)
+
     def test_identity_lookup_queries_are_constant_per_batch(self):
         counts = []
         for size in (1, 10):

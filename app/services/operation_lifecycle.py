@@ -2,18 +2,18 @@ from datetime import datetime, timedelta
 
 from flask import has_request_context, request
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, load_only
 
 from app.extensions import db
 from app.services.operator_errors import safe_mutation_error
-from app.models import SortDateOperation, SortTimelineSettings
+from app.models import SortDateOperation, SortTimelineSettings, SortTimelineSortSetting
 from app.services.gateway_matrix import (
     SORT_ORDER,
     active_sorts_for_gateway_date,
     current_gateway_local_datetime,
 )
 from app.services.request_cache import MISSING, get_request_cached, request_cached, set_request_cached
-from app.services.operational_request_policy import operation_read_options
+from app.services.operational_request_policy import operation_read_options, sektor_state_read
 from app.services.sort_date_operations import generate_sort_date_operation_from_master
 
 
@@ -359,7 +359,16 @@ def _sort_settings_for_gateway(gateway):
         # These polls need the parent's sort collection for lifecycle selection.
         # Load that same relationship in one round trip, preserving parent/FK
         # scope and missing defaults. No cached selection or weekday semantics.
-        query = query.options(joinedload(SortTimelineSettings.sort_settings))
+        children = joinedload(SortTimelineSettings.sort_settings)
+        if sektor_state_read():
+            setting = SortTimelineSortSetting
+            query = query.options(load_only(SortTimelineSettings.id))
+            children = children.load_only(
+                setting.settings_id, setting.sort_name, setting.sort_window_start_local,
+                setting.sort_window_end_local, setting.planning_start_local,
+                setting.ops_window_start_local, setting.ops_window_end_local,
+            )
+        query = query.options(children)
     settings = query.first()
     if not settings:
         return {}

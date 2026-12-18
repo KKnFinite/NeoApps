@@ -1,6 +1,8 @@
 from datetime import date, datetime, timedelta
 import unittest
 
+from sqlalchemy import event as sql_event
+
 from app import create_app
 from app.extensions import db
 from app.models import (
@@ -141,7 +143,17 @@ class NeoRainFuelAuthorityTest(unittest.TestCase):
         db.session.add(event); db.session.commit()
         self.assertEqual(completed_scorpion_fuel_by_mission(self.operation), {})
         assignment.completed_at_utc = datetime.utcnow(); db.session.commit()
-        values = completed_scorpion_fuel_by_mission(self.operation)
+        statements = []
+        def capture(conn, cursor, statement, *args):
+            statements.append(statement.lower())
+
+        sql_event.listen(db.engine, "before_cursor_execute", capture)
+        try:
+            values = completed_scorpion_fuel_by_mission(self.operation)
+        finally:
+            sql_event.remove(db.engine, "before_cursor_execute", capture)
+        self.assertFalse(any("performance_snapshot" in sql or "master_template" in sql
+                             for sql in statements))
         self.assertEqual(values[self.mission.id]["neo_fuel"], "12,000")
         self.assertNotIn(self.other.id, values)
         self.assertFalse(fuel_review_pending_by_mission(self.operation, values)[self.mission.id])
