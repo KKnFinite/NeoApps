@@ -157,6 +157,55 @@ class RampTests(unittest.TestCase):
         self.assertEqual(self.get("mine")["data"]["rows"][0]["report"], "21:23")
         self.edit("slot", "p1", True, "topside", status=400)
 
+    def test_supervisor_leadership_and_legacy_roster_share_scope(self):
+        from app.services import neostaffing as staffing
+        from app.neonodes.neoreptile.services import people
+
+        ramp = StaffingUnit(name="Ramp", unit_type="operation")
+        dept = StaffingUnit(name="Unload/Load", unit_type="department", parent=ramp)
+        area = StaffingUnit(name="Team A", unit_type="work_area", parent=dept)
+        hub = StaffingUnit(name="Hub", unit_type="operation")
+        other = StaffingUnit(name="Other", unit_type="work_area", parent=hub)
+        db.session.add_all([area, other])
+        db.session.flush()
+        person = staffing.create_person(dict(employee_id="CREW-NEW", first_name="New",
+            last_name="Supervisor", classification="part_time_supervisor"))
+        assignment = staffing.create_leadership_assignment(person, area)
+        staffing.create_leadership_assignment(db.session.get(StaffingPerson, 1), area)
+        db.session.commit()
+        key = "p" + str(person.id)
+        self.assertEqual(len(people()), 9)
+        self.assertIn(key, self.get("crews")["data"]["crew"])
+        self.edit("slot", key, section="topside")
+        self.assertEqual(self.row(2)["slots"]["topside"], key)
+        for obj, field, value in ((assignment, "active", False), (assignment, "unit_id", other.id),
+                                  (area, "active", False), (person, "active", False),
+                                  (person, "employee_status", "disability"),
+                                  (person, "classification", "full_time_supervisor")):
+            with self.subTest(field=field):
+                original = getattr(obj, field)
+                setattr(obj, field, value)
+                db.session.flush()
+                self.assertNotIn(person, people())
+                setattr(obj, field, original)
+        db.session.rollback()
+
+    def test_immediate_belly_pair_is_atomic_and_versioned(self):
+        url = "/neoreptile/state/sim"
+        original = self.get()
+        volume = dict(mission=1, field="v31", value="12")
+        crew = dict(mission=1, field="slot", section="belly_31", value="p1")
+        def save(changes):
+            return self.client.post(url, json=dict(changes=changes, version=original["version"]))
+        for changes in ([crew], [volume, dict(crew, mission=2)], [volume, dict(crew, section="ab")],
+                        [volume, dict(crew, value="p9999")], [dict(volume, value="0"), crew]):
+            self.assertEqual(save(changes).status_code, 400)
+            self.assertEqual(self.get(), original)
+        self.assertEqual(save([volume, crew]).status_code, 200)
+        self.assertEqual(save([volume, dict(crew, value="p2")]).status_code, 409)
+        row = self.row(1)
+        self.assertEqual((row["fields"]["v31"], row["slots"]["belly_31"]), (12, "p1"))
+
     def test_roster(self):
         self.edit("nick", "Ace", page="crews", key="p1")
         self.edit("nick", "ACE", page="crews", key="p2", status=400)

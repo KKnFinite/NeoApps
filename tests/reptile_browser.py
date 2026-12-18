@@ -326,7 +326,7 @@ with (
             p.keyboard.press("Tab")
             p.get_by_role("button",name="Use my entry").wait_for(timeout=10000)
             capture("Conflict")
-            assert "Saved: " + other_value in p.locator("#rp-draft").inner_text()
+            assert "Current value: " + other_value in p.locator("#rp-draft").inner_text()
             mine = "17" if engine.name == "chromium" else "19"
             assert note.input_value()==mine and note.get_attribute("aria-invalid")=="true"
             button("Use my entry")
@@ -338,13 +338,20 @@ with (
             assert field("UPS0601 Block-In").input_value() == "21:33"
             assert p.evaluate('document.activeElement.getAttribute("aria-label")') == "UPS0601 Voids"
             field("UPS0601 31 volume").fill("0")
+            assert field("UPS0601 31 crew").count() == 0
             p.keyboard.press("Tab")
             saved()
             assert field("UPS0601 31 crew").count() == 0
+            before = len(posts)
             field("UPS0601 31 volume").fill("10")
-            p.keyboard.press("Tab")
+            assert field("UPS0601 31 crew").is_visible() and len(posts) == before
+            button("UPS0601 31 crew")
+            p.locator('.rp-options button[value="p2"]').click()
             saved()
-            assert field("UPS0601 31 crew").get_attribute("value") == ""
+            assert field("UPS0601 31 volume").input_value() == "10"
+            assert field("UPS0601 31 crew").get_attribute("value") == "p2"
+            assert len(posts) == before + 1
+            assert [change["field"] for change in posts[-1]["changes"]] == ["v31", "slot"]
             go("mine")
             reads = []
             p.on(
