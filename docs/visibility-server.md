@@ -1,8 +1,39 @@
 # Server work and screen visibility (#293)
 
+## Idle request audit (#270)
+
+Use the [screen matrix](visible-screens.md) and the live screen registry together.
+Only operational routes or explicitly current report templates get a shared
+network window. Local form and visibility helpers still run without one.
+Quick Fuel needs a window to resume an interrupted calculation but renews its
+CSRF token on demand. Sessions, unsafe methods and authorization remain checked.
+
+| Surface | Scheduled work while eligible | Cost and purpose |
+| --- | --- | --- |
+| Portal, Gateway, static homes, Accounts, Staffing, configuration, references, historical reports | None after initial load | Navigation preference is a one-time action. Service worker handles requests, animations stay local. |
+| MotherBrain planning/parking, Sektor, Ermac, Scorpion, Rain, SubZero live views | Existing per-screen revision or state cadence, typically configurable off or 5/10/15/30/60 s. Driver Routing has a 1.5 s signal. | Scoped state and authorization. Unchanged revisions avoid full redraws. Current Rain reports share one response. |
+| Raiden, DUCC TV, Reptile workspaces | 30 s defaults | State or revision, no new provider loop. Reptile Settings no longer fetches state every 30 s. |
+| Authorized Flight API review, parking operation and arrival/departure boards | Existing provider schedule and budget | Status/claim and only due lookups. Removed from the selector, rules, Manage Sort, operation and mission detail. |
+| Shared Google driver on operational consumers below | Immediate then 55–65 s | Existing database lease. A not-due POST previously measured five SELECTs and one checkout below. Provider calls are shared. |
+| Live session protection | Before expiry (115 min at two-hour TTL) | Same-session token. Passive forms renew on use. |
+| Existing archive worker | Deadlines and physical-window safety scan | Browser-independent staffing J3 at creation/open, P23 at 00:30/01:30/02:30, scheduled publishing and shared METAR remain independently gated. Retention and recovery keep their own deadlines. No added jobs. |
+
+Controlled authenticated Chromium against local fixtures, baseline 3811abdb.
+Force eligible preflight and a 20-minute physical window, midpoint jitter, stub
+successful heartbeat and unchanged Reptile state. Advance 19 steps of 30.5 s.
+Per visible tab, Gateway and the four static MotherBrain, Sektor, Scorpion and
+Ermac homes each went from 10 Google POSTs to zero. Check the actual landing
+page on mobile because desktop may redirect to live boards. Reptile Settings
+went from 19 state GETs to zero. Portal stayed at zero. Dispatch retained 10
+Google POSTs and Simulator retained 19 state GETs. Hidden for 125 s and after
+close for 120 s each yielded zero. Live screens resumed on wake. These are
+request counts, not provider or billing savings. Reload old tabs to adopt
+the new markup. If the last visible operational consumer closes, viewer-driven
+imports wait for an eligible consumer as before.
+
 ## Consumers, cutoff and handoff
 
-* The existing MotherBrain Google driver is shared. RFD Hub, operational MotherBrain,
+* The existing MotherBrain Google driver is shared. Operational MotherBrain,
   Ermac, Sektor, Scorpion and Rain outbound can request a refresh for the same
   gateway. Other readers benefit through canonical mission data. Settings, historical
   or finalized views, vendor administration, Gateway Matrix, Master Schedule,

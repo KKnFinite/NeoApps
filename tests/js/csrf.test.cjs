@@ -3,7 +3,7 @@ const test=require('node:test'), assert=require('node:assert/strict');
 const vm=require('node:vm'), fs=require('node:fs');
 const source=fs.readFileSync('app/static/js/csrf.js','utf8');
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-function harness(insideSort = false) {
+function harness(insideSort = false, onDemand = false) {
     let now=1800000000000, renewHandler=null, mutationHandler=null;
     const events={},winEvents={},calls=[],timers=new Map();let nextTimer=0,notice=null;
     class Element {
@@ -17,7 +17,7 @@ function harness(insideSort = false) {
         prepend(field){this.fields.unshift(field);}
         requestSubmit(submitter){dispatch(this,submitter);}
     }
-    const meta={content:`${now/1000}.nonce.signature`,dataset:{ttl:'7200',authenticated:'true',renewUrl:'/csrf-token'}};
+    const meta={content:`${now/1000}.nonce.signature`,dataset:{onDemand:String(onDemand),ttl:'7200',authenticated:'true',renewUrl:'/csrf-token'}};
     const forms=[];
     const document={hidden:false,forms,body:{prepend(el){notice=el;}},
         querySelector(selector){return selector.startsWith('meta')?meta:notice;},
@@ -153,4 +153,17 @@ test('native revision changes during renewal require review rather than submitti
     let finish;h.renew(()=>new Promise(resolve=>{finish=resolve;}));h.dispatch(form,button);await settle();
     revision.value='new';finish(h.response(200,{csrf_token:'new.shared.token',expires_in:7200}));await settle();
     assert.equal(form.submissions,0);assert.match(h.notice().textContent,/form changed/);assert.equal(draft.value,'Keep operator draft');
+});
+
+test('on-demand pages stay idle inside a Sort and renew before manual submission',async()=>{
+    const h=harness(true,true);
+    h.advance(3*3600000);
+    h.winEvents.pageshow();
+    await settle();
+    assert.equal(h.timers.size,0);
+    assert.equal(h.calls.length,0);
+    await h.window.fetch('/save',{method:'POST'});
+    assert.equal(h.calls.length,2);
+    assert.equal(h.calls[1].init.headers.get('X-CSRF-Token'),h.meta.content);
+    assert.equal(h.timers.size,0);
 });

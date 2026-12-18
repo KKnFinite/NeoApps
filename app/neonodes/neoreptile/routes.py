@@ -44,7 +44,7 @@ def context(page, write=False):
         op = SortDateOperation.query.filter_by(id=op.id).with_for_update().populate_existing().one()
     if op and (op.archived_at_utc or op.gateway_id not in (None, g.id) or op.gateway_code != g.code):
         abort(403)
-    windows = physical_poll_windows(g, op.sort_date, op.sort_name) if op else []
+    windows = physical_poll_windows(g, op.sort_date, op.sort_name) if op and page != "settings" else []
     if request.headers.get("X-Reptile-Live"):
         now = datetime.now(timezone.utc).timestamp() * 1000
         if not any(start <= now < end for start, end in windows):

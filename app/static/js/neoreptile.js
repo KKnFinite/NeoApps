@@ -740,5 +740,6 @@ const live=window.NeoLiveUpdates.create({
         }
     }
 });
-live.setEnabled(true);
+// Settings use version-checked saves and the conflict response, not a live board.
+if (page !== "settings") live.setEnabled(true);
 })();

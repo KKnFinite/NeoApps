@@ -129,6 +129,14 @@ class RampTests(unittest.TestCase):
         row = next(r for r in stale.json["data"]["rows"] if r["id"] == 1)
         self.assertEqual((row["fields"]["voids"], row["fields"]["empties"]), (0, 7))
 
+    def test_settings_skip_scheduled_reads_but_allow_manual_load(self):
+        with patch("app.neonodes.neoreptile.routes.physical_poll_windows") as windows:
+            self.assertEqual(self.client.get("/neoreptile/settings").status_code, 200)
+            response = self.client.get("/neoreptile/state/settings", headers={"X-Reptile-Live": "1"})
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(self.client.get("/neoreptile/state/settings").status_code, 200)
+            windows.assert_not_called()
+
     def test_settings_skip_operational_rows_and_do_not_conflict_with_live_edits(self):
         with patch("app.neonodes.neoreptile.services.Board.load_missions", side_effect=AssertionError):
             config = self.get("settings")
