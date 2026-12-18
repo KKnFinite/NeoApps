@@ -3,17 +3,23 @@ from datetime import datetime
 from app.extensions import db
 
 
-STAFFING_WRITABLE_CLASSIFICATIONS = (
-    "seasonal",
-    "pre_seniority",
-    "part_time",
-    "full_time_combo",
+STAFFING_MANAGEMENT_CLASSIFICATIONS = (
     "part_time_supervisor",
     "full_time_supervisor",
     "twenty_c_full_time_supervisor",
     "full_time_specialist",
     "manager",
     "division_manager",
+)
+OPTIONAL_SENIORITY = ("seasonal", *STAFFING_MANAGEMENT_CLASSIFICATIONS)
+SENIORITY_CHECK = "seniority_date IS NOT NULL OR classification IN " + repr(OPTIONAL_SENIORITY)
+
+STAFFING_WRITABLE_CLASSIFICATIONS = (
+    "seasonal",
+    "pre_seniority",
+    "part_time",
+    "full_time_combo",
+    *STAFFING_MANAGEMENT_CLASSIFICATIONS,
 )
 
 STAFFING_PHASE1_CLASSIFICATIONS = (
@@ -43,7 +49,7 @@ class StaffingPerson(db.Model):
     __tablename__ = "staffing_people"
     __table_args__ = (
         db.CheckConstraint(
-            "seniority_date IS NOT NULL OR classification = 'seasonal'",
+            SENIORITY_CHECK,
             name="ck_staffing_people_seniority_required",
         ),
         db.CheckConstraint(

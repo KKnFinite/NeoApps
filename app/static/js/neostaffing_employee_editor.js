@@ -89,7 +89,7 @@
       const date = form.elements.seniority_date;
       const validation = window.NeoStaffingPersonValidation.attach(form);
       const classification = form.elements.classification;
-      const syncSeniority = () => { date.required = classification.value !== 'seasonal'; date.setAttribute('aria-required', String(date.required)); };
+      const syncSeniority = () => { date.required = !date.dataset.optionalSeniority.split(' ').includes(classification.value); date.setAttribute('aria-required', String(date.required)); };
       classification.addEventListener('change', syncSeniority); syncSeniority();
       const conversion = form.querySelector('[data-employee-classification-change]');
       const transferButton = form.querySelector('[data-employee-transfer]');

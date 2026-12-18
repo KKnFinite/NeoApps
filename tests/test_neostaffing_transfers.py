@@ -130,7 +130,32 @@ class EmployeeTransferTest(unittest.TestCase):
         self.assertEqual(self.client.get('/neostaffing/people/employee-editor',query_string={'person_id':person.id}).status_code,302)
         self.assertEqual(StaffingWorkAssignment.query.filter_by(person_id=person.id,active=True).one().work_area_unit_id,self.area.id)
 
-    def test_seasonal_date_optional_but_other_classifications_require_valid_date(self):
+    def test_management_date_optional_until_union_conversion(self):
+        values = dict(employee_id="MGR-NULL", first_name="Optional", last_name="Seniority",
+                      seniority_date="", classification="full_time_supervisor", active="1")
+        person = staffing.create_person(values)
+        staffing.create_leadership_assignment(person, self.department)
+        db.session.commit()
+        self.assertIsNone(person.seniority_date)
+        for path in ("people?search=MGR-NULL", "attendance", "reports?report_type=seniority", "bulk-change"):
+            self.assertEqual(self.client.get("/neostaffing/" + path).status_code, 200, path)
+        def save(classification, date):
+            staffing.save_employee_editor(person, dict(values, classification=classification,
+                seniority_date=date, expected_person_version=staffing.entity_version(person),
+                expected_assignment_version=staffing.assignment_service.version(person),
+                confirm_classification_change="yes"))
+            db.session.commit()
+        save("full_time_supervisor", "")
+        for date in ("", "02/30/2020"):
+            with self.assertRaises(ValueError):
+                save("part_time", date)
+            db.session.rollback()
+            self.assertEqual(person.classification, "full_time_supervisor")
+        save("part_time", "02/03/2020")
+        save("manager", "")
+        self.assertEqual(person.seniority_date.isoformat(), "2020-02-03")
+
+    def test_seasonal_date_optional_but_union_requires_valid_date(self):
         person=staffing.create_person(dict(employee_id='NULL-DATE',first_name='Optional',last_name='Date',classification='seasonal'))
         db.session.commit();self.assertIsNone(person.seniority_date)
         values=dict(employee_id=person.employee_id,first_name=person.first_name,last_name=person.last_name,

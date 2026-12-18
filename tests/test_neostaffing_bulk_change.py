@@ -469,7 +469,7 @@ class NeoStaffingBulkChangeTest(unittest.TestCase):
                 "employee_id": "BC-NEW-MGR",
                 "first_name": "New",
                 "last_name": "Manager",
-                "seniority_date": "2024-02-03",
+                "seniority_date": "",
                 "classification": "manager",
                 "employee_status": "active",
                 "active": "1",
@@ -494,6 +494,7 @@ class NeoStaffingBulkChangeTest(unittest.TestCase):
         self._service_call(bulk_service.apply_workspace, workspace, self.dm_editor_user)
         db.session.commit()
         person = StaffingPerson.query.filter_by(employee_id="BC-NEW-MGR").one()
+        self.assertIsNone(person.seniority_date)
         self.assertEqual(person.leadership_assignments, [])
         relationship = StaffingReportingRelationship.query.filter_by(
             person_id=person.id,
