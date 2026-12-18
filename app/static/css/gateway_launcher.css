@@ -118,15 +118,11 @@ body.gateway-shell-page .neo-responsive-gateway-header {
     .gateway-reactor .gateway-node-card.gateway-launch-desktop { display:none; }
 }
 @media(max-width:389px) {
-    .gateway-shell-page .neo-header-controls > details > summary,
-    .gateway-shell-page .gateway-mobile-header :is(.motherbrain-alert-tray,.motherbrain-alert-button) {
-        width:36px; min-width:36px; flex-basis:36px; padding:0;
-    }
     .reactor-controls button { width:34px; }
     .gateway-shell-page .reactor-controls select { font-size:13px; }
 }
 @media(max-width:350px) {
-    .gateway-shell-page .neo-header-controls,.gateway-shell-page .reactor-controls { gap:2px; }
+    .gateway-shell-page .reactor-controls { gap:2px; }
     .gateway-shell-page .reactor-controls select { font-size:12px; padding-left:4px; }
     .reactor-controls label { padding-inline:4px; font-size:8px; }
 }
@@ -176,25 +172,16 @@ body.gateway-shell-page .neo-responsive-gateway-header {
         grid-template-columns:minmax(0,1fr) minmax(0,1.45fr) var(--control-size);
         width:100%;
     }
-    .gateway-shell-page .reactor-controls button,
-    .gateway-shell-page .neo-responsive-gateway-header .neo-header-controls > details,
-    .gateway-shell-page .neo-responsive-gateway-header .neo-header-controls > details > summary {
+    .gateway-shell-page .reactor-controls button {
         box-sizing:border-box; width:var(--control-size); min-width:0; max-width:var(--control-size);
         height:42px; min-height:0; flex:0 0 var(--control-size); padding:0; margin:0;
     }
-    .gateway-shell-page .neo-responsive-gateway-header .neo-header-controls {
-        display:grid; grid-auto-flow:column; grid-auto-columns:var(--control-size);
-        gap:4px; margin:0; width:max-content;
-    }
-    .gateway-shell-page .gateway-mobile-header .motherbrain-alert-count { right:0; bottom:0; }
 }
 
 /* Match the launcher type to the display and compact faces already loaded on /rfd. */
 .gateway-reactor .gateway-node-motherbrain .reactor-name { font-size:1.18cqw; }
 .gateway-shell-page .reactor-controls label,
-.gateway-shell-page .reactor-controls select,
-.gateway-shell-page .neo-responsive-gateway-header .neo-header-controls > details > summary,
-.gateway-shell-page .neo-responsive-gateway-header .neo-header-controls > details > summary span {
+.gateway-shell-page .reactor-controls select {
     letter-spacing:.015em;
 }
 .gateway-shell-page .reactor-controls label { font-size:10px; }
@@ -208,10 +195,6 @@ body.gateway-shell-page .neo-responsive-gateway-header {
     .gateway-shell-page .neo-responsive-gateway-header .neo-header-controls {
         justify-self:end;
     }
-    .gateway-shell-page .neo-responsive-gateway-header .neo-header-controls > details > summary,
-    .gateway-shell-page .neo-responsive-gateway-header .neo-header-controls > details > summary span {
-        font-size:clamp(9px,.8vw,12px);
-    }
     .gateway-shell-page .reactor-controls button { height:50px; }
     .gateway-shell-page .gateway-reactor {
         flex:0 1 auto; height:calc(100dvh - 62px - var(--neo-safe-top) - var(--neo-safe-bottom));
@@ -224,7 +207,6 @@ body.gateway-shell-page .neo-responsive-gateway-header {
     .gateway-shell-page .reactor-controls label { font-size:clamp(7px,1.9vw,10px); }
     .gateway-shell-page .reactor-controls select { font-size:clamp(8px,2.42vw,12px); }
     .gateway-shell-page .reactor-controls label::after { right:5px; }
-    .gateway-shell-page .gateway-mobile-header .motherbrain-alert-count { font-size:9px; }
 }
 @media(max-width:900px) and (orientation:portrait) {
     .gateway-reactor .gateway-node-motherbrain .reactor-name { font-size:min(2.49cqw,2.1cqh); }
