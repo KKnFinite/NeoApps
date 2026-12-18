@@ -50,6 +50,8 @@ class FillWestTest(TestCase):
 
     def test_capacity_transitions_revision_and_zero_fallback_in_both_directions(self):
         self.prepare()
+        self.check(self.state()["state"], "west", 3)
+        self.toggle(False)
         start = self.state()
         self.assertFalse(start["state"]["routing"]["fill_west_first"])
         self.check(start["state"], "east", 3)
@@ -102,6 +104,7 @@ class FillWestTest(TestCase):
         self.assertEqual(routing["back_pickups"], {"east": True, "west": True})
 
     def test_sort_scope_access_concurrency_and_ineligible_states(self):
+        self.toggle(False)
         initial = self.state()["state"]["routing"]
         old = fill_command(initial, True)
         self.post("discharge-controls", {**old, "enabled": 1}, 400)
@@ -126,12 +129,17 @@ class FillWestTest(TestCase):
         self.assertEqual(self.state()["state"]["routing"]["routes"]["first"]["display_state"], "all_in")
         self.toggle(False)
         self.post("discharge-controls", old, 409)
-        self.toggle(True)
         tomorrow = self.day + timedelta(days=1)
         self.fixture._add_sort_operation(tomorrow, "night")
         self.fixture.app.config["CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE"] = datetime.combine(tomorrow, time(23))
         self.post("wave", {"wave": "first", "value": 8})
         self.post("discharge-controls", old, 409)
-        self.assertFalse(self.state()["state"]["routing"]["fill_west_first"])
+        routing = self.state("/neosektor/tunnel-conductor/state")["state"]["routing"]
+        self.assertTrue(routing["fill_west_first"])
+        self.assertEqual([routing["routes"][w]["override"] for w in ("first", "second")], ["auto", "auto"])
+        self.assertEqual(routing["bay_priority_enabled_bays"], {f"Bay {n}": True for n in range(1, 6)})
+        self.assertEqual(routing["back_pickups"], {"east": False, "west": False})
+        self.assertFalse(routing["stop_sign"])
+        self.assertFalse(routing["cut_discharge"])
         db.session.expire_all()
-        self.assertEqual(NeoSektorSortState.query.filter_by(sort_date=self.day).one().back_pickup_mask >> 7, 3)
+        self.assertEqual(NeoSektorSortState.query.filter_by(sort_date=self.day).one().back_pickup_mask >> 7, 4)

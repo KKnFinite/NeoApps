@@ -79,13 +79,13 @@ BALLMAT_DETAIL_DEFAULTS = {
     "spotter_mode": 1, "mode_version": 0, "pending_mode": None, "mode_request_version": 0,
     "right_first": 0, "right_second": 0, "right_open": 0,
 }
-DISCHARGE_DEFAULTS = {"back_pickup_mask": 0, "cut_discharge": False, "discharge_auto_fired": False,
+DISCHARGE_DEFAULTS = {"back_pickup_mask": NeoSektorSortState.DEFAULT_PICKUP_MASK, "cut_discharge": False, "discharge_auto_fired": False,
                       "stop_sign": False, "stop_sign_version": 0}
 # Bits 0–4 are retired per-bay values. Never interpret them as side controls.
 # The low seven bits belong to current and retired pickup controls. Advance
 # only on a real toggle so OFF -> ON -> OFF invalidates stale commands without
 # conflicting with independent pickup, count or STOP edits.
-FILL_WEST_SHIFT = 7
+FILL_WEST_SHIFT = NeoSektorSortState.FILL_WEST_SHIFT
 BACK_PICKUP_SIDE_BITS = {"east": 1 << 5, "west": 1 << 6}
 DEFAULT_BAY_PRIORITY_ORDER = ["Bay 5", "Bay 4", "Bay 3", "Bay 2", "Bay 1"]
 

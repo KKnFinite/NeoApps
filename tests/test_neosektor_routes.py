@@ -2050,7 +2050,7 @@ class NeoSektorRoutesTest(unittest.TestCase):
             json={"first_override": "auto", "second_override": "auto"},
         ).get_json()["state"]["routing"]
         self.assertEqual(restored["routes"]["first"]["override"], "auto")
-        self.assertEqual(restored["routes"]["first"]["target"], "East Ballmat Stay Right")
+        self.assertEqual(restored["routes"]["first"]["target"], "West Ballmat Stay Left")
         self.assertEqual(restored["routes"]["second"]["override"], "auto")
 
     def test_tunnel_override_auto_ack_persistence_and_refresh_are_equivalent(self):
