@@ -261,6 +261,8 @@ class NeoScorpionLiveRefreshTest(unittest.TestCase):
                 "current_operation": True,
                 "operation_id": operation.id,
                 "revision": 6,
+                "can_edit": True,
+                "fueler_on_break": False,
                 "tail_notes_revision": 0,
                 "tail_revision": "",
             },

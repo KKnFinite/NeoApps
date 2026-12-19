@@ -55,7 +55,32 @@ class AnalyticsTest(unittest.TestCase):
         self.assertTrue(row["undated"])
         self.assertEqual(row["loads"], [])
 
+    def test_late_block_in_is_counted_but_not_a_subsequent_return(self):
+        self.m.planned_datetime_utc = self.start + timedelta(hours=1)
+        inbound = self.arrival(self.op, None)
+        inbound.eta_datetime_utc = self.start + timedelta(hours=2)
+        inbound.arrival_status = "en_route"
+        db.session.commit()
+        self.assertIsNone(self.data()[0]["arrival"])
+        inbound.actual_block_in_datetime_utc = inbound.eta_datetime_utc
+        inbound.arrival_status = "arrived"
+        db.session.commit()
+        self.assertEqual(self.data()[0]["arrival"], 25*3600)
+        later = self.f._mission("UPS412", "N102UP", 30000, 300)
+        later.assigned_tail_number = self.m.assigned_tail_number
+        later.planned_datetime_utc = self.start + timedelta(hours=4)
+        db.session.commit()
+        first, second = self.data()
+        self.assertIsNone(first["arrival"])
+        self.assertEqual(second["arrival"], 25*3600)
+
+    def test_later_scheduled_return_cannot_supply_an_earlier_departure(self):
+        self.arrival(self.op, self.start + timedelta(hours=1))
+        db.session.commit()
+        self.assertIsNone(self.data()[0]["arrival"])
+
     def test_swap_excludes_other_tail_and_retired_departures(self):
+        self.m.planned_datetime_utc = self.start + timedelta(hours=3)
         self.arrival(self.op, self.start, "N101UP")
         self.arrival(self.op, self.start+timedelta(hours=1))
         self.f._mission("UPS412", "N102UP", 30000, 3).departure_status = "cancelled"

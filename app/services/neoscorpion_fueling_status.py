@@ -18,7 +18,7 @@ def status_secondary(stage, detail, warnings):
     for critical in ("Fuel direction discrepancy", "Dispatcher review requested"):
         if critical in warnings:
             return critical
-    if detail == "MISSION DATA MISSING":
+    if detail in {"MISSION DATA MISSING", "AWAITING ARRIVAL"}:
         return detail
     for critical in ("TIMING UNKNOWN", "FOB CHECK", "FOB LIKELY"):
         if critical in warnings:
@@ -150,6 +150,8 @@ def fueling_status(row, *, now=None, threshold=30):
         stage = "assigned"
         if missing:
             detail = "MISSION DATA MISSING"
+        elif not aircraft_arrival_ready(row):
+            detail = "AWAITING ARRIVAL"
     elif missing:
         stage, detail = "pending", "MISSION DATA MISSING"
     elif not aircraft_arrival_ready(row):
@@ -164,9 +166,9 @@ def fueling_status(row, *, now=None, threshold=30):
         # Availability does not make missing mission data disappear. Retain
         # movement separately for DETAILS/Fueler truck information, then show it
         # on the primary status only when no essential data is missing.
-        if missing or movement == "TRUCK STILL FUELING":
+        if missing or detail == "AWAITING ARRIVAL" or movement == "TRUCK STILL FUELING":
             warnings.append(movement_note)
-        if stage in {"assigned", "ready"} and not missing:
+        if stage in {"assigned", "ready"} and not missing and detail != "AWAITING ARRIVAL":
             detail = movement_note
     fob_check = bool(row.get("fob_likely") and fueler and not truck)
     if row.get("fob_likely") and stage not in {"fob-ready", "fob", "complete"}:

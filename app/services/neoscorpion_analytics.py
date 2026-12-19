@@ -12,7 +12,7 @@ from app.models import (
     SortTimelineSortSetting as Setting,
 )
 from app.services.gateway_matrix import gateway_timezone
-from app.services.neoermac_tail_presence import normalize_tail_number
+from app.services.neoermac_tail_presence import matches_departure_visit, normalize_tail_number
 from app.services.neoscorpion import _eligible_departure
 from app.services.neoscorpion_rolldown import _sent_truck_receipt, _truck_id
 
@@ -91,7 +91,8 @@ def _movement_index(gateway, operations, missions):
         Mission.id, Mission.sort_date_operation_id.label("op"), Mission.assigned_tail_number,
         Mission.mission_type, Mission.actual_block_in_datetime_utc.label("arrived"),
         Mission.actual_block_out_datetime_utc.label("left"), Mission.arrival_status,
-        Mission.planned_datetime_utc.label("slot"), Mission.departure_status,
+        Mission.planned_datetime_utc.label("slot"), Mission.eta_datetime_utc.label("estimated"),
+        Mission.departure_status,
     ).join(Operation, Operation.id == Mission.sort_date_operation_id).filter(
         Operation.gateway_id == gateway.id, Mission.gateway_code == gateway.code,
         Mission.sort_date.in_(days), Mission.assigned_tail_number.in_(tails),
@@ -106,6 +107,24 @@ def _movement_index(gateway, operations, missions):
 def _block_in(m, movements, now):
     """Pair the physical visit, rejecting ambiguous or interrupted carry-over."""
     end = min(now, m.actual_block_out_datetime_utc or now)
+    outbound = next((r for r in movements if r.id == m.id), None)
+    if not outbound:
+        return None, False
+    last_slot = max((r.slot or r.estimated for r in movements if r.op == m.op
+                     and r.mission_type == 'departure' and r.departure_status != 'cancelled'
+                     and (r.slot or r.estimated)), default=None)
+    separate_return = bool(outbound.slot and last_slot and any(
+        r.op == m.op and r.mission_type == 'arrival' and r.arrival_status != 'cancelled'
+        and r.slot and outbound.slot < r.slot <= last_slot for r in movements
+    ))
+    # Use the same visit boundaries as Dispatch. An ETA can disambiguate a
+    # future return but can never supply the actual arrival time.
+    movements = [r for r in movements if r.op != m.op or r.mission_type != 'arrival'
+                 or matches_departure_visit(
+                     scheduled_in=r.slot, inbound_at=r.arrived or r.estimated or r.slot,
+                     scheduled_out=outbound.slot, departure_at=outbound.estimated or outbound.slot,
+                     block_out=m.actual_block_out_datetime_utc, last_slot=last_slot,
+                     separate_return=separate_return)]
     arrivals = [r for r in movements if r.mission_type == 'arrival' and r.arrived and r.arrived <= end]
     local = [r for r in arrivals if r.op == m.op]
     # Multiple rotations require a real departure boundary, never a guessed ETA.

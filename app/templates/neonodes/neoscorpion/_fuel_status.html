@@ -5,7 +5,7 @@
 </form>
 {%- endmacro %}
 {% macro fuel_status(row, dispatcher=false, can_ack=false) -%}
-{% set critical_secondary = ['Fuel direction discrepancy', 'Dispatcher review requested', 'FOB CHECK', 'FOB LIKELY'] %}
+{% set critical_secondary = ['Fuel direction discrepancy', 'Dispatcher review requested', 'AWAITING ARRIVAL', 'FOB CHECK', 'FOB LIKELY'] %}
 <div class="neoscorpion-fuel-status" data-fuel-status="{{ row.dispatch_status_key }}" data-fuel-status-etd="{{ row.fuel_status_etd_utc }}" data-fuel-status-threshold="{{ row.fuel_status_threshold }}" data-fuel-status-finish="{{ row.fuel_status_predicted_finish_utc }}" data-fuel-status-color="{{ row.fuel_status_color }}">
     {% if row.cycle_type != 'fuel' %}<small class="neoscorpion-fuel-status-operation">{{ row.cycle_type_label }}</small>{% endif %}
     <strong class="neoscorpion-fuel-status-chip" data-fueler-status-chip{% if row.mission_data_missing and row.dispatch_status_key not in ['complete','fob'] %} title="Missing: {{ row.mission_data_missing|join(', ') }}"{% endif %}>{{ row.dispatch_status_label }}</strong>

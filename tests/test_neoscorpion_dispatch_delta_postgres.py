@@ -162,6 +162,49 @@ class DispatchDeltaPostgresTest(cases.DispatchDeltaTest):
         self.assertEqual(row["dispatch_status_key"], "pending")
         self.assertIn("Tail", row["mission_data_missing"])
 
+    def test_delayed_inbound_crosses_departure_and_remains_pending_until_block_in(self):
+        # Both overnight patterns. One aircraft subsequently had an actual
+        # Block-Out and the other never acquired a saved Block-Out.
+        pairs = []
+        for i, (turn, late, actual) in enumerate(((81, 35, 32), (110, 11, 4))):
+            dep, _, _ = self._departure_with_parking_and_fuel(
+                f"UPS{150+i}", f"N{480+i}UP", 314 + i*4, f"0{7+i}")
+            arrival = SortDateMission(
+                sort_date_operation_id=dep.sort_date_operation_id, sort_date=dep.sort_date,
+                gateway_code=dep.gateway_code, sort_name=dep.sort_name, mission_type="arrival",
+                mission_source="master", flight_number=f"UPS{250+i}", origin="SDF",
+                destination=dep.gateway_code, timezone=dep.timezone,
+                assigned_tail_number=dep.assigned_tail_number, arrival_status="en_route",
+                planned_datetime_utc=dep.planned_datetime_utc - timedelta(minutes=turn),
+                eta_datetime_utc=dep.planned_datetime_utc + timedelta(minutes=late))
+            db.session.add(arrival)
+            pairs.append((dep, arrival, actual))
+        db.session.commit()
+        rows = self._dispatch_rows()
+        operation = self.case.operation
+        revision = fuel.fuel_dispatch_mission_revision(operation.id)
+        for dep, inbound, _ in pairs:
+            row = rows[dep.id]
+            self.assertEqual(row["arrival_mission"].id, inbound.id)
+            self.assertEqual(row["tail_presence_state"], "not_arrived")
+            self.assertFalse(row["ready_to_assign"])
+            self.assertEqual(row["fuel_status_secondary"], "AWAITING ARRIVAL")
+        for dep, inbound, actual in pairs:
+            inbound.actual_block_in_datetime_utc = dep.planned_datetime_utc + timedelta(minutes=actual)
+            inbound.arrival_status = "arrived"
+        db.session.commit()
+        self.assertNotEqual(revision, fuel.fuel_dispatch_mission_revision(operation.id))
+        rows = self._dispatch_rows()
+        for dep, inbound, _ in pairs:
+            self.assertEqual(rows[dep.id]["tail_presence_state"], "arrived")
+            self.assertTrue(rows[dep.id]["ready_to_assign"])
+        revision = fuel.fuel_dispatch_mission_revision(operation.id)
+        dep = pairs[1][0]
+        dep.actual_block_out_datetime_utc = dep.planned_datetime_utc + timedelta(minutes=64)
+        db.session.commit()
+        self.assertNotEqual(revision, fuel.fuel_dispatch_mission_revision(operation.id))
+        self.assertEqual(self._dispatch_rows()[dep.id]["arrival_mission"].id, pairs[1][1].id)
+
     def test_return_applies_only_to_its_later_departure_and_tail(self):
         first, _, _ = self._departure_with_parking_and_fuel("UPS128", "N498UP", 120, "09")
         second, _, _ = self._departure_with_parking_and_fuel("UPS129", "N499UP", 240, "10")
@@ -184,6 +227,12 @@ class DispatchDeltaPostgresTest(cases.DispatchDeltaTest):
         self.assertEqual(rows[second.id]["dispatch_status_key"], "pending")
         self.assertEqual(rows[second.id]["dispatch_status_detail"], "AWAITING ARRIVAL")
         self.assertEqual(rows[second.id]["arrival_mission"].id, arrival.id)
+
+        # A personal projection without the second outbound must agree.
+        from app.services.neoermac_tail_presence import arrival_presence_by_tail, departure_tail_presence
+        evidence = arrival_presence_by_tail(self.case.operation, arrivals=[arrival])
+        self.assertEqual(departure_tail_presence(first, evidence)["state"], "assumed_here")
+        self.assertEqual(departure_tail_presence(second, evidence)["state"], "not_arrived")
 
         arrival.arrival_status = "on_ground"
         db.session.commit()
