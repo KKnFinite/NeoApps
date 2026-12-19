@@ -70,6 +70,7 @@ class StatusBrowserTest(unittest.TestCase):
                 sort_name="night", mission_type="arrival", mission_source="manual", flight_number="UPS130",
                 origin="ONT", destination=gateway.code, timezone=zone.key, assigned_tail_number="N499UP",
                 planned_datetime_utc=now + timedelta(hours=7), arrival_status="scheduled",
+                eta_datetime_utc=now + timedelta(hours=8, minutes=35),
             )
             db.session.add(arrival)
             db.session.flush()

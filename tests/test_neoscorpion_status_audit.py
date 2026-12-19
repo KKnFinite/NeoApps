@@ -53,6 +53,17 @@ class StatusRulesTest(unittest.TestCase):
         r=self.row();r.update(inbound_fuel_lbs=None,estimated_fuel_gallons=0)
         self.assertEqual(fueling_status(r)['dispatch_status_key'],'pending')
 
+    def test_waiting_for_aircraft_is_not_masked_by_estimated_fob_or_advance_assignment(self):
+        row = self.row()
+        row.update(arrival_status="En Route", tail_presence_state="not_arrived", fob_likely=True)
+        for truck in (None, 2):
+            row["assignment"].assigned_fueler_user_id = 1
+            row["assignment"].assigned_truck_id = truck
+            status = fueling_status(row)
+            self.assertEqual(status["dispatch_status_key"], "assigned" if truck else "pending")
+            self.assertEqual(status["fuel_status_secondary"], "AWAITING ARRIVAL")
+            self.assertFalse(fuel._ready_to_assign(row))
+
     def test_advance_assignment_is_not_data_readiness_or_physical_on(self):
         r=self.row();r.update(inbound_fuel_lbs=None,required_fuel_lbs=None,parking_valid=False)
         r['assignment'].assigned_fueler_user_id=1;r['assignment'].assigned_truck_id=2

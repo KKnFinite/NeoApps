@@ -79,7 +79,7 @@ def view_outbound_context(
     parking_by_tail = _parking_assignments_by_tail(operation)
     flights = board_missions(operation, include_arrivals=True)
     arrivals_by_tail = arrival_presence_by_tail(
-        operation, arrivals=[m for m in flights if m.mission_type == "arrival"],
+        operation, arrivals=[m for m in flights if m.mission_type == "arrival"], departures=flights,
     )
     missions = [m for m in flights if m.mission_type == "departure"]
     departures = [m for m in missions if not m.master_retirement]

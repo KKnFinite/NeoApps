@@ -416,12 +416,12 @@ def fuel_dispatch_mission_revision(operation_id):
         return ""
     mission = SortDateMission
     evidence = db.session.execute(db.select(
-        *_fuel_arrival_columns(), mission.mission_type, mission.tail_updated_at,
+        *_fuel_arrival_columns(), mission.mission_type, mission.tail_updated_at, mission.actual_block_out_datetime_utc,
     ).filter(
         mission.sort_date_operation_id == operation_id,
         db.or_(
             _fuel_arrival_filter(),
-            db.and_(_eligible_departure(), mission.tail_updated_at.isnot(None)),
+            db.and_(_eligible_departure(), db.or_(mission.tail_updated_at.isnot(None), mission.assigned_tail_number.isnot(None))),
         ),
     )).all()
     return _dispatch_presence_revision(
@@ -431,6 +431,7 @@ def fuel_dispatch_mission_revision(operation_id):
 
 
 def _dispatch_presence_revision(departures, arrivals):
+    departures = list(departures)
     latest_tail_change = max(
         (row.tail_updated_at for row in departures if row.tail_updated_at is not None),
         default=None,
@@ -443,7 +444,10 @@ def _dispatch_presence_revision(departures, arrivals):
     ]
     if not inbound_evidence:
         return tail_revision
-    digest = hashlib.sha256(json.dumps(inbound_evidence, default=str).encode()).hexdigest()
+    # The outbound side of the visit can move independently of the ETA.
+    outbound = [(m.id, m.assigned_tail_number, m.planned_datetime_utc, m.eta_datetime_utc,
+                 m.actual_block_out_datetime_utc) for m in departures if m.assigned_tail_number]
+    digest = hashlib.sha256(json.dumps([inbound_evidence, sorted(outbound)], default=str).encode()).hexdigest()
     return f"{tail_revision}/{digest}"
 
 
@@ -838,6 +842,7 @@ def _manual_fuel_dispatch_context(gateway, *, include_asset_choices=False, compa
         operation,
         missions,
         departure_ranks=departure_occurrences(missions, operation),
+        visit_departures=missions,
         arrival_missions=arrival_missions,
         parking_by_tail=parking,
         start_evidence=start_evidence,
@@ -1020,6 +1025,7 @@ def hanzo_context(gateway):
         operation,
         missions,
         departure_ranks=departure_occurrences(missions, operation),
+        visit_departures=missions,
         start_evidence=start_evidence,
         status_settings=settings,
         fuel_density_lbs_per_gallon=(settings.fuel_density_lbs_per_gallon if settings else DEFAULT_FUEL_DENSITY_LBS_PER_GALLON),
@@ -6730,6 +6736,7 @@ def _fuel_rows(
     projection_sources=(),
     departure_ranks=None,
     arrival_missions=None,
+    visit_departures=None,
     tail_swap_sources=None,
     include_tail_notes=True,
 ):
@@ -6754,7 +6761,7 @@ def _fuel_rows(
     if arrival_missions is None:
         arrival_missions = _fuel_arrival_missions(operation)
     arrivals_by_id = {arrival.id: arrival for arrival in arrival_missions}
-    arrival_presence = arrival_presence_by_tail(operation, arrivals=arrival_missions)
+    arrival_presence = arrival_presence_by_tail(operation, arrivals=arrival_missions, departures=visit_departures)
     if fuel_trucks is None:
         fuel_trucks = _fuel_trucks(operation.gateway or _gateway_stub(operation))
     trucks = {truck.id: truck for truck in fuel_trucks}

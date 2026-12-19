@@ -339,6 +339,7 @@ class DoorViewOperationalStateBundle:
             self._arrivals_by_tail = arrival_presence_by_tail(
                 self.operation,
                 arrivals=self.arrival_missions,
+                departures=self.missions,
                 google_links=google_links,
             )
         return self._arrivals_by_tail

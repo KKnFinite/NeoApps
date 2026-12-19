@@ -326,6 +326,30 @@ class NeoErmacTailPresenceTest(unittest.TestCase):
         self.assertEqual(old_assignment.position_code, "A01")
         self.assertEqual(new_assignment.position_code, "B02")
 
+    def test_late_inbound_preserves_matching_visit_and_does_not_steal_return(self):
+        dep = self._departure(tail="N123UP")
+        inbound = self._arrival(tail="N123UP")
+        inbound.eta_datetime_utc = datetime(2026, 8, 12, 8, 30)
+        self._parking("N123UP", "A01")
+        db.session.commit()
+        self.assertEqual(self._door_card()["status"], "TAIL NOT ARRIVED")
+        self.assertEqual(self._outbound_row()["status"], "TAIL NOT ARRIVED")
+        later = self._departure(tail="N123UP", flight_number="UPS103")
+        later.planned_datetime_utc = datetime(2026, 8, 12, 13)
+        returning = self._arrival(tail="N123UP", flight_number="UPS102")
+        returning.planned_datetime_utc = datetime(2026, 8, 12, 12)
+        dep.eta_datetime_utc = datetime(2026, 8, 12, 12, 30)
+        db.session.commit()
+        evidence = arrival_presence_by_tail(self.operation)
+        self.assertEqual(departure_tail_presence(dep, evidence)["arrival_mission_id"], inbound.id)
+        self.assertEqual(departure_tail_presence(later, evidence)["arrival_mission_id"], returning.id)
+        dep.eta_datetime_utc = None
+        inbound.actual_block_in_datetime_utc = inbound.eta_datetime_utc
+        db.session.commit()
+        evidence = arrival_presence_by_tail(self.operation)
+        self.assertEqual(departure_tail_presence(dep, evidence)["state"], TAIL_PRESENCE_ARRIVED)
+        self.assertEqual(departure_tail_presence(later, evidence)["state"], TAIL_PRESENCE_NOT_ARRIVED)
+
     def test_repeated_tail_uses_return_before_the_matching_later_departure(self):
         first_departure = self._departure(tail="N123UP")
         first_departure.flight_number = "UPS101"

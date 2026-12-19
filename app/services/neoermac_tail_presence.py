@@ -2,6 +2,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 import re
 
+from app.extensions import db
 from app.models import SortDateGoogleMissionLink, SortDateMission
 
 
@@ -29,6 +30,7 @@ def arrival_presence_by_tail(
     now=None,
     *,
     arrivals=None,
+    departures=None,
     google_links=None,
 ):
     """Build current-operation arrival presence without caching tail assignments."""
@@ -41,10 +43,7 @@ def arrival_presence_by_tail(
             sort_date_operation_id=operation.id,
             mission_type="arrival",
         ).all()
-    links_by_tail = _google_arrival_links_by_tail(
-        operation,
-        google_links=google_links,
-    )
+    links_by_tail, last_slots = _visit_context(operation, google_links, departures)
     presence = {}
     arrivals = list(arrivals)
     tail_counts = Counter(normalize_tail_number(row.assigned_tail_number) for row in arrivals)
@@ -65,6 +64,7 @@ def arrival_presence_by_tail(
         state = presence.setdefault(
             tail,
             {
+                "last_departure_slot": last_slots.get(tail),
                 "has_matching_arrival": True,
                 "has_actual_block_in": False,
                 "has_google_here": False,
@@ -81,7 +81,7 @@ def arrival_presence_by_tail(
             {
                 **arrival_evidence,
                 "chronology_at": _mission_chronology_at(arrival, arrival=True),
-                "scheduled_at": arrival.planned_datetime_utc,
+                "scheduled_at": _utc_naive(arrival.planned_datetime_utc),
                 "cancelled": arrival.arrival_status == "cancelled",
                 "mission_id": arrival.id,
             }
@@ -172,13 +172,32 @@ def _arrival_presence_evidence(arrival, tail, google_links, now_utc):
     }
 
 
-def _arrival_evidence_before_departure(mission, arrival):
-    """Choose the latest same-tail arrival that occurred before this departure.
+def matches_departure_visit(*, scheduled_in, inbound_at, scheduled_out, departure_at,
+                            block_out, last_slot, separate_return=False):
+    """Timetable pairs a delayed visit. Actual departure closes it irrevocably.
 
-    A tail can operate departure → return → departure within one sort.  The
-    arrival summary therefore retains event chronology instead of allowing a
-    later return to make an earlier departure look present.
+    On repeated tails an inbound crossing an earlier departure can be the
+    intervening return. Retain that boundary even if its original STA was early.
+    A slipping ETD must likewise not pull a later return into an earlier visit.
     """
+    if inbound_at is None:
+        return True
+    if block_out is not None:
+        return inbound_at <= block_out
+    slot = scheduled_out or departure_at
+    if slot is None:
+        return True
+    if scheduled_in and scheduled_in > slot and (inbound_at > slot or separate_return):
+        return False
+    if last_slot and last_slot > slot and inbound_at > slot and not separate_return:
+        return False
+    if departure_at is None or inbound_at <= departure_at:
+        return True
+    return scheduled_in is not None and scheduled_in <= slot
+
+
+def _arrival_evidence_before_departure(mission, arrival):
+    """Resolve the visit before ranking physical and replacement evidence."""
     if arrival is None:
         return None
     events = tuple(arrival.get("arrival_events") or ())
@@ -186,12 +205,21 @@ def _arrival_evidence_before_departure(mission, arrival):
         return arrival
 
     departure_at = _mission_chronology_at(mission, arrival=False)
+    scheduled_out = _utc_naive(getattr(mission, "planned_datetime_utc", None))
+    block_out = _utc_naive(getattr(mission, "actual_block_out_datetime_utc", None))
+    last_slot = arrival.get("last_departure_slot")
+    # A distinct scheduled return between two outbounds leaves the earlier
+    # inbound paired with its original departure, even when it runs late.
+    separate_return = bool(scheduled_out and last_slot and any(
+        not event.get("cancelled") and event.get("scheduled_at")
+        and scheduled_out < event["scheduled_at"] <= last_slot for event in events
+    ))
     candidates = [
-        event
-        for event in events
-        if departure_at is None
-        or event.get("chronology_at") is None
-        or event["chronology_at"] <= departure_at
+        event for event in events if matches_departure_visit(
+            scheduled_in=event.get("scheduled_at"), inbound_at=event.get("chronology_at"),
+            scheduled_out=scheduled_out, departure_at=departure_at, block_out=block_out,
+            last_slot=last_slot, separate_return=separate_return,
+        )
     ]
     if not candidates:
         return None
@@ -239,15 +267,40 @@ def _mission_chronology_at(mission, *, arrival):
     return None
 
 
-def _google_arrival_links_by_tail(operation, *, google_links=None):
-    links = google_links
+def _visit_context(operation, links, departures):
+    """Reuse board rows. Scoped views need the same boundaries as full boards."""
+    last_slots = {}
+    if departures is not None:
+        for row in departures:
+            if (row.mission_type != "departure" or row.departure_status == "cancelled"
+                    or row.master_retirement):
+                continue
+            tail = normalize_tail_number(row.assigned_tail_number)
+            slot = _utc_naive(row.planned_datetime_utc or row.eta_datetime_utc)
+            if tail and slot:
+                last_slots[tail] = max(slot, last_slots.get(tail, slot))
     if links is None:
-        links = SortDateGoogleMissionLink.query.filter_by(
-            sort_date_operation_id=operation.id,
-            mission_type="arrival",
-        ).all()
+        link = SortDateGoogleMissionLink
+        query = db.select(link.sort_date_mission_id, link.last_tail_number, link.last_status_raw,
+                          db.cast(db.null(), db.DateTime).label("last_slot")).where(
+            link.sort_date_operation_id == operation.id, link.mission_type == "arrival")
+        if departures is None:
+            # Fueler and planner lists may omit the later departure. Include only
+            # repeated-tail boundaries in the existing HERE evidence round trip.
+            m = SortDateMission
+            query = query.union_all(db.select(
+                db.null(), m.assigned_tail_number, db.null(),
+                db.func.max(db.func.coalesce(m.planned_datetime_utc, m.eta_datetime_utc)),
+            ).where(m.sort_date_operation_id == operation.id, m.mission_type == "departure",
+                    m.assigned_tail_number.isnot(None), m.master_retirement.is_(None),
+                    m.departure_status.is_distinct_from("cancelled"))
+                .group_by(m.assigned_tail_number).having(db.func.count() > 1))
+        links = db.session.execute(query)
     by_tail = {}
     for link in links:
+        if getattr(link, "last_slot", None) is not None:
+            last_slots[normalize_tail_number(link.last_tail_number)] = _utc_naive(link.last_slot)
+            continue
         # Current-operation tail identity is the Motherbrain authority. Import
         # reconciliation can replace an arrival row while retaining its HERE
         # evidence on the prior link row, so an exact mission-id match is too
@@ -255,7 +308,7 @@ def _google_arrival_links_by_tail(operation, *, google_links=None):
         tail = normalize_tail_number(link.last_tail_number)
         if tail:
             by_tail.setdefault(tail, []).append(link)
-    return by_tail
+    return by_tail, last_slots
 
 
 def _link_confirms_google_here(link, arrival, tail):
