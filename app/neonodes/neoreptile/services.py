@@ -44,6 +44,7 @@ from app.services.neorain_load_planner_contacts import (
     effective_load_planner_assignment,
     planner_contacts_by_mission,
 )
+from app.services.neostaffing import _normalize_staffing_sort_name
 from app.services.sort_date_operations import apply_window_minutes, mission_display_timing_data
 from app.services.staffing_identity import linked_person
 
@@ -68,19 +69,21 @@ def sections(model, arrival):
     return parts
 
 
-def people():
-    units = {u.id: u for u in StaffingUnit.query.filter_by(active=True)}
-
-    def eligible(unit):
-        seen = set()
-        while unit and unit.id not in seen:
-            if unit.name.strip().casefold() in ("ramp", "unload", "load"):
-                return True
-            seen.add(unit.id)
-            unit = units.get(unit.parent_id)
-        return False
-
-    areas = [u.id for u in units.values() if u.unit_type == "work_area" and eligible(u)]
+def people(sort_name=None):
+    """Use active Staffing paths, scoped to the current Sort when one is open."""
+    units = db.session.execute(select(
+        StaffingUnit.id, StaffingUnit.parent_id, StaffingUnit.unit_type, StaffingUnit.name
+    ).where(StaffingUnit.active.is_(True))).all()
+    target = _normalize_staffing_sort_name(sort_name)
+    sorts = {u.id for u in units if u.unit_type == "sort"
+             and (not target or _normalize_staffing_sort_name(u.name) == target)}
+    ramps = {u.id for u in units if u.unit_type == "operation" and u.parent_id in sorts
+             and u.name.strip().casefold() == "ramp"}
+    departments = {u.id for u in units if u.unit_type == "department" and u.parent_id in ramps
+                   and u.name.strip().casefold() == "unload/load"}
+    areas = [u.id for u in units if u.unit_type == "work_area" and u.parent_id in departments]
+    if not areas:
+        return []
     # Management placements use leadership rows. Membership keeps supervisors
     # unique even when several work areas or both assignment sources match.
     assigned = select(StaffingWorkAssignment.person_id).where(
@@ -115,6 +118,7 @@ def stamp(value):
 class Board:
     def __init__(self, gateway, op, user, editor, *, lock=False, page="sim"):
         self.gateway, self.op, self.user, self.editor = gateway, op, user, editor
+        self.page = page
         self.masters = {}
         self.scope = "sort:" + str(op.id if op else 0)
         self.pref = "user:" + str(user.id)
@@ -139,7 +143,7 @@ class Board:
         if settings or (personal and self.me not in self.links):
             return
         if not personal:
-            self.add_people(people())
+            self.add_people(people(op.sort_name if op else None))
             self.crew.update(self.local.get("temps", {}))
         if not op:
             return
@@ -335,7 +339,9 @@ class Board:
                 continue
             if slot.crew and slot.crew.gateway_id == self.gateway.id:
                 key = self.reverse.get(slot.crew_id, "c" + str(slot.crew_id))
-                self.crew.setdefault(key, dict(first=slot.crew.name, last="", active=False))
+                # Keep existing slot labels without adding former supervisors back to Crew Builder.
+                if self.page != "crews":
+                    self.crew.setdefault(key, dict(first=slot.crew.name, last="", active=False))
                 slots[slot.aircraft_section] = key
             elif not slot.required:
                 slots[slot.aircraft_section] = "VOID"

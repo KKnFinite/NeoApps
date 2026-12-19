@@ -6,6 +6,7 @@ from app.extensions import db
 from app.models import (
     SortDateOperation,
     SortDateMission,
+    StaffingLeadershipAssignment,
     StaffingPerson,
     StaffingUnit,
     StaffingWorkAssignment,
@@ -25,7 +26,10 @@ def seed(g, user, count=8, flights=6):
         sort_date=day,
         second_wave_window_minutes=15,
     )
-    area = StaffingUnit(name="Ramp", unit_type="work_area")
+    night = StaffingUnit(name="Night", unit_type="sort")
+    ramp = StaffingUnit(name="Ramp", unit_type="operation", parent=night)
+    dept = StaffingUnit(name="Unload/Load", unit_type="department", parent=ramp)
+    area = StaffingUnit(name="Team A", unit_type="work_area", parent=dept)
     db.session.add_all([op, area])
     db.session.flush()
     for i in range(count):
@@ -161,12 +165,12 @@ class RampTests(unittest.TestCase):
         from app.services import neostaffing as staffing
         from app.neonodes.neoreptile.services import people
 
-        ramp = StaffingUnit(name="Ramp", unit_type="operation")
-        dept = StaffingUnit(name="Unload/Load", unit_type="department", parent=ramp)
-        area = StaffingUnit(name="Team A", unit_type="work_area", parent=dept)
-        hub = StaffingUnit(name="Hub", unit_type="operation")
-        other = StaffingUnit(name="Other", unit_type="work_area", parent=hub)
-        db.session.add_all([area, other])
+        area = StaffingUnit.query.filter_by(unit_type="work_area").one()
+        dept, ramp = area.parent, area.parent.parent
+        hub = StaffingUnit(name="Hub", unit_type="operation", parent=ramp.parent)
+        unload = StaffingUnit(name="Unload", unit_type="department", parent=hub)
+        other = StaffingUnit(name="Other", unit_type="work_area", parent=unload)
+        db.session.add(other)
         db.session.flush()
         person = staffing.create_person(dict(employee_id="CREW-NEW", first_name="New",
             last_name="Supervisor", classification="part_time_supervisor"))
@@ -179,7 +183,9 @@ class RampTests(unittest.TestCase):
         self.edit("slot", key, section="topside")
         self.assertEqual(self.row(2)["slots"]["topside"], key)
         for obj, field, value in ((assignment, "active", False), (assignment, "unit_id", other.id),
-                                  (area, "active", False), (person, "active", False),
+                                  (area, "active", False), (dept, "active", False),
+                                  (ramp, "active", False), (ramp.parent, "active", False),
+                                  (person, "active", False),
                                   (person, "employee_status", "disability"),
                                   (person, "classification", "full_time_supervisor")):
             with self.subTest(field=field):
@@ -189,6 +195,46 @@ class RampTests(unittest.TestCase):
                 self.assertNotIn(person, people())
                 setattr(obj, field, original)
         db.session.rollback()
+
+    def test_only_unload_load_supervisors_and_temps_can_be_selected(self):
+        area = StaffingUnit.query.filter_by(unit_type="work_area").one()
+        ramp = area.parent.parent
+        self.edit("slot", "p2", section="topside")
+        self.edit("add", ["Manual", "Temp"], page="crews")
+        assignments = {a.person_id: a for a in StaffingWorkAssignment.query.all()}
+        day = StaffingUnit(name="Day", unit_type="sort")
+        day_ramp = StaffingUnit(name="Ramp", unit_type="operation", parent=day)
+        hub = StaffingUnit(name="Hub", unit_type="operation", parent=ramp.parent)
+        for pid, operation, name in (
+            (2, ramp, "Shift"), (3, ramp, "Aviation Services"), (4, ramp, "Load Planning"),
+            (5, hub, "Unload"), (6, day_ramp, "Unload/Load"), (7, hub, "Unload/Load"),
+        ):
+            department = StaffingUnit(name=name, unit_type="department", parent=operation)
+            # A matching name on the work area itself must never qualify it.
+            other = StaffingUnit(name="Load", unit_type="work_area", parent=department)
+            assignments[pid].work_area = other
+        # Dual assignment across departments. Only the active leadership row qualifies.
+        db.session.add(StaffingLeadershipAssignment(
+            person_id=3, unit=area, leadership_level="work_area"))
+        db.session.add(StaffingLeadershipAssignment(
+            person_id=2, unit=area, leadership_level="work_area", active=False))
+        db.session.commit()
+
+        crew = self.get("crews")["data"]["crew"]
+        temp, = (k for k, v in crew.items() if v.get("temporary"))
+        self.assertEqual(set(crew), {"p1", "p3", "p8", temp})
+        choices = self.get()["data"]["crew"]
+        self.assertEqual({k for k, v in choices.items() if v["active"]}, set(crew))
+        self.assertEqual(self.row(2)["slots"]["topside"], "p2")
+        self.assertFalse(choices["p2"]["active"])
+        self.edit("active", True, page="crews", key="p2", status=400)
+        for key in ("p2", "p4", "p5", "p6", "p7"):
+            self.edit("slot", key, 1, "topside", status=400)
+        self.edit("slot", "p3", 1, "topside")
+        self.edit("slot", temp, 4, "front_p")
+        self.assertEqual(self.row(1)["slots"]["topside"], "p3")
+        self.assertEqual(self.row(4)["slots"]["front_p"], temp)
+        self.assertEqual(self.row(2)["slots"]["topside"], "p2")
 
     def test_immediate_belly_pair_is_atomic_and_versioned(self):
         url = "/neoreptile/state/sim"
