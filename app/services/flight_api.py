@@ -33,6 +33,7 @@ from app.services.gateway_matrix import (
 )
 from app.services.flight_rules import resolve_aircraft_type_for_tail_state
 from app.services.sort_date_operations import (
+    CrewSectionConflict, protected_crew_section,
     create_default_crew_assignments_for_mission,
     ensure_tail_state_for_mission,
     sync_crew_sections_for_aircraft,
@@ -369,7 +370,7 @@ def run_flight_api_import(gateway, operation=None, client=None, now=None):
         operation,
         attempted_at,
         success=True,
-        summary="Flight API provider poll completed.",
+        summary=result.get("message") or "Flight API provider poll completed.",
         settings=settings,
     )
     db.session.flush()
@@ -495,6 +496,7 @@ def process_api_flights_for_operation(
     replaced_review_count = replace_active_review_queue_for_operation(operation) if apply else 0
     ups_departure_candidates = []
     ups_last_poll_rows = []
+    crew_conflicts = {}
 
     for api_flight in api_flights:
         mission_type = _mission_type(api_flight)
@@ -546,7 +548,24 @@ def process_api_flights_for_operation(
                 )
                 _annotate_departure_time_diagnostics(normalized, mission)
             if apply:
-                apply_api_data_to_mission(mission, normalized, settings, now=now_utc, operation=operation)
+                if mission.id in crew_conflicts:
+                    continue
+                # A matching provider row is not a new-flight review item.
+                # Protect all its writes, including tail state, when a crew
+                # section could be lost. The crew collection is eager-loaded.
+                if (normalized["tail_number"] and
+                        any(protected_crew_section(slot) for slot in mission.crew_assignments)):
+                    try:
+                        with db.session.begin_nested():
+                            apply_api_data_to_mission(mission, normalized, settings, now=now_utc, operation=operation)
+                    except CrewSectionConflict as error:
+                        crew_conflicts[mission.id] = mission.flight_number
+                        ups_last_poll_rows.append(flight_api_last_poll_snapshot_row(
+                            normalized, gateway, operation, settings, mission=mission,
+                            context_reason=f"skipped: {error}"))
+                        continue
+                else:
+                    apply_api_data_to_mission(mission, normalized, settings, now=now_utc, operation=operation)
             matched.append(
                 {
                     "mission": mission,
@@ -664,6 +683,8 @@ def process_api_flights_for_operation(
         "attempted": False,
         "operation": operation,
         "matched": matched,
+        **({"message": "Crew conflict. Skipped " + ", ".join(crew_conflicts.values())
+            + ". Review Crew Planning."} if crew_conflicts else {}),
         "review_items": review_items,
         "ignored_count": ignored_count,
         "suppressed_review_count": suppressed_review_count,

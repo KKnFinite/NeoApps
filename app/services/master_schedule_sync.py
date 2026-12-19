@@ -33,10 +33,20 @@ def lock_master_editor(gateway, *, for_board=False):
 
 
 def master_template(master):
-    fields = ("sort_name", "mission_type", "flight_number", "origin", "destination", "wave",
+    fields = ("sort_name", "mission_type", "flight_number", "origin", "destination", "wave", "aircraft_type",
               "timezone", "planned_time_local", "pure_pull_time_local", "mix_pull_time_local")
     values = {field: getattr(master, field) for field in fields}
     return {key: value.isoformat() if isinstance(value, time) else value for key, value in values.items()}
+
+
+def _sync_planned_crew(mission, master):
+    if mission.assigned_tail_number:
+        return
+    from app.services.sort_date_operations import CrewSectionConflict, sync_crew_sections_for_aircraft
+    try:
+        sync_crew_sections_for_aircraft(mission, master.aircraft_type)
+    except CrewSectionConflict as error:
+        raise MasterScheduleConflict(f"{mission.flight_number}: {error}") from error
 
 
 def _check_value(mission, field, previous, desired, source=None):
@@ -118,6 +128,8 @@ def update_linked_template(mission, master, previous, operation, *, explicit_ren
     if any(previous[field] != desired[field] for field in ("pure_pull_time_local", "mix_pull_time_local")):
         if mission.pull_time_source in (None, "master", "unknown"):
             mission.pull_time_source = "master" if mission.pure_pull_time_local or mission.mix_pull_time_local else None
+    if "aircraft_type" in previous and previous["aircraft_type"] != master.aircraft_type:
+        _sync_planned_crew(mission, master)
     mission.master_template = desired
     return True
 
@@ -166,6 +178,8 @@ def _link_new_master(candidate, operation, master):
             f"{candidate.destination} in this Sort. Check the direction and route in Planning."
         )
 
+    if master.aircraft_type:
+        _sync_planned_crew(candidate, master)
     candidate.master_flight_schedule_id = master.id
     candidate.master_template = master_template(master)
     if candidate.wave is None:
@@ -216,7 +230,10 @@ def _reconcile_operation(master, previous, operation, *, linked=None):
             mission.master_retirement = None
         elif status == "cancelled":
             return False  # Only the original cancellation authority can restore this mission.
-        updated = update_linked_template(mission, master, mission.master_template or previous, operation,
+        prior = mission.master_template or previous
+        if prior and "aircraft_type" not in prior and previous and "aircraft_type" in previous:
+            prior = {**prior, "aircraft_type": previous["aircraft_type"]}
+        updated = update_linked_template(mission, master, prior, operation,
             explicit_renumber=bool(previous and not restoring and flight_identity(previous["flight_number"]) == flight_identity(mission.flight_number)
                                    and flight_identity(master.flight_number) != flight_identity(mission.flight_number)))
         if not mission.master_template:
