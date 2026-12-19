@@ -53,8 +53,8 @@ initialization API and template-text checks that target the full Dispatch
 template rather than its existing extracted panel. Relevant fuel-data/status
 and cancellation tests pass; the failed baseline checks remain documented.
 
-Release uses the configured `python scripts/bootstrap_database.py` pre-deploy
-bootstrap and Render AutoDeploy only. No artificial production fuel mutation
+Follow the [protected migration and Render verification procedure](deployment/render.md).
+No artificial production fuel mutation
 is part of verification.
 
 TRUCK ON and TRUCK OFF are physical milestones. OFF does not require final
