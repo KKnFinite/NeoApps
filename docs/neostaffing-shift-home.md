@@ -9,12 +9,7 @@ their scoped assignments.
 
 ## Deployment
 
-Run the existing Render pre-deploy command before new workers receive traffic:
-
-```sh
-python scripts/bootstrap_database.py
-```
-
+Follow the [protected migration and Render verification procedure](deployment/render.md).
 The explicit schema sync adds `staffing_people.shift_flow_version`, removes
 the old person-only assignment uniqueness constraint, and makes the optional
 flow Final Door nullable. Existing assignment IDs/values are retained.

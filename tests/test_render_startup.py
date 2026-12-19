@@ -200,12 +200,24 @@ class RenderStartupTest(unittest.TestCase):
         reset_connections.assert_not_called()
         sleep.assert_not_called()
 
-    def test_render_documentation_uses_separate_deploy_bootstrap_and_gunicorn_start(self):
+    def test_render_documentation_separates_protected_migration_and_read_only_verification(self):
         deployment_doc = Path("docs/deployment/render.md").read_text()
         procfile = Path("Procfile").read_text()
 
         self.assertIn("pip install -r requirements.txt", deployment_doc)
-        self.assertIn("python scripts/bootstrap_database.py", deployment_doc)
+        migrate = deployment_doc.index("python scripts/database_release.py migrate")
+        verify = deployment_doc.index("python scripts/database_release.py verify")
+        self.assertLess(migrate, verify)
+        self.assertLess(verify, deployment_doc.index("gunicorn run:app"))
+        self.assertNotIn("python scripts/bootstrap_database.py", deployment_doc)
+        for requirement in ("RENDER_GIT_COMMIT", "FOR SHARE NOWAIT", "off-Sort",
+                            "Uncertain release state", "git revert -m 1", "/healthz"):
+            self.assertIn(requirement, deployment_doc)
+        for guide in ("neostaffing-shift-home", "neosektor-ballmat-spotters",
+                      "neoscorpion-physical-fueling-and-prof"):
+            text = Path(f"docs/{guide}.md").read_text(encoding="utf8")
+            self.assertIn("deployment/render.md", text)
+            self.assertNotIn("python scripts/bootstrap_database.py", text)
         self.assertIn("gunicorn run:app --bind 0.0.0.0:$PORT", deployment_doc)
         self.assertNotIn(
             "pip install -r requirements.txt && python scripts/bootstrap_database.py",

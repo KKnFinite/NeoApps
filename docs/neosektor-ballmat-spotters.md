@@ -36,9 +36,8 @@ two-spotter controls require Neo-owned counts.
 ## Schema deployment
 
 Both SQLite and PostgreSQL additive schema-sync maps include the four columns.
-The canonical `python scripts/bootstrap_database.py` deployment/pre-deploy path
-must complete before this worker version serves requests against an older
-database. No schema work was added to web startup, routes, or polling. Existing
+Follow the [protected migration and Render verification procedure](deployment/render.md).
+No schema work was added to web startup, routes, or polling. Existing
 rows retain their totals and default to one spotter. No production database or
 Render setting was accessed for this change.
 
