@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Fueling Simulator | NeoScorpion{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/neoscorpion_simulator.css', v=config.STATIC_ASSET_VERSION) }}">
+<section class="neoscorpion-shell neoscorpion-screen" id="fuel-sim" data-scope="{{ current_user.id }}.{{ gateway.id }}">
+    <header class="neoscorpion-screen-head mobile-shell-duplicate-title">
+        {% include "neonodes/neoscorpion/_brand_title.html" %}<h1>Fueling Simulator</h1>
+    </header>
+    {% include "neonodes/neoscorpion/_menu.html" %}
+    <div class="fs">
+        <div class="panel">
+            <div class="line tabs">
+                <a href="{{ url_for('neoscorpion.fueling_analytics') }}">Fueling Analytics</a>
+                <strong>Fueling Simulator</strong><span id="fs-info">Historical replay · no dispatch changes</span>
+            </div>
+            <div class="line toolbar">
+                <select aria-label="Historical Sort" id="fs-sort">
+                    <option value="">Select a completed Sort</option>
+                    {% for item in choices %}<option value="{{ item.id }}">{{ item.label }}</option>{% endfor %}
+                </select>
+                <button id="fs-read">Load Sort</button>
+                <select aria-label="Named profile" id="fs-profile"><option value="">Standard settings</option></select>
+                <label>Trucks <input id="fs-count" type="number" min="1" max="24" value="6"></label>
+                <button class="gold" id="fs-go" disabled>Generate Simulation</button>
+                <button id="fs-compare" disabled>Compare Fleet Sizes</button>
+                <button id="fs-config">Settings</button><button id="fs-reset">Reset</button>
+            </div>
+            <div id="fs-msg" role="status" aria-live="polite"></div>
+        </div>
+        <details id="fs-settings" class="panel">
+            <summary>Settings <small>Simulator only · profiles stay on this browser</small></summary>
+            <div class="line profiles">
+                <input type="text" id="fs-name" placeholder="Profile name" aria-label="Profile name" maxlength="48">
+                <button id="fs-save">Save profile</button><button id="fs-rename">Rename</button>
+                <button id="fs-copy">Duplicate</button><button id="fs-delete">Delete</button>
+                <button id="fs-defaults">Restore factory defaults</button>
+            </div>
+            <div id="fs-options"></div>
+        </details>
+        <details id="fs-review" class="panel" hidden>
+            <summary>Evidence &amp; historical overrides <small id="fs-coverage"></small></summary>
+            <p>Times are local. Select a request to correct its evidence for this Sort only. Blank evidence stays unknown. Tank readings supersede inbound estimates.</p>
+            <div id="fs-requests"></div>
+        </details>
+        <div id="fs-results" hidden>
+            <div class="panel" id="fs-summary"></div>
+            <section class="panel gantt">
+                <div class="line playback">
+                    <strong id="fs-time"></strong>
+                    <button id="fs-play">Play</button><button id="fs-restart">Restart</button>
+                    <select id="fs-speed" aria-label="Playback speed">
+                        <option>1×</option><option>15×</option><option selected>60×</option><option>300×</option><option>900×</option>
+                    </select>
+                    <input type="range" id="fs-scrub" aria-label="Playback time" min="0" value="0" step="0.01">
+                    <button id="fs-less" aria-label="Zoom out">−</button>
+                    <button id="fs-more" aria-label="Zoom in">+</button><button id="fs-fit">Fit to night</button>
+                </div>
+                <div id="fs-ruler" class="lane"></div>
+                <details open id="fs-actual-panel"><summary>Actual operations <small>Striped intervals have no recorded activity</small></summary>
+                    <div id="fs-actual"></div>
+                </details>
+                <h2 id="fs-sim-title">Simulated operations</h2>
+                <div id="fs-sim"></div>
+                <div id="fs-key" class="line"></div>
+                <div id="fs-live"></div>
+                <div id="fs-detail" tabindex="-1">Select a block to inspect its timing and inventory.</div>
+            </section>
+            <details id="fs-fleets" class="panel" hidden><summary>Fleet size comparison</summary>
+                <p>Common trucks retain their settings. Additional unconfigured trucks start full at Remote with 9,900 gal capacity. Select a fleet to inspect its timeline.</p>
+                <div id="fs-table"></div>
+            </details>
+            <details class="panel"><summary>Mission comparison <small>Actual vs simulated · OFF determines lateness</small></summary>
+                <div id="fs-missions"></div>
+            </details>
+            <details id="fs-log" class="panel"><summary>Decision history</summary>
+                <div class="line"><input id="fs-search" type="search" aria-label="Search decision history" placeholder="Flight, truck or reason">
+                    <button id="fs-prev">Previous</button><span id="fs-page"></span><button id="fs-next">Next</button></div>
+                <div id="fs-decisions"></div>
+            </details>
+        </div>
+        <details class="panel"><summary>Historical coverage &amp; assumptions</summary>
+            <p>Uses configured physical Sort hours, saved departure schedules with their applicable window, and dated evidence. Explicit ETD replaces the adjusted schedule. Current rates and density may differ from that night. Last edits can be later than first receipt. Overwritten loads, earlier tail assignments, cancellations and ETA or ETD revisions may be unavailable. The last mission edit bounds undated ETD and cancellation changes. Scheduled inbound times guide retention when a single visit is identifiable. Block-In alone confirms arrival.</p>
+            <p>Only known ON/OFF intervals and matched top-off trips appear as actual activity. Assignment receipt is not proof of travel. Missing times and inventory stay unknown. Downtime and simulated routing are scenarios, not personnel measures. Defuel duration uses observed service time only once pumping starts. Without it, enter a separate rate or duration.</p>
+        </details>
+        <dialog id="fs-dialog"><form id="fs-form">
+            <h2 id="fs-edit-title"></h2><div id="fs-fields" class="fields"></div>
+            <p id="fs-error" role="alert"></p>
+            <div class="line"><button class="gold">Apply override</button>
+                <button type="button" id="fs-undo">Use recorded data</button>
+                <button type="button" id="fs-cancel">Cancel</button></div>
+        </form></dialog>
+    </div>
+</section>
+<script src="{{ url_for('static', filename='js/neoscorpion_simulation.js', v=config.STATIC_ASSET_VERSION) }}" id="fs-worker"></script>
+<script src="{{ url_for('static', filename='js/neoscorpion_simulator.js', v=config.STATIC_ASSET_VERSION) }}"></script>
+{% endblock %}

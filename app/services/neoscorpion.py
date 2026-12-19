@@ -361,7 +361,8 @@ def visible_neoscorpion_menu_items(user_can_func, current_endpoint=None):
                     item.endpoint == current_endpoint
                     or (
                         item.endpoint == "neoscorpion.reports"
-                        and current_endpoint in ("neoscorpion.fuel_report", "neoscorpion.fueling_analytics")
+                        and current_endpoint in ("neoscorpion.fuel_report", "neoscorpion.fueling_analytics",
+                                                 "neoscorpion.fueling_simulator")
                     )
                 ),
             )
