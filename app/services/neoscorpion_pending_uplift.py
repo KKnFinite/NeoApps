@@ -124,6 +124,32 @@ def target_changed(gateway,user,op,a,m,old,target,now):
     if queue:activate_after_submission(gateway,user,op,a,m,now)
 
 
+def replacement_queue(operation, assignment, mission, work, replacement_id):
+    """Lock and validate the whole outstanding queue before retiring a visit."""
+    plans = outstanding_plans(assignment.id, lock=True)
+    for plan in plans:
+        if (plan.plan_kind not in CONTINUATIONS
+                or plan.sort_date_operation_id != operation.id or plan.mission_id != mission.id
+                or plan.parent_cycle_number != assignment.current_cycle_number
+                or plan.parent_work_state_id != work.id or plan.tail_number != work.tail_number
+                or plan.required_fuel_lbs != mission.planned_fuel_load
+                or plan.promoted_work_state_id is not None
+                or plan.proposed_truck_id == replacement_id):
+            raise ValueError("Review the incompatible planned truck before reassigning this visit.")
+    return plans
+
+
+def reparent_replacement_queue(operation, assignment, plans, work, user, now):
+    for plan in plans:
+        previous = plan.parent_work_state_id
+        plan.parent_work_state_id = work.id
+        plan.version += 1
+        plan.updated_at_utc = now
+        plan.updated_by_user_id = user.id
+        _audit(operation, assignment, plan, user,
+               "Planned truck retained after zero-transfer replacement.", now, old=previous)
+
+
 def activate_after_submission(gateway,user,op,a,m,now):
     """One submitted baseline → one new preparing Work; no fuel posting."""
     from app.services import neoscorpion as fuel
