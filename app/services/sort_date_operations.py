@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from flask import has_app_context
 
 from app.extensions import db
+from app.services.form_feedback import FormFieldError
 from app.models import (
     Gateway,
     MasterFlightSchedule,
@@ -262,18 +263,23 @@ def ensure_tail_state_for_mission(mission, parking_position=None, *, state_cache
     return tail_state
 
 
-def sync_crew_sections_for_aircraft(mission, aircraft_type):
-    from app.services.form_feedback import FormFieldError
+class CrewSectionConflict(FormFieldError):
+    """An aircraft change would remove protected crew evidence."""
 
+
+def protected_crew_section(slot):
+    return bool(slot.crew_id or slot.assigned_at_utc or slot.marked_not_required_at_utc or not slot.required)
+
+
+def sync_crew_sections_for_aircraft(mission, aircraft_type):
     required = default_required_crew_sections(aircraft_type)
     existing = {slot.aircraft_section: slot for slot in mission.crew_assignments}
     if mission.mission_type == "departure" and "other" in existing and "other" not in required:
         required = (*required, "other")
     removing = [slot for section, slot in existing.items() if section not in required]
-    if any(slot.crew_id or slot.assigned_at_utc or slot.marked_not_required_at_utc or not slot.required
-           for slot in removing):
-        raise FormFieldError("assigned_tail_number",
-                             "The aircraft change conflicts with recorded crew assignments. Resolve them in Crew Planning first.")
+    if any(protected_crew_section(slot) for slot in removing):
+        raise CrewSectionConflict("assigned_tail_number",
+                                  "The aircraft change conflicts with recorded crew assignments. Resolve them in Crew Planning first.")
     for slot in removing:
         mission.crew_assignments.remove(slot)
         if slot.id is not None:

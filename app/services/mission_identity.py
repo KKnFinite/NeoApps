@@ -38,11 +38,12 @@ def superseded_source(index, direction, number, airport):
     return independent_routes is not None and (airport or "").upper() not in independent_routes
 
 
-def reject_duplicate_flight(operation, mission):
+def reject_duplicate_flight(operation, mission, *, sort_locked=False):
     # Lock the parent BEFORE checking either direction. Hold through commit.
     with db.session.no_autoflush:
-        db.session.execute(select(SortDateOperation.id).where(
-            SortDateOperation.id == operation.id).with_for_update()).scalar_one()
+        if not sort_locked:
+            db.session.execute(select(SortDateOperation.id).where(
+                SortDateOperation.id == operation.id).with_for_update()).scalar_one()
         rows = db.session.execute(select(SortDateMission.id, SortDateMission.flight_number)
             .where(SortDateMission.sort_date_operation_id == operation.id)).all()
         if any(mid != mission.id and flight_identity(number) == flight_identity(mission.flight_number)

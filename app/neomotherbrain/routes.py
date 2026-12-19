@@ -3634,6 +3634,15 @@ def edit_mission(operation_id, mission_id):
     denied = _permission_guard(MANAGE_SORT_EDIT_PERMISSION if request.method == "POST" else MANAGE_SORT_VIEW_PERMISSION)
     if denied:
         return denied
+    if request.method == "POST":
+        # Match Google/import and removal order. Check scope again after waiting.
+        locked = db.session.query(SortDateOperation.id).filter_by(
+            id=operation.id, gateway_id=operation.gateway_id, gateway_code=operation.gateway_code,
+            sort_date=operation.sort_date, sort_name=operation.sort_name,
+            locked_at_utc=operation.locked_at_utc, archived_at_utc=operation.archived_at_utc,
+        ).with_for_update().scalar()
+        if locked is None:
+            abort(409, "The Sort changed. Refresh before editing this mission.")
     mission = _mission_or_404(
         operation,
         mission_id,
@@ -3664,7 +3673,7 @@ def edit_mission(operation_id, mission_id):
 
         try:
             _apply_mission_form(mission, operation, form)
-            _raise_for_duplicate_operation_flight_number(operation, mission)
+            _raise_for_duplicate_operation_flight_number(operation, mission, sort_locked=True)
             db.session.flush()
             _sync_tail_state_and_crew_slots(mission)
             db.session.commit()
@@ -6151,9 +6160,10 @@ def _raise_for_duplicate_operation_flight_number(
     operation,
     mission,
     scope_to_mission_type=False,
+    *, sort_locked=False,
 ):
     from app.services.mission_identity import reject_duplicate_flight
-    reject_duplicate_flight(operation, mission)
+    reject_duplicate_flight(operation, mission, sort_locked=sort_locked)
 
 
 def _assign_new_departure_parking(gateway, mission, position):
@@ -6186,7 +6196,13 @@ def _sync_tail_state_and_crew_slots(mission):
         clear_spare_for_departure(operation, mission.assigned_tail_number,
             user=current_user if current_user and not current_user.is_anonymous else None,
             tail_state=tail_state)
-    sync_crew_sections_for_aircraft(mission, resolve_aircraft_type_for_tail_state(tail_state))
+    aircraft = resolve_aircraft_type_for_tail_state(tail_state)
+    if not mission.assigned_tail_number:
+        aircraft = (mission.master_template or {}).get("aircraft_type")
+        if not aircraft and mission.crew_assignments:
+            # Legacy plans did not snapshot a type. Absence is not a reclassification.
+            return
+    sync_crew_sections_for_aircraft(mission, aircraft)
 
 
 def _choice_or_none(value, allowed_values, label, *, field=None):
