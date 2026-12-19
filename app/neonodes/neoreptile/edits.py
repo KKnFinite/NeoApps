@@ -137,7 +137,7 @@ def inherit_new_departures(op, added=None):
     missions = {m.id: m for m in query.options(joinedload(Mission.crew_assignments))}
     if not missions:
         return
-    active = {"p" + str(p.id) for p in people()} - set(node.data.get("inactive", []))
+    active = {"p" + str(p.id) for p in people(op.sort_name)} - set(node.data.get("inactive", []))
     links = node.data.get("links", {})
     from copy import deepcopy
 
