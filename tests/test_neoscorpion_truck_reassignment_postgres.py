@@ -22,6 +22,57 @@ def receipt(assignment):
 
 
 @unittest.skipUnless(pg.URI, "Requires disposable loopback PostgreSQL")
+class ReleasedTruckTravelTest(unittest.TestCase):
+    def setUp(self):
+        from tests import test_neoscorpion_dispatch_planning as factory
+        from tests.test_motherbrain_block_out_authority_postgres import postgres_setup
+        from tests.test_neoscorpion_fueling_start import FuelingStartHotfixTest
+        self.case = case = FuelingStartHotfixTest()
+        postgres_setup(self, factory, case.setUp)
+        self.addCleanup(case.doCleanups)
+        from app.services.neoscorpion_schema import ensure_neoscorpion_production_schema
+        db.session.commit()
+        with patch.dict(case.fixture.app.config, {"TESTING": False}):
+            ensure_neoscorpion_production_schema(case.fixture.app)
+        case.prepare()
+
+    def release(self, same_ramp=False):
+        from tests.neoscorpion_start_workflow import previous_physical
+        from app.models import SortDateParkingAssignment
+        c = self.case
+        if same_ramp:
+            destination = SortDateParkingAssignment.query.filter_by(tail_number="N491UP").one()
+            destination.ramp_code, destination.position_code = "A", "A03"
+            db.session.commit()
+        previous, original = previous_physical(c, position="A04")
+        self.assertEqual(c.row()["truck_start_reason"], "TRUCK STILL FUELING")
+        with self.assertRaisesRegex(ValueError, "TRUCK STILL FUELING"):
+            c.confirm()
+        db.session.rollback()
+        backup = c.fixture._nightly_truck("BACKUP")
+        db.session.commit()
+        fuel.reassign_assignment_truck(c.gateway, c.dispatcher, previous.id, backup.id,
+                                       expected=receipt(previous), now_utc=c.now)
+        db.session.commit()
+        self.assertIsNone(original.off_at_utc)
+        self.assertEqual(original.physical_finalized_at_utc, c.now)
+        self.assertEqual(NeoScorpionFuelingEvent.query.count(), 0)
+        return c
+
+    def test_cross_ramp(self):
+        c = self.release()
+        row = c.row()
+        self.assertEqual(row["truck_start_reason"], "COMING FROM ALPHA · ~2 MIN")
+        self.assertEqual(row["truck_travel_until"], (c.now+timedelta(minutes=2)).isoformat()+"Z")
+        self.assertEqual(c.row(c.now+timedelta(seconds=121))["truck_start_reason"], "TRUCK ON PENDING")
+
+    def test_same_ramp(self):
+        c = self.release(same_ramp=True)
+        self.assertEqual(c.row()["truck_travel_until"], c.now.isoformat()+"Z")
+        self.assertTrue(c.confirm()[0])
+
+
+@unittest.skipUnless(pg.URI, "Requires disposable loopback PostgreSQL")
 class TruckReassignmentTest(unittest.TestCase):
     setUp = pg.PhysicalSegmentPostgresTest.setUp
     prepare = pg.PhysicalSegmentPostgresTest.prepare

@@ -25,6 +25,80 @@ class ContinuationPostgresTest(ContinuationTest):
     concurrent=pg.PhysicalSegmentPostgresTest.concurrent
     prepare=pg.PhysicalSegmentPostgresTest.prepare
 
+    def replace_zero_transfer(self, number="R3"):
+        from tests.test_neoscorpion_truck_reassignment_postgres import receipt
+        truck = self.fixture._nightly_truck(number)
+        db.session.commit()
+        return fuel.reassign_assignment_truck(
+            self.gateway, self.dispatcher, self.assignment.id, truck.id,
+            expected=receipt(self.assignment), now_utc=self.start+timedelta(minutes=2))
+
+    def check_replacement_handoff(self, plan):
+        before = (plan.id, plan.pending_cycle_identity, plan.required_fuel_lbs,
+                  plan.proposed_truck_id, plan.tail_number, plan.parent_cycle_number)
+        version = plan.version
+        original = self.work
+        self.replace_zero_transfer()
+        db.session.commit()
+        self.work = db.session.get(NeoScorpionFuelWorkState, self.assignment.active_work_state_id)
+        self.assertNotEqual(original.id, self.work.id)
+        self.assertIsNotNone(original.physical_finalized_at_utc)
+        self.assertIsNone(original.off_at_utc)
+        self.assertEqual(plan.parent_work_state_id, self.work.id)
+        self.assertEqual(plan.version, version+1)
+        self.assertEqual(before, (plan.id, plan.pending_cycle_identity, plan.required_fuel_lbs,
+                                  plan.proposed_truck_id, plan.tail_number, plan.parent_cycle_number))
+        fuel.confirm_fueler_truck_on(self.gateway, self.fueler, self.assignment.id,
+            expected_cycle=1, expected_tail=plan.tail_number, expected_truck_id=self.assignment.assigned_truck_id,
+            now_utc=self.start+timedelta(minutes=3))
+        db.session.commit()
+        self.save(self.start+timedelta(minutes=10), **self.final_data())
+        self.off()
+        expected = self.baseline()
+        aid, wid, seq = self.assignment.id, self.work.id, self.work.physical_sequence_number
+        result = self.concurrent(lambda i, g, f, d: fuel.submit_fueler_assignment(
+            g, f, aid, expected=expected, physical_work_id=wid, physical_sequence=seq).changed)
+        self.assertEqual(sorted(result), [False, True])
+        self.assertEqual(NeoScorpionFuelAuditEntry.query.filter_by(field_name="fueler_submission").count(), 1)
+        plan = db.session.get(NeoScorpionPendingUplift, before[0])
+        current = db.session.get(type(self.assignment), aid)
+        self.assertEqual(plan.status, "promoted")
+        self.assertEqual(plan.promoted_work_state_id, current.active_work_state_id)
+        self.assertEqual(current.assigned_truck_id, before[3])
+        self.assertEqual(NeoScorpionFuelWorkState.query.count(), 3)
+        self.assertEqual(NeoScorpionFuelingEvent.query.count(), 0)
+        return plan
+
+    def test_zero_transfer_continuation(self):
+        self.target("40.0")
+        first = self.plan()
+        later = self.plan(self.fixture._nightly_truck("LATER"), expected_last_plan_ref=first.id)
+        later_id = later.id
+        first = self.check_replacement_handoff(first)
+        later = db.session.get(NeoScorpionPendingUplift, later_id)
+        self.assertEqual(later.status, "pending")
+        self.assertEqual(later.parent_work_state_id, first.promoted_work_state_id)
+
+    def test_zero_transfer_increase(self):
+        self.save(self.start+timedelta(seconds=30), remaining_ctr="0", actual_ctr="0")
+        self.target("40.0")
+        increase = NeoScorpionPendingUplift.query.one()
+        self.assertEqual(increase.plan_kind, "increase")
+        self.check_replacement_handoff(self.plan(pending_action="save", pending_id=increase.id,
+                                                 expected_version=increase.version))
+
+    def test_zero_transfer_incompatible_queue_rolls_back(self):
+        self.target("40.0")
+        plan = self.plan()
+        plan.tail_number = "N492UP"
+        db.session.commit()
+        with self.assertRaisesRegex(ValueError, "planned truck"):
+            self.replace_zero_transfer()
+        db.session.rollback()
+        self.assertEqual(self.assignment.active_work_state_id, self.work.id)
+        self.assertIsNone(self.work.physical_finalized_at_utc)
+        self.assertEqual(plan.parent_work_state_id, self.work.id)
+
     def test_concurrent_source_submits_activate_only_one_next_visit(self):
         self.target('40.0');p=self.plan();self.save(self.start+timedelta(minutes=1),**self.final_data());self.off()
         expected=self.baseline();aid,wid,seq=self.assignment.id,self.work.id,self.work.physical_sequence_number

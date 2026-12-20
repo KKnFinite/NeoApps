@@ -4951,8 +4951,10 @@ def reassign_assignment_truck(gateway, user, assignment_id, replacement_truck_id
     from app.services.neoscorpion_assets import _active_assignments_for_resource
     if _active_assignments_for_resource(operation.id, NeoScorpionFuelAssignment.assigned_truck_id, replacement):
         raise ValueError("The replacement truck is assigned to another active mission.")
+    from app.services.neoscorpion_pending_uplift import replacement_queue, reparent_replacement_queue
     now = now_utc or datetime.utcnow()
     if old:
+        queue = replacement_queue(operation, assignment, mission, old, replacement)
         # An administrative release closes ownership. Neither ON nor OFF is inferred.
         old.physical_finalized_at_utc = now
         old.physical_finalized_by_user_id = user.id
@@ -4964,6 +4966,7 @@ def reassign_assignment_truck(gateway, user, assignment_id, replacement_truck_id
     if old:
         old.performance_context = {**(old.performance_context or {}), "zero_transfer_replacement_work_id": work.id}
         _copy_same_aircraft_preparation(old, work, tanks, zero_transfer=True)
+        reparent_replacement_queue(operation, assignment, queue, work, user, now)
     audit = _new_fuel_audit(operation, assignment, user, "swap_truck", "assigned_truck_id", old_id, replacement,
         ZERO_TRANSFER_REASSIGNMENT, fuel_work_state=work, now_utc=now)
     _record_assigned_fueler_update(assignment, ("Truck reassigned. Record TRUCK ON for the replacement.",), now_utc=now)
@@ -7750,6 +7753,7 @@ def _fuel_start_records(operation, assignments, work_states, parking, selections
         key = (audit.fuel_assignment_id, audit.new_value)
         dates[key] = max(dates.get(key, audit.created_at), audit.created_at)
     records = []
+    administrative_releases = []
     works_by_owner = {}
     for owner_work in all_work(work_states):
         works_by_owner.setdefault(owner_work.fuel_assignment_id, []).append((owner_work.tail_number,owner_work))
@@ -7797,9 +7801,21 @@ def _fuel_start_records(operation, assignments, work_states, parking, selections
         for old_tail, old_work in works_by_owner.get(assignment.id, ()):
             if work is not None and old_work.id == work.id:
                 continue
-            if old_work.physical_finalized_at_utc is not None:
-                continue  # Historical event owners are not live occupations; event releases remain below.
             facts = old_work.performance_context or {}
+            if old_work.physical_finalized_at_utc is not None:
+                # An administrative replacement ends occupancy, not the evidence
+                # of a physical ON. Never attribute the new truck to this visit.
+                if facts.get("zero_transfer_replacement_work_id"):
+                    started = old_work.manual_on_at_utc or old_work.confirmed_on_at_utc
+                    truck_id = old_work.manual_on_truck_id or old_work.physical_truck_id
+                    released = old_work.off_at_utc or old_work.physical_finalized_at_utc
+                    if truck_id and started and started <= released:
+                        location = (facts.get("resource_timing") or {}).get("parking")
+                        administrative_releases.append(dict(
+                            id=assignment.id, work_id=old_work.id, truck_id=truck_id,
+                            release=utc_naive(released),
+                            parking=location or parking.get(_normalize_tail(old_tail), ("-", False))[0]))
+                continue  # Posted event releases remain below.
             old_truck = old_work.manual_on_truck_id or (facts.get("truck_id") if facts.get("on_source") == "trusted automatic" else None)
             old_on = old_work.manual_on_at_utc or (old_work.confirmed_on_at_utc if facts.get("on_source") == "trusted automatic" else None)
             if old_truck is None or old_on is None:
@@ -7825,6 +7841,7 @@ def _fuel_start_records(operation, assignments, work_states, parking, selections
     releases = [dict(id=event.fuel_assignment_id, work_id=event.fuel_work_state_id, truck_id=event.fuel_truck_id,
                     release=utc_naive(event.ended_at_utc), parking=parking.get(_normalize_tail(event.tail_number), ("-", False))[0])
                 for event in events if event.ended_at_utc is not None]
+    releases.extend(administrative_releases)
     return records, releases
 
 
