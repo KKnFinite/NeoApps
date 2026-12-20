@@ -61,6 +61,7 @@ class ProfilesTest(unittest.TestCase):
 
     def test_database_and_release_inputs_require_full_verification(self):
         for path in ("app/models/gateway.py", "scripts/database_release.py", "requirements.txt",
+                     "requirements.in", ".python-version", "scripts/render-runtime-linux-py314.lock",
                      "tests/permission_gate/workloads.txt", "app/templates/base.html", ci.WORKFLOW):
             with self.subTest(path=path):
                 self.assertEqual(self.select([path]), ("full", ()))
