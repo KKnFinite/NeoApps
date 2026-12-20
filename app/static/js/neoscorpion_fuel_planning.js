@@ -161,7 +161,10 @@
             const candidate = {...result,[k]:floor(k)};
             const mirror = pairs.find(p=>p.includes(k)).find(other=>other!==k);
             const opposite = sides[0].includes(k) ? sides[1] : sides[0];
-            if (reduce(candidate,opposite,excess(k),mirror) && imbalance(candidate)<=allowed) result=candidate;
+            if (reduce(candidate,opposite,excess(k),mirror)) result=candidate;
+        }
+        if (Object.keys(result).some(k => result[k] < floor(k)) || imbalance(result) > allowed) {
+            return null;
         }
         return Object.fromEntries(Object.entries(result).map(([k,v]) => [k,v/1000]));
     };
@@ -195,19 +198,25 @@
         applyFloors = true,
     }) => {
         if (apuRunning === null) return null;
-        const planned = roundBaseDistribution(
+        let planned = roundBaseDistribution(
             aircraftType,
             basePlan(aircraftType, required, remaining, actual),
             required
         );
         if (!planned) return null;
+        // Match the server: accept the complete base before adding APU once.
+        if (applyFloors) {
+            planned = rebalance(aircraftType, planned, remaining, lateralLimitLbs);
+            if (!planned) return null;
+        }
         if (apuRunning) {
             if (!Number.isFinite(apuAllowance) || !(apuSource in planned)) {
                 return null;
             }
-            planned[apuSource] = (pounds(planned[apuSource]) + pounds(apuAllowance)) / 1000;
+            // A neutral-tank split may leave a half pound on each side.
+            planned[apuSource] = (Math.round(planned[apuSource] * 2000) + 2 * pounds(apuAllowance)) / 2000;
         }
-        return applyFloors ? rebalance(aircraftType, planned, remaining, lateralLimitLbs) : planned;
+        return planned;
     };
 
     const calculateApuAllowance = ({
