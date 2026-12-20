@@ -57,8 +57,11 @@ def pretreat_context(gateway, operation=_OPERATION_UNSET):
         if not tail:
             continue
         if mission.mission_type == "departure":
-            if mission.departure_status != "cancelled" and _past_departure(mission):
-                exit_at = mission.actual_block_out_datetime_utc or mission.planned_datetime_utc or now_utc
+            # Cancelling or retiring the schedule cannot undo a physical exit.
+            exit_at = mission.actual_block_out_datetime_utc
+            if exit_at is None and mission.departure_status != "cancelled" and _past_departure(mission):
+                exit_at = mission.planned_datetime_utc or now_utc
+            if exit_at is not None:
                 last_exit[tail] = max(last_exit.get(tail, datetime.min), exit_at)
             continue
         block_in = mission.actual_block_in_datetime_utc

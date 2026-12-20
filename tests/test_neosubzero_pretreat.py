@@ -73,6 +73,57 @@ class NeoSubZeroPretreatTest(unittest.TestCase):
         db.session.commit()
         self.assertEqual(tails(), ["T1", "T1", "T4", "T7"])
 
+    def test_cancelled_and_retired_exits_require_a_subsequent_return(self):
+        from datetime import time
+        from app.models import MasterFlightSchedule
+        from app.services.master_schedule_sync import master_template, _reconcile_operation
+
+        master = MasterFlightSchedule(gateway_id=self.gateway.id, gateway_code="RFD", sort_name="night",
+            mission_type="departure", wave="1", flight_number="D1", origin="RFD", destination="ONT",
+            active_days="monday", planned_time_local=time(20), aircraft_type="A300")
+        db.session.add(master)
+        db.session.flush()
+        old = self.departure
+        old.master_flight_schedule_id = master.id
+        old.master_template = master_template(master)
+        self.arrival.actual_block_in_datetime_utc = datetime(2026, 8, 31, 23, 5)
+        self.arrival.arrival_status = "arrived"
+        later = self._mission("departure", "D3", "T1", datetime(2026, 9, 1, 4))
+
+        def priority():
+            db.session.commit()
+            rows = pretreat_context(self.gateway, self.operation)["rows"]
+            return next(row["pretreat_priority"] for row in rows if row["mission_id"] == later.id)
+
+        old.departure_status = "cancelled"
+        self.assertTrue(priority())  # A cancellation alone is not a physical departure.
+        old.departure_status = "departed"
+        exit_at = datetime(2026, 9, 1, 1)
+        old.actual_block_out_datetime_utc = exit_at
+        old.actual_block_out_source = "manual"
+        self.assertFalse(priority())
+        old.departure_status = "cancelled"
+        with self.subTest("cancelled"):
+            self.assertFalse(priority())
+        old.departure_status = "departed"
+        previous = master_template(master)
+        master.active = False
+        db.session.flush()
+        self.assertTrue(_reconcile_operation(master, previous, self.operation))
+        with self.subTest("retired"):
+            self.assertFalse(priority())
+        self.assertTrue(old.master_retirement)
+        self.assertEqual(old.actual_block_out_datetime_utc, exit_at)
+        inbound = self._mission("arrival", "A2", "T1", datetime(2026, 9, 1, 2),
+                                eta=datetime(2026, 9, 1, 3))
+        self.assertFalse(priority())
+        inbound.actual_block_in_datetime_utc = exit_at
+        self.assertFalse(priority())
+        inbound.actual_block_in_datetime_utc = datetime(2026, 9, 1, 3, 10)
+        self.assertTrue(priority())
+        inbound.assigned_tail_number = "T2"
+        self.assertFalse(priority())
+
     def test_arrival_confirmation_is_independent_of_eta_and_treatment(self):
         original_eta = self.arrival.eta_datetime_utc
         actual = datetime(2026, 8, 31, 22, 50)
