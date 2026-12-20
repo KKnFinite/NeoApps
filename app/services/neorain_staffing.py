@@ -188,13 +188,14 @@ def native_counts(operation, *, current):
     if missing:
         mark = StaffingDailyAttendance
         name = db.func.lower(db.func.trim(StaffingUnit.name))
-        marks = db.session.query(name, db.func.count(db.case((mark.status == "here", mark.id)))).select_from(
+        here_mark = mark.status == "here"
+        if counted_elsewhere:
+            # Keep the recorded department's zero even if its last person moved.
+            here_mark = here_mark & mark.id.notin_(counted_elsewhere)
+        marks = db.session.query(name, db.func.count(db.case((here_mark, mark.id)))).select_from(
             mark).join(StaffingUnit, StaffingUnit.id == mark.department_unit_id).filter(
                 mark.sort_date_operation_id == operation.id, mark.attendance_date == operation.sort_date,
                 mark.department_unit_id.in_(recorded_ramp_departments(operation, *missing))).group_by(name)
-        # A current roster move must not also count the old recorded placement.
-        if counted_elsewhere:
-            marks = marks.filter(mark.id.notin_(counted_elsewhere))
         for department, here in marks:
             result[departments[department]] = here
     return result

@@ -238,7 +238,7 @@ class RampStaffingTest(TestCase):
         db.session.commit()
         counts = native_counts(self.op, current=True)
         self.assertEqual(counts["load_unload_actual_worked"], 1)
-        self.assertEqual(counts.get("shift_actual_worked", 0), 0)
+        self.assertEqual(counts["shift_actual_worked"], 0)
         self.assertEqual(native_counts(self.op, current=False)["shift_actual_worked"], 1)
 
     def test_component_authority_scope_and_archive(self):
