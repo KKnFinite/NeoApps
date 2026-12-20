@@ -629,6 +629,9 @@ def register_request_guards(app):
             return None
         return csrf_failure_response()
 
+    from app.auth.admin_reauth import require_recent_admin
+    app.before_request(require_recent_admin)
+
     @app.before_request
     def ensure_gateway_operation_lifecycle():
         if _is_public_asset_request() or request.method not in {"GET", "HEAD"}:

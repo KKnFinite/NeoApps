@@ -8,6 +8,7 @@ from flask_login import current_user, login_required, login_user, logout_user
 from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
+from app.services.auth_session_security import admin_change_committed
 from app.auth import bp
 from app.extensions import db
 from app.services.form_feedback import FormFieldError, contextual_form_error, flash_form_feedback
@@ -675,6 +676,7 @@ def update_portal_app_access(access_id):
         else:
             raise ValueError("Unsupported app access action.")
         db.session.commit()
+        admin_change_committed()
     except ValueError as error:
         db.session.rollback()
         flash(str(error), "error")
@@ -746,6 +748,7 @@ def permission_rules():
             lock_administration()
             _apply_permission_rule_form()
             db.session.commit()
+            admin_change_committed()
             flash_form_feedback("permission-rules", "Permission rules updated.")
             return redirect("/accounts/security/permissions" if workspace else url_for("auth.permission_rules"))
         except ValueError as error:
@@ -803,6 +806,7 @@ def commission_platform_grandmaster(user_id):
                 confirm_platform_authority=request.form.get("confirm_platform_authority", ""),
                 reason=request.form.get("reason", ""))
             db.session.commit()
+            admin_change_committed()
             flash_form_feedback("account-commission", "NeoApps platform Grandmaster commissioned. Existing sessions were invalidated; application and node grants were preserved.")
             return redirect(url_for("auth.account_profile", user_id=user_id, tab="security"))
         except ReauthenticationFailed as error:
@@ -863,6 +867,7 @@ def resend_user_verification_email(user_id):
         revoke_unused_email_verification_tokens(target_user)
         raw_token, _token_record = create_user_token(target_user, EMAIL_VERIFICATION)
         db.session.commit()
+        admin_change_committed()
     except (SQLAlchemyError, ValueError):
         db.session.rollback()
         current_app.logger.warning(
@@ -897,6 +902,7 @@ def change_user_account_type(user_id):
     try:
         changed = _change_driver_account_type(get_current_gateway(), target_user, account_type)
         db.session.commit()
+        admin_change_committed()
         flash(("Account converted. " + (
             "Fuel Truck Driver access is restricted and each Sort still requires dispatcher approval."
             if account_type == "vendor" else
@@ -947,6 +953,7 @@ def edit_user(user_id):
             return _render_user_edit_form(target_user, gateway, membership, form), 400
 
         db.session.commit()
+        admin_change_committed()
         flash_form_feedback("account-legacy-identity", "User updated.")
         return redirect(url_for("auth.edit_user", user_id=target_user.id))
 
@@ -983,6 +990,7 @@ def user_roles(user_id):
             return redirect(url_for("auth.user_roles", user_id=target_user.id))
 
         db.session.commit()
+        admin_change_committed()
         flash_form_feedback(g.get("contextual_form_key") or "account-legacy-roles", "Node roles updated.")
         return redirect(url_for("auth.user_roles", user_id=target_user.id))
 
@@ -1012,6 +1020,7 @@ def update_user_gateway_membership(user_id):
             _change_driver_account_type(gateway, target_user, "vendor")
             flash("Restricted Fuel Truck Driver account approved.", "info")
             db.session.commit()
+            admin_change_committed()
             return redirect(url_for("auth.user_detail", user_id=target_user.id))
         target_user = _lock_staff_account(target_user)
         membership = _current_gateway_membership_for_user(target_user, gateway)
@@ -1046,6 +1055,7 @@ def update_user_gateway_membership(user_id):
         return redirect(url_for("auth.user_detail", user_id=target_user.id))
 
     db.session.commit()
+    admin_change_committed()
     return redirect(url_for("auth.user_detail", user_id=target_user.id))
 
 
@@ -1080,6 +1090,7 @@ def approve_access_request(membership_id):
         return redirect(url_for("auth.access_requests"))
 
     db.session.commit()
+    admin_change_committed()
     flash("Access request approved.", "info")
     return redirect(url_for("auth.access_requests"))
 
@@ -1102,6 +1113,7 @@ def deny_access_request(membership_id):
         flash(str(error), "error")
         return redirect(url_for("auth.access_requests"))
     db.session.commit()
+    admin_change_committed()
 
     flash("Access request updated.", "info")
     return redirect(url_for("auth.access_requests"))
@@ -1150,6 +1162,7 @@ def emergency_reset_user_password(user_id):
         record_security_change("emergency_password_reset", target_user, reason=reason)
         clear_login_identifier_failures(target_user.email, target_user.username)
         db.session.commit()
+        admin_change_committed()
         flash_form_feedback("account-emergency-reset", "Temporary password set. User must change it on next login.")
         return redirect(url_for("auth.user_detail", user_id=target_user.id,
                                 tab="security" if request.args.get("tab") == "security" else None))

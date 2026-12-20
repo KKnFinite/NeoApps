@@ -1,5 +1,11 @@
 # Database recovery assessment, 19 December 2026
 
+**Owner decision, 20 December 2026.** Neon confirmed 172,800 seconds (48 hours)
+of rolling history at 19:36 UTC. The longer window accumulates going forward.
+It does not recover discarded history or verify a production restore. The
+six-hour figures below describe the earlier assessment. No snapshot purchase
+or restore exercise was part of this change.
+
 Paper review only. No new resources, restore, retention changes or added spend.
 Synthetic PostgreSQL restoration passed previously. Production restoration,
 key availability and elapsed recovery time remain unverified.
