@@ -211,7 +211,8 @@ def fob_assessment(*, required, inbound, remaining, actual, apu_allowance,
     """Estimates identify checks; only complete/trusted measurements verify FOB."""
     verified = (inherited if inherited is not None else actual) if apu_confirmed and apu_source_valid else None
     available = verified if verified is not None else remaining if remaining is not None else inbound
-    projected = available - apu_allowance if available is not None and apu_allowance is not None else None
+    from app.services.neoscorpion_fuel_math import final_neo_lbs
+    projected = final_neo_lbs(available, apu_allowance)
     eligible = cycle_type != "defuel" and transfer in (None, 0)
     sufficient = bool(eligible and required is not None and projected is not None and projected >= required)
     return {"fob_likely": sufficient, "fob_verified": sufficient and verified is not None,

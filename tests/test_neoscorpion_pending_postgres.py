@@ -56,7 +56,14 @@ class PendingPostgresTest(unittest.TestCase):
     test_postgres_sort_rollover_rejection=cases.PendingUpliftTest.test_rolled_forward_sort_rejects_old_pending_mutation
 
     def test_excess_precision_review_and_retry_after_restart_posts_once(self):
-        self.queue('40.12')
+        self.queue('40.0')
+        with self.assertRaisesRegex(ValueError, 'one decimal'):
+            self.edit(target='40.12')
+        db.session.rollback()
+        self.assertEqual(self.pending.required_fuel_lbs, 40000)
+        # Retain restart/recovery coverage for plans persisted before validation tightened.
+        self.pending.required_fuel_lbs = 40120
+        db.session.commit()
         self.complete_parent()
         self.assertEqual(self.pending.status, 'review')
         self.assertIn('one decimal', self.pending.review_reason)

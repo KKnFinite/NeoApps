@@ -190,7 +190,10 @@ def activate_after_submission(gateway,user,op,a,m,now):
     fresh=fuel.new_work(a,work.tail_number,user,now);fresh.physical_required_fuel_lbs=p.required_fuel_lbs
     fuel._new_fuel_audit(op,a,user,'segment_transfer','assigned_truck_id',previous_truck,p.proposed_truck_id,
         'Activated Dispatcher-planned truck from validated source submission.',fuel_work_state=fresh,now_utc=now)
-    for code,value in snapshot['actual'].items():fresh.tank_states.append(NeoScorpionFuelTankState(tank_code=code,remaining_lbs=value))
+    origin = fuel.handoff.inherited(work, snapshot['actual'], m, op, now)
+    fuel.handoff.attach(fresh, origin)
+    for code, value in fuel.handoff.remaining(origin).items():
+        fresh.tank_states.append(NeoScorpionFuelTankState(tank_code=code, remaining_lbs=value))
     a.completed_at_utc=None;a.completed_by_user_id=None;a.review_status='pending';m.fuel_status='assigned';m.fuel_completed_at_utc=None
     p.handoff_snapshot=snapshot;p.status='promoted';p.promoted_work_state_id=fresh.id
     p.promoted_cycle_number=a.current_cycle_number;p.review_reason=None;p.version+=1;p.updated_at_utc=now;p.updated_by_user_id=user.id
@@ -426,7 +429,7 @@ def save_pending_uplift(gateway,user,form,*,now_utc=None):
         if action=='cancel':
             p.status='cancelled';p.review_reason=None
         elif action=='save':
-            target=fuel.display_thousands_to_lbs(form.get('required_fuel'))
+            target=fuel.parse_authoritative_fuel_load(form.get('required_fuel'))
             if target is None or target<=0:raise ValueError('Enter a positive TOTAL Required Fuel target.')
             # Native forms omit a selected disabled ON BREAK option. Preserve
             # the saved proposal for validation; only an explicit blank clears it.
@@ -495,7 +498,12 @@ def _promote(gateway,user,operation,assignment,mission,p,now):
         from app.services.neoscorpion_dispatch_planning import estimate_fuel_demand_gallons
         settings=NeoScorpionSettings.query.filter_by(gateway_id=gateway.id).first()
         density=settings.fuel_density_lbs_per_gallon if settings else fuel.DEFAULT_FUEL_DENSITY_LBS_PER_GALLON
-        demand=estimate_fuel_demand_gallons(p.required_fuel_lbs,None,density,measured_fob_lbs=verified_neo_fuel_lbs).gallons
+        origin = fuel.handoff.inherited(work, actual, mission, operation, now)
+        baseline, extra = fuel.handoff.demand_baseline(origin, sum(fuel.handoff.remaining(origin).values()), None)
+        # Do not weaken the pre-existing verified shortfall reserve gate.
+        reserve_basis = min(baseline - extra, verified_neo_fuel_lbs)
+        demand = estimate_fuel_demand_gallons(p.required_fuel_lbs, None, density,
+            measured_fob_lbs=reserve_basis).gallons
         reserve=fuel.effective_spear_settings(settings).minimum_truck_reserve_gallons
         if demand is None or selection.current_gallons-demand<reserve:
             raise ValueError('Proposed truck lacks the estimated uplift fuel and configured reserve; top off or select another truck.')
@@ -514,13 +522,10 @@ def _promote(gateway,user,operation,assignment,mission,p,now):
         target_k_lbs += ".0"
     result=fuel.start_follow_up_fuel_cycle(gateway,user,assignment.id,'uplift',target_k_lbs,
         None,None,expected_cycle=p.parent_cycle_number,expected_tail=p.tail_number,now_utc=now,pending_uplift_id=p.id)
-    # Replace generic latest-tail carry-forward with the exact verified parent visit.
-    fresh=result.fuel_work_state;by_code={t.tank_code:t for t in fresh.tank_states}
-    from app.models import NeoScorpionFuelTankState
-    for code,value in actual.items():
-        tank=by_code.get(code)
-        if tank is None:tank=NeoScorpionFuelTankState(tank_code=code);fresh.tank_states.append(tank)
-        tank.remaining_lbs=value;tank.actual_lbs=None
+    fresh = result.fuel_work_state
+    origin = fuel.handoff.evidence(fresh)
+    if not origin or origin["parent"] != work.id or origin["actual"] != actual:
+        raise ValueError("Previous physical visit changed. Review the planned uplift.")
     assignment.assigned_fueler_user_id=p.proposed_fueler_user_id
     assignment.assigned_truck_id=p.proposed_truck_id
     assignment.fueler_assigned_at_utc=now if p.proposed_fueler_user_id else None
@@ -529,7 +534,7 @@ def _promote(gateway,user,operation,assignment,mission,p,now):
     fresh.physical_fueler_user_id=p.proposed_fueler_user_id;fresh.physical_truck_id=p.proposed_truck_id
     fresh.notes=None
     tail=fuel._tail_fuel_states_by_tail(operation).get(p.tail_number)
-    if tail is not None:tail.fob_lbs=sum(actual.values())
+    if tail is not None:tail.fob_lbs=sum(fuel.handoff.remaining(origin).values())
     p.parent_work_state_id=work.id;p.status='promoted';p.promoted_cycle_number=int(assignment.current_cycle_number)
     p.promoted_work_state_id=fresh.id
     p.review_reason=None;p.version+=1;p.updated_by_user_id=user.id;p.updated_at_utc=now
@@ -577,7 +582,7 @@ def attach_pending(context, *, plans=None):
             planned.console_target=format(Decimal(planned.required_fuel_lbs)/Decimal(1000),'.3f').rstrip('0').rstrip('.')
             planned.console_review=bool(planned.status=='review' or planned.proposed_truck_id is None or planned.tail_number!=row['tail_number'])
         if p:
-            row['pending_uplift_target_input']=format(Decimal(p.required_fuel_lbs)/Decimal(1000),'.3f').rstrip('0').rstrip('.')
+            row['pending_uplift_target_input']=format(Decimal(p.required_fuel_lbs)/Decimal(1000),'.1f') if p.required_fuel_lbs%100==0 else p.console_target
             messages=[]
             if fuelers.get(p.proposed_fueler_user_id):messages.append('Fueler currently committed; rechecked at promotion')
             if trucks.get(p.proposed_truck_id):messages.append('Truck currently committed; rechecked at promotion')

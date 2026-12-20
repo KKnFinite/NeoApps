@@ -196,7 +196,7 @@ class NeoScorpionFuelPlanningTest(unittest.TestCase):
         self.assertEqual(planned["ctr"], Decimal("0"))
         self.assertEqual(sum(planned.values()), Decimal("26000"))
 
-    def test_remaining_rebalance_stays_original_when_limit_would_be_exceeded(self):
+    def test_no_plan_when_base_would_exceed_limit(self):
         planned = plan_fuel_by_tank(
             "B757",
             25_500,
@@ -210,27 +210,44 @@ class NeoScorpionFuelPlanningTest(unittest.TestCase):
             apu_source_tank_code="left",
             max_lateral_imbalance_lbs=100,
         )
-        self.assertEqual(planned["left"], Decimal("13300"))
-        self.assertEqual(planned["right"], Decimal("12700"))
-        self.assertEqual(sum(planned.values()), Decimal("26000"))
+        self.assertIsNone(planned)
+
+    def test_balance_the_base_before_adding_apu(self):
+        kwargs = dict(
+            remaining_lbs_by_tank={"left": 9800, "ctr": 500, "right": 10800},
+            apu_running=True, apu_allowance_lbs=900, apu_source_tank_code="left",
+        )
+        # Base 10500 / 10800 is within 300. The APU must stay on the left.
+        self.assertEqual(
+            plan_fuel_by_tank("B757", 21800, max_lateral_imbalance_lbs=300, **kwargs),
+            {"left": 11400, "ctr": 500, "right": 10800},
+        )
+        self.assertIsNone(plan_fuel_by_tank("B757", 21800, max_lateral_imbalance_lbs=299, **kwargs))
+
+    def test_opposing_wing_adjustments_are_checked_together(self):
+        plan = plan_fuel_by_tank(
+            "A300", 70000, remaining_lbs_by_tank={"ctr": 10000, "l_in": 22200, "r_in": 22200},
+            apu_running=True, apu_allowance_lbs=400, apu_source_tank_code="l_in",
+            max_lateral_imbalance_lbs=0,
+        )
+        self.assertEqual(plan, {"l_out": 7800, "l_in": 22600, "ctr": 10000,
+                                "r_in": 22200, "r_out": 7800, "tt": 0})
+
+    def test_apu_cannot_cover_a_base_below_remaining(self):
+        # A gross plan could hide a base shortfall on its APU side.
+        self.assertIsNone(plan_fuel_by_tank(
+            "B757", 20000, remaining_lbs_by_tank={"left": 10400, "ctr": 0, "right": 9500},
+            apu_running=True, apu_allowance_lbs=400, apu_source_tank_code="left",
+            max_lateral_imbalance_lbs=500,
+        ))
 
     def test_blank_lateral_limit_only_accepts_balance_improvements(self):
         improved = plan_fuel_by_tank(
-            "B757",
-            25_500,
-            remaining_lbs_by_tank={
-                "left": 11_800,
-                "ctr": 0,
-                "right": 13_100,
-            },
-            apu_running=True,
-            apu_allowance_lbs=500,
-            apu_source_tank_code="left",
+            "B757", 25500,
+            remaining_lbs_by_tank={"left": 11800, "ctr": 0, "right": 12750},
+            apu_running=True, apu_allowance_lbs=500, apu_source_tank_code="left",
         )
-        self.assertEqual(
-            (improved["left"], improved["right"]),
-            (Decimal("12900"), Decimal("13100")),
-        )
+        self.assertEqual(improved, {"left": 13250, "ctr": 0, "right": 12750})
 
         blocked = plan_fuel_by_tank(
             "B757",
@@ -243,10 +260,7 @@ class NeoScorpionFuelPlanningTest(unittest.TestCase):
             apu_running=False,
             apu_allowance_lbs=0,
         )
-        self.assertEqual(
-            (blocked["left"], blocked["right"]),
-            (Decimal("13000"), Decimal("13000")),
-        )
+        self.assertIsNone(blocked)
 
     def test_center_remaining_displaces_both_sides_equally(self):
         planned = plan_fuel_by_tank(

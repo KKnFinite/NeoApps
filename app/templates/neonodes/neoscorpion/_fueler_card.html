@@ -141,6 +141,8 @@
                     data-persisted-apu-allowance-lbs="{{ row.apu_allowance_lbs if row.apu_allowance_lbs is not none else '' }}"
                     data-persisted-automatic-apu-allowance-lbs="{{ row.automatic_apu_allowance_lbs if row.automatic_apu_allowance_lbs is not none else '' }}"
                     data-effective-apu-rate="{{ row.effective_apu_rate }}"
+                    data-lateral-limit="{{ row.lateral_limit_lbs if row.lateral_limit_lbs is not none else '' }}"
+                    data-defuel="{{ 1 if row.cycle_type == 'defuel' else 0 }}"
                     data-planned-departure-utc="{{ row.planned_departure_utc }}"
                     data-window-minutes="{{ row.operation_window_minutes }}"
                 >
@@ -212,7 +214,7 @@
                         <div class="neoscorpion-fuel-tank-row" role="row">
                             <strong role="rowheader">{{ tank.label }}</strong>
                             <label role="cell">
-                                <input name="remaining_{{ tank.code }}" value="{{ tank.remaining_display }}" inputmode="decimal" data-tank-code="{{ tank.code }}" data-fuel-reading="remaining" aria-label="{{ tank.label }} Remaining">
+                                <input {% if row.handoff and tank.code in row.handoff.actual and tank.code not in row.handoff.fresh %}data-inherited title="{{ row.handoff.uncertain or ('APU-adjusted estimate' if row.handoff.through and row.handoff.source == tank.code else 'Inherited from previous Actual') }}"{% endif %} name="remaining_{{ tank.code }}" value="{{ tank.remaining_display }}" inputmode="decimal" data-tank-code="{{ tank.code }}" data-fuel-reading="remaining" aria-label="{{ tank.label }} Remaining">
                             </label>
                             <span class="neoscorpion-planned-value" role="cell" data-planned-tank="{{ tank.code }}">{{ tank.planned_display }}</span>
                             <label role="cell">

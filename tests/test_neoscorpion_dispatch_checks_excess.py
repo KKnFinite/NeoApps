@@ -163,26 +163,27 @@ class DispatchChecksExcessIntegrationTest(unittest.TestCase):
 
     def test_required_and_apu_changes_reconcile_only_that_employee_fuel_value(self):
         row = fuel_dispatch_context(self.gateway)["rows"][0]
-        self.assertEqual(row["neo_fuel_lbs"], 28_750)
+        self.assertEqual(row["actual_total_lbs"], 28_750)
+        self.assertEqual(row["neo_fuel_lbs"], 28_700)
         self.assertTrue(row["neo_fuel_mismatch"])
         response = self.client.post("/neoscorpion/fuel-dispatch/autosave", data={
             "mission_id": self.mission.id, "field_name": "required_fuel", "value": "25.5", "expected_value": "25.4"})
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.get_json()["neo_fuel"]["mismatch"])
-        self.assertEqual(response.get_json()["neo_fuel"]["display"], "28.8")
+        self.assertEqual(response.get_json()["neo_fuel"]["display"], "28.7")
         self.work.apu_running = True
         self.work.apu_allowance_lbs = 1000
         self.work.automatic_apu_allowance_lbs = 1000
         self.work.apu_source_tank_code = "left"
         db.session.commit()
         row = fuel_dispatch_context(self.gateway)["rows"][0]
-        self.assertEqual(row["neo_fuel_lbs"], 27_750)
+        self.assertEqual(row["neo_fuel_lbs"], 27_700)
         self.assertTrue(row["neo_fuel_mismatch"])
         # Density and threshold changes advance live refresh, but calculations stay identical.
         before = NeoScorpionSortAssetState.query.one().revision
         self.assertEqual(self._settings("0", fuel_density_lbs_per_gallon="7.0").status_code, 302)
         self.assertGreater(NeoScorpionSortAssetState.query.one().revision, before)
-        self.assertEqual(fuel_dispatch_context(self.gateway)["rows"][0]["neo_fuel_lbs"], 27_750)
+        self.assertEqual(fuel_dispatch_context(self.gateway)["rows"][0]["neo_fuel_lbs"], 27_700)
 
     def test_history_has_no_checkbox_or_alert_and_all_rows_have_sixteen_columns(self):
         self.assignment.current_cycle_number = 2

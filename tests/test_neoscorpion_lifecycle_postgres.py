@@ -58,14 +58,14 @@ class LifecyclePostgresTest(unittest.TestCase):
             pending_action='create',expected_cycle=1,expected_tail='N491UP'))
         request=pending.save_pending_uplift(self.gateway,self.dispatcher,dict(assignment_id=self.assignment.id,
             pending_id=created.pending.id,expected_version=created.pending.version,pending_action='save',
-            required_fuel='40',proposed_fueler_user_id=self.fueler.id,proposed_truck_id=self.truck.id)).pending
+            required_fuel='40.0',proposed_fueler_user_id=self.fueler.id,proposed_truck_id=self.truck.id)).pending
         db.session.commit();pid,version,aid,tid=request.id,request.version,self.assignment.id,self.truck.id
         self.save(self.start+timedelta(minutes=10),**self.final_data());self.off();self.submit()
         def action(index,g,f,d):
             if index==0:return fuel.complete_fueled_assignment(g,d,aid).changed
             try:
                 return pending.save_pending_uplift(g,d,dict(assignment_id=aid,pending_id=pid,
-                    expected_version=version,pending_action='save',required_fuel='41',
+                    expected_version=version,pending_action='save',required_fuel='41.0',
                     proposed_fueler_user_id=f.id,proposed_truck_id=tid)).changed
             except ValueError:
                 db.session.rollback();return 'stale_pending'

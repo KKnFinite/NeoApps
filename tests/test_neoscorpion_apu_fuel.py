@@ -183,8 +183,8 @@ class NeoScorpionApuFuelTest(unittest.TestCase):
         effective_departure = datetime(2026, 8, 18, 5, 0)
         examples = (
             (datetime(2026, 8, 18, 3, 45), 400),
-            (datetime(2026, 8, 18, 3, 30), 450),
-            (datetime(2026, 8, 18, 2, 30), 750),
+            (datetime(2026, 8, 18, 3, 30), 500),
+            (datetime(2026, 8, 18, 2, 30), 800),
         )
         for confirmation_time, expected_lbs in examples:
             with self.subTest(confirmation_time=confirmation_time):

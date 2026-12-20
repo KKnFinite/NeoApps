@@ -144,7 +144,9 @@ class ApuTruckProjectionsTest(unittest.TestCase):
                                                   tank_code=code, remaining_lbs=4000))
         row = self.row()
         self.assertEqual(row["estimated_fuel_source"], "measured_fob")
-        self.assertEqual(row["estimated_fuel_gallons"], 2000)
+        # (25,400 required + 670 effective allowance - 12,000 measured) / 6.7
+        self.assertEqual(row["estimated_fuel_gallons"], 2100)
+        self.assertEqual(row["truck_projection_demand_gallons"], 2100)
         self.assertEqual(row["projected_truck_gallons"], 7900)
         self.assignment.transfer_fuel_gallons = 2300
         self.assertEqual(self.row()["projected_truck_gallons"], 7700)

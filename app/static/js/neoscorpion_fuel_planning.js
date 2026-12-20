@@ -96,43 +96,93 @@
         return null;
     };
 
+    const layouts = {
+        B757: {pairs: [["left", "right"]], balance: "ctr"},
+        B767ER: {pairs: [["left", "right"]], balance: "ctr"},
+        A300: {
+            pairs: [["l_out", "r_out"], ["l_in", "r_in"]],
+            balance: "tt",
+        },
+        "B747-400": {
+            pairs: [
+                ["main_l_out", "main_r_out"],
+                ["main_l_in", "main_r_in"],
+                ["reserve_2_l", "reserve_3_r"],
+            ],
+            balance: "center_wing",
+        },
+        "B747-8": {
+            pairs: [
+                ["main_l_out", "main_r_out"],
+                ["main_l_in", "main_r_in"],
+                ["reserve_1_l", "reserve_4_r"],
+            ],
+            balance: "center_wing",
+        },
+    };
+    const pounds = value => Math.round(value * 1000);
+    const finalNeo = (actual, allowance) => Math.floor((pounds(actual) - pounds(allowance)) / 100) / 10;
+    const displayFuel = (value) => {
+        if (!Number.isFinite(value)) return "INCOMPLETE";
+        const lbs = Math.round(value * 10000) / 10;
+        return lbs % 100 ? String(lbs / 1000) : (lbs / 1000).toFixed(1);
+    };
+
+    // Mirror _rebalance_remaining_floors in pounds, including a possible half-pound split.
+    const rebalance = (type, planned, remaining, limit) => {
+        const pairs = layouts[type].pairs;
+        const sides = [pairs.map(p => p[0]), pairs.map(p => p[1])];
+        const wings = sides.flat();
+        const neutral = Object.keys(planned).filter(k => !wings.includes(k));
+        let result = Object.fromEntries(Object.entries(planned).map(([k,v]) => [k,pounds(v)]));
+        const floor = k => Math.max(0,pounds(remaining?.[k] || 0));
+        const sum = (p,side) => side.reduce((total,k) => total + p[k],0);
+        const imbalance = p => Math.abs(sum(p,sides[0]) - sum(p,sides[1]));
+        const allowed = limit ?? imbalance(result);
+        const reduce = (p,group,amount,first) => {
+            const space = k => p[k] - floor(k);
+            const keys = [...group].sort((a,b) => (b===first)-(a===first) || space(b)-space(a));
+            for (const key of keys) {
+                const take = Math.min(amount, Math.max(0,space(key)));
+                p[key] -= take;
+                amount -= take;
+            }
+            return amount === 0;
+        };
+        for (const k of neutral) {
+            const half = (floor(k)-result[k])/2;
+            if (half<=0) continue;
+            const candidate = {...result,[k]:floor(k)};
+            if (sides.every(side => reduce(candidate,side,half))) result=candidate;
+        }
+        const excess = k => floor(k)-result[k];
+        for (const k of wings.sort((a,b) => excess(b)-excess(a) || (a>b ? -1 : 1))) {
+            if (excess(k)<=0) continue;
+            const candidate = {...result,[k]:floor(k)};
+            const mirror = pairs.find(p=>p.includes(k)).find(other=>other!==k);
+            const opposite = sides[0].includes(k) ? sides[1] : sides[0];
+            if (reduce(candidate,opposite,excess(k),mirror)) result=candidate;
+        }
+        if (Object.keys(result).some(k => result[k] < floor(k)) || imbalance(result) > allowed) {
+            return null;
+        }
+        return Object.fromEntries(Object.entries(result).map(([k,v]) => [k,v/1000]));
+    };
+
     const roundBaseDistribution = (aircraftType, planned, required) => {
         if (!planned || !Number.isFinite(required)) return planned;
-        const layouts = {
-            B757: {pairs: [["left", "right"]], balance: "ctr"},
-            B767ER: {pairs: [["left", "right"]], balance: "ctr"},
-            A300: {
-                pairs: [["l_out", "r_out"], ["l_in", "r_in"]],
-                balance: "tt",
-            },
-            "B747-400": {
-                pairs: [
-                    ["main_l_out", "main_r_out"],
-                    ["main_l_in", "main_r_in"],
-                    ["reserve_2_l", "reserve_3_r"],
-                ],
-                balance: "center_wing",
-            },
-            "B747-8": {
-                pairs: [
-                    ["main_l_out", "main_r_out"],
-                    ["main_l_in", "main_r_in"],
-                    ["reserve_1_l", "reserve_4_r"],
-                ],
-                balance: "center_wing",
-            },
-        };
         const layout = layouts[aircraftType];
         if (!layout) return planned;
         const rounded = {...planned};
         layout.pairs.forEach(([left, right]) => {
-            const totalTenths = Math.round((planned[left] + planned[right]) * 10);
+            const pair = Math.round((planned[left] + planned[right]) * 4000);
+            const totalTenths = Math.sign(pair) * Math.round(Math.abs(pair) / 400);
             rounded[left] = Math.ceil(totalTenths / 2) / 10;
             rounded[right] = Math.floor(totalTenths / 2) / 10;
         });
-        rounded[layout.balance] = Math.round((required - Object.entries(rounded)
+        rounded[layout.balance] = (pounds(required) - Object.entries(rounded)
             .filter(([tank]) => tank !== layout.balance)
-            .reduce((sum, [, value]) => sum + value, 0)) * 10) / 10;
+            .reduce((sum, [, value]) => sum + pounds(value), 0)) / 1000;
         return rounded;
     };
 
@@ -144,19 +194,27 @@
         apuRunning,
         apuAllowance,
         apuSource,
+        lateralLimitLbs = null,
+        applyFloors = true,
     }) => {
         if (apuRunning === null) return null;
-        const planned = roundBaseDistribution(
+        let planned = roundBaseDistribution(
             aircraftType,
             basePlan(aircraftType, required, remaining, actual),
             required
         );
         if (!planned) return null;
+        // Match the server: accept the complete base before adding APU once.
+        if (applyFloors) {
+            planned = rebalance(aircraftType, planned, remaining, lateralLimitLbs);
+            if (!planned) return null;
+        }
         if (apuRunning) {
             if (!Number.isFinite(apuAllowance) || !(apuSource in planned)) {
                 return null;
             }
-            planned[apuSource] += apuAllowance;
+            // A neutral-tank split may leave a half pound on each side.
+            planned[apuSource] = (Math.round(planned[apuSource] * 2000) + 2 * pounds(apuAllowance)) / 2000;
         }
         return planned;
     };
@@ -172,12 +230,11 @@
             return null;
         }
         const effectiveDepartureMs = departureMs + (windowMinutes * 60000);
-        const remainingHours = Math.max(
-            0,
-            (effectiveDepartureMs - confirmedAtMs) / 3600000
-        );
-        const rawAllowance = remainingHours * rate;
-        return Math.ceil((rawAllowance * 20) - 1e-9) / 20;
+        if (!Number.isFinite(effectiveDepartureMs) || !Number.isFinite(confirmedAtMs)) return null;
+        const millis = BigInt(Math.max(0, effectiveDepartureMs - confirmedAtMs));
+        const scaledRate = BigInt(Math.round(rate * 10000));
+        const unit = 3600000000n;
+        return Number((millis * scaledRate + unit - 1n) / unit) / 10;
     };
 
     const remainingReadingsComplete = (tankCodes, remaining) => (
@@ -186,7 +243,7 @@
     );
 
     const api = {
-        basePlan,
+        basePlan, finalNeo, displayFuel,
         calculateApuAllowance,
         planFuelByTank,
         roundBaseDistribution,
@@ -225,12 +282,6 @@
         if (String(value ?? "").trim() === "") return null;
         const parsed = Number(value);
         return Number.isFinite(parsed) ? parsed : null;
-    };
-    const displayFuel = (value) => {
-        if (!Number.isFinite(value)) return "INCOMPLETE";
-        return Math.abs(value * 10 - Math.round(value * 10)) > 1e-9
-            ? value.toFixed(2)
-            : value.toFixed(1);
     };
     const displayApuAllowance = (value) => {
         const text = displayFuel(value);
@@ -342,6 +393,8 @@
                     apuRunning,
                     apuAllowance: allowance,
                     apuSource: apuSourceInput.value,
+                    lateralLimitLbs: numberOrNull(form.dataset.lateralLimit),
+                    applyFloors: form.dataset.defuel !== "1",
                 })
                 : null;
             if (plannedEntryCue) plannedEntryCue.hidden = remainingComplete;
@@ -383,7 +436,7 @@
             form.querySelectorAll("[data-planned-tank]").forEach((cell) => {
                 const value = planned?.[cell.dataset.plannedTank];
                 cell.textContent = Number.isFinite(value)
-                    ? value.toFixed(1)
+                    ? displayFuel(value)
                     : "-";
             });
             // Shared live readouts use complete measured input, never the
@@ -392,13 +445,13 @@
                 const fields=Array.from(form.querySelectorAll(`[data-fuel-reading="${kind}"]`));
                 const values=fields.map(c=>numberOrNull(c.value));
                 return values.length && values.every(v=>v!==null && v>=0)
-                    ? values.reduce((a,b)=>a+b,0) : null;
+                    ? values.reduce((a,b)=>a+pounds(b),0)/1000 : null;
             };
             const actualTotal=sumReadings('actual'),remainingTotal=sumReadings('remaining');
             [['[data-actual-total]',actualTotal],['[data-remaining-total]',remainingTotal],
                 ['[data-planned-total]',planned && tankCodes.every(c=>Number.isFinite(planned[c]))
                     ? tankCodes.reduce((n,c)=>n+planned[c],0) : null],
-                ['[data-neo-fuel-output]',actualTotal!==null && allowance!==null ? actualTotal-allowance : null]]
+                ['[data-neo-fuel-output]',actualTotal!==null && allowance!==null ? finalNeo(actualTotal,allowance) : null]]
                 .forEach(([selector,value])=>{const output=card.querySelector(selector);if(output)output.textContent=value===null?'INCOMPLETE':displayFuel(value);});
             const directButton=form.querySelector('[data-direct-entry-complete]');
             if(directButton) {
