@@ -6,6 +6,15 @@
 aria-invalid="true" aria-describedby="{{ id }}"
 {%- endmacro %}
 
+{% macro missing_row_receipts(prefix, visible) -%}
+    {% for category, message in get_flashed_messages(with_categories=true) if category.startswith('form:' ~ prefix) %}
+        {% set key, state = category[5:].rsplit(':', 1) %}
+        {% if key[prefix|length:] not in visible %}
+            {{ feedback(message, state, receipt=key) }}
+        {% endif %}
+    {% endfor %}
+{%- endmacro %}
+
 {% macro receipts(key) -%}
     {% for state in ('success', 'error', 'info') %}
         {% for message in get_flashed_messages(category_filter=['form:' ~ key ~ ':' ~ state]) %}
