@@ -41,6 +41,7 @@ from app.services.permission_rules import (
 from app.services.auth_session_security import (
     clear_authenticated_session_security_state,
     establish_authenticated_session,
+    record_browser_logout,
     password_session_allowed,
     forced_password_change_session_is_fresh,
     temporary_password_expiration,
@@ -254,8 +255,6 @@ def login():
                 form_error="This account requires additional verification. Contact your NeoApps administrator."), 403
 
         clear_login_failures(client_ip, login_identifier)
-        login_user(user)
-        clear_csrf_session_state()
         user.last_login = datetime.utcnow()
 
         try:
@@ -264,6 +263,8 @@ def login():
             db.session.rollback()
             return render_template("auth/login.html", login_email=email, form_error="Login failed. Please try again."), 500
 
+        login_user(user)
+        clear_csrf_session_state()
         if user_requires_password_change(user):
             establish_authenticated_session(
                 session,
@@ -334,8 +335,16 @@ def _authenticated_landing_endpoint(user):
 @bp.route("/logout", methods=["POST"])
 @login_required
 def logout():
-
-
+    try:
+        record_browser_logout(current_user, session)
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        # Do not claim server-side termination on a failed transaction.
+        logout_user()
+        clear_authenticated_session_security_state(session)
+        clear_csrf_session_state()
+        return render_template("auth/login.html", form_error="Local sign-out complete. Server sign-out could not be confirmed."), 503
     logout_user()
     clear_authenticated_session_security_state(session)
     clear_csrf_session_state()

@@ -25,7 +25,7 @@ class RuntimeDatabaseOptionsTest(unittest.TestCase):
                 engine = db.engine
                 self.assertTrue(engine.pool._pre_ping)
                 self.assertEqual(app.config['SQLALCHEMY_ENGINE_OPTIONS'], {
-                    'pool_pre_ping': True, 'connect_args': {'connect_timeout': 5},
+                    'pool_pre_ping': True, 'hide_parameters': True, 'connect_args': {'connect_timeout': 5},
                 })
                 # Exercise dialect argument merging without opening a socket.
                 with patch.object(engine.dialect, 'connect', return_value=object()) as dialect_connect:
@@ -81,7 +81,8 @@ class RuntimeDatabaseOptionsTest(unittest.TestCase):
         config = {'SQLALCHEMY_DATABASE_URI': 'postgresql://user@example.invalid/test',
                   'SQLALCHEMY_ENGINE_OPTIONS': original}
         configure_runtime_database_options(config)
-        self.assertEqual(config['SQLALCHEMY_ENGINE_OPTIONS'], original)
+        self.assertEqual(config['SQLALCHEMY_ENGINE_OPTIONS'], {**original, 'hide_parameters': True})
+        self.assertNotIn('hide_parameters', original)
         self.assertIsNot(config['SQLALCHEMY_ENGINE_OPTIONS'], original)
         self.assertIsNot(config['SQLALCHEMY_ENGINE_OPTIONS']['connect_args'], original['connect_args'])
 
