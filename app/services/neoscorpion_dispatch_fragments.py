@@ -90,6 +90,7 @@ class DispatchParts:
         self.previous = _previous(supplied)
         self.compact_reuse = bool(self.previous) and request.headers.get('X-Neo-Dispatch-Reuse') == 'keys'
         self.scope = _scope(context, gateway, access, settings_view)
+        self.shared_markup = not current_app.config["SPEAR_PROCESSING_ENABLED"] and '_dispatch_critical_context' not in context
         critical = context.get('_dispatch_critical_context', context)
         self.arguments = dict(critical, gateway=gateway, can_view=access['can_view'],
             can_edit=access['can_edit'], can_manage_assets=access['can_edit'], can_view_spear_settings=settings_view)
@@ -108,10 +109,12 @@ class DispatchParts:
         critical = '-'
         if key == 'assets' or key.startswith('mission-'):
             critical_key = key.removeprefix('mission-')
-            template = '_nightly_assets.html' if key == 'assets' else '_dispatch_mission_rows.html'
-            values = {} if key == 'assets' else {'row': _TemplateValues(self.rows[critical_key])}
-            body = current_app.jinja_env.get_template('neonodes/neoscorpion/' + template).render(
-                **dict(template_context.get_all(), **dict(self.arguments, **values)))
+            body = html
+            if not self.shared_markup:
+                template = '_nightly_assets.html' if key == 'assets' else '_dispatch_mission_rows.html'
+                values = {} if key == 'assets' else {'row': _TemplateValues(self.rows[critical_key])}
+                body = current_app.jinja_env.get_template('neonodes/neoscorpion/' + template).render(
+                    **dict(template_context.get_all(), **dict(self.arguments, **values)))
             critical = _digest(body, self.scope, critical_key)
         return Markup(f'<!--neo-dispatch:{key}:{digest}:{critical}-->' + html + f'<!--/neo-dispatch:{key}-->')
 

@@ -1537,8 +1537,7 @@
                 credentials: "same-origin",
                 headers: {"Accept": "application/json", "X-Requested-With": "XMLHttpRequest",
                     ...(dispatchDelta?.compactReuse ? {'X-Neo-Dispatch-Reuse':'keys'} : {}),
-                    ...(dispatchDelta ? {'X-Neo-Dispatch-Parts':JSON.stringify(requestedParts),
-                        'X-Neo-Dispatch-Fingerprints':JSON.stringify(dispatchDelta.bounded(criticalFingerprints))} : {})},
+                    ...(dispatchDelta ? {'X-Neo-Dispatch-Parts':JSON.stringify(requestedParts)} : {}),
             });
             const payload = await response.json().catch(() => ({}));
             if (cycle && !cycle.current()) return false;

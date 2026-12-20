@@ -2201,6 +2201,9 @@ def completed_fuel():
 
 def _dispatch_presentation_context(gateway, *, include_asset_choices=False, include_spear=True, capture_manual=False):
     captured = []
+    # Without enrichment the manual mission and asset markup already is
+    # the critical presentation. Avoid cloning and presenting it twice.
+    capture_manual = capture_manual and current_app.config["SPEAR_PROCESSING_ENABLED"]
     context = fuel_dispatch_context(gateway, include_asset_choices=include_asset_choices, include_spear=include_spear,
         capture_manual=captured.append if capture_manual else None)
     from app.services.neoscorpion_dispatch_preferences import dispatch_preferences
