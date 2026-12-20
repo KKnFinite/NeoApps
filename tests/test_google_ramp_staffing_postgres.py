@@ -220,6 +220,27 @@ class RampStaffingTest(TestCase):
         self.assertEqual(missed.ramp_staffing_observation["payroll"]["attempts"], 0)
         original.assert_not_called()
 
+    def test_department_move_counts_here_once(self):
+        from app.models import StaffingUnit, StaffingPerson, StaffingWorkAssignment, StaffingDailyAttendance
+        from app.services.neorain_staffing import native_counts
+
+        sort = StaffingUnit(unit_type="sort", name="Night")
+        ramp = StaffingUnit(unit_type="operation", name="Ramp", parent=sort)
+        shift = StaffingUnit(unit_type="department", name="Shift", parent=ramp)
+        load = StaffingUnit(unit_type="department", name="Unload/Load", parent=ramp)
+        former = StaffingUnit(unit_type="work_area", name="Former", parent=shift)
+        current = StaffingUnit(unit_type="work_area", name="Current", parent=load)
+        person = StaffingPerson(employee_id="7000123", first_name="Test", last_name="Move", classification="seasonal")
+        db.session.add(StaffingWorkAssignment(work_area=current, person=person))
+        db.session.add(StaffingDailyAttendance(person=person, sort=sort, operation=ramp,
+            department=shift, work_area=former, attendance_date=self.op.sort_date,
+            sort_date_operation=self.op, status="here"))
+        db.session.commit()
+        counts = native_counts(self.op, current=True)
+        self.assertEqual(counts["load_unload_actual_worked"], 1)
+        self.assertEqual(counts["shift_actual_worked"], 0)
+        self.assertEqual(native_counts(self.op, current=False)["shift_actual_worked"], 1)
+
     def test_component_authority_scope_and_archive(self):
         from app.models import (StaffingUnit, StaffingPerson, StaffingWorkAssignment,
                                 StaffingDailyAttendance, StaffingAttendanceSummary)

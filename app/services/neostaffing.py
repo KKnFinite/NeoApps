@@ -1694,7 +1694,7 @@ def shift_staffing_stats_context(selected_operation_id=None):
     }
 
 
-def attendance_operation_department_counts(operation):
+def attendance_operation_department_counts(operation, *, include_moved_marks=False):
     """Bulk-build the existing attendance counts for all Operation/Department scopes."""
     hierarchy = _daily_attendance_hierarchy()
     staffing_sort = _staffing_sort_for_operation(operation, hierarchy)
@@ -1732,6 +1732,11 @@ def attendance_operation_department_counts(operation):
         "scopes": tuple(
             {
                 "scope": unit,
+                **({"moved_marks": tuple(
+                    mark.id for pid in assignments_by_scope[(unit.unit_type, unit.id)]
+                    if (mark := records.get(pid)) and mark.status == "here"
+                    and mark.department_unit_id != unit.id
+                )} if include_moved_marks and unit.unit_type == "department" else {}),
                 **_attendance_staffing_count_totals(
                     assignments_by_scope[(unit.unit_type, unit.id)].values(),
                     records,

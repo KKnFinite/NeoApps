@@ -117,6 +117,8 @@
                     {% if archive_error and not archive_field_error %}{{ feedback(archive_error, 'error') }}{% endif %}
                 </form>
             </details>
+            {% elif archive_error %}
+                {{ feedback(archive_error, 'error') }}
             {% endif %}
         </div>
     </div>

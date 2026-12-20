@@ -178,7 +178,8 @@ function draftInput(title,value,change,type){
             const fields=[...body.querySelectorAll("input:enabled,select:enabled")];
             stage(true);
             fields[fields.indexOf(e)+1]?.focus();
-        }else stage(false);
+        }else stage((type==="number" && /^\d{1,4}$/.test(e.value)) ||
+            (type==="time" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(e.value)));
     };
     e.onblur=()=>{if(e.isConnected&&drafts.has(key)&&!drafts.get(key).ready)stage(true);};
     return e;

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_form_feedback.html" import feedback, invalid_field, receipts %}
+{% from "_form_feedback.html" import feedback, invalid_field, receipts, missing_row_receipts %}
 {% from "neomotherbrain/_parking_plan_macros.html" import tail_card with context %}
 
 {% block title %}Parking Plan | NeoApps{% endblock %}
@@ -44,6 +44,11 @@
         </nav>
         {% endif %}
     </header>
+    {% set card_tails = tail_rows | map(attribute='tail') | list %}
+    {% if parking_feedback is defined and parking_feedback.action == 'tail-status' and parking_feedback.tail not in card_tails %}
+        {{ feedback(parking_feedback.error, 'error') }}
+    {% endif %}
+    {{ missing_row_receipts('parking-tail:', card_tails) }}
     {% if operation %}<p class="parking-live-message" data-parking-live-message role="status" hidden></p>{% endif %}
 
     {% if selection_mode %}
@@ -192,7 +197,7 @@
 
     {% if can_edit_parking_plan %}
     <script nonce="{{ csp_nonce() }}" type="application/json" data-parking-picker-bootstrap>{{ {
-        "all_tails": tail_rows | map(attribute="tail") | list,
+        "all_tails": card_tails,
         "unassigned_tails": unassigned_tail_rows | map(attribute="tail") | list,
     } | tojson }}</script>
     <datalist id="parking-tail-picker" data-direct-slot-options></datalist>

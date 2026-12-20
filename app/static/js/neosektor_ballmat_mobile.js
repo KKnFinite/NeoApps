@@ -165,6 +165,7 @@ window.NeoBallmatMobile = {
                 }
                 counts.set(key, value);
                 const control = panel.querySelector(`[data-bm-value="${key}:${position}"]`);
+                drafts.delete(`${key}:${position}`);
                 enqueue({kind: 'count', key, position, delta, value: value.total, payload, control, entered: value[position]});
             }
         });

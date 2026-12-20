@@ -53,6 +53,23 @@ class EmployeeRecoveryTest(unittest.TestCase):
         result=recovery.delete_employee(self.actor,self.pid,self.confirmation())
         bid=result.id;db.session.commit();return db.session.get(Backup,bid)
 
+    def test_restore_reconciles_new_account(self):
+        from app.services.staffing_identity import Identity
+        self.person.employee_id = "7400192"
+        first, last = self.person.first_name, self.person.last_name
+        db.session.commit()
+        backup = self.delete()
+        from tests.test_account_security_phase1 import fixture_user
+        account = fixture_user("restoreperson")
+        account.first_name, account.last_name = first, last
+        account.employee_id = "7400192"
+        db.session.commit()
+        self.assertEqual(Identity.query.filter_by(user_id=account.id).one().state, "unmatched")
+        recovery.restore_employee(self.actor, backup.id)
+        db.session.commit()
+        link = Identity.query.filter_by(user_id=account.id).one()
+        self.assertEqual((link.state, link.person_id), ("linked", self.pid))
+
     def rich_data(self):
         timecard=self.fixture.attendance(self.person)
         db.session.add(Segment(slice_id=timecard.id,start_utc=datetime(2026,9,13,3),end_utc=datetime(2026,9,13,7)))

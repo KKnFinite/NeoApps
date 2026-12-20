@@ -316,6 +316,28 @@ class GoogleMotherBrainLiveMissionTest(unittest.TestCase):
         self.assertEqual(result["results"][1]["mission_id"], original["mission_id"])
         self.assertFalse(result["results"][1]["created"])
 
+    def test_matched_repeat_does_not_fetch_unchanged_crews(self):
+        inbound = self._inbound(4, "947", "N457UP")
+        outbound = self._outbound(5, "948", "N457UP")
+        self._apply_arrivals(inbound)
+        self._apply_departures(outbound)
+        db.session.commit()
+        db.session.expunge_all()
+        self.operation = SortDateOperation.query.one()
+        reads = []
+
+        def capture(conn, cursor, statement, *args):
+            if "sort_date_crew_assignments" in statement.lower():
+                reads.append(statement)
+
+        event.listen(db.engine, "before_cursor_execute", capture)
+        try:
+            self.assertEqual(self._apply_arrivals(inbound)["applied_count"], 1)
+            self.assertEqual(self._apply_departures(outbound)["applied_count"], 1)
+        finally:
+            event.remove(db.engine, "before_cursor_execute", capture)
+        self.assertEqual(len(reads), 0)
+
     def test_matched_repeat_import_does_not_hydrate_opposite_missions(self):
         inbound = self._inbound(4, "947", "N457UP")
         self.assertEqual(self._apply_arrivals(inbound)["applied_count"], 1)

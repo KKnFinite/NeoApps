@@ -1,4 +1,4 @@
-{% from "_form_feedback.html" import receipts %}
+{% from "_form_feedback.html" import receipts, missing_row_receipts %}
 {% macro employee(row) %}
     <strong>{{ row.person.full_name }}</strong><span>{{ row.person.employee_id }}</span>
 {% endmacro %}
@@ -64,6 +64,7 @@
     </div>
 {% elif not operation %}
     <p class="neosubzero-empty">No Night Sort is available for staffing.</p>
+    {{ missing_row_receipts('subzero-callout-', []) }}
     {{ receipts('subzero-callout') }}
 {% elif tab == 'permanent' %}
     <section class="neosubzero-staffing-section" data-attendance-roster
@@ -106,6 +107,8 @@
     </section>
 {% else %}
     {{ receipts('subzero-callout') }}
+    {% set actionable = (callouts | list + candidates | selectattr('available') | list) if can_edit else [] %}
+    {{ missing_row_receipts('subzero-callout-', actionable | map(attribute='person.id') | map('string') | list) }}
     {{ callout_table("TONIGHT’S CALLOUT POOL", callouts, true) }}
     {{ callout_table("QUALIFIED CALLOUT CANDIDATES", candidates, false) }}
 {% endif %}

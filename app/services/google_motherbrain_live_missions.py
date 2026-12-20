@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import current_app
 from sqlalchemy import func
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, load_only
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.services.arrival_eta import apply_arrival_eta
@@ -196,15 +196,24 @@ def apply_google_motherbrain_live_mission_batch(
         ).all()
     } if ordered_rows else {}
     # Initial correlation needs both directions. On recurring polls only
-    # this direction is editable, including its crew slots for tail swaps.
+    # this direction is editable.
     m = SortDateMission
     scoped = db.select(m).filter_by(sort_date_operation_id=operation.id)
     recurring = bool(links)
     batch = scoped.filter_by(mission_type=mission_type) if recurring else scoped
     loaded = db.session.scalars(
-        batch.options(selectinload(m.crew_assignments)).execution_options(populate_existing=True)
+        batch.execution_options(populate_existing=True)
     ).all() if ordered_rows else []
     missions = {row.id: row for row in loaded if row.mission_type == mission_type}
+
+    @cache
+    def load_crew_sections():
+        # Only a changed tail can require crew reconciliation. Keep the objects
+        # already held by this batch and fill their collections in one query.
+        with db.session.no_autoflush:
+            db.session.scalars(scoped.filter_by(mission_type=mission_type).options(
+                load_only(m.id), joinedload(m.crew_assignments),
+            )).unique().all()
 
     @cache
     def opposite_flights():
@@ -268,6 +277,7 @@ def apply_google_motherbrain_live_mission_batch(
                     user=user,
                     applied_at=applied_at,
                     bounds=bounds, links=links, missions=missions, flights=flights, opposite_flights=opposite_flights,
+                    load_crew_sections=load_crew_sections,
                     apply_parking=apply_parking,
                 )
                 db.session.flush()
@@ -320,7 +330,7 @@ def apply_google_motherbrain_live_mission_batch(
 
 def _apply_live_row(
     operation, mission_type, row, *, user, applied_at, links, missions,
-    flights, opposite_flights, apply_parking, bounds,
+    flights, opposite_flights, apply_parking, bounds, load_crew_sections,
 ):
     if not row["sheet_row"]:
         raise GoogleMotherBrainMissionError("Google sheet row must be a positive integer.")
@@ -490,6 +500,7 @@ def _apply_live_row(
     if created:
         create_default_crew_assignments_for_mission(mission, aircraft)
     elif previous_tail != mission.assigned_tail_number:
+        load_crew_sections()
         sync_crew_sections_for_aircraft(mission, aircraft)
 
     if mission_type == "arrival":
