@@ -1831,13 +1831,13 @@
                 effective.textContent = "APU: -";
             } else {
                 const thousands = Number(effectiveLbs) / 1000;
-                effective.textContent = `APU: ${thousands.toFixed(1)}`;
+                effective.textContent = `APU: ${window.NeoScorpionFuelPlanning.displayFuel(thousands)}`;
             }
         }
         if (enabled) enabled.value = payload.apu_override_enabled ? "1" : "0";
         if (allowance) {
             allowance.value = payload.apu_override_enabled
-                ? (Number(payload.apu_override_allowance_lbs) / 1000).toFixed(1)
+                ? window.NeoScorpionFuelPlanning.displayFuel(Number(payload.apu_override_allowance_lbs) / 1000)
                 : "";
         }
         if (editor) editor.open = false;

@@ -30,11 +30,11 @@
         if (!response.ok || !payload.ok) throw new Error(payload.error || "Save failed.");
         render(payload, "Saved");
     };
-    const entryChanges = (fields, baseline, apuIntent, running) => fields.filter(c=>c.value!==baseline(c)
+    const entryChanges = (fields, baseline, apuIntent, running) => fields.filter(c=>(c.value!==baseline(c) || c.dataset?.freshReading)
         && (!['apu_override_allowance','apu_override_enabled'].includes(c.name) || apuIntent || running!=='yes'));
     const newerDrafts = (fields, baseline, snapshot, submitted, conflict) => fields.filter(c=>
         c.value!==snapshot.get(c.name) || (conflict && c.value!==baseline(c))
-        || (!submitted.has(c.name) && c.value!==baseline(c))).map(c=>[c.name,c.value]);
+        || (!submitted.has(c.name) && (c.value!==baseline(c) || c.dataset?.freshReading))).map(c=>[c.name,c.value]);
     const fuelReading = value => {
         const text = value.trim().replace(/^(\d+)\.$/, "$1");
         return text === "" || /^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(text) ? text : null;
@@ -69,7 +69,7 @@
     const hasDirty = (scope) => Boolean(scope && (
         scope.matches?.('[data-fuel-data-busy="true"]') || scope.querySelector('[data-fuel-data-busy="true"]')
         || scope.querySelector("[data-fuel-draft-review]:not([hidden])")
-        || controls(scope).some(control => baselines.has(control) && control.value !== baselines.get(control))
+        || controls(scope).some(control => baselines.has(control) && (control.value !== baselines.get(control) || control.dataset.freshReading))
     ));
     const initialize = (scope) => {
         scope.querySelectorAll("[data-fuel-data-card]").forEach(card => {
@@ -157,7 +157,7 @@
         || input.name.replaceAll("_", " ");
     const captureDraft = card => ({
         origin: currentState(card),
-        values: entryControls(card).filter(input => input.value !== baselines.get(input))
+        values: entryControls(card).filter(input => input.value !== baselines.get(input) || input.dataset.freshReading)
             .map(input => [input.name, input.value]),
         apu: autoState(card).apu,
     });
@@ -352,6 +352,7 @@
     };
     ['input','change'].forEach(name=>document.addEventListener(name,event=>{
         const form=event.target.closest?.('[data-fuel-autosave]');
+        if (form && event.target.matches("[data-inherited]")) event.target.dataset.freshReading = "1";
         if (form) fieldFeedback.get(form)?.clear(event.target);
         if(form && !event.target.matches('[data-apu-override-value]')) scheduleEntrySave(form);
     }));
@@ -528,7 +529,7 @@
         body.set("expected", card.dataset.editBaseline);
         if (form.matches(".neoscorpion-fueler-off-form") && draft.values.length) body.set("completion_deferred", "1");
         controls(form).forEach(control => {
-            if (control.value !== baselines.get(control)) body.set(control.name, control.value);
+            if ((control.value !== baselines.get(control) || control.dataset.freshReading)) body.set(control.name, control.value);
         });
         if (form.matches("[data-truck-on-form]")) {
             ["expected_cycle", "expected_tail", "expected_truck_id", "expected_work_ref"].forEach(name => {

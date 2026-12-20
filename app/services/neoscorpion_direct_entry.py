@@ -136,6 +136,7 @@ def parse_entry(gateway, operation, mission, form, now):
         apu_running=running, apu_allowance_lbs=allowance, apu_source_tank_code=source,
         max_lateral_imbalance_lbs=limits.get(aircraft)) if all(t['remaining_lbs'] is not None for t in tanks.values()) else None
     return dict(version=1, source='dispatcher_direct_entry', tanks=tanks,
+        neo_fuel_lbs=fuel.final_neo_lbs(sum(t['actual_lbs'] for t in tanks.values()), allowance),
         tank_layout=layout, planned_lbs_by_tank={c:int(v) for c,v in planned.items()} if planned else None,
         max_lateral_imbalance_lbs=int(limits[aircraft]) if limits.get(aircraft) is not None else None,
         required_fuel_lbs=mission.planned_fuel_load, apu_running=running,
@@ -189,6 +190,15 @@ def complete_entry(gateway, user, mission_id, form, *, now_utc=None):
     return record, True
 
 
+def _published_neo(snapshot):
+    if 'neo_fuel_lbs' in snapshot:
+        return snapshot['neo_fuel_lbs']
+    # Old attestations predate the final 100-pound floor.
+    allowance = snapshot.get('apu_allowance_lbs')
+    if allowance is not None and snapshot.get('apu_running') is not None:
+        return sum(t['actual_lbs'] for t in snapshot['tanks'].values()) - allowance
+
+
 def project(row, snapshot):
     """Use the same server math and tank presentation as the operational card."""
     from app.services import neoscorpion as fuel
@@ -206,6 +216,8 @@ def project(row, snapshot):
         apu_override_enabled=snapshot.get('apu_override_enabled', False),
         apu_override_allowance_display=fuel.format_dispatch_thousands(snapshot.get('apu_override_allowance_lbs')),
         transfer_fuel_gallons=snapshot.get('transfer_fuel_gallons'), fueler_notes=snapshot.get('notes',''))
+    row['neo_fuel_lbs'] = _published_neo(snapshot)
+    row['neo_fuel_display'] = fuel.format_display_thousands(row['neo_fuel_lbs'])
     row['neo_fuel_available'] = row['neo_fuel_lbs'] is not None
     if row['neo_fuel_lbs'] is None:
         row['neo_fuel_display'] = 'UNKNOWN'
@@ -220,10 +232,8 @@ def project(row, snapshot):
 
 def completed_values(record):
     """Canonical final readout without manufacturing a transfer event."""
-    from app.services import neoscorpion as fuel
     snapshot=record.snapshot
     tanks={code:SimpleNamespace(**values) for code,values in snapshot['tanks'].items()}
-    neo=fuel._fuel_work_calculation(snapshot['tank_layout'],tanks,
-        snapshot.get('apu_running'),snapshot.get('apu_allowance_lbs'))[4]
+    neo=_published_neo(snapshot)
     center=tanks['ctr'].actual_lbs if record.aircraft_type=='A300' and 'ctr' in tanks else None
     return neo,center

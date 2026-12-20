@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const {
-    calculateApuAllowance,
+    calculateApuAllowance, displayFuel, finalNeo,
     planFuelByTank,
     remainingReadingsComplete,
 } = require("../../app/static/js/neoscorpion_fuel_planning.js");
@@ -51,8 +51,8 @@ test("preview APU allowance uses the server rounding rule", () => {
     const plannedDepartureUtc = "2026-08-18T05:00:00Z";
     const examples = [
         [Date.parse("2026-08-18T03:45:00Z"), 0.4],
-        [Date.parse("2026-08-18T03:30:00Z"), 0.45],
-        [Date.parse("2026-08-18T02:30:00Z"), 0.75],
+        [Date.parse("2026-08-18T03:30:00Z"), 0.5],
+        [Date.parse("2026-08-18T02:30:00Z"), 0.8],
     ];
     for (const [confirmedAtMs, expected] of examples) {
         assert.equal(
@@ -124,4 +124,20 @@ test("planned preview waits for every Remaining reading and accepts explicit zer
     });
     assert.equal(plan.left, 10);
     assert.equal(plan.right, 10);
+});
+
+test("physical measurements keep hundredths and only the final net floors", () => {
+    for (const [gross, allowance, net] of [[12.34+12.34,.6,24], [34.3,.3,34],
+        [34.35,.4,33.9], [25.25,.4,24.8], [12.39,.3,12], [12.4,.3,12.1], [12.41,.3,12.1]]) {
+        assert.equal(finalNeo(gross, allowance), net);
+    }
+    assert.deepEqual([12.15,12.34,6.05,24.68].map(displayFuel), ["12.15","12.34","6.05","24.68"]);
+});
+
+test("APU allowance changes only above the exact 100-pound boundary", () => {
+    const departure = "2026-12-20T00:01:00Z";
+    for (const [offset, expected] of [[-1,.1], [0,.1], [1,.2]]) {
+        assert.equal(calculateApuAllowance({plannedDepartureUtc:departure, windowMinutes:0,
+            confirmedAtMs:Date.parse(departure)-1200000-offset, rate:.3}), expected);
+    }
 });
