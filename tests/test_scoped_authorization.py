@@ -358,7 +358,8 @@ class ScopedAuthorizationTest(TestCase):
         with client.session_transaction() as session:
             session['_user_id'] = str(user.id)
             session['_fresh'] = True
-            session['auth_session_version'] = user.auth_session_version
+            from app.services.auth_session_security import establish_authenticated_session
+            establish_authenticated_session(session, user)
         g.pop('_login_user', None)
         clear_request_cache()
 

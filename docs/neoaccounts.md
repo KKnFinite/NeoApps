@@ -1,5 +1,20 @@
 # NeoAccounts
 
+## Administrative inactivity
+
+After 15 minutes without a successful administrative change or password
+confirmation, the next sensitive write requires the signed-in user's current
+password. The server checks the signed browser session before the write.
+Older sessions without an administrative timestamp must confirm once.
+Viewing a page, background requests, ordinary operational saves and Smart
+Login preferences do not renew this clock or require confirmation.
+
+This covers account identity and access decisions, password resets, role
+and permission changes, and persistent driver account enablement. Nightly
+driver participation stays operational. Commissioning and cutover retain
+their per-action password checks. Confirmation grants no additional rights
+and never overrides a stale review or a revoked permission.
+
 ## Access and navigation
 
 NeoAccounts is an administrative workspace inside the existing NeoApps process. The App Switcher adds its link after resolving current authority. The grantable applications, registration options, approvals and Smart Login preferences remain separate. Neither a visit nor an application entitlement can establish NeoAccounts authority.

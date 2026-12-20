@@ -234,8 +234,15 @@ class VendorWorkflowTest(TestCase):
             self.assertEqual(re.findall(r'name="action" value="(\w+)"', html), actions)
             return response.json
 
+        with self.client.session_transaction() as signed:
+            signed['_admin_activity'] = 1
         update('revoked', 1, 'ENABLED · REVOKED · EMAIL VERIFIED', ['approved', 'disable'])
         update('approved', 2, 'ENABLED · APPROVED · EMAIL VERIFIED', ['revoked', 'disable'])
+        blocked = self.client.post(manage_url, data=dict(action='disable', user_id=user.id,
+            operation_id=operation_id, version=3, dispatch_assets_workspace='1'))
+        self.assertEqual(blocked.status_code, 403)
+        self.assertTrue(blocked.json['admin_reauth'])
+        self.login(self.dispatcher)
         update('disable', 3, 'DISABLED · REVOKED · EMAIL VERIFIED', ['enable'])
 
         with patch.object(service, 'current_sort_operation', return_value=None):

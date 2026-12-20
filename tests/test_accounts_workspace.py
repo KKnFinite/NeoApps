@@ -85,6 +85,53 @@ class AccountsWorkspaceTest(TestCase):
         return self.client.post("/my-account/app-access", data={"review_token": values["review_token"],
             "request_key": values.get("request_key", str(uuid4())), "app_code": code, "reason": reason})
 
+    def test_admin_inactivity_keeps_login_and_only_successful_changes_renew(self):
+        with patch("app.services.auth_session_security.time") as clock:
+            clock.time.return_value = 1000
+            self.login(self.admin)
+            clock.time.return_value = 1899
+            form = {**identity_form(self.target, self.target.email), "first_name": "Before"}
+            self.assertEqual(self.action("identity", form).status_code, 302)
+            clock.time.return_value = 2798
+            self.assertEqual(self.client.get("/accounts").status_code, 200)
+            self.assertEqual(self.action("identity", form, review="stale").status_code, 409)
+            self.client.post("/account/operational-screen", data={"visit": ""})
+            clock.time.return_value = 2799
+            form["first_name"] = "After"
+            review = self.review()
+            self.assertEqual(self.action("identity", form, review=review).status_code, 403)
+            self.assertEqual(self.target.first_name, "Before")
+            self.assertEqual(self.client.get("/my-account").status_code, 200)
+            url = "/account/confirm-admin"
+            headers = {"Accept": "application/json"}
+            rejected = self.client.post(url, data={"current_password": "incorrect"}, headers=headers)
+            self.assertEqual(rejected.status_code, 403)
+            self.assertNotIn(b"incorrect", rejected.data)
+            with patch("app.auth.admin_reauth.login_is_limited", return_value=True):
+                self.assertEqual(self.client.post(url, data={"current_password": PASSWORD}).status_code, 429)
+            self.assertEqual(self.action("identity", form, review=review).status_code, 403)
+            self.assertTrue(self.client.post(url, data={"current_password": PASSWORD}, headers=headers).json["ok"])
+            self.assertEqual(self.action("identity", form, review=review).status_code, 302)
+            self.assertEqual(self.target.first_name, "After")
+
+    def test_legacy_sessions_challenge_only_sensitive_posts_and_require_csrf(self):
+        self.login(self.admin)
+        with self.client.session_transaction() as signed:
+            signed.pop("_admin_activity")
+        for path in ("/admin/permissions", "/motherbrain/permissions", "/neoaccounts/neorain/roles",
+                     "/neostaffing/permissions", f"/admin/users/{self.target.id}/emergency-reset",
+                     f"/accounts/people/{self.target.id}/delete"):
+            with self.subTest(path=path):
+                result = self.client.post(path, data={"password": "never-echo-this", "_admin_activity": "9999999999"})
+                self.assertEqual(result.status_code, 403)
+                self.assertIn(b"Confirm administrative access", result.data)
+                self.assertNotIn(b"never-echo-this", result.data)
+        self.assertEqual(self.client.get("/portal").status_code, 200)
+        self.app.config["CSRF_PROTECT_TESTING"] = True
+        self.assertEqual(self.client.post("/account/confirm-admin", data={"current_password": PASSWORD}).status_code, 400)
+        with self.client.session_transaction() as signed:
+            self.assertNotIn("_admin_activity", signed)
+
     def test_people_directory_filters_pagination_and_legacy_links(self):
         for index in range(27):
             db.session.add(User(username=f"page-{index}", password_hash="unusable", role="watcher", is_active=True))
@@ -291,9 +338,13 @@ class AccountsWorkspaceTest(TestCase):
         db.session.add(PortalAppAccess(user_id=self.target.id, app_code="neostaffing", status="approved", role="watcher", is_active=True))
         self.assertEqual(self.login(self.target).location, "/portal")
         self.assertIsNone(db.session.get(AccountPreference, self.target.id))
+        with self.client.session_transaction() as signed:
+            signed["_admin_activity"] = 1
         values = Inputs(self.client.get("/my-account").data).values
         response = self.client.post("/my-account/preferences", data={"review_token": values["review_token"], "preferred_app": "neostaffing", "show_cryocheck": "1"})
         self.assertEqual(response.status_code, 302)
+        with self.client.session_transaction() as signed:
+            self.assertEqual(signed["_admin_activity"], 1)
         self.assertIn(b"https://cryocheck.onrender.com", self.client.get("/portal").data)
         self.assertEqual(self.login(self.target).location, "/neostaffing")
         access = PortalAppAccess.query.filter_by(user_id=self.target.id, app_code="neostaffing").one()

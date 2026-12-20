@@ -1067,5 +1067,6 @@
 {% if request.endpoint and request.endpoint.startswith('neoscorpion.') %}
     <script src="{{ url_for('static', filename='js/neoscorpion_fuel_status.js', scorpion='20261020-truck-status-v4', v=config.STATIC_ASSET_VERSION, visibility='293') }}"></script>
     {% endif %}
+{% if admin_remaining is defined %}{% include "auth/_admin_confirmation.html" %}{% endif %}
 </body>
 </html>

@@ -1,0 +1,76 @@
+<dialog id="admin-confirmation" class="panel compact-panel" aria-labelledby="admin-confirm-title">
+  <form method="dialog" class="operation-form">
+    <h2 id="admin-confirm-title">Confirm administrative access</h2>
+    <label>Your current password
+      <input name="current_password" type="password" required autocomplete="current-password" autofocus>
+    </label>
+    <p role="alert" class="form-feedback" data-state="error"></p>
+    <div>
+      <button type="submit" class="action-button">Confirm and continue</button>
+      <button type="button" class="action-button">Cancel</button>
+    </div>
+  </form>
+</dialog>
+<script nonce="{{ csp_nonce() }}">
+(() => {
+    const dialog = document.getElementById('admin-confirmation');
+    const prompt = dialog.querySelector('form');
+    const password = prompt.elements.current_password;
+    const error = prompt.querySelector('[role=alert]');
+    const confirm = prompt.querySelector('[type=submit]');
+    const accounts = {{ admin_page|tojson }};
+    // This is only a UX hint. The server checks every mutation independently.
+    let until = performance.timeOrigin + {{ admin_remaining }} * 1000;
+    let pending;
+    window.addEventListener('submit', event => {
+        const form = event.target;
+        const button = event.submitter;
+        if (form === prompt || event.defaultPrevented || form.method !== 'post' || Date.now() < until) return;
+        const path = new URL(form.action).pathname;
+        if (path === {{ url_for('auth.confirm_admin')|tojson }} || path === {{ url_for('auth.logout')|tojson }}) return;
+        const sensitive = accounts
+            ? form.closest('main') && path !== {{ url_for('auth.fuel_driver_signup_invitation')|tojson }}
+            : path === {{ url_for('scorpion_vendor.manage')|tojson }} && ['enable', 'disable'].includes(button?.value);
+        if (!sensitive || !dialog.showModal) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (dialog.open) return;
+        pending = {form, button, action: form.action};
+        error.textContent = '';
+        dialog.showModal();
+    }, true);
+    dialog.querySelector('[type=button]').onclick = () => dialog.close();
+    dialog.addEventListener('close', () => { pending = null; prompt.reset(); });
+    prompt.addEventListener('submit', async event => {
+        event.preventDefault();
+        const attempt = pending;
+        if (!attempt || confirm.disabled) return;
+        confirm.disabled = true;
+        error.textContent = '';
+        const body = new FormData(prompt);
+        password.value = '';
+        try {
+            const response = await fetch({{ url_for('auth.confirm_admin')|tojson }}, {
+                method: 'POST', body, headers: {Accept: 'application/json'}, redirect: 'error'
+            });
+            const result = await response.json();
+            if (!dialog.open || attempt !== pending) return;
+            if (!response.ok || !result.ok) {
+                error.textContent = result.error || 'Verification failed. Nothing was submitted.';
+                password.focus();
+                return;
+            }
+            until = Date.now() + result.remaining * 1000;
+            const {form, button, action} = attempt;
+            dialog.close();
+            if (form.isConnected && form.action === action && (!button || (button.form === form && !button.disabled))) {
+                form.requestSubmit(button || undefined);
+            }
+        } catch {
+            error.textContent = 'Could not verify your password. Check your connection and sign-in.';
+        } finally {
+            confirm.disabled = false;
+        }
+    });
+})();
+</script>

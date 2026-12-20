@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="panel compact-panel">
+    <h1>Confirm administrative access</h1>
+    {% if confirmed %}
+    <p>Password confirmed. Return to the original screen to review and submit your change.</p>
+    {% else %}
+    <p>No changes were made. Confirm your password, then return to the original screen and submit again.</p>
+    <form method="post" action="{{ url_for('auth.confirm_admin') }}">
+        {{ csrf_field() }}
+        <label>Your current password <input type="password" autocomplete="current-password" required name="current_password"></label>
+        {% if error %}<p class="field-error" role="alert">{{ error }}</p>{% endif %}
+        <button class="action-button">Confirm</button>
+    </form>
+    {% endif %}
+</section>
+{% endblock %}
