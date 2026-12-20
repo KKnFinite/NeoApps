@@ -91,6 +91,20 @@ test('429 is shared as a deadline and no network retry occurs before Retry-After
     w.advance(7000);w.setStatus(200);
     await Promise.all(tabs.map(t=>t.api.revision('/revision',{},5000,'8')));assert.equal(w.requests,2);
 });
+test('new tabs learn a route cooldown even when they missed the original 429', async () => {
+    const w = world(), route = '/neosektor/driver-routing/version';
+    w.setStatus(429);
+    await assert.rejects(w.tab().api.revision(route), e => e.status === 429);
+    for (let i = 0; i < 4; i++) {
+        await assert.rejects(w.tab().api.revision(route, {}, 1500, 'other'), e => e.status === 429);
+    }
+    assert.equal(w.requests, 1);
+    w.advance(12001);
+    w.setStatus(200);
+    assert.equal((await w.tab().api.revision(route)).status, 200);
+    assert.equal(w.requests, 2);
+});
+
 test('401 and 403 are never broadcast as successful revisions', async () => {
     for (const status of [401,403]) {const w=world(),a=w.tab(),b=w.tab();w.setStatus(status);
         await a.api.revision('/revision');await b.api.revision('/revision');assert.equal(w.requests,2);
