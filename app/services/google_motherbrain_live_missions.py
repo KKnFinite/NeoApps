@@ -96,7 +96,7 @@ class GoogleMotherBrainMissionError(ValueError):
     """A row-scoped live mission application error."""
 
 
-def lock_current_departure_for_google_import(operation, mission):
+def lock_current_departure_for_google_import(operation, mission, *, live_row=False):
     """Read current authority under the same row lock used by native edits.
 
     A batch's identity-map entry can predate a committed manual correction.
@@ -108,15 +108,31 @@ def lock_current_departure_for_google_import(operation, mission):
         "planned_datetime_local", "planned_datetime_utc",
     )
     identity = tuple(getattr(mission, field) for field in identity_fields)
-    current = db.session.scalars(
-        db.select(SortDateMission).filter_by(
-            id=mission.id,
-            sort_date_operation_id=operation.id,
-            mission_type="departure",
+    m = SortDateMission
+    stmt = db.select(m).filter_by(
+        id=mission.id, sort_date_operation_id=operation.id, mission_type="departure",
+    )
+    if live_row:
+        # The batch already read the Master template and other nodes' data.
+        # Re-read only live mission authority under lock, not a second full
+        # history per flight. The separate Rain writer keeps its full refresh.
+        fields = (
+            m.id, m.sort_date_operation_id, m.mission_type, m.mission_source,
+            m.sort_date, m.gateway_code, m.sort_name,
+            m.flight_number, m.assigned_tail_number, m.origin, m.destination,
+            m.planned_datetime_local, m.planned_datetime_utc, m.planned_source,
+            m.master_retirement, m.departure_status, m.departure_status_source,
+            m.actual_block_out_datetime_utc, m.actual_block_out_source,
+            m.tail_source, m.tail_updated_at, m.api_aircraft_model,
         )
-        .execution_options(populate_existing=True)
-        .with_for_update()
+        stmt = stmt.options(load_only(*fields))
+    current = db.session.scalars(
+        stmt.execution_options(populate_existing=True).with_for_update()
     ).one_or_none()
+    if live_row and current is not None:
+        # populate_existing alone leaves omitted attributes in the identity map.
+        # Any later consumer must read their post-lock values.
+        db.session.expire(current, set(m.__table__.columns.keys()) - {field.key for field in fields})
     if current is None or identity != tuple(
         getattr(current, field) for field in identity_fields
     ):
@@ -286,8 +302,7 @@ def apply_google_motherbrain_live_mission_batch(
                 origin = getattr(error, "orig", None)
                 diagnostic = getattr(origin, "diag", None)
                 current_app.logger.error(
-                    "Google MotherBrain integrity block sheet=%s row=%s flight=%s constraint=%s sqlstate=%s",
-                    row["source_sheet"], row["sheet_row"], row["flight_number"],
+                    "Google MotherBrain integrity block constraint=%s sqlstate=%s",
                     getattr(diagnostic, "constraint_name", None) or "unknown",
                     getattr(origin, "sqlstate", None) or getattr(origin, "pgcode", None) or "unknown",
                 )
@@ -307,15 +322,13 @@ def apply_google_motherbrain_live_mission_batch(
                     flights.setdefault(key, {})[mission.id] = mission
                 if result.get("rebound_from_mission_id") is not None:
                     current_app.logger.info(
-                        "Google MotherBrain row identity rebound operation_id=%s sheet=%s row=%s flight=%s old_mission_id=%s mission_id=%s tail=%s destination=%s",
-                        operation.id,row["source_sheet"],row["sheet_row"],mission.flight_number,
-                        result["rebound_from_mission_id"],mission.id,mission.assigned_tail_number,mission.destination,
+                        "Google MotherBrain row identity rebound operation_id=%s old_mission_id=%s mission_id=%s",
+                        operation.id, result["rebound_from_mission_id"], mission.id,
                     )
                 if result.get("hot_alias_resolved"):
                     current_app.logger.info(
-                        "Google MotherBrain HOT row resolved operation_id=%s sheet=%s row=%s google_flight=%s mission_id=%s canonical_flight=%s tail=%s",
-                        operation.id,row["source_sheet"],row["sheet_row"],row["flight_number"],
-                        mission.id,mission.flight_number,mission.assigned_tail_number,
+                        "Google MotherBrain HOT row resolved operation_id=%s mission_id=%s",
+                        operation.id, mission.id,
                     )
         results.append(result)
 
@@ -465,7 +478,7 @@ def _apply_live_row(
         )
     else:
         if mission_type == "departure":
-            lock_current_departure_for_google_import(operation, mission)
+            lock_current_departure_for_google_import(operation, mission, live_row=True)
         if mission.master_retirement:
             raise GoogleMotherBrainMissionError("Mission retired by Master Schedule.")
         if mission_type == "departure" and mission.departure_status == "cancelled":
@@ -1160,13 +1173,8 @@ def _skipped_result(row, reason):
         if _is_expected_transient_row(row, reason)
         else current_app.logger.warning
     )
-    log(
-        "Skipped Google MotherBrain live mission row sheet=%s row=%s flight=%s reason=%s",
-        row.get("source_sheet") or "unknown",
-        row.get("sheet_row") or row.get("batch_index") or "unknown",
-        row.get("flight_number") or "missing",
-        reason,
-    )
+    # Keep input values and detailed reasons in the authorized row receipt.
+    log("Skipped Google MotherBrain live mission row")
     return {
         "status": "skipped",
         "reason": reason,

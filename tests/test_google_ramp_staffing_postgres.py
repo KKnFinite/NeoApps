@@ -36,6 +36,10 @@ class SourceTest(TestCase):
         for day, count in ((date(2026, 3, 8), 2), (date(2026, 11, 1), 3)):
             slots = list(ramp.slots(day))
             self.assertEqual(len(set(slots)), count)
+            if day.month == 11:
+                first = slots[1]
+                self.assertEqual(first.astimezone(ramp.CENTRAL).fold, 0)
+                self.assertNotIn(first + timedelta(hours=1), slots)
             self.assertEqual(len({slot.astimezone(ramp.CENTRAL).strftime('%H:%M') for slot in slots}), count)
 
 
@@ -64,6 +68,21 @@ class RampStaffingTest(TestCase):
 
     def acquire(self, at, reader):
         ramp.acquire(self.gid, clock=lambda: at, reader=reader)
+
+    def test_interrupted_claim_expires_without_another_read_or_a_fabricated_result(self):
+        slot = self.slots[0]
+        reader = Mock(side_effect=SystemExit)
+        with self.assertRaises(SystemExit):
+            self.acquire(slot, reader)
+        db.session.remove()
+        self.acquire(slot + timedelta(seconds=20), reader)
+        reader.assert_called_once()
+        operation = SortDateOperation.query.filter_by(gateway_id=self.gid).one()
+        self.assertIn("awaiting", ramp.projection(operation, authorized=True, now=slot)["source"])
+        missed = ramp.projection(operation, authorized=True, now=slot + timedelta(minutes=1))
+        self.assertIn("missed", missed["source"])
+        self.assertIsNone(missed["value"])
+        self.assertEqual(operation.ramp_staffing_observation["status"], "pending")
 
     def test_slots_failures_zero_restart_shared_projections_and_history(self):
         self.assertEqual([s.astimezone(ramp.CENTRAL).strftime("%H:%M") for s in self.slots],

@@ -134,6 +134,14 @@ class NeoRainFuelAuthorityTest(unittest.TestCase):
         self.assertTrue(changed[self.mission.id]["is_correction"])
         self.assertTrue(fuel_review_pending_by_mission(self.operation, changed)[self.mission.id])
 
+        later.neo_fuel_lbs = later.center_fuel_lbs = None
+        db.session.commit()
+        result = completed_scorpion_fuel_by_mission(self.operation, include_identity=True)
+        self.assertEqual(result[self.mission.id]["event_id"], earlier.id)
+        self.assertFalse(result[self.mission.id]["latest_event"])
+        self.assertEqual(completed_scorpion_fuel_by_mission(self.operation)[self.mission.id]["neo_fuel"],
+                         same[self.mission.id]["neo_fuel"])
+
     def test_only_completed_exact_mission_event_publishes_and_review_reopens_on_correction(self):
         assignment = NeoScorpionFuelAssignment(sort_date_operation_id=self.operation.id, sort_date_mission_id=self.mission.id)
         db.session.add(assignment); db.session.flush()
