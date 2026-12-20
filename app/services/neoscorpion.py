@@ -1868,6 +1868,10 @@ def save_dispatch_assignment(gateway, form):
     return _save_dispatch_assignment(gateway, form, include_legacy_fields=False)
 
 
+class DispatchFieldConflict(ValueError):
+    """Stored evidence changed since this field was displayed."""
+
+
 def autosave_dispatch_field(
     gateway,
     mission_id,
@@ -1938,7 +1942,7 @@ def autosave_dispatch_field(
         current_lbs = tail_fuel_state.inbound_fuel_lbs if tail_fuel_state else None
 
     if current_lbs != expected_stored_lbs and current_lbs != requested_lbs:
-        raise ValueError(
+        raise DispatchFieldConflict(
             "Live data changed for this field. Refresh Fuel Dispatch and review the current value."
         )
     revision = int(asset_state.revision if asset_state else 0)
@@ -3146,7 +3150,8 @@ def confirm_fueler_truck_on(gateway, user, assignment_id, *, expected_cycle,
     work.manual_on_truck_id = assignment.assigned_truck_id
     work.manual_on_cycle_number = cycle
     work.truck_segment_started_at_utc = now_utc
-    _snapshot_physical_start(gateway, assignment, mission, work, now_utc, source="manual", actor=user)
+    _snapshot_physical_start(gateway, assignment, mission, work, now_utc, source="manual", actor=user,
+                             dispatcher=dispatcher)
     _capture_physical_forecast(gateway, assignment, mission, work, now_utc)
     db.session.flush()
     _new_fuel_audit(operation, assignment, user, "truck_on", "manual_on_at_utc",
@@ -3461,7 +3466,7 @@ def _capture_resource_data_milestones(assignment, work, layout, tanks, now, *, p
     work.performance_context=facts
 
 
-def _snapshot_physical_start(gateway, assignment, mission, work, now, *, source, actor=None):
+def _snapshot_physical_start(gateway, assignment, mission, work, now, *, source, actor=None, dispatcher=False):
     if _normalize_tail(assignment.confirmed_tail_number) not in ("", work.tail_number):
         assignment.transfer_fuel_gallons = work.physical_transfer_gallons
     _bind_physical_segment(assignment, mission, work)
@@ -3502,7 +3507,8 @@ def _snapshot_physical_start(gateway, assignment, mission, work, now, *, source,
                  required_fuel_lbs=mission.planned_fuel_load)
     work.performance_context = facts
     from app.services.neoscorpion_participation import record
-    record(work, assignment.assigned_fueler_user_id, truck_id=assignment.assigned_truck_id)
+    record(work, assignment.assigned_fueler_user_id, truck_id=assignment.assigned_truck_id,
+           dispatcher_on_id=actor.id if dispatcher else None)
 
 
 def _lock_physical_truck_start(operation_id, truck_id, work_id):

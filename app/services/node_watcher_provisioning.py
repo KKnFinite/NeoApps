@@ -125,7 +125,7 @@ def verify_sektor_watcher_access(gateway):
     """Evaluate deployed authorization and native ULD projection on real saved data."""
     from flask import current_app
 
-    from app.neonodes.neoraiden.services import board_sources, can_open_raiden, gateway_operations
+    from app.neonodes.neoraiden.services import _source_access, board_sources, can_open_raiden, gateway_operations
     from app.services.access_control import (
         get_user_node_role, prime_lightweight_live_request_scope, prime_user_node_roles_for_request,
     )
@@ -182,8 +182,9 @@ def verify_sektor_watcher_access(gateway):
         match = None
         if used_operation is not None and higher:
             other = db.session.get(User, higher.user_id)
-            _, higher_source = board_sources(other, gateway, used_operation)
-            match = source == higher_source
+            # The summary is common to every authorized viewer. Compare
+            # eligibility against one sample, not two independently changing counts.
+            match = "sektor" in _source_access(other, gateway)
             if not match:
                 raise RuntimeError("NeoRaiden ULD data diverged for production Watcher and higher-role viewers.")
     return dict(status="verified", gateway=gateway.code,

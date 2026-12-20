@@ -175,7 +175,7 @@ class FrostVaultTest(unittest.TestCase):
         root=document(response)
         for tag, attr, path, suffix in (
             ('link','href','/static/css/frost_vault.css','-frost-phase17'),
-            ('script','src','/static/js/frost_vault.js','-frost-auto-v1'),
+            ('script','src','/static/js/frost_vault.js','-subzero-fields-191'),
         ):
             assets=[urlsplit(node.attrs[attr]) for node in root.findall(tag)
                     if attr in node.attrs and urlsplit(node.attrs[attr]).path == path]

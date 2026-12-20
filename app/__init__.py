@@ -1,4 +1,6 @@
 import base64
+import hashlib
+from functools import lru_cache
 import json
 import os
 import secrets
@@ -824,6 +826,24 @@ def _content_security_policy(nonce):
 
 def register_pwa_assets(app):
     manifest_definitions = _pwa_manifest_definitions()
+
+    @lru_cache(maxsize=512)
+    def asset_digest(filename):
+        # Static files belong to one immutable release per worker. Read only
+        # referenced public bundles, once, without any startup or client fetch.
+        from werkzeug.security import safe_join
+        path = safe_join(app.static_folder, filename)
+        if path and Path(path).is_file():
+            return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+
+    @app.url_defaults
+    def version_static_bundle(endpoint, values):
+        if endpoint == "static" and values.get("v") == app.config.get("STATIC_ASSET_VERSION"):
+            filename = values.get("filename")
+            if isinstance(filename, str) and filename.endswith((".css", ".js")):
+                digest = asset_digest(filename)
+                if digest:
+                    values["content"] = digest
 
     @app.after_request
     def cache_current_versioned_static_assets(response):

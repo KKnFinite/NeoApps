@@ -59,12 +59,12 @@ class BlockOutAuthorityPostgresTest(contracts.MotherBrainBlockOutAuthorityTest):
                 loaded, proceed, locking = Event(), Event(), Event()
                 pid = []
                 original = module.lock_current_departure_for_google_import
-                def delayed_lock(operation, candidate):
+                def delayed_lock(operation, candidate, **options):
                     loaded.set()
                     if not proceed.wait(timeout=10):
                         raise RuntimeError("Test did not release import")
                     locking.set()
-                    return original(operation, candidate)
+                    return original(operation, candidate, **options)
                 def import_row():
                     with self.app.app_context():
                         try:

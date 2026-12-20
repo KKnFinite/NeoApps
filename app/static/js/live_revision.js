@@ -24,7 +24,12 @@
         if (!data || typeof data.key !== 'string' || data.key.length > 1000) return;
         const entry = entryFor(data.key);
         if (data.type === 'request') {
-            if (entry.until > Date.now()) send({type: 'cooldown', key: data.key, until: entry.until});
+            // A newly opened tab missed the original 429. Reply to the
+            // existing hint request with the route deadline, across Sort keys.
+            if (typeof data.route === 'string' && data.route.startsWith('cooldown:') && data.route.length <= 1000) {
+                const until = entries.get(data.route)?.until;
+                if (until > Date.now()) send({type: 'cooldown', key: data.route, until});
+            }
             if (entry.value && Date.now() - entry.at < 60000) send({type: 'revision', key: data.key, at: entry.at, value: entry.value});
         } else if (data.type === 'cooldown' && Number.isFinite(data.until)) {
             entry.until = Math.max(entry.until, data.until);
@@ -121,7 +126,7 @@
         const entry = entryFor(key);
         const maxAge = Math.min(freshResume ? 4900 : 60000, Math.max(0, Number(intervalMs) - 100));
         freshResume = false;
-        send({type: 'request', key});
+        send({type: 'request', key, route: cooldownKey(target)});
         const read = async () => {
             assertOpen();  // A cross-tab lock can be acquired after the closing boundary.
             const started = Date.now();

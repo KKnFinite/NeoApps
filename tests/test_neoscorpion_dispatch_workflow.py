@@ -160,6 +160,7 @@ class NeoScorpionDispatchWorkflowTest(unittest.TestCase):
         )
         self.assertEqual(stale.status_code, 400)
         self.assertIn("Live data changed", stale.get_json()["error"])
+        self.assertEqual(stale.get_json()["reason"], "conflict")
         db.session.refresh(mission)
         self.assertEqual(mission.planned_fuel_load, 38300)
 

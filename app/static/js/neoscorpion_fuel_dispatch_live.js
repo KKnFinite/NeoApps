@@ -783,6 +783,7 @@
         root.querySelectorAll("[data-dispatch-autosave]")
     ).some((input) => (
         input.dataset.autosaveSaving === "true"
+        || input.dataset.autosaveUncertain === "true"
         || input.value.trim() !== (input.dataset.savedValue || "")
     ));
 
@@ -1019,7 +1020,7 @@
         const groupDirty = nodes => nodes.some(node => node.querySelector?.('[data-assignment-saving="true"], [data-assignment-failed="true"]') || Array.from(node.querySelectorAll('input,select,textarea')).some(control => {
             if (control.type === 'hidden' || ((control.disabled || control.readOnly) && !control.dataset.dispatchAuthorityLocked)) return false;
             if (initialControlValues.has(control)) return initialControlValues.get(control) !== controlValue(control);
-            if (control.matches('[data-dispatch-autosave]')) return control.dataset.autosaveSaving === 'true' || control.value.trim() !== (control.dataset.savedValue || '');
+            if (control.matches('[data-dispatch-autosave]')) return control.dataset.autosaveSaving === 'true' || control.dataset.autosaveUncertain === 'true' || control.value.trim() !== (control.dataset.savedValue || '');
             if (control.type === 'checkbox') return control.checked !== (control.dataset.savedChecked === '1');
             return control.tagName !== 'SELECT' && control.value !== control.defaultValue;
         }));
@@ -1536,8 +1537,7 @@
                 credentials: "same-origin",
                 headers: {"Accept": "application/json", "X-Requested-With": "XMLHttpRequest",
                     ...(dispatchDelta?.compactReuse ? {'X-Neo-Dispatch-Reuse':'keys'} : {}),
-                    ...(dispatchDelta ? {'X-Neo-Dispatch-Parts':JSON.stringify(requestedParts),
-                        'X-Neo-Dispatch-Fingerprints':JSON.stringify(dispatchDelta.bounded(criticalFingerprints))} : {})},
+                    ...(dispatchDelta ? {'X-Neo-Dispatch-Parts':JSON.stringify(requestedParts)} : {}),
             });
             const payload = await response.json().catch(() => ({}));
             if (cycle && !cycle.current()) return false;
@@ -1711,7 +1711,7 @@
     };
 
     const autosaveField = async (input) => {
-        if (!autosaveUrl || input.dataset.autosaveSaving === "true") {
+        if (!autosaveUrl || input.dataset.autosaveSaving === "true" || input.dataset.autosaveUncertain === "true") {
             return false;
         }
         const submittedValue = input.value.trim();
@@ -1730,7 +1730,7 @@
         const status = input.parentElement?.querySelector("[data-autosave-status]");
         const missionId = input.dataset.missionId || "";
         input.dataset.autosaveSaving = "true";
-        dispatchFeedback(status, "Saving...");
+        let confirmed = false;
         const body = new FormData();
         body.set("mission_id", missionId);
         body.set("field_name", input.dataset.autosaveField || "");
@@ -1751,9 +1751,14 @@
                 },
             });
             const payload = await response.json().catch(() => ({}));
-            if (!response.ok || payload.ok !== true) {
-                throw new Error(payload.error || "Save failed.");
+            if ([400, 403].includes(response.status) && payload?.ok === false && payload.error) {
+                input.dataset.autosaveFailed = "true";
+                dispatchFeedback(status, payload.error, "error");
+                return false;
             }
+            if (!response.ok || payload?.ok !== true || !Object.hasOwn(payload, "saved_lbs")
+                    || !Object.hasOwn(payload, "display_value")) throw new Error();
+            confirmed = true;
             input.dataset.savedValue = payload.display_value || "";
             input.dataset.savedLbs = payload.saved_lbs === null || payload.saved_lbs === undefined
                 ? "" : String(payload.saved_lbs);
@@ -1775,13 +1780,14 @@
             }
             dispatchFeedback(status, "");
             return true;
-        } catch (error) {
-            input.dataset.autosaveFailed = "true";
-            dispatchFeedback(
-                status,
-                `Save Failed: ${error.message || "Unable to save this field."}`,
-                "error"
-            );
+        } catch {
+            // A transport failure may follow a commit. A blur/change pair
+            // must not resubmit it against the old physical baseline.
+            input.dataset.autosaveFailed = String(!confirmed);
+            if (!confirmed) input.dataset.autosaveUncertain = "true";
+            dispatchFeedback(status, confirmed
+                ? "Update confirmed. Reload to refresh related details."
+                : "Save unconfirmed. Keep your entry and reload to check before retrying.", "error");
             return false;
         } finally {
             input.dataset.autosaveSaving = "false";

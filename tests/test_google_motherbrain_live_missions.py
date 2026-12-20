@@ -327,7 +327,9 @@ class GoogleMotherBrainLiveMissionTest(unittest.TestCase):
         reads = []
 
         def capture(conn, cursor, statement, *args):
-            if "sort_date_crew_assignments" in statement.lower():
+            if "sort_date_crew_assignments" in statement.lower() or (
+                "master_template" in statement.lower() and "where sort_date_missions.id =" in statement.lower()
+            ):
                 reads.append(statement)
 
         event.listen(db.engine, "before_cursor_execute", capture)
@@ -1558,8 +1560,10 @@ class GoogleMotherBrainLiveMissionTest(unittest.TestCase):
     def test_row_database_error_is_not_exposed_in_results(self):
         error = IntegrityError("SECRET_SQL", {"private": "PRIVATE_PARAMETER"}, Exception("PRIVATE_CONSTRAINT"))
         with patch("app.services.google_motherbrain_live_missions._apply_live_row", side_effect=error), \
-             self.assertLogs(self.app.logger, level="ERROR"):
+             self.assertLogs(self.app.logger, level="ERROR") as logs:
             result = self._apply_arrivals(self._inbound(15, "947", "N457UP"))
+        for marker in ("flight=", "sheet=", "row=", "SECRET_SQL", "PRIVATE_PARAMETER", "PRIVATE_CONSTRAINT"):
+            self.assertNotIn(marker, str(logs.output))
         self.assertIn("Unable to apply live mission", str(result))
         for marker in ("SECRET_SQL", "PRIVATE_PARAMETER", "PRIVATE_CONSTRAINT"):
             self.assertNotIn(marker, str(result))
