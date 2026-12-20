@@ -147,7 +147,11 @@ class PendingUpliftTest(unittest.TestCase):
         self.assertEqual(record['actual'],{'left':20340,'ctr':0,'right':20340})
         self.assertEqual({t.tank_code:t.remaining_lbs for t in work.tank_states},
                          {'left':20340,'ctr':0,'right':20320})
-        self.assertEqual(NeoScorpionFuelingEvent.query.count(),2)
+        events = NeoScorpionFuelingEvent.query.all()
+        self.assertEqual(len(events), 2)
+        for event in events:
+            self.assertNotIn('fuel_handoff', event.performance_snapshot)
+            self.assertNotIn('published_neo_lbs', event.performance_snapshot)
         self.assertEqual(self.selection.current_gallons,6200)
         from app.services.neoscorpion_simulator import _receipts
         opened = _receipts(self.operation,[self.assignment.id])[3]

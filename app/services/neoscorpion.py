@@ -5974,6 +5974,10 @@ def _close_current_truck_segment(
     )
     db.session.add(fueling_event)
     facts = dict(fuel_work_state.performance_context or {})
+    # Keep operational precision and handoff provenance on the work record.
+    # The separate immutable performance export has a fixed fact schema.
+    facts.pop(handoff.KEY, None)
+    facts.pop("published_neo_lbs", None)
     if facts.get('version') == 4:
         from app.services.neoscorpion_resource_timing import finalized_resources, truck_interval
         resources=finalized_resources(facts.get('resource_timing') or {},fuel_work_state,datetime.utcnow())
