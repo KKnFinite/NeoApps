@@ -41,9 +41,36 @@ class CycleParticipationTest(unittest.TestCase):
             self.assertIn(participation.MULTIPLE_TRUCKS,job['fueler_reasons'])
             self.assertIn(participation.MULTIPLE_TRUCKS,job['truck_reasons'])
             self.assertIsNone(job['fueler_prof']);self.assertIsNone(job['truck_prof'])
-        self.assertEqual(totals(jobs,'fueler')['jobs'],0)
+        for resource in ('fueler', 'truck'):
+            summary = totals(jobs, resource)
+            self.assertEqual(summary['jobs'], 3)  # physical visits remain recorded
+            self.assertEqual(summary['prof_jobs'], 0)
+            self.assertIsNone(summary['prof'])
         self.assertTrue(all(j['fueler_prof'] is None for j in load_observation_jobs(self.gateway.id,operation_id=self.operation.id)))
         self.assertEqual([e.performance_snapshot for e in events],frozen)
+
+    def test_dispatcher_on_preserves_physical_fueler_attribution(self):
+        from unittest.mock import patch
+        confirm = fuel.confirm_fueler_truck_on
+        def dispatcher_on(gateway, user, assignment_id, **kwargs):
+            return confirm(gateway, self.dispatcher, assignment_id, dispatcher=True,
+                           expected=self.baseline(), **kwargs)
+
+        with patch.object(fuel, 'confirm_fueler_truck_on', dispatcher_on):
+            self.prepare()
+        self.assertEqual(self.work.manual_on_by_user_id, self.dispatcher.id)
+        self.save(self.start+timedelta(minutes=1), **self.final_data())
+        self.off()
+        self.submit()
+        fuel.complete_fueled_assignment(self.gateway, self.dispatcher, self.assignment.id)
+        db.session.commit()
+        source = NeoScorpionFuelingEvent.query.one()
+        evidence = participation.cycles([source])[participation.key(source)]
+        self.assertEqual(evidence['fueler_ids'], [self.fueler.id])
+        self.assertTrue(evidence['verified'])
+        self.work.manual_on_by_user_id = None
+        db.session.flush()
+        self.assertFalse(participation.cycles([source])[participation.key(source)]['verified'])
 
     def test_planned_unused_next_truck_does_not_exclude_the_actual_single_truck(self):
         plan,child=self.handoff()

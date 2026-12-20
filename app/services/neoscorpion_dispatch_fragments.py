@@ -86,8 +86,8 @@ class DispatchParts:
     Critical fingerprints come from the same pre-SPEAR canonical read, never an
     extra speculative database snapshot or a client claim about newer evidence.
     """
-    def __init__(self, context, gateway, access, *, supplied='', critical_supplied='', settings_view=False):
-        self.previous, self.critical_previous = _previous(supplied), _previous(critical_supplied)
+    def __init__(self, context, gateway, access, *, supplied='', settings_view=False):
+        self.previous = _previous(supplied)
         self.compact_reuse = bool(self.previous) and request.headers.get('X-Neo-Dispatch-Reuse') == 'keys'
         self.scope = _scope(context, gateway, access, settings_view)
         critical = context.get('_dispatch_critical_context', context)
@@ -99,23 +99,20 @@ class DispatchParts:
     def render(self, template_context, key, caller):
         html = str(caller())
         digest = _digest(html, self.scope, key)[:32]
-        critical = '-'
-        reuse = self.previous.get(key) == digest
-        old_critical_key = key.removeprefix('mission-') if key.startswith('mission-') else key
-        if key == 'assets' or key.startswith('mission-'):
-            critical = self.critical_previous.get(old_critical_key, '-') if reuse else '-'
-            if critical == '-':
-                template = '_nightly_assets.html' if key == 'assets' else '_dispatch_mission_rows.html'
-                values = {} if key == 'assets' else {'row':_TemplateValues(self.rows[old_critical_key])}
-                body = current_app.jinja_env.get_template('neonodes/neoscorpion/' + template).render(
-                    **dict(template_context.get_all(), **dict(self.arguments, **values)))
-                critical = _digest(body, self.scope, old_critical_key)
-        if reuse:
+        if self.previous.get(key) == digest:
             # A capable client already holds this exact digest in its frozen
             # request map. Older tabs still verify the echoed digest as before.
             if self.compact_reuse:
                 return Markup(f'<template data-dispatch-reuse="{key}"></template>')
             return Markup(f'<template data-dispatch-reuse="{key}" data-part-digest="{digest}"></template>')
+        critical = '-'
+        if key == 'assets' or key.startswith('mission-'):
+            critical_key = key.removeprefix('mission-')
+            template = '_nightly_assets.html' if key == 'assets' else '_dispatch_mission_rows.html'
+            values = {} if key == 'assets' else {'row': _TemplateValues(self.rows[critical_key])}
+            body = current_app.jinja_env.get_template('neonodes/neoscorpion/' + template).render(
+                **dict(template_context.get_all(), **dict(self.arguments, **values)))
+            critical = _digest(body, self.scope, critical_key)
         return Markup(f'<!--neo-dispatch:{key}:{digest}:{critical}-->' + html + f'<!--/neo-dispatch:{key}-->')
 
 

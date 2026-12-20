@@ -54,18 +54,25 @@ def hydrate_legacy_owners(works):
         candidates[row.fuel_work_state_id]._audited_handoff_owner=owner if owner and owner>0 else None
 
 
-def record(work, fueler_id, *, truck_id=None):
+def record(work, fueler_id, *, truck_id=None, dispatcher_on_id=None):
     """Append a proven contributor under the caller's existing mutation locks."""
     facts = dict(work.performance_context or {})
     prior = facts.get('participation')
     data = dict(prior or dict(version=1, fueler_ids=[], truck_ids=[], verified=True))
     fuelers, trucks = set(data['fueler_ids']), set(data['truck_ids'])
+    # Bind the authenticated confirmer to this visit without listing them
+    # as a contributor or assuming a legacy actor mismatch was authorized.
+    if (dispatcher_on_id is not None and work.manual_on_at_utc
+            and work.manual_on_by_user_id == dispatcher_on_id and facts.get('on_source') == 'manual'
+            and work.physical_fueler_user_id == fueler_id and work.manual_on_truck_id == truck_id):
+        data['dispatcher_on_id'] = dispatcher_on_id
     if prior is None and (work.manual_on_at_utc or work.confirmed_on_at_utc):
         # Preserve the original physical operator; assignment is current access,
         # not permission to rewrite that historical attribution.
         original = work.physical_fueler_user_id
         proven = (facts.get('fueler_id') == original and original is not None
-                  and (work.manual_on_by_user_id == original or facts.get('on_source') == 'trusted automatic'))
+                  and (work.manual_on_by_user_id == original or facts.get('on_source') == 'trusted automatic'
+                       or data.get('dispatcher_on_id') is not None))
         data['verified'] = bool(proven)
         if proven: fuelers.add(original)
         if work.physical_truck_id: trucks.add(work.physical_truck_id)
@@ -156,9 +163,13 @@ def cycles(events):
             continue
         item = result[scope]
         item['work_ids'].add(w.id)
+        dispatcher = (isinstance(w.participation, dict) and w.participation.get('version') == 1
+                      and w.on_source == 'manual' and w.manual_on_by_user_id is not None
+                      and w.participation.get('dispatcher_on_id') == w.manual_on_by_user_id)
         proven = (w.version in (3,4) and w.fueler == w.physical_fueler_user_id and w.fueler is not None
                   and w.truck == w.physical_truck_id and w.truck is not None
-                  and (w.manual_on_at_utc and w.manual_on_by_user_id == w.fueler and w.manual_on_truck_id == w.truck
+                  and (w.manual_on_at_utc and (w.manual_on_by_user_id == w.fueler or dispatcher)
+                       and w.manual_on_truck_id == w.truck
                        or w.confirmed_on_at_utc and w.on_source == 'trusted automatic'))
         if physical:
             seen[w.id] = (scope,w.manual_on_at_utc or w.confirmed_on_at_utc,w.off_at_utc or w.ended_early_at_utc,w.tail_number)

@@ -23,6 +23,7 @@ from app.services.neoscorpion_drivers import DRIVER_VIEW, DRIVER_EDIT, change_dr
 from app.services.neoscorpion import (
     acknowledge_fueler_assignment_update,
     autosave_dispatch_field,
+    DispatchFieldConflict,
     CALCULATION_NOT_CONFIGURED_MESSAGE,
     confirm_assignment_tail,
     complete_fueled_assignment,
@@ -393,7 +394,6 @@ def fuel_dispatch_live_panel():
                 can_view_spear_settings=user_can(SETTINGS_VIEW_PERMISSION),
                 **({'dispatch_parts': DispatchParts(context, gateway, access,
                     supplied=request.headers.get('X-Neo-Dispatch-Parts', ''),
-                    critical_supplied=request.headers.get('X-Neo-Dispatch-Fingerprints', ''),
                     settings_view=user_can(SETTINGS_VIEW_PERMISSION)).render} if request.args.get('missions_delta') == '1' else {}),
                 **dispatch_template_context(context),
             ),
@@ -458,7 +458,8 @@ def fuel_dispatch_autosave():
         )
     except ValueError as exc:
         db.session.rollback()
-        return _json_no_store({"ok": False, "error": str(exc)}, 400)
+        reason = "conflict" if isinstance(exc, DispatchFieldConflict) else "validation"
+        return _json_no_store({"ok": False, "error": str(exc), "reason": reason}, 400)
     if result.changed:
         db.session.commit()
     return _json_no_store(

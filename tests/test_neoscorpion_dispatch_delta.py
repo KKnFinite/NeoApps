@@ -48,6 +48,15 @@ class DispatchDeltaTest(unittest.TestCase):
         self.assertNotIn('data-assets-workspace', response.json['html'])
         self.assertEqual(set(response.json['mission_manifest']), {str(self.case.mission.id)})
 
+    def test_reuse_without_critical_map_does_not_render_discarded_bodies(self):
+        from app.services import neoscorpion_dispatch_fragments as fragments
+        full, critical = self.initial()
+        with patch.object(fragments, '_digest', wraps=fragments._digest) as digest:
+            response = self.delta(full)
+        self.assertIn('data-dispatch-reuse="mission-', response.json['html'])
+        self.assertFalse(any(call.args[2] in critical for call in digest.call_args_list
+                             if call.args[2] != 'assets'))
+
     def test_identical_full_snapshot_reuses_missions_and_assets(self):
         full, critical = self.initial()
         response = self.delta(full, critical)
