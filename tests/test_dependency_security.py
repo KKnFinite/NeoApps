@@ -30,13 +30,21 @@ class DependencySecurityTest(unittest.TestCase):
             key = canonicalize_name(name)
             self.assertNotIn(key, pinned)
             pinned[key] = Version(exact)
-        for line in Path("requirements.txt").read_text().splitlines():
+        for line in Path("requirements.in").read_text().splitlines():
             if line and not line.startswith("#"):
                 dependency = Requirement(line)
                 self.assertIn(pinned[canonicalize_name(dependency.name)], dependency.specifier)
 
+    def test_render_installs_only_the_reviewed_lock(self):
+        self.assertEqual(Path(".python-version").read_text().strip(),
+                         Path("scripts/database-release.python-version").read_text().strip())
+        options = [line.strip() for line in Path("requirements.txt").read_text().splitlines()
+                   if line.strip() and not line.startswith("#")]
+        self.assertEqual(options, ["--require-hashes", "--only-binary=:all:",
+                                   "--no-binary=psycopg2-binary", "-r scripts/render-runtime-linux-py314.lock"])
+
     def test_declared_and_installed_security_floors(self):
-        requirements = {r.name.lower(): r for line in Path('requirements.txt').read_text(encoding='utf8').splitlines()
+        requirements = {r.name.lower(): r for line in Path('requirements.in').read_text(encoding='utf8').splitlines()
                         if line.strip() and not line.startswith('#') for r in [Requirement(line)]}
         self.assertEqual(str(requirements['werkzeug'].specifier), '==3.1.9')
         self.assertNotIn('6.21.2', requirements['pypdf'].specifier)

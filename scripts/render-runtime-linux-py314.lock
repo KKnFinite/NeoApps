@@ -1,6 +1,5 @@
 # Serving baseline from Render build 4fae214b, Linux x86_64 CPython 3.14.
-# Verify in an isolated Linux environment using pip install --require-hashes
-# --only-binary=:all: --no-binary=psycopg2-binary (2.9.10 is source-only on 3.14).
+# Install through requirements.txt. psycopg2-binary 2.9.10 is source-only on 3.14.
 # This manifest is independent of the protected migration environment.
 absl-py==2.5.1 --hash=sha256:721200f2f0e9960f2ca9dc3a2a706b201f5f75d812c158f059cbbe29eeafbdb8
 blinker==1.9.0 --hash=sha256:ba0efaa9080b619ff2f3459d1d500c57bddea4a6b424b60a91141db6fd2f08bc

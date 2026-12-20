@@ -71,6 +71,18 @@ jobs:
           python-version-file: scripts/database-release.python-version
       - run: bash scripts/install_database_release.sh
         if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile != 'presentation'
+      - name: Verify clean Render runtime and application startup
+        if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile == 'full'
+        env:
+          DATABASE_URL: 'sqlite:///:memory:'
+          NEOAPPS_ENV: development
+        run: |
+          python -m venv "$RUNNER_TEMP/runtime"
+          source "$RUNNER_TEMP/runtime/bin/activate"
+          python -m pip --isolated install --no-cache-dir -r requirements.txt
+          python -m pip check
+          python -m unittest -v tests.test_dependency_security
+          python -c 'import gunicorn, psycopg2, run; assert run.app.test_client().get("/healthz").status_code == 200'
       - name: Verify the permission source contract
         if: needs.plan.outputs.reuse == '' && needs.plan.outputs.profile != 'presentation'
         run: '"$RUNNER_TEMP/release/bin/python" -m tests.permission_gate.source_contract'
