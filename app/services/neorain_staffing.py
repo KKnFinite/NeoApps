@@ -157,11 +157,12 @@ def native_counts(operation, *, current):
         if row.scope_type == row.scope_unit.unit_type:
             sources[_area(row.scope_unit, operation.sort_name, finalized=True)].append(row)
     live = defaultdict(list)
+    counted_elsewhere = set()
     roster_applies = (current and not operation.archived_at_utc
                       and operation.gateway_code.upper() == current_app.config["DEFAULT_GATEWAY_CODE"].upper())
     if roster_applies and any(not sources[area] for area, *_ in AREAS):
         try:
-            live_counts = attendance_operation_department_counts(operation)
+            live_counts = attendance_operation_department_counts(operation, include_moved_marks=True)
         except ValueError:
             live_counts = {"scopes": ()}
         for row in live_counts["scopes"]:
@@ -179,6 +180,7 @@ def native_counts(operation, *, current):
                 result[payroll] = row["on_payroll"]
                 if row["unmarked"] == 0 or (area != "Hub" and row["unmarked"] < row["on_payroll"]):
                     result[worked] = row["working"]
+                    counted_elsewhere.update(row.get("moved_marks", ()))
     # Until rollover finalizes a Sort, recorded placement can still establish
     # worked counts. Never reconstruct historical payroll from today's roster.
     departments = {"shift": "shift_actual_worked", "unload/load": "load_unload_actual_worked"}
@@ -190,6 +192,9 @@ def native_counts(operation, *, current):
             mark).join(StaffingUnit, StaffingUnit.id == mark.department_unit_id).filter(
                 mark.sort_date_operation_id == operation.id, mark.attendance_date == operation.sort_date,
                 mark.department_unit_id.in_(recorded_ramp_departments(operation, *missing))).group_by(name)
+        # A current roster move must not also count the old recorded placement.
+        if counted_elsewhere:
+            marks = marks.filter(mark.id.notin_(counted_elsewhere))
         for department, here in marks:
             result[departments[department]] = here
     return result

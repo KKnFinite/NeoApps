@@ -141,6 +141,9 @@ class OperationsBrowserTest(unittest.TestCase):
                 card.locator(".ops-pretreat-notes > summary").click()
                 notes = card.locator('textarea[name="notes"]')
                 notes.fill("Retain this draft during the arrival update")
+                toggle = card.locator("[data-ops-planned] input[type=checkbox]")
+                if width < 900:
+                    toggle.focus()
                 root = page.locator("[data-ops-workspace]")
                 refresh = json.loads(root.get_attribute("data-refresh-status"))
                 self.assertTrue(refresh["auto_refresh_enabled"], refresh)
@@ -155,7 +158,8 @@ class OperationsBrowserTest(unittest.TestCase):
                 expect(rows.first).to_have_attribute("data-mission-id", str(target), timeout=15000)
                 expect(card).to_have_count(1)
                 expect(notes).to_have_value("Retain this draft during the arrival update")
-                expect(notes).to_be_focused()
+                expect(toggle).to_have_count(1)
+                expect(toggle if width < 900 else notes).to_be_focused()
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"))
 
     def _restore_priority_fixture(self, mission_id):

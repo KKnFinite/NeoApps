@@ -312,7 +312,7 @@ with (
                 note.fill(text)
                 p.keyboard.press("Tab")
             other.fill("0" if engine.name == "chromium" else "3")
-            p.keyboard.press("Tab")
+            # A complete last field must join the same batch even without blur.
             submit(5, "voids", "4" if engine.name=="chromium" else "3")
             assert not posts
             p.wait_for_function("document.querySelector('#reptile').dataset.pending==='0'", timeout=12000)
@@ -333,6 +333,9 @@ with (
             saved()
             assert note.input_value()==mine and not p.locator("#rp-draft").inner_text()
             print(engine.name, "search, ordering, stale draft and explicit resubmission passed", flush=True)
+            field("UPS0601 Block-In").fill("21:32")
+            saved()
+            assert field("UPS0601 Block-In").input_value() == "21:32"
             field("UPS0601 Block-In").fill("2133")
             saved()
             assert field("UPS0601 Block-In").input_value() == "21:33"

@@ -431,6 +431,8 @@
                         draftNotice.textContent = 'LIVE DATA UPDATED · Unsaved entries and their original versions were kept. Conflicting saves require review.';
                     }
                     for (const form of current.querySelectorAll('form')) {
+                        // PLANNED has a separate row slot and pending-save handoff above.
+                        if (form === plan) continue;
                         // Peer confirmation removes the action even if its button had focus.
                         if (radioFinished && form.querySelector('button[value="radio_complete"]')) continue;
                         if (form.dataset.dirty !== 'true' && !pendingPretreat.has(form) &&
@@ -528,7 +530,9 @@
             const nextRow = newRow?.closest('[data-ops-row]');
             const sameDetail = nextRow?.dataset.detailKey === activeContent?.dataset.detailKey;
             const focus = activeRowField?.isConnected ? activeRowField :
-                replacement || (disclosure && sameDetail && nextRow?.querySelector(disclosure));
+                replacement || (activeRowField?.closest('[data-ops-planned]') &&
+                    nextRow?.querySelector('[data-ops-planned] [data-ops-quick-toggle]')) ||
+                (disclosure && sameDetail && nextRow?.querySelector(disclosure));
             if (focus && !focus.disabled && !focus.readOnly) {
                 focus.focus({preventScroll:true});
                 if (caret && caret[0] !== null) focus.setSelectionRange(...caret);
