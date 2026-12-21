@@ -50,11 +50,16 @@ def portal_fixture():
 
 def login(page,origin,name):
     page.goto(origin+'/login')
+    logo = page.locator('.portal-login-page .pc-wordmark')
+    expect(logo).to_be_visible()
+    login_paths = logo.inner_html()
     page.get_by_label('Email',exact=True).fill(name+'@example.test')
     page.get_by_label('Password',exact=True).fill(PASSWORD)
     with page.expect_navigation(wait_until='domcontentloaded'):
         page.locator('form button[type=submit]').first.click()
     page.goto(origin+'/portal')
+    expect(page.locator('.portal-core .pc-wordmark')).to_have_count(1)
+    assert page.locator('.portal-core .pc-wordmark').inner_html() == login_paths
 
 
 def capture_baseline():
@@ -98,7 +103,7 @@ class PortalNavigationBrowserTest(TestCase):
                                 return document.fonts.ready;
                             }""", [top,side,bottom])
                             expect(page.locator('.portal-core svg')).to_be_visible()
-                            expect(page.locator('.portal-core text').first).to_have_css('fill', 'rgb(255, 255, 255)')
+                            expect(page.locator('.portal-core .pc-wordmark')).to_have_css('fill', 'rgb(255, 255, 255)')
                             pause = header.locator('.portal-motion')
                             pause.click()
                             expect(pause).to_have_attribute('aria-pressed', 'true')
