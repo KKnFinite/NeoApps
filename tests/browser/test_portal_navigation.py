@@ -90,14 +90,21 @@ class PortalNavigationBrowserTest(TestCase):
                     for width, height in sizes:
                         with self.subTest(engine=engine, width=width):
                             page.set_viewport_size(dict(width=width, height=height))
-                            top, side, bottom = {390:(47,0,34), 844:(0,47,21)}.get(width, (0,0,0))
+                            top, side, bottom = {390:(47,0,34), 430:(59,0,34), 844:(0,47,21)}.get(width, (0,0,0))
                             page.evaluate("""([top,side,bottom]) => {
                                 const root = document.documentElement;
                                 for (const [k,v] of Object.entries({top,left:side,right:side,bottom}))
                                     root.style.setProperty('--neo-safe-'+k, v+'px');
                                 return document.fonts.ready;
                             }""", [top,side,bottom])
-                            page.locator('.portal-launcher-hero img').evaluate('img => img.decode()')
+                            expect(page.locator('.portal-core svg')).to_be_visible()
+                            expect(page.locator('.portal-core text').first).to_have_css('fill', 'rgb(255, 255, 255)')
+                            pause = header.locator('.portal-motion')
+                            pause.click()
+                            expect(pause).to_have_attribute('aria-pressed', 'true')
+                            expect(page.locator('.portal-launcher')).to_have_attribute('data-still', '')
+                            pause.click()
+                            expect(pause).to_have_attribute('aria-pressed', 'false')
                             page.screenshot(path=str(evidence/f'portal-{engine}-{width}.png'))
                             self.assertTrue(page.evaluate("""() => {
                                 const root = document.documentElement;
@@ -111,6 +118,8 @@ class PortalNavigationBrowserTest(TestCase):
                                 link = page.locator(f'[data-portal-app={code}]')
                                 expect(link).to_be_visible()
                                 self.assertTrue(link.evaluate('e => e.scrollWidth <= e.clientWidth'))
+                                self.assertTrue(link.locator('.portal-launch-copy').evaluate(
+                                    'e => e.scrollWidth <= e.clientWidth + 1'))
                                 box = link.bounding_box()
                                 self.assertGreaterEqual(box['x'], side)
                                 self.assertLessEqual(box['x']+box['width'], width-side)

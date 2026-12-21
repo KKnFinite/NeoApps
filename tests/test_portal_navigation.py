@@ -48,8 +48,9 @@ class PortalNavigationTest(TestCase):
         launcher=by_class(html,'portal-launcher')[0]
         self.assertEqual(by_class(html,'aa-apps-extra'),[])
         self.assertEqual([a.get('href') for a in launcher.iter('a')],['/rfd'])
-        self.assertIsNotNone(launcher.find('.//picture/img[@alt="NeoApps Portal"]'))
+        self.assertIsNotNone(launcher.find('.//div[@class="portal-core"]/svg'))
         header=by_class(html,'portal-topbar')[0]
+        self.assertIsNotNone(header.find('.//button[@class="portal-motion"]'))
         self.assertEqual(by_class(html,'topbar'),[])
         self.assertEqual(by_class(header,'portal-header-home'),[])
         self.assertEqual(header.findall('.//img'),[])

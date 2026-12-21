@@ -1,4 +1,5 @@
 <header class="portal-topbar" aria-label="NeoApps Portal controls">
     {% if account_preference and account_preference.show_cryocheck %}<a class="portal-header-button neo-nav-desktop-only" href="{{ cryocheck_url }}" target="_blank" rel="noopener noreferrer">CryoCheck ↗ · External</a>{% endif %}
+    <button type="button" class="portal-motion" aria-label="Pause animation" aria-pressed="false" hidden></button>
     {% include "_header_controls.html" %}
 </header>
