@@ -43,6 +43,18 @@ class PortalNavigationTest(TestCase):
         self.assertEqual(response.status_code,200)
         return RenderedTree(response.get_data(as_text=True)).root
 
+    def test_login_and_portal_share_white_neofont_outlines(self):
+        login = RenderedTree(self.client.get('/login').get_data(as_text=True)).root
+        paths = []
+        for page in (login, self.portal(self.admin)):
+            logo, = by_class(page, 'portal-core')
+            self.assertIsNone(logo.find('.//text'))
+            wordmark, = by_class(logo, 'pc-wordmark')
+            self.assertEqual(wordmark.get('fill'), '#fff')
+            paths.append([path.get('d') for path in wordmark.findall('path')])
+        self.assertEqual(len(paths[0]), 7)
+        self.assertEqual(paths[0], paths[1])
+
     def test_artwork_and_launchers_have_no_floating_utilities_or_duplicate_header(self):
         html=self.portal(self.admin)
         launcher=by_class(html,'portal-launcher')[0]
