@@ -111,15 +111,6 @@ body.portal-shell-page:has(.portal-launcher) > .shell > main.content {
     margin-block: 1dvh;
 }
 .portal-core svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.portal-core .pc-current {
-    stroke-dasharray: 3 97;
-    filter: drop-shadow(0 0 4px currentColor);
-}
-@media (prefers-reduced-motion: no-preference) {
-    .portal-launcher[data-portal-motion] .pc-current { animation: portal-flow 5s linear infinite; }
-    .portal-launcher[data-portal-motion] g[transform^="translate(640"] .pc-current { animation-delay: -2.5s; }
-}
-@keyframes portal-flow { to { stroke-dashoffset: -100; } }
 .portal-shell-page .portal-launcher-apps {
     flex: none; width: min(100%, 940px); margin-bottom: clamp(0px,4dvh,52px);
 }
