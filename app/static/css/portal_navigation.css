@@ -114,9 +114,11 @@ body.portal-shell-page:has(.portal-launcher) > .shell > main.content {
 .portal-core .pc-current {
     stroke-dasharray: 3 97;
     filter: drop-shadow(0 0 4px currentColor);
-    animation: portal-flow 5s linear infinite;
 }
-.portal-core g[transform^="translate(640"] .pc-current { animation-delay: -2.5s; }
+@media (prefers-reduced-motion: no-preference) {
+    .portal-launcher[data-portal-motion] .pc-current { animation: portal-flow 5s linear infinite; }
+    .portal-launcher[data-portal-motion] g[transform^="translate(640"] .pc-current { animation-delay: -2.5s; }
+}
 @keyframes portal-flow { to { stroke-dashoffset: -100; } }
 .portal-shell-page .portal-launcher-apps {
     flex: none; width: min(100%, 940px); margin-bottom: clamp(0px,4dvh,52px);
@@ -144,24 +146,10 @@ body.portal-shell-page:has(.portal-launcher) > .shell > main.content {
 .portal-launcher .portal-launch-card .portal-launch-action {
     font: 600 11px/1.4 NeoFontPlain,sans-serif; letter-spacing: .17em;
 }
-.portal-topbar .portal-motion {
-    width: 34px; height: 34px; display: grid; place-items: center; padding: 0;
-    background: #101722eb; border: 1px solid #405065; border-radius: 8px; cursor: pointer;
-}
-.portal-motion::before { content: ""; width: 9px; height: 12px; box-sizing: border-box; border-inline: 3px solid #dce4f3; }
-.portal-motion[aria-pressed=true]::before { border: 6px solid transparent; border-left: 10px solid #dce4f3; width: 0; margin-left: 6px; }
-.portal-motion:focus-visible { outline: 2px solid white; outline-offset: 2px; }
-.portal-topbar .portal-motion[hidden] { display: none; }
-.portal-shell-page .portal-launcher[data-still] .pc-current { animation-play-state: paused; }
 @media(max-width:900px) {
-    .portal-topbar .portal-motion { width: clamp(36px,11vw,42px); height: clamp(36px,11vw,42px); }
     .portal-shell-page .portal-launcher-apps { margin-bottom: 0; }
 }
 @media(max-height:480px) {
     .portal-shell-page .portal-launcher-apps { margin-bottom: 0; }
     .portal-shell-page .portal-launcher .portal-launcher-apps .portal-launch-card { padding-block: 4px; }
-}
-@media(prefers-reduced-motion: reduce) {
-    .portal-core .pc-current { animation: none; }
-    .portal-topbar .portal-motion { display: none; }
 }

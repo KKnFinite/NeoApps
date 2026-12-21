@@ -12,12 +12,38 @@
             <linearGradient id="pc-ice" x2="1" y2=".5">
                 <stop stop-color="#006469"/><stop offset=".65" stop-color="#1de3ce"/><stop offset="1" stop-color="#a9fff3"/>
             </linearGradient>
+            {% for side, color in [('left', '#ff7126'), ('right', '#20ebd1')] %}
+            <radialGradient id="pc-glow-{{ side }}">
+                <stop stop-color="{{ color }}" stop-opacity=".68"/>
+                <stop offset=".42" stop-color="{{ color }}" stop-opacity=".33"/>
+                <stop offset="1" stop-color="{{ color }}" stop-opacity="0"/>
+            </radialGradient>
+            {% endfor %}
+            <pattern id="pc-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+                <path d="M0 32V0H32" stroke="#c5fff9" stroke-width="1"/>
+            </pattern>
+            <radialGradient id="pc-fade">
+                <stop stop-color="white"/>
+                <stop offset="1" stop-color="white" stop-opacity="0"/>
+            </radialGradient>
+            <mask id="pc-grid-mask">
+                <ellipse cx="320" cy="112" rx="245" ry="112" fill="url(#pc-fade)"/>
+            </mask>
             <path id="pc-path" pathLength="100" d="M14 287V174l38-38h132l24-24"/>
         </defs>
+        <g class="pc-halo">
+            <ellipse cx="247" cy="112" rx="144" ry="112" fill="url(#pc-glow-left)"/>
+            <ellipse cx="393" cy="112" rx="144" ry="112" fill="url(#pc-glow-right)"/>
+        </g>
+        <g class="pc-light">
+            <rect x="75" width="490" height="224" fill="url(#pc-grid)" mask="url(#pc-grid-mask)" opacity=".19"/>
+            <g stroke="#a5cfdf" stroke-opacity=".48">
+                <circle cx="320" cy="112" r="110" stroke-dasharray="1 6"/>
+                <circle cx="320" cy="112" r="103" stroke-dasharray="62 25 28 47"/>
+            </g>
+        </g>
         <g stroke="#93a9c4" stroke-opacity=".24">
             <path d="M0 166l42-42h138l15-15M40 265v-75l31-31h128M640 166l-42-42H460l-15-15M600 265v-75l-31-31H441"/>
-            <circle cx="320" cy="112" r="110" stroke-dasharray="1 6"/>
-            <circle cx="320" cy="112" r="103" stroke-dasharray="62 25 28 47"/>
         </g>
         {% for mirror, tint in [('', '#ff7734'),('translate(640 0) scale(-1 1)', '#2be6cc')] %}
         <g transform="{{ mirror or 'translate(0 0)' }}" color="{{ tint }}">
@@ -54,3 +80,21 @@
         </g>
     </svg>
 </div>
+<script nonce="{{ csp_nonce() }}">
+(() => {
+    const button = document.querySelector(".portal-motion");
+    const launcher = document.querySelector(".portal-launcher, .portal-login-page");
+    if (!button || !launcher) return;
+    let paused = false;
+    function sync() {
+        launcher.toggleAttribute("data-still", paused || document.hidden);
+        button.setAttribute("aria-pressed", String(paused));
+        button.title = paused ? "Resume animation" : "Pause animation";
+    }
+    button.addEventListener("click", () => { paused = !paused; sync(); });
+    document.addEventListener("visibilitychange", sync);
+    sync();
+    launcher.setAttribute("data-portal-motion", "");
+    button.hidden = false;
+})();
+</script>
