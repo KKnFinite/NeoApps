@@ -62,7 +62,7 @@ body.portal-shell-page:has(.portal-launcher) > .shell > main.content {
 .portal-launcher .portal-app-name,
 .portal-launcher .portal-app-name .neo-brand,
 .portal-launcher .portal-app-name .neo-brand span {
-    font-size: clamp(11px,1.55vw,22px);
+    font-size: clamp(11px,1.55vw,18px);
     line-height: 1.35;
 }
 @media (max-width:900px) {
@@ -154,7 +154,7 @@ body.portal-shell-page:has(.portal-launcher) > .shell > main.content {
 .portal-topbar .portal-motion[hidden] { display: none; }
 .portal-shell-page .portal-launcher[data-still] .pc-current { animation-play-state: paused; }
 @media(max-width:900px) {
-    .portal-topbar .portal-motion { width: 42px; height: 42px; }
+    .portal-topbar .portal-motion { width: clamp(36px,11vw,42px); height: clamp(36px,11vw,42px); }
     .portal-shell-page .portal-launcher-apps { margin-bottom: 0; }
 }
 @media(max-height:480px) {

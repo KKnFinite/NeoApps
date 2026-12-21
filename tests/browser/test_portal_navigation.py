@@ -118,6 +118,8 @@ class PortalNavigationBrowserTest(TestCase):
                                 link = page.locator(f'[data-portal-app={code}]')
                                 expect(link).to_be_visible()
                                 self.assertTrue(link.evaluate('e => e.scrollWidth <= e.clientWidth'))
+                                self.assertTrue(link.locator('.portal-launch-copy').evaluate(
+                                    'e => e.scrollWidth <= e.clientWidth + 1'))
                                 box = link.bounding_box()
                                 self.assertGreaterEqual(box['x'], side)
                                 self.assertLessEqual(box['x']+box['width'], width-side)
