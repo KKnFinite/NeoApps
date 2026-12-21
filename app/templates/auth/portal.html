@@ -14,11 +14,45 @@
 {% block content %}
 <section class="portal-launcher" aria-labelledby="portal-launcher-heading">
     <h1 id="portal-launcher-heading" class="portal-launcher-heading">NeoApps Portal</h1>
-    <picture class="portal-launcher-hero neo-auth-environment">
-        <source media="(max-width: 900px) and (orientation: portrait)" srcset="{{ url_for('static', filename='images/hero/neoapps_login_mobile.png') }}" width="941" height="1672">
-        <img src="{{ url_for('static', filename='images/hero/neoapps_portal_desktop.png') }}"
-             width="1672" height="941" alt="NeoApps Portal" fetchpriority="high">
-    </picture>
+    <div class="portal-core" aria-hidden="true">
+        <svg viewBox="0 0 640 344" fill="none" focusable="false">
+            <defs>
+                <linearGradient id="pc-metal" x1="0" y1="0" x2=".3" y2="1">
+                    <stop stop-color="#7d8795"/><stop offset=".2" stop-color="#fff"/>
+                    <stop offset=".52" stop-color="#8e99b1"/><stop offset=".64" stop-color="#354053"/>
+                    <stop offset=".84" stop-color="#eefcff"/><stop offset="1" stop-color="#77869d"/>
+                </linearGradient>
+                <linearGradient id="pc-amber" x2=".8" y2=".3">
+                    <stop stop-color="#ffbd5b"/><stop offset=".45" stop-color="#fa6627"/><stop offset="1" stop-color="#8c210a"/>
+                </linearGradient>
+                <linearGradient id="pc-ice" x2="1" y2=".5">
+                    <stop stop-color="#006469"/><stop offset=".65" stop-color="#1de3ce"/><stop offset="1" stop-color="#a9fff3"/>
+                </linearGradient>
+                <path id="pc-path" pathLength="100" d="M14 287V174l38-38h132l24-24"/>
+            </defs>
+            <g stroke="#93a9c4" stroke-opacity=".24">
+                <path d="M0 166l42-42h138l15-15M40 265v-75l31-31h128M640 166l-42-42H460l-15-15M600 265v-75l-31-31H441"/>
+                <circle cx="320" cy="112" r="110" stroke-dasharray="1 6"/>
+                <circle cx="320" cy="112" r="103" stroke-dasharray="62 25 28 47"/>
+            </g>
+            {% for mirror, tint in [('', '#ff7734'),('translate(640 0) scale(-1 1)', '#2be6cc')] %}
+            <g transform="{{ mirror or 'translate(0 0)' }}" color="{{ tint }}">
+                <use href="#pc-path" stroke="currentColor" stroke-width="1.6"/>
+                <use href="#pc-path" stroke="white" class="pc-current" stroke-width="4" stroke-linecap="round"/>
+                <circle cx="14" cy="287" r="4" fill="currentColor"/>
+                <circle cx="208" cy="112" r="3" fill="currentColor"/>
+                <path stroke="currentColor" stroke-width="2" d="M236 71v82m-5-72v62"/>
+            </g>
+            {% endfor %}
+            <path d="M248 181V44l40 40v72l-25 25z" fill="url(#pc-amber)"/>
+            <path d="M392 44v137l-40-40V69l25-25z" fill="url(#pc-ice)"/>
+            <path d="M248 44h50l94 137h-48z" fill="url(#pc-metal)" stroke="#eef7ff" stroke-width="1"/>
+            <path d="M248 44l33 14 111 123-121-109z" fill="white" opacity=".26"/>
+            <path d="M256 170V68l7 7v86zM385 54v103l-7-7V62z" fill="white" opacity=".35"/>
+            <text x="320" y="275" text-anchor="middle" fill="#fff" font-size="52" font-family="NeoFont,sans-serif" letter-spacing="2">NEOAPPS</text>
+            <text x="327" y="312" text-anchor="middle" fill="#c6d9e6" font-family="NeoFontPlain,sans-serif" font-size="19" letter-spacing="14">PORTAL</text>
+        </svg>
+    </div>
     <div class="portal-launcher-apps" aria-label="NeoApps applications">
         {% for app in authorized_apps %}
         {% set code=app.code %}{% set key='gateway' if code == 'neogateway' else 'staffing' %}

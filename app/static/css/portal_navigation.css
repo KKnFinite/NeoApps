@@ -66,17 +66,12 @@ body.portal-shell-page:has(.portal-launcher) > .shell > main.content {
     line-height: 1.35;
 }
 @media (max-width:900px) {
-    .portal-shell-page .portal-launcher-hero {
-        height: calc(100% - var(--neo-dock-clearance) - 24px);
-    }
-    .portal-shell-page .portal-launcher .portal-launcher-hero img { object-fit: contain; object-position: center; }
     .portal-launcher .portal-launch-action { font-size: 10px; }
 }
 @media (max-width:600px) and (orientation:landscape) {
     .portal-launcher .portal-app-name .neo-brand span { font-size: min(10px,2vw); }
 }
 @media (max-width:900px) and (orientation:portrait) {
-    .portal-shell-page .portal-launcher .portal-launcher-hero img { object-position: center top; }
     .portal-shell-page .portal-launcher-apps {
         grid-template-columns: minmax(0,1fr);
         gap: 8px;
@@ -92,4 +87,81 @@ body.portal-shell-page:has(.portal-launcher) > .shell > main.content {
     .portal-launcher .portal-app-name .neo-brand span {
         font-size: clamp(12px,3.6vw,18px);
     }
+}
+
+/* Split Core. The existing launcher and permission-filtered links own the layout. */
+.portal-shell-page .portal-launcher {
+    flex-direction: column;
+    align-items: center;
+    overflow: hidden;
+    padding-top: calc(64px + var(--neo-safe-top));
+    background: radial-gradient(ellipse at 24% 78%, #fb622019, transparent 39%),
+                radial-gradient(ellipse at 76% 78%, #04e5ce16, transparent 39%),
+                linear-gradient(132deg, #05070c, #101722 45%, #060910 69%);
+}
+.portal-launcher::before {
+    content: ""; pointer-events: none; position: absolute; inset: 0; z-index: -1;
+    background-image: linear-gradient(#a5c7e009 1px,transparent 1px),
+                      linear-gradient(90deg,#a5c7e009 1px,transparent 1px);
+    background-size: 44px 44px;
+    mask-image: radial-gradient(ellipse,#000,transparent 77%);
+}
+.portal-launcher .portal-core {
+    width: min(100%, 900px); flex: 1 1 0; min-height: 0; position: relative;
+    margin-block: 1dvh;
+}
+.portal-core svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.portal-core .pc-current {
+    stroke-dasharray: 3 97;
+    filter: drop-shadow(0 0 4px currentColor);
+    animation: portal-flow 5s linear infinite;
+}
+.portal-core g[transform^="translate(640"] .pc-current { animation-delay: -2.5s; }
+@keyframes portal-flow { to { stroke-dashoffset: -100; } }
+.portal-shell-page .portal-launcher-apps {
+    flex: none; width: min(100%, 940px); margin-bottom: clamp(0px,4dvh,52px);
+}
+.portal-launcher-apps > p:only-child { grid-column: 1/-1; text-align: center; }
+.portal-launcher .portal-launcher-apps .portal-launch-card {
+    --pc-accent: #ff7734;
+    border: 1px solid #465361; border-left: 3px solid var(--pc-accent);
+    background: linear-gradient(105deg,#291a14,#0c1119 70%);
+    position: relative;
+}
+.portal-launcher .portal-launcher-apps .portal-launch-card.node-staffing {
+    --pc-accent: #2be6cc;
+    background: linear-gradient(105deg,#102624,#0c1119 70%);
+}
+.portal-launcher .portal-launch-card .neo-brand__node { color: var(--pc-accent); }
+.portal-launcher .portal-launch-card::after {
+    content:""; width: .65em; height: .65em; border-top: 2px solid;
+    border-right: 2px solid; color: var(--pc-accent); transform: rotate(45deg);
+    margin: 0 4% 0 auto; flex: none;
+}
+.portal-launcher .portal-launcher-apps .portal-launch-card:is(:focus-visible,:hover) {
+    border-color: var(--pc-accent); outline: 2px solid var(--pc-accent); outline-offset: 2px;
+}
+.portal-launcher .portal-launch-card .portal-launch-action {
+    font: 600 11px/1.4 NeoFontPlain,sans-serif; letter-spacing: .17em;
+}
+.portal-topbar .portal-motion {
+    width: 34px; height: 34px; display: grid; place-items: center; padding: 0;
+    background: #101722eb; border: 1px solid #405065; border-radius: 8px; cursor: pointer;
+}
+.portal-motion::before { content: ""; width: 9px; height: 12px; box-sizing: border-box; border-inline: 3px solid #dce4f3; }
+.portal-motion[aria-pressed=true]::before { border: 6px solid transparent; border-left: 10px solid #dce4f3; width: 0; margin-left: 6px; }
+.portal-motion:focus-visible { outline: 2px solid white; outline-offset: 2px; }
+.portal-topbar .portal-motion[hidden] { display: none; }
+.portal-shell-page .portal-launcher[data-still] .pc-current { animation-play-state: paused; }
+@media(max-width:900px) {
+    .portal-topbar .portal-motion { width: 42px; height: 42px; }
+    .portal-shell-page .portal-launcher-apps { margin-bottom: 0; }
+}
+@media(max-height:480px) {
+    .portal-shell-page .portal-launcher-apps { margin-bottom: 0; }
+    .portal-shell-page .portal-launcher .portal-launcher-apps .portal-launch-card { padding-block: 4px; }
+}
+@media(prefers-reduced-motion: reduce) {
+    .portal-core .pc-current { animation: none; }
+    .portal-topbar .portal-motion { display: none; }
 }
