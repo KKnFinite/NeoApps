@@ -53,6 +53,14 @@ def login(page,origin,name):
     logo = page.locator('.portal-login-page .pc-wordmark')
     expect(logo).to_be_visible()
     login_paths = logo.inner_html()
+    halo = page.locator('.portal-core .pc-halo')
+    expect(halo).to_have_css('animation-duration', '6s')
+    page.locator('.portal-motion').click()
+    expect(halo).to_have_css('animation-play-state', 'paused')
+    page.emulate_media(reduced_motion='reduce')
+    expect(halo).to_have_css('animation-name', 'none')
+    expect(page.locator('.portal-motion')).to_be_hidden()
+    page.emulate_media(reduced_motion='no-preference')
     page.get_by_label('Email',exact=True).fill(name+'@example.test')
     page.get_by_label('Password',exact=True).fill(PASSWORD)
     with page.expect_navigation(wait_until='domcontentloaded'):
@@ -108,7 +116,10 @@ class PortalNavigationBrowserTest(TestCase):
                             pause.click()
                             expect(pause).to_have_attribute('aria-pressed', 'true')
                             expect(page.locator('.portal-launcher')).to_have_attribute('data-still', '')
+                            for layer in ('.pc-halo', '.pc-light', '.pc-current'):
+                                expect(page.locator(layer).first).to_have_css('animation-play-state', 'paused')
                             pause.click()
+                            expect(page.locator('.pc-halo')).to_have_css('animation-play-state', 'running')
                             expect(pause).to_have_attribute('aria-pressed', 'false')
                             page.screenshot(path=str(evidence/f'portal-{engine}-{width}.png'))
                             self.assertTrue(page.evaluate("""() => {
