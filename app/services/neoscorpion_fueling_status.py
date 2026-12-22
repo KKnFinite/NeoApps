@@ -43,9 +43,9 @@ def mission_missing_fields(row):
             missing.append(label)
     if not (mission.eta_datetime_utc or mission.planned_datetime_utc):
         missing.append("Departure time")
-    if row.get("required_fuel_lbs") is None:
+    if not row.get("lease_entry") and row.get("required_fuel_lbs") is None:
         missing.append("Required Fuel Load")
-    if all(row.get(key) is None for key in
+    if not row.get("lease_entry") and all(row.get(key) is None for key in
            ("inbound_fuel_lbs", "measured_inbound_fuel_lbs", "tail_swap_inherited_fuel_lbs")):
         missing.append("Inbound Fuel / verified measurement")
     if row.get("parking_required", True) and not row.get("parking_valid"):

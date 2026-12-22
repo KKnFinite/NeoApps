@@ -9,7 +9,7 @@ from datetime import timedelta
 from uuid import uuid4
 from unittest.mock import patch
 
-from sqlalchemy import create_engine, text, inspect
+from sqlalchemy import create_engine, text, inspect, event as sql_event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.engine import make_url
 from app import create_app
@@ -122,6 +122,43 @@ class PhysicalSegmentPostgresTest(unittest.TestCase):
         self.assertEqual(sorted(result), [False,True])
         self.assertIn(db.session.get(NeoScorpionFuelWorkState,self.ids[4]).off_at_utc,times)
         self.assertEqual(NeoScorpionFuelingEvent.query.count(),0)
+
+    def test_lease_after_off_concurrent_completion_posts_only_recorded_transfer(self):
+        self.mission.flight_number = "GXA0674"
+        self.mission.planned_fuel_load = None
+        db.session.commit()
+        self.off()
+        off = self.work.off_at_utc
+        truck_id = self.truck.id
+        statements = []
+        def capture(_conn, _cursor, statement, *_):
+            statements.append(statement)
+        sql_event.listen(db.engine, "before_cursor_execute", capture)
+        try:
+            self.save(off + timedelta(minutes=1), transfer_fuel_gallons="630", notes="Lease receipt")
+        finally:
+            sql_event.remove(db.engine, "before_cursor_execute", capture)
+        self.assertFalse(any(service.NeoScorpionTailFuelState.__tablename__ in sql for sql in statements))
+        with self.assertRaisesRegex(ValueError, "assigned Fueler"):
+            service.submit_fueler_assignment(self.gateway, self.dispatcher, self.assignment.id, expected={})
+        db.session.rollback()
+        with self.assertRaisesRegex(ValueError, "COMPLETE ASSIGNMENT"):
+            service.complete_fueled_assignment(self.gateway, self.dispatcher, self.assignment.id)
+        db.session.rollback()
+        self.submit_current()
+        result = self.concurrent(lambda i,g,f,d: service.complete_fueled_assignment(g,d,self.ids[3]).changed)
+        self.assertEqual(sorted(result), [False, True])
+        event = NeoScorpionFuelingEvent.query.one()
+        self.assertEqual((event.ended_at_utc, event.transfer_fuel_gallons), (off, 630))
+        self.assertEqual((event.started_at_utc, event.fuel_truck_id), (self.start, truck_id))
+        self.assertEqual(NeoScorpionSortTruck.query.one().current_gallons, 9370)
+        self.assertIsNone(event.neo_fuel_lbs)
+        self.assertIsNone(event.apu_running)
+        self.assertIsNone(event.required_fuel_lbs)
+        self.assertEqual(event.performance_snapshot["lease_entry"], "automatic")
+        work = db.session.get(NeoScorpionFuelWorkState, self.ids[4])
+        self.assertFalse(work.tank_states)
+        self.assertEqual(work.notes, "Lease receipt")
 
     def test_duplicate_source_completion_posts_event_and_inventory_once(self):
         self.save(self.start+timedelta(minutes=1),**self.final_data())

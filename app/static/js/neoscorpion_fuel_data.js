@@ -274,7 +274,7 @@
         const body=new FormData(); body.set('expected',card.dataset.editBaseline);
         body.set('assignment_id',form.elements.assignment_id.value);
         const apuIntent=state.apu;
-        for (const input of entryChanges(fields, c => baselines.get(c), apuIntent, form.elements.apu_running.value)) {
+        for (const input of entryChanges(fields, c => baselines.get(c), apuIntent, form.elements.apu_running?.value)) {
             const isReading = input.matches("[data-fuel-reading], [data-apu-override-value]");
             const value = isReading ? fuelReading(input.value) : input.value;
             if (value === null) {
@@ -486,6 +486,10 @@
             }
             return;
         }
+        if (form.matches("[data-lease-selection]") && hasDirty(card)) {
+            status(card, "Finish the current entry before switching modes.", "error");
+            return;
+        }
         if (form.matches("[data-new-visit-form], [data-fueler-submit-form]") && hasDirty(card)) {
             status(card, form.matches("[data-fueler-submit-form]") ? "Wait for autosave, or resolve its error / APPLY the manual APU draft before COMPLETE ASSIGNMENT." : "Finish autosaving the existing fuel entry before starting another visit.", "error");
             return;
@@ -526,6 +530,7 @@
         }
         const body = new FormData();
         body.set("expected", card.dataset.editBaseline);
+        if (form.matches("[data-lease-selection]")) body.set("manual_lease", form.elements.manual_lease.value);
         if (form.matches(".neoscorpion-fueler-off-form") && draft.values.length) body.set("completion_deferred", "1");
         controls(form).forEach(control => {
             if (control.value !== baselines.get(control)) body.set(control.name, control.value);

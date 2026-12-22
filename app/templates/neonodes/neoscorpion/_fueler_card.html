@@ -68,8 +68,10 @@
                         <div><dt>ON</dt><dd>{{ row.on_time }}</dd></div>
                         <div><dt>Cycle</dt><dd>{{ row.cycle_type|upper }} {{ row.assignment.current_cycle_number }}</dd></div>
                         {% endif %}<div><dt>Aircraft</dt><dd>{{ row.detailed_aircraft_type }}</dd></div>
+                        {% if row.lease_entry %}<div><dt>Entry</dt><dd>Lease</dd></div>{% else %}
                         <div><dt>Required Fuel</dt><dd>{{ row.required_display }}</dd></div>
                         <div><dt>Est. Gal</dt><dd data-estimated-gallons aria-label="ESTIMATED GALLONS: {{ row.estimated_fuel_display|upper }}">{{ row.estimated_fuel_display }}</dd></div>
+                        {% endif %}
                     </dl>
                     {% if row.assigned_truck %}<small class="neoscorpion-fueler-truck-vendor">DRIVER · {{ row.truck_driver_name|default('UNKNOWN') }}</small>{% endif %}
                     {% if row.assigned_truck_current_status %}<small data-assigned-truck-status{% if row.truck_travel_until %} data-truck-travel-until="{{ row.truck_travel_until }}" data-truck-travel-origin="{{ row.truck_travel_origin }}"{% endif %}>{{ row.assigned_truck_current_status }}</small>{% endif %}
@@ -109,7 +111,7 @@
                 </div>
                 {% endif %}
                 {% if row.physical_finalized and not row.administratively_complete %}<p class="neoscorpion-helper">This visit is finalized. A new physical visit requires its own record.</p>
-                {% elif row.is_off and not row.administratively_complete %}<p class="neoscorpion-helper">Truck released. {% if row.fueler_submitted %}Submitted; awaiting Dispatcher verification.{% else %}Save final readings/APU/T/F, then submit COMPLETE ASSIGNMENT for Dispatcher verification.{% endif %}</p>{% endif %}
+                {% elif row.is_off and not row.administratively_complete %}<p class="neoscorpion-helper">Truck released. {% if row.fueler_submitted %}Submitted; awaiting Dispatcher verification.{% elif row.lease_entry %}Enter actual T/F gallons, then select Complete Mission for Dispatcher verification.{% else %}Save final readings/APU/T/F, then submit COMPLETE ASSIGNMENT for Dispatcher verification.{% endif %}</p>{% endif %}
                 {% if row.is_off and not row.is_source_segment and can_edit and not dispatcher_panel|default(false) and not row.fueler_work_blocked %}
                 {% if not row.physical_finalized and not row.fueler_submitted and row.assignment.active_work_state_id == row.physical_work_id and row.fuel_work_state.physical_truck_id == row.assigned_truck.id %}
                 <form method="post" action="{{ url_for('neoscorpion.fueler_assignment_on',assignment_id=row.assignment.id,resume_off_at=row.fuel_work_state.off_at_utc.isoformat()) }}" data-truck-on-form data-resume-fueling-form>{{ csrf_field() }}
@@ -128,6 +130,12 @@
                 {% endif %}
                 {% endif %}
                 {% if can_edit and (row.assignment or direct_entry) and not row.administratively_complete and not row.fueler_work_blocked and not row.physical_finalized %}
+                {% if row.can_select_lease and not direct_entry %}
+                <form action="{{ fuel_data_url }}" method="post" data-lease-selection>
+                    {{ csrf_field() }}<input type="hidden" name="expected" value='{{ row.edit_baseline|tojson }}'>
+                    <button type="submit" name="manual_lease" value="{{ '0' if row.lease_entry else '1' }}" class="action-button">{{ 'Use standard entry' if row.lease_entry else 'Use Lease entry' }}</button>
+                </form>
+                {% endif %}
                 <form
                     action="{{ fuel_data_url }}"
                     method="post"
@@ -148,6 +156,7 @@
                     {{ csrf_field() }}<input type="hidden" name="expected" value='{{ row.edit_baseline|tojson }}'>
                     {% if direct_entry %}<input type="hidden" name="direct_entry_token" value="{{ direct_entry_token }}">{% else %}
                         <input type="hidden" name="assignment_id" value="{{ row.assignment.id }}">{% endif %}
+                    {% if not row.lease_entry %}
                     <input type="hidden" name="apu_override_present" value="1">
                     <input type="hidden" name="apu_override_enabled" value="{{ '1' if row.apu_override_enabled else '0' }}" data-apu-override-enabled>
                     {% set apu_controls %}<div class="neoscorpion-apu-controls">
@@ -228,6 +237,7 @@
 
                     <section class="scorpion-fueler-apu"><h2 class="scorpion-fueler-section-title">APU</h2>{{ apu_controls }}</section>
                     <dl class="scorpion-fueler-calculated"><div><dt>Target Onboard</dt><dd data-fuel-load-output>{{ row.fuel_load_display }}</dd></div><div><dt>NEO Fuel</dt><dd data-neo-fuel-output>{{ row.neo_fuel_display }}</dd></div></dl>
+                    {% endif %}
                     <label>T/F
                         <input name="transfer_fuel_gallons" value="{{ row.transfer_fuel_gallons if row.transfer_fuel_gallons is not none else '' }}" inputmode="numeric" min="0" max="17000" pattern="0*([0-9]{1,4}|1[0-6][0-9]{3}|17000)" placeholder="Gallons">
                     </label>
@@ -238,6 +248,7 @@
                     {% elif dispatcher_panel|default(false) %}<button class="action-button neoscorpion-save-button" type="submit">Save Fuel Entry</button>{% endif %}
                 </form>
                 {% else %}
+                {% if not row.lease_entry %}
                 {% if row.tank_rows %}
                 {% if not row.planned_ready and not direct_entry %}<p class="neoscorpion-helper">Enter all Remaining readings to calculate Planned fuel.</p>{% endif %}
                 <div class="neoscorpion-fuel-tank-grid" role="table" aria-label="{{ row.detailed_aircraft_type }} fuel tank readings">
@@ -252,6 +263,7 @@
                     <div><dt>APU Running</dt><dd>{{ row.apu_running_label }}</dd></div><div><dt>APU / Source</dt><dd>{{ row.apu_allowance_display }} · {{ row.apu_source_tank_label }}</dd></div>
                 </dl></section>
                 <dl class="scorpion-fueler-calculated"><div><dt>Target Onboard</dt><dd>{{ row.fuel_load_display or 'INCOMPLETE' }}</dd></div><div><dt>NEO Fuel</dt><dd>{{ row.neo_fuel_display }}</dd></div></dl>
+                {% endif %}
                 <dl class="neoscorpion-fueler-readout">
                     <div><dt>T/F</dt><dd>{{ row.transfer_fuel_gallons if row.transfer_fuel_gallons is not none else '-' }} gal</dd></div>
                     <div><dt>Notes</dt><dd>{{ row.fueler_notes or '-' }}</dd></div>
@@ -266,7 +278,7 @@
                 {% endif %}
                 {% if not direct_entry and row.assignment and (not row.administratively_complete or row.is_off) %}
                 <div class="scorpion-fueler-finish">
-                {% if not row.tank_rows and row.assignment.assigned_truck_id and (row.off_ready or row.is_off) and (row.assignment.current_cycle_type or 'fuel') == 'fuel' %}
+                {% if not row.lease_entry and not row.tank_rows and row.assignment.assigned_truck_id and (row.off_ready or row.is_off) and (row.assignment.current_cycle_type or 'fuel') == 'fuel' %}
                 <small>TRUCK OFF records physical release only. Contact Dispatch for tank configuration before final verification.</small>
                 {% endif %}
                 {% if row.is_off %}<strong>TRUCK OFF {{ row.off_time }} · CONFIRMED</strong>{% elif can_edit %}
@@ -277,7 +289,7 @@
                 {% if can_edit and not dispatcher_panel|default(false) and not row.administratively_complete and not row.physical_finalized %}
                 <form method="post" action="{{ fuel_submit_url }}" data-fueler-submit-form>
                     {{ csrf_field() }}<input type="hidden" name="expected" value='{{ row.edit_baseline|tojson }}'>
-                    <button class="action-button neoscorpion-save-button" type="submit" {% if not row.fueler_completion_ready or row.fueler_submitted %}disabled{% endif %}>COMPLETE ASSIGNMENT</button>
+                    <button class="action-button neoscorpion-save-button" type="submit" {% if not row.fueler_completion_ready or row.fueler_submitted %}disabled{% endif %}>{{ 'Complete Mission' if row.lease_entry else 'COMPLETE ASSIGNMENT' }}</button>
                     <small data-fueler-submission-status role="status" aria-live="polite">{% if row.fueler_submitted %}SUBMITTED · READY FOR DISPATCHER COMPLETE{% else %}{{ row.fueler_completion_reason }}{% endif %}</small>
                     <small data-fuel-action-feedback role="status" aria-live="polite"></small>
                 </form>

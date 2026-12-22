@@ -1,4 +1,5 @@
 """Explicit Fueler handoff is independent of physical OFF and inventory posting."""
+import json
 import unittest
 from datetime import timedelta
 from app.extensions import db
@@ -20,6 +21,48 @@ class SubmissionTest(unittest.TestCase):
     def submit(self,expected=None):
         result=service.submit_fueler_assignment(self.gateway,self.fueler,self.assignment.id,expected=self.baseline() if expected is None else expected)
         db.session.commit();return result
+
+    def test_lease_default_and_manual_selection_are_visit_scoped(self):
+        self.prepare()
+        from app.services.neoscorpion_submission import lease_entry
+        for number in ("UPS0952", " ups0952 ", "", None, "—"):
+            self.mission.flight_number = number
+            self.assertIsNone(lease_entry(self.assignment, self.mission, self.work))
+        self.mission.flight_number = "UPS0952"
+        db.session.commit()
+        old = self.baseline()
+        self.assertTrue(self.row()["tank_rows"])
+        self.save(self.start, manual_lease="1", expected=json.dumps(old))
+        self.assertEqual(self.row()["lease_entry"], "manual")
+        self.assertFalse(self.row()["tank_rows"])
+        with self.assertRaises(service.FuelerDataConflict):
+            self.save(self.start, transfer_fuel_gallons="570", expected=json.dumps(old))
+        db.session.rollback()
+        with self.assertRaises(ValueError):
+            self.save(self.start, actual_left="8")
+        db.session.rollback()
+        self.off()
+        self.save(self.start + timedelta(minutes=14), transfer_fuel_gallons="570")
+        self.submit()
+        self.assertTrue(self.row()["normal_completion_ready"])
+        self.assertTrue(service.complete_fueled_assignment(self.gateway,self.dispatcher,self.assignment.id).changed)
+        self.assertEqual(NeoScorpionFuelingEvent.query.one().performance_snapshot["lease_entry"], "manual")
+
+    def test_lease_does_not_bypass_submission_or_replace_measurements(self):
+        self.prepare()
+        self.save(self.start, remaining_left="6")
+        with self.assertRaises(ValueError):
+            self.save(self.start, manual_lease="1", expected=json.dumps(self.baseline()))
+        db.session.rollback()
+        self.assertEqual(self.work.tank_states[0].remaining_lbs,6000)
+        self.mission.flight_number = " gxa0674 "
+        db.session.commit()
+        self.assertEqual(self.row()["lease_entry"], "automatic")
+        with self.assertRaises(ValueError):
+            self.save(self.start, transfer_fuel_gallons="140")
+        db.session.rollback()
+        self.assertEqual(self.work.tank_states[0].remaining_lbs,6000)
+
     def test_pre_on_assign_unassign_keeps_controls_and_preparation_then_locks_on(self):
         truck=self.fixture._nightly_truck()
         db.session.add(NeoScorpionSortFueler(sort_date_operation_id=self.operation.id,user_id=self.fueler.id))
