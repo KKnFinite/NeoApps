@@ -62,7 +62,8 @@ class PhysicalStartConcurrencyPostgresTest(unittest.TestCase):
 
     def test_competing_missions_cannot_physically_start_the_same_truck(self):
         self.prepare();self.save(**self.readings())
-        other=workflow.plan_other(self,at=self.now);other_id=other.id
+        # Both contenders submit standard UPS tank readings.
+        other=workflow.plan_other(self,flight="UPS0952",at=self.now);other_id=other.id
         fuel.save_fueler_entry(self.gateway,self.fueler,dict(assignment_id=str(other_id),**self.readings()),now_utc=self.now);db.session.commit()
         other_work=other.active_work_state_id
         current_work=self.assignment.active_work_state_id;truck_id,now=self.truck.id,self.now
