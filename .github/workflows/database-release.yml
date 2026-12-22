@@ -26,6 +26,9 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Check JavaScript syntax
+        shell: bash
+        run: git ls-files -z -- '*.js' '*.mjs' '*.cjs' | xargs -0 -r -n 1 -P 2 node --check
       - name: Select coverage using the pre-existing main policy
         id: policy
         env:
