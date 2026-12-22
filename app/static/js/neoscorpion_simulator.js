@@ -21,8 +21,8 @@ function safe(fn){try{fn();}catch(error){say(error.message,true);}}
 let data,config,worker,inFlight=false,resume=false,running=false,active,requestSet,formatter,localDays;
 let profiles={},overrides=new Map(),runs=new Map(),pending=[],byKey,started,token=0;
 const types=["B757","A300","B767ER","B747-400","B747-8"];
-const factory=()=>({...structuredClone(defaults),rates:{...(data?.rates||Object.fromEntries(types.map(k=>[k,300])))}});
-const freshTruck=i=>({id:"T"+(i+1),cap:9900,gas:9900,loc:"Remote",start:0,stops:[]});
+const factory=()=>structuredClone(defaults);
+const freshTruck=i=>({id:"T"+(i+1),cap:9900,gas:9900,gpm:DEFAULT_TRUCK_GPM,loc:"Remote",start:0,stops:[]});
 const ramps=Object.fromEntries(locations.map((r,i)=>[r,["Remote","Alpha","Bravo","Charlie","Delta","Echo"][i]]));
 const labels={travel:"Travel",setup:"Setup",pump:"Pumping",wrap:"Wrap-up",wait:"Wait",idle:"Idle",
     farmOut:"To farm",farmBack:"Return",queue:"Queue",fill:"Top-off",roundtrip:"Recorded trip",down:"Downtime",
@@ -101,6 +101,8 @@ function vehicle(host,t,i,special=false){
     const box=el("div",null,"vehicle"),fields=grid(box);
     field(fields,t,"id","Truck ID","text");
     field(fields,t,"cap","Capacity · gal","number",1,100000);
+    t.gpm??=DEFAULT_TRUCK_GPM;
+    field(fields,t,"gpm","Pump · GPM","number",1);
     if(config.manual||special)field(fields,t,"gas","Start · gal","number",0,100000);
     field(fields,t,"loc","Start ramp",ramps);
     if(t.delay!=null)field(fields,t,"delay","Delay after OFF · min");
@@ -130,19 +132,15 @@ function settings(){
     let f=grid(fleet);
     field(f,c,"manual","Manual inventory","checkbox",0,0,settings);
     field(f,c,"min","Compare from","number",1,24).step="1";
-    field(f,c,"max","Compare to","number",1,24).step="1";
-    fleet.append(el("p","Starts and downtime use elapsed minutes from physical opening. Comparison adds full Remote trucks unless configured here."));
-    for(let i=0;i<Math.min(24,c.count);i++){
+    field(f,c,"max","Compare to","number",1,24,settings).step="1";
+    fleet.append(el("p","Starts and downtime use elapsed minutes from physical opening. Trucks beyond the starting count are used only for comparisons. Pump rates default to 300 GPM per truck."));
+    for(let i=0;i<Math.min(24,Math.max(c.count,c.max));i++){
         c.trucks[i]??=freshTruck(i);
         vehicle(fleet,c.trucks[i],i+1);
     }
     f=grid(section("Availability & timing"));
     for(const [k,name] of Object.entries({start:"Start after open",delay:"After Block-In",setup:"Setup",wrap:"Wrap-up"}))
         field(f,c,k,name+" · min");
-    const rates=section("Aircraft pump rates");
-    rates.append(el("p",data?"Inherited from NeoScorpion · "+Object.entries(data.rates).map(([k,v])=>k+" "+v).join(" / ")+" GPM. Changes are local.":"Load a Sort for configured GPM."));
-    f=grid(rates);
-    for(const k of types)field(f,c.rates,k,k+" · GPM","number",1);
     f=grid(section("Ramp travel"));
     for(const [k,label] of [["same","Same ramp"],["adjacent","Adjacent"],["extra","Each further ramp"]])field(f,c,k,label+" · min");
     locations.forEach((k,i)=>field(f,c.remote,i,"Remote ↔ "+ramps[k]+" · min"));
@@ -197,6 +195,8 @@ function profilesList(value=""){
 }
 function restore(){
     config=Object.hasOwn(profiles,$("profile").value)?structuredClone(profiles[$("profile").value]):factory();
+    // Old profiles have aircraft rates with no one-to-one mapping to trucks.
+    delete config.rates;
     $("name").value=$("profile").value;settings();invalidate();review();
 }
 function profileAction(action){
@@ -574,7 +574,6 @@ async function load(){
         data=cache.get(id);initTime();
         if(!changes.has(id))changes.set(id,new Map());
         overrides=changes.get(id);
-        if(!$("profile").value)config.rates={...data.rates};
         $("info").textContent=clock(0)+" – "+clock(data.end)+" · "+data.zone;
         settings();review();$("review").open=true;
         say(data.jobs.length?data.label+" · review the evidence or generate now.":"No departure requests found.");
