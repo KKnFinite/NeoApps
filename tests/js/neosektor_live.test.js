@@ -99,6 +99,28 @@ function harness(name) {
     };
 }
 
+for (const name of ['live_counts', 'ballmat', 'tunnel_conductor']) {
+    test(name + ': coordinate automatic state reads while leaving manual requests immediate', async () => {
+        const h = harness(name);
+        let paced = 0;
+        h.context.window.NeoLiveRevision = {pacedState(url, options, eligible) {
+            assert.ok(eligible());
+            paced++;
+            return h.context.fetch(url, options);
+        }};
+        const read = h.poll();
+        assert.equal(paced, 1);
+        h.finish({ok:true, changed:false});
+        await read;
+        if (name !== 'live_counts') {
+            const manual = h.poll({manual:true});
+            h.finish({ok:true, changed:false});
+            await manual;
+            assert.equal(paced, 1);
+        }
+    });
+}
+
 for (const name of names) {
     test(`${name}: idle and missing Sort hours issue no automatic state requests`, async () => {
         const h = harness(name);

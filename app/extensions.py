@@ -21,7 +21,8 @@ def load_user(user_id):
     from flask import has_request_context, request, session
     from app.services.auth_session_security import session_fingerprint
     from app.models.user import User
-    from sqlalchemy.orm import defer, joinedload
+    from sqlalchemy.orm import defer, joinedload, load_only
+    from app.services.operational_request_policy import sektor_state_read
 
     try:
         # Session validation does not need credentials or administrative notes.
@@ -40,15 +41,19 @@ def load_user(user_id):
                 Event.details["fingerprint"].as_string() == fingerprint,
             ).exists()
             lookup = lookup.where(~revoked)
-        if (has_request_context() and request.method in {"GET", "HEAD"}
-                and request.endpoint == "neosektor.driver_routing_version"):
-            # One fresh session + vendor-boundary read per hint, including
-            # absence. The subsequent Gateway authority still excludes drivers.
+        if sektor_state_read() or (has_request_context() and request.method in {"GET", "HEAD"}
+                                   and request.endpoint == "neosektor.driver_routing_version"):
+            # Recheck session and vendor isolation together on every Sektor read.
+            # Keep identity, revocation and login gates, defer profile details.
             from app.models import NeoScorpionVendorAccount
             from app.services.request_cache import set_request_cached
             user = db.session.scalar(
                 lookup.options(
-                    *options, joinedload(User.scorpion_vendor).load_only(NeoScorpionVendorAccount.user_id)
+                    load_only(User.id, User.role, User.is_active, User.email_verified_at,
+                              User.password_reset_required, User.password_policy_update_required,
+                              User.auth_session_version, User.temporary_password_expires_at,
+                              User.mfa_required, User.mfa_enabled),
+                    joinedload(User.scorpion_vendor).load_only(NeoScorpionVendorAccount.user_id)
                 ).execution_options(populate_existing=True)
             )
             if user is not None:

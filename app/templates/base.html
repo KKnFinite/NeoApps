@@ -169,7 +169,7 @@
           or (request.endpoint == 'neosubzero.frost_vault' and config.FROST_PROCESSING_ENABLED) %}
     <meta name="physical-sort-windows" content="{{ screen_poll_windows(gateway|default(none))|tojson }}">
     <meta name="live-poll-scope" content="{{ live_poll_scope(gateway|default(none)) }}">
-    <script src="{{ url_for('static', filename='js/live_revision.js', hours='20261121', v='20261220-route-cooldown', visibility='293') }}"></script>
+    <script src="{{ url_for('static', filename='js/live_revision.js', hours='20261121', v='20261222-sektor-slots', visibility='293') }}"></script>
     {% endif %}
     <script src="{{ url_for('static', filename='js/live_updates.js', v='20261204-planning-feedback', visibility='293') }}"></script>
     {% if g.ermac_physical_scope %}
