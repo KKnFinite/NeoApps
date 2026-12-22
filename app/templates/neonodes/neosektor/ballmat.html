@@ -392,6 +392,7 @@
 
         if (!refreshController) {
             refreshController = window.NeoLiveUpdates.create({
+                staggerOnThrottle: true,
                 intervalMs: {{ state.refresh.live_screen_refresh_interval_ms }},
                 statusElement: document.querySelector("[data-live-update-status]"),
                 root, poll: cycle => refreshState({cycle}),
@@ -405,6 +406,7 @@
         const revisionAtRequest = currentRevision;
         const mutationEpochAtRequest = mutationEpoch;
         return window.NeoSektorLive.poll({
+            pace: true,
             cycle,
             stateUrl, revision: revisionAtRequest, manual,
             errorMessage: "Ballmat refresh failed.",

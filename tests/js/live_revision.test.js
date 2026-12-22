@@ -127,6 +127,15 @@ test('newly opened tab requests a fresh peer hint without another GET',async()=>
     const w=world(),a=w.tab();await a.api.revision('/revision');
     const b=w.tab();await b.api.revision('/revision');assert.equal(w.requests,1);
 });
+test('Ballmat respects separate east and west limits, never a revision-specific limit',async()=>{
+    const w=world(),a=w.tab();
+    w.setStatus(429);
+    await assert.rejects(a.api.fetch('/neosektor/ballmat/state?side=east&revision=1'));
+    w.setStatus(200);
+    await assert.rejects(a.api.fetch('/neosektor/ballmat/state?revision=2&side=east'));
+    assert.equal((await a.api.fetch('/neosektor/ballmat/state?side=west')).status,200);
+    assert.equal(w.requests,2);
+});
 test('changing query parameters cannot bypass an endpoint cooldown',async()=>{
     const w=world(),a=w.tab();w.setStatus(429);
     await assert.rejects(a.api.fetch('/state?revision=1'));

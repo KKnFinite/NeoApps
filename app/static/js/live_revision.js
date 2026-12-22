@@ -68,7 +68,11 @@
         else signal?.addEventListener("abort", stop, {once: true});
     });
     const throttled = until => Object.assign(new Error('Live refresh cooling down; retrying automatically.'), {retryAt: until, status: 429});
-    const cooldownKey = target => `cooldown:${target.origin}${target.pathname}`;
+    // Match the server's separate EBM/WBM screen keys. Revisions never change a limit.
+    const stateKey = target => target.pathname === '/neosektor/ballmat/state'
+        ? target.pathname + (target.searchParams.get('side')?.trim().toLowerCase() === 'west' ? ':west' : ':east')
+        : target.pathname;
+    const cooldownKey = target => `cooldown:${target.origin}${stateKey(target)}`;
     const verifyScope = response => {
         if (response.redirected) {
             response.body?.cancel().catch(() => {});
@@ -178,7 +182,7 @@
         // No lock API: correctness takes precedence over request deduplication.
         return read();
     };
-    // Driver displays need their own authorized state response. Coordinate the
+    // Sektor displays need their own authorized state response. Coordinate the
     // request start times only; the storage slot contains no operational data.
     const pacedState = async (url, options, eligible) => {
         const requireVisibleSort = () => {
@@ -187,7 +191,7 @@
         requireVisibleSort();
         const target = new URL(url, window.location.href);
         if (scope && target.origin === window.location.origin && navigator.locks?.request) {
-            const key = 'neo-state-slot:' + target.pathname;
+            const key = 'neo-state-slot:' + stateKey(target);
             const abort = linked(options?.signal);
             const timeout = window.setTimeout(() => abort.abort(), 30000);
             try {
@@ -195,7 +199,10 @@
                     let previous;
                     try { previous = JSON.parse(window.localStorage.getItem(key)); } catch (_) { return; }
                     const elapsed = Date.now() - previous?.at;
-                    if (previous?.scope === scope && elapsed >= 0 && elapsed < 5100) {
+                    // Preserve Driver Routing's existing jitter margin. Other screens
+                    // only defer a read that falls inside the five-second limit.
+                    const floor = target.pathname === '/neosektor/driver-routing/state' ? 5100 : 5000;
+                    if (previous?.scope === scope && elapsed >= 0 && elapsed < floor) {
                         await delay(5100 - elapsed, options?.signal);
                     }
                     requireVisibleSort();

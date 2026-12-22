@@ -192,6 +192,7 @@
 
         if (!refreshController) {
             refreshController = window.NeoLiveUpdates.create({
+                staggerOnThrottle: true,
                 intervalMs: {{ refresh_status.live_screen_refresh_interval_ms }},
                 statusElement: document.querySelector("[data-live-update-status]"),
                 root, poll: cycle => refreshState({cycle}),
@@ -202,6 +203,7 @@
 
     const refreshState = async ({cycle} = {}) => {
         return window.NeoSektorLive.poll({
+            pace: true,
             cycle,
             stateUrl, revision: currentRevision,
             errorMessage: "Live Counts refresh failed.",

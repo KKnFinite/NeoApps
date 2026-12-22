@@ -73,7 +73,7 @@ class RoutingCadenceBrowserTest(unittest.TestCase):
                             set(value) {
                                 live = {...value, create: options => {
                                     const controller = value.create(options);
-                                    if (options.poll.name === 'refreshState') window.cadenceController = controller;
+                                    if (options.root?.matches('[data-driver-routing]')) window.cadenceController = controller;
                                     return controller;
                                 }};
                             }
