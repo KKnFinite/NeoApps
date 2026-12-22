@@ -230,7 +230,8 @@ with (
             ordered = p.locator("tr[data-flight]").evaluate_all("a=>a.map(x=>x.dataset.flight)")
             field("Highlight supervisor").click()
             field("Filter crew options").fill("AB")
-            p.locator('dialog button[value="p1"]').click()
+            field("Filter crew options").press("Enter")
+            assert field("Highlight supervisor").inner_text() == "Alex Bennett"
             if engine.name == "webkit":
                 p.set_viewport_size(dict(width=375, height=844))
                 button("Expand All")
@@ -288,6 +289,14 @@ with (
             button("Expand All")
             field("UPS0601 Topside").click()
             picker = field("Filter crew options")
+            assert picker.evaluate("e => document.activeElement === e")
+            assert field("UPS0601 Topside").evaluate("""field => {
+                const picker = document.querySelector(".rp-choose");
+                const box = picker.getBoundingClientRect(), anchor = field.getBoundingClientRect();
+                const gap = Math.max(box.top - anchor.bottom, anchor.top - box.bottom);
+                return !picker.matches(":modal") && gap >= 0 && gap <= 6 &&
+                    box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+            }""")
             assert p.locator('dialog button[value="VOID"]').is_visible()
             assert p.locator('dialog button[value=""]').is_visible()
             picker.fill("AB")
@@ -299,7 +308,9 @@ with (
                 assert not p.locator('dialog button[value="p1"]').count()
             verify()
             capture("Picker320")
-            button("Close")
+            picker.press("Escape")
+            assert not picker.count()
+            assert field("UPS0601 Topside").evaluate("e => document.activeElement === e")
             p.set_viewport_size(dict(width=1440, height=900))
             assert p.locator(".rp-wave").all_text_contents() == ["1st Wave", "2nd Wave"]
             assert p.locator('[data-flight=UPS0602] input').count() == 0

@@ -77,48 +77,137 @@ function choices(title,options,value,onchange) {
     for(const [v,n] of options)s.add(new Option(n,v));
     s.value=value;s.onchange=()=>onchange(s.value);return s;
 }
+// Keep the picker in the top layer, outside the scrolling table's clipping area.
+let picker;
+function placePicker(panel,anchor,reveal){
+    const view=window.visualViewport;
+    const gap=4, left=view.offsetLeft+gap, top=view.offsetTop+gap;
+    const dock=document.querySelector(".neo-mobile-bottom, [data-mobile-bottom-nav]");
+    const bottom=Math.min(view.offsetTop+view.height,
+        dock?.getBoundingClientRect().top||Infinity)-gap;
+    let rect=anchor.getBoundingClientRect();
+    const table=anchor.closest(".rp-scroll");
+    const visibleTop=Math.max(top,table?.querySelector("thead").getBoundingClientRect().bottom||0);
+    const visibleBottom=Math.min(bottom,table?.getBoundingClientRect().bottom||Infinity);
+    // The phone keyboard can shrink the visual viewport without resizing the board.
+    if(reveal&&(rect.top<visibleTop||rect.bottom>visibleBottom)){
+        anchor.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"});
+        rect=anchor.getBoundingClientRect();
+    }
+    if(rect.bottom<=visibleTop||rect.top>=visibleBottom){picker.close(false);return;}
+    const below=bottom-rect.bottom-gap, above=rect.top-top-gap;
+    const up=below<280&&above>below;
+    panel.style.maxHeight=Math.max(0,up?above:below)+"px";
+    panel.style.maxWidth=Math.max(0,view.width-2*gap)+"px";
+    panel.style.left=Math.max(left,Math.min(rect.left,view.offsetLeft+view.width-panel.offsetWidth-gap))+"px";
+    panel.style.top=(up?rect.top-gap:rect.bottom+gap)+"px";
+    panel.classList.toggle("rp-up",up);
+}
 function personSelect(title,current,fn,assign=false,confirmInherited=false){
-    const ids=roster();
+    roster();
     const text=assign?(displayNames.get(current)||current):(state.crew[current]?full(state.crew[current]):title);
     const trigger=name(button(text,()=>open(""),"rp-picker"),title);
     trigger.value=current;
+    if(!assign)trigger.id="rp-highlight";
     trigger.setAttribute("aria-haspopup","dialog");
+    trigger.setAttribute("aria-expanded","false");
     if(state.crew[current])trigger.title+=" · "+full(state.crew[current]);
     trigger.onkeydown=e=>{
-        if(e.key.length===1&&e.key!==" "&&!e.altKey&&!e.ctrlKey&&!e.metaKey){
-            e.preventDefault();open(e.key);
+        if(e.key==="ArrowDown"||(e.key.length===1&&e.key!==" "&&!e.altKey&&!e.ctrlKey&&!e.metaKey)){
+            e.preventDefault();open(e.key==="ArrowDown"?"":e.key);
         }
     };
     function open(initial){
+        if(picker?.anchor===trigger){picker.close();return;}
+        picker?.close();
         const filter=name(el("input"),"Filter crew options");
         filter.type="search";filter.placeholder="Name, initials or nickname";filter.value=initial;
+        filter.autocomplete="off";
         const list=el("div","rp-options");
-        const dialog=name(el("dialog","rp-panel rp-choose",bar(el("strong","",title),
-            button("Close",()=>dialog.close())),filter,list),title+" options");
+        list.id="rp-options";list.setAttribute("role","listbox");
+        filter.setAttribute("role","combobox");filter.setAttribute("aria-controls",list.id);
+        filter.setAttribute("aria-expanded","true");filter.setAttribute("aria-autocomplete","list");
+        const panel=name(el("dialog","rp-panel rp-choose",bar(el("strong","",title),
+            name(button("×",()=>close()),"Close")),filter,list),title+" options");
+        panel.popover="manual";
+        const events=new AbortController(), signal=events.signal;
+        let active;
+        function close(restore=true){
+            events.abort();
+            panel.remove();
+            const anchor=picker.anchor;
+            picker=null;
+            anchor.setAttribute("aria-expanded","false");
+            if(restore)anchor.focus({preventScroll:true});
+            fitBoard();
+        }
         function option(id,text){
             const b=button(text,()=>{
-                dialog.close();
+                close();
                 if(id!==current||confirmInherited)fn(id);
             },id===current?"enabled":"");
-            b.value=id;
+            b.value=id;b.tabIndex=-1;b.id="rp-option-"+list.childElementCount;
+            b.setAttribute("role","option");b.setAttribute("aria-selected",id===current);
             return b;
+        }
+        function highlight(b){
+            active?.classList.remove("rp-active");
+            active=b;
+            if(!b){filter.removeAttribute("aria-activedescendant");return;}
+            b.classList.add("rp-active");filter.setAttribute("aria-activedescendant",b.id);
+            b.scrollIntoView({block:"nearest"});
         }
         function draw(){
             const term=filter.value.trim().toLowerCase();
             list.replaceChildren();
             if(!term)list.append(option("",assign?"Clear assignment":"Clear highlight"));
             if(assign&&"void".startsWith(term))list.append(option("VOID","VOID"));
-            for(const id of ids){
+            for(const id of roster()){
                 const c=state.crew[id];
                 if((assign&&!c.active)||!searchNames.get(id).includes(term))continue;
                 list.append(option(id,full(c)+" · "+label(id)+(c.temporary?" · This Sort":"")));
             }
             if(!list.childElementCount)list.append(el("small","","No matching supervisors"));
             list.scrollTop=0;
+            highlight(term?list.querySelector("button"):null);
         }
         filter.oninput=draw;
-        dialog.onclose=()=>{dialog.remove();fitBoard();};
-        root.append(dialog);draw();dialog.showModal();filter.focus();
+        panel.onkeydown=e=>{
+            if(e.isComposing)return;
+            if(e.key==="Escape"){e.preventDefault();close();}
+            else if(e.key==="Tab")close();
+            else if(e.target===filter){
+                if(e.key==="Enter"){e.preventDefault();active?.click();}
+                if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+                    e.preventDefault();
+                    const down=e.key==="ArrowDown";
+                    highlight((down?active?.nextElementSibling:active?.previousElementSibling)||
+                        list.querySelector(down?"button:first-child":"button:last-child"));
+                }
+            }
+        };
+        function position(e){
+            placePicker(panel,picker.anchor,e?.type!=="scroll");
+        }
+        // A pending volume save can replace the table while a crew search is open.
+        function refresh(){
+            const anchor=$(trigger.id);
+            if(!anchor||anchor.disabled||anchor.value!==current){close(false);return;}
+            picker.anchor=anchor;
+            anchor.setAttribute("aria-expanded","true");
+            draw();position();
+        }
+        picker={anchor:trigger,close,refresh};
+        root.append(panel);panel.showPopover();refresh();
+        if(signal.aborted)return;
+        filter.focus({preventScroll:true});
+        document.addEventListener("pointerdown",e=>{
+            if(!panel.contains(e.target)&&!picker.anchor.contains(e.target))close(false);
+        },{capture:true,signal});
+        window.addEventListener("scroll",e=>{if(!panel.contains(e.target))position(e);},{capture:true,signal});
+        window.addEventListener("resize",position,{signal});
+        visualViewport.addEventListener("scroll",position,{signal});
+        visualViewport.addEventListener("resize",position,{signal});
     }
     return trigger;
 }
@@ -207,6 +296,7 @@ function showIssues(){
 function error(message){feedback.textContent=message;}
 function deny(){
     blocked=true;clearTimeout(timer);drafts.clear();
+    picker?.close(false);
     root.replaceChildren("Access changed. Reopen NeoReptile.");
     live.setEnabled(false);
 }
@@ -231,7 +321,7 @@ function accept(result,sent){
             d.problem="Current value: "+(saved||"blank");d.conflict=true;
         }
     }
-    render();showIssues();
+    render();picker?.refresh();showIssues();
     const target=focus?body.querySelector('[data-edit="'+CSS.escape(focus)+'"]'):
         searchFocus?root.querySelector(".rp-search"):null;
     if(target){
@@ -433,6 +523,7 @@ function assign(r,k,title){
     };
     const s=personSelect(title,id,choose,true,
         k==="topside"&&r.inherited_topside);
+    s.id="rp-slot-"+keyOf(r,k)+"-"+r.tail;
     s.disabled=!state.editor||!!finished||r.complete||r.cancel;
     box.append(s);
     if(id&&id===focusCrew)s.classList.add("hit");
@@ -734,7 +825,7 @@ function render(){
 render();
 // Defer layout writes out of the observer delivery cycle (including WebKit).
 function fitBoard(){
-    if(page==="sim"&&layout()!==breakpoint&&!editing&&!saving&&!root.querySelector("dialog[open]"))sim();
+    if(page==="sim"&&layout()!==breakpoint&&!editing&&!saving&&!picker)sim();
 }
 if(page==="sim"){
     new ResizeObserver(()=>{
@@ -765,7 +856,7 @@ const live=window.NeoLiveUpdates.create({
             if(result.data.operation!==state.operation||result.data.gateway!==state.gateway){
                 blocked=true;live.setEnabled(false);error("Sort changed.");return;
             }
-            if(editing||root.querySelector("dialog[open],select:focus")){
+            if(editing||picker||root.querySelector("select:focus")){
                 return;
             }
 
