@@ -66,12 +66,18 @@
 .rp .rp-detail .rp-slot:has(.rp-rank){grid-template-columns:1fr 27px}
 .rp .rp-detail .rp-slot:has(.rp-rank) button:not(.rp-picker){height:26px}
 .rp .rp-picker{height:auto;min-height:32px;overflow-wrap:anywhere;white-space:normal}
-.rp .rp-choose{width:min(350px,94vw);padding:10px;color:inherit;max-height:90dvh;margin:auto}
-.rp .rp-choose::backdrop{background:#020a10b3}
-.rp-choose .rp-bar{justify-content:space-between}
-.rp .rp-choose input{width:100%;font-size:16px;height:40px}
-.rp-options{display:grid;gap:4px;max-height:50dvh;overflow-y:auto;margin-top:6px}
-.rp .rp-options button{min-height:40px;height:auto;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.rp .rp-picker[aria-expanded=true]{border-color:var(--green);background:#203f30}
+.rp .rp-choose{position:fixed;inset:auto;margin:0;width:284px;padding:6px;color:inherit;border-color:#568263;box-shadow:0 4px 14px #0006}
+.rp .rp-choose:popover-open{display:flex;flex-direction:column;gap:5px}
+.rp .rp-choose.rp-up{transform:translateY(-100%)}
+.rp .rp-choose .rp-bar{flex-wrap:nowrap;justify-content:space-between;color:var(--green);padding:0 0 0 3px}
+.rp .rp-choose .rp-bar button{width:28px;height:28px;padding:0;font-size:18px}
+.rp .rp-choose input{width:100%;font-size:16px;height:36px;flex:none}
+.rp .rp-choose input::placeholder{color:#adbdcb}
+.rp-options{display:grid;gap:3px;max-height:192px;overflow-y:auto;overscroll-behavior:contain}
+.rp .rp-options button{min-height:36px;height:auto;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.rp .rp-options .rp-active{border-color:var(--green);background:#244735}
+@media(pointer:coarse){.rp .rp-options button{min-height:42px}}
 
 .rp .rp-table .rp-retained{color:#aab7c0;overflow-wrap:anywhere}
 .rp .rp-table tbody .rp-wave{position:static;text-align:left;background:#19342a;color:#b4ee9e;padding:4px 8px}
