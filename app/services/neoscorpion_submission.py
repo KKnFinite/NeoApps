@@ -12,6 +12,10 @@ def lease_entry(assignment, mission, work):
     if recorded == "manual" or getattr(work, "physical_finalized_at_utc", None):
         return recorded
     number = (mission.flight_number or "").strip().upper()
+    if number.startswith("HOT-"):
+        from app.services.parking_plan import is_hot_placeholder_mission
+        if is_hot_placeholder_mission(mission):
+            return None
     if number and number not in {"-", "—"} and not number.startswith("UPS"):
         return "automatic"
     return None

@@ -48,6 +48,13 @@ class SubmissionTest(unittest.TestCase):
         self.assertTrue(service.complete_fueled_assignment(self.gateway,self.dispatcher,self.assignment.id).changed)
         self.assertEqual(NeoScorpionFuelingEvent.query.one().performance_snapshot["lease_entry"], "manual")
 
+    def test_hot_parking_placeholder_is_not_a_lease_flight(self):
+        from app.services.neoscorpion_submission import lease_entry
+        self.mission.flight_number = "HOT-N491UP"
+        self.mission.destination = "HOT"
+        self.mission.planned_datetime_local = self.mission.planned_datetime_utc = None
+        self.assertIsNone(lease_entry(self.assignment, self.mission, None))
+
     def test_lease_does_not_bypass_submission_or_replace_measurements(self):
         self.prepare()
         self.save(self.start, remaining_left="6")
