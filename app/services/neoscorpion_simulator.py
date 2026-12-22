@@ -14,7 +14,7 @@ from sqlalchemy.orm import aliased
 
 from app.extensions import db
 from app.models import (
-    NeoScorpionAircraftFuelSetting as Rate, NeoScorpionFuelAssignment as Assignment,
+    NeoScorpionFuelAssignment as Assignment,
     NeoScorpionFuelAuditEntry as Audit, NeoScorpionFuelCycleHistory as History,
     NeoScorpionFuelingEvent as Event, NeoScorpionFuelTruck as Truck, NeoScorpionFuelTankState as Tank,
     NeoScorpionFuelWorkState as Work, NeoScorpionSettings as Settings,
@@ -27,8 +27,8 @@ from app.services.departure_labels import effective_departure_utc
 from app.services.gateway_matrix import configured_sort_window_utc, gateway_timezone
 from app.services.neoermac_tail_presence import normalize_tail_number
 from app.services.neoscorpion import (
-    DEFAULT_ASSIGNMENT_PUMP_RATE_GALLONS_PER_MINUTE, DEFAULT_FUEL_DENSITY_LBS_PER_GALLON,
-    NEOSCORPION_ASSIGNMENT_PLANNING_AIRCRAFT_TYPES, NEOSCORPION_TANK_LAYOUTS,
+    DEFAULT_FUEL_DENSITY_LBS_PER_GALLON,
+    NEOSCORPION_TANK_LAYOUTS,
     mission_aircraft_model,
 )
 from app.services.neoscorpion_analytics import _block_in, _bounded, _label, _movement_index, _sorts, _stamp
@@ -239,12 +239,6 @@ def evidence(gateway, sort_id):
         return (dt - origin).total_seconds() / 60 if dt is not None else None
 
     duration = (end-start).total_seconds()/60
-    rates = dict.fromkeys(NEOSCORPION_ASSIGNMENT_PLANNING_AIRCRAFT_TYPES,
-                          float(DEFAULT_ASSIGNMENT_PUMP_RATE_GALLONS_PER_MINUTE))
-    for kind, rate in db.session.query(Rate.aircraft_type, Rate.assignment_pump_rate_gallons_per_minute
-                                       ).filter(Rate.gateway_id == gateway.id):
-        if rate is not None and kind in rates:
-            rates[kind] = float(rate)
     density = db.session.query(Settings.fuel_density_lbs_per_gallon).filter_by(
         gateway_id=gateway.id).scalar() or DEFAULT_FUEL_DENSITY_LBS_PER_GALLON
     departures = _departures(op)
@@ -338,4 +332,4 @@ def evidence(gateway, sort_id):
     if len(jobs) > 500:
         raise ValueError("Too many requests in this Sort.")
     return dict(id=op.id, label=_label(op), zone=str(zone), anchor=start.isoformat(), end=duration,
-                rates=rates, density=density, jobs=jobs, actual=blocks+trips, fleet=fleet, stats=stats)
+                density=density, jobs=jobs, actual=blocks+trips, fleet=fleet, stats=stats)

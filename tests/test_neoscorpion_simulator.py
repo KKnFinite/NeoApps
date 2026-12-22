@@ -45,6 +45,25 @@ class SimulatorTest(unittest.TestCase):
         self.assertEqual((job["load"], job["qty"], job["gal"]), (120, 120, 5000))
         self.assertEqual(job["arrival"], 195)
 
+    def test_unclassified_lease_uses_only_dated_inbound_and_actual_arrival(self):
+        t, f = self.t, self.f
+        t.m.assigned_tail_number = "N123AB"
+        t.m.planned_datetime_utc = t.start + timedelta(hours=3)
+        fuel = f._tail_fuel(t.m, inbound_lbs=11500)
+        fuel.updated_at = t.start + timedelta(minutes=130)
+        db.session.commit()
+        result = evidence(f.gateway, t.op.id)
+        self.assertNotIn("rates", result)
+        job, = result["jobs"]
+        self.assertEqual((job["load"], job["qty"], job["gal"]), (240, 250, 5000))
+        self.assertIsNone(job["arrival"])
+        t.arrival(t.op, t.start, tail=t.m.assigned_tail_number)
+        fuel.inbound_fuel_lbs = None
+        db.session.commit()
+        job, = evidence(f.gateway, t.op.id)["jobs"]
+        self.assertEqual(job["arrival"], 120)
+        self.assertIsNone(job["gal"])
+
     def test_permission_isolation_and_on_demand_only(self):
         path = "/neoscorpion/reports/analytics/simulator"
         client = self.f.client
