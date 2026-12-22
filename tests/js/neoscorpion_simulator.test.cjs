@@ -1,10 +1,10 @@
 const assert=require("node:assert/strict");
-const {simulate,defaults,travel,trip}=require("../../app/static/js/neoscorpion_simulation.js");
-const c={...defaults,rates:{B757:400}};
+const {simulate,defaults,travel,trip,missing}=require("../../app/static/js/neoscorpion_simulation.js");
+const c=defaults;
 const job=(id,gal,etd=200,arrival=0,extra={})=>({key:String(id),mid:id,cycle:1,flight:"UPS"+id,tail:"N"+id+"UP",
     ramp:"B",type:"B757",load:0,arrival,qty:0,gal,etd,kind:"fuel",...extra});
 const run=(jobs,gas,opts={},end=480)=>simulate({end,jobs},{...c,count:gas.length,manual:true,trucks:gas.map(gas=>({gas})),...opts});
-let x=run([job(1,6000,200,30,{load:15,qty:16})],[7000],{trucks:[{gas:7000,start:32}]});
+let x=run([job(1,6000,200,30,{load:15,qty:16})],[7000],{trucks:[{gas:7000,start:32,gpm:400}]});
 assert.equal(x.jobs[0].on,43);
 assert.equal(x.jobs[0].off,58);
 assert.equal(x.trucks[0].gas,1000);
@@ -28,7 +28,7 @@ x=run([job(1,6000),job(2,6000)],[1000,1200],{islands:1});
 assert.ok(x.blocks.some(b=>b.state==="queue"));
 x=run([job(1,4000,80),job(2,600,120,20,{kind:"defuel",duration:10})],[9900,9900],
     {trucks:[{gas:9900,stops:[[16,50]]},{gas:9900}],replacement:{delay:3,id:"new",gas:4000,cap:9900}});
-assert.equal(x.jobs[0].segments[0].delivered,1200);
+assert.equal(x.jobs[0].segments[0].delivered,900);
 assert.equal(x.jobs[0].done,4000);
 assert.equal(x.jobs[0].segments[1].on,24);
 assert.equal(x.jobs[1].off-x.jobs[1].on,10);
@@ -36,7 +36,7 @@ assert.equal(x.trucks.filter(t=>t.state==="retired").length,1);
 assert.equal(x.trucks.length,3);
 x=run([job(1,4000)],[9900],{},16);
 assert.equal(x.jobs[0].off,null);
-assert.equal(x.jobs[0].remaining,2800);
+assert.equal(x.jobs[0].remaining,3100);
 x=run([job(1,4000,100,0,{edits:[{at:16,gal:3000}]})],[9900]);
 assert.equal(x.jobs[0].done,3000);
 assert.equal(x.trucks[0].gas,6900);
@@ -50,9 +50,9 @@ assert.deepEqual(x.blocks.filter(b=>b.end<38),run([early],[9800]).blocks.filter(
 x=run([job(1,2000),job(2,1000,200,0,{tail:"N1UP"})],[9900,9900]);
 assert.ok(x.jobs[0].off<=x.jobs[1].on);
 x=run([job(1,2000,200,0,{cancel:15}),job(2,1000,200,0,{qty:null})],[9900]);
-assert.equal(x.jobs[0].done,800);
+assert.equal(x.jobs[0].done,600);
 assert.equal(x.jobs[1].on,null);
-assert.equal(x.trucks[0].gas,9100);
+assert.equal(x.trucks[0].gas,9300);
 x=run([job(1,6000,100),job(2,400,200,0,{mid:1,tail:"N1UP",cycle:2,kind:"uplift",open:40})],[9900]);
 assert.equal(x.jobs[1].segments[0].dispatch,40);
 assert.equal(x.trucks[0].gas,3500);
@@ -60,4 +60,38 @@ x=run([job(1,500,200,0,{kind:"defuel",duration:5})],[9900],{unused:{id:"D",cap:9
 assert.equal(x.trucks[1].gas,500);
 assert.equal(x.trucks[1].state,"retired");
 assert.equal(x.trucks[0].gas,9900);
+// A legacy aircraft rate cannot gate a lease or override a truck.
+const lease=job(1,900,90,12,{type:null,qty:30});
+assert.deepEqual(missing(lease,c),[]);
+x=run([lease],[9900],{rates:{B757:500,null:1}});
+assert.equal(x.jobs[0].segments[0].dispatch,30);
+assert.equal(x.jobs[0].off-x.jobs[0].on,3);
+for(const field of ["gal","qty","load","arrival"]){
+    const absent={...lease,[field]:null,eta:2,actualGal:900};
+    assert.ok(missing(absent,c).length);
+    assert.equal(run([absent],[9900]).jobs[0].on,null);
+}
+assert.throws(()=>run([lease],[9900],{trucks:[{gpm:0}]}),/GPM/);
+const mixed=[{gas:5000,gpm:100},{gas:5000,gpm:500}];
+x=run([job(1,3000,20)],[5000,5000],{trucks:mixed});
+assert.equal(x.jobs[0].segments[0].truck,"T2");
+assert.equal(x.jobs[0].off,19);
+assert.equal(x.jobs[0].segments[0].margin,1);
+x=run([job(1,6000,20)],[5000,5000],{trucks:mixed});
+[a,b]=x.jobs[0].segments;
+assert.equal(a.truck,"T2");
+assert.equal(a.off-a.on,9);
+assert.equal(b.off-b.on,15);
+assert.equal(b.off,b.deadline-b.margin);
+x=run([job(1,1000,90,0,{kind:"defuel"})],[5000],{trucks:[mixed[0]],defuel:50});
+assert.equal(x.jobs[0].off-x.jobs[0].on,20);
+// An on-time refill depends on the returning truck's rate, not the island rate.
+x=run([job(1,6000,70)],[5000,5000],{trucks:mixed});
+assert.equal(x.jobs[0].segments[0].truck,"T2");
+assert.equal(x.jobs[0].off,65);
+assert.equal(trip({...c,mode:"calculated",farm:600},{gas:3900,cap:9900,gpm:100}).total,25);
+x=run([job(1,500,50,0,{kind:"defuel",duration:5}),job(2,1000,100,30)],[5000],
+    {trucks:[mixed[0]],replacement:{delay:0,id:"R",gas:5000,gpm:250}});
+assert.equal(x.jobs[1].segments[0].truck,"R");
+assert.equal(x.jobs[1].off-x.jobs[1].on,4);
 console.log("Simulation clocks, eligibility, retention, inventory, split, breakdown, defuel, cutoff and chronology passed");
