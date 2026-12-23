@@ -70,6 +70,13 @@ test("refresh serializes requests, skips hidden tabs, and honors Retry-After", a
     await flush();
     assert.equal(element("stale").hidden,true);
     assert.equal(Date.parse(element("success").dateTime), 112500);
+    now = 113000;
+    document.hidden = true;
+    document.visibilitychange();
+    document.hidden = false;
+    document.visibilitychange();
+    assert.equal(calls, 2);
+    assert.ok([...timers.values()].includes(117500));
     now = 127500;
     tick();
     pending({status:503,ok:false,headers:{get:()=>null}});
