@@ -59,6 +59,29 @@ test('different users, gateways, sorts and screens remain isolated', async () =>
         a.api.revision('/revision',{},5000,'9'),a.api.revision('/other',{},5000,'8')]);
     assert.equal(w.requests,4);
 });
+test('a quick return without tab sharing gets a fresh Scorpion revision and can cancel the wait', async () => {
+    const w = world(), t = w.tab('one', false);
+    t.context.DOMException = DOMException;
+    const route = '/neoscorpion/fuel-assignments/revision';
+    await t.api.revision(route);
+    w.advance(1000);
+    t.api.resume(true);
+    const controller = new AbortController();
+    const pending = t.api.revision(route, {signal: controller.signal});
+    controller.abort();
+    await assert.rejects(pending, {name: 'AbortError'});
+    assert.equal(w.requests, 1);
+    w.setRevision(42);
+    const timer = t.context.setTimeout;
+    t.context.setTimeout = (fn, ms) => {
+        if (ms >= 5000) return timer(fn, ms);
+        w.advance(ms);
+        queueMicrotask(fn);
+    };
+    const response = await t.api.revision(route);
+    assert.equal((await response.json()).revision, 42);
+    assert.equal(w.requests, 2);
+});
 test('same-session Fueler tabs retain the sort-wide assignment total in revision hints', async () => {
     const w = world(), a = w.tab(), b = w.tab();
     let calls = 0;

@@ -95,7 +95,9 @@
         const entry = entryFor(key);
         if (entry.until > Date.now()) throw throttled(entry.until);
         if (options.signal?.aborted) throw new DOMException("Automatic request paused", "AbortError");
+        const started = Date.now();
         const response = await fetch(url, options);
+        if (response.ok && !response.redirected) entry.acceptedAt = started;
         if (owner && (response.redirected || [401, 403].includes(response.status))) denied.add(owner);
         if (options.signal?.aborted) throw new DOMException("Obsolete read", "AbortError");
         if (response.status === 429) {
@@ -116,6 +118,17 @@
         };
         assertOpen();
         const target = new URL(url, window.location.href);
+        // A wake invalidates the old fingerprint. Keep the fresh request, but
+        // wait out the screen's admission floor after our own successful GET.
+        if (!manual && target.origin === window.location.origin &&
+                ['/neoscorpion/fuel-dispatch/revision', '/neoscorpion/fuel-assignments/revision'].includes(target.pathname)) {
+            const previous = entries.get(cooldownKey(target))?.acceptedAt;
+            const elapsed = Date.now() - previous;
+            if (previous <= resumedAt && elapsed >= 0 && elapsed < 5000) {
+                await delay(5100 - elapsed, options.signal);
+                assertOpen();
+            }
+        }
         if (!channel || target.origin !== window.location.origin) {
             const abort = linked(options?.signal);
             const timer = window.setTimeout(() => abort.abort(), 10000);
@@ -182,7 +195,7 @@
         // No lock API: correctness takes precedence over request deduplication.
         return read();
     };
-    // Sektor displays need their own authorized state response. Coordinate the
+    // Each display needs its own authorized state response. Coordinate the
     // request start times only; the storage slot contains no operational data.
     const pacedState = async (url, options, eligible) => {
         const requireVisibleSort = () => {

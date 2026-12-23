@@ -72,7 +72,8 @@
             }
             revision = (response.headers.get("ETag") || "").replaceAll('"',"");
             const next = Number(response.headers.get("X-Raiden-Next-Ms"));
-            retriesAfter = Number.isFinite(next) && next > 0 ? Date.now() + next : 0;
+            // A quick return must also respect the server floor when no later slot was assigned.
+            retriesAfter = Date.now() + Math.max(5000, Number.isFinite(next) ? next : 0);
             stamp();
             warn("");
         } catch (_) {
