@@ -105,7 +105,13 @@ body.gateway-shell-page .neo-responsive-gateway-header {
 .reactor-copy { display:grid; gap:.45cqw; min-width:0; }
 .reactor-name { font:700 1.53cqw/1.2 NeoFont,Arial,sans-serif; white-space:nowrap; letter-spacing:.02em; color:#f1f6ff; }
 .reactor-name b { font-weight:inherit; color:var(--accent); text-shadow:0 0 9px color-mix(in srgb,var(--accent) 30%,transparent); }
-.gateway-reactor .gateway-node-ermac b { text-shadow:0 0 1px #ff7979; -webkit-text-stroke:.6px #f74656; }
+.gateway-reactor .gateway-node-ermac .reactor-name b {
+    color:#e74653;
+    text-shadow:none;
+}
+.gateway-reactor .gateway-node-ermac .reactor-logo {
+    filter:contrast(1.15);
+}
 .reactor-copy small { font:700 clamp(9px,.95cqw,15px)/1.15 system-ui; letter-spacing:.07em; color:#c3d0df; }
 @media(max-width:900px) {
     body.gateway-shell-page .neo-responsive-gateway-header { gap:4px; }
