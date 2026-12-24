@@ -1081,7 +1081,7 @@ def departure_deice_mutate():
     acknowledged_version = None
     entered_radio_pending = False
     action = str(request.form.get('action') or '').strip().lower()
-    if action in {'reset', 'undo_clear', 'radio_complete'} and not user_can('neosubzero.coordinator.edit'):
+    if action in {'reset', 'undo_clear', 'radio_complete', 'add_deice'} and not user_can('neosubzero.coordinator.edit'):
         return 'Access denied.', 403
     board = str(request.form.get("board") or "").strip().lower()
     permission = {

@@ -244,6 +244,9 @@ def departure_deice_context(gateway, operation, *, now_utc=None):
             row['ownership_review']='Recorded departure spray requires physical-tail evidence review.'
         if row['ownership_review']:
             row.update(gone_without_deice=False,terminal=False,collapse_state='active')
+        row['can_add_deice'] = _can_add_deice(
+            operation, row, tail_counts[row['tail']], tail_states.get(row['tail'])
+        )
     for row in rows:
         event = row['event']
         row['has_actual_spray'] = _has_pass_milestones(event) or bool(event and event.id in actual_event_ids)
@@ -363,6 +366,27 @@ def outbound_work_open(mission, event, *, flight_departed, required):
     )
 
 
+def _can_add_deice(operation, row, tail_count, state):
+    """A push from the gate alone does not establish takeoff."""
+    return bool(
+        row['gone_without_deice'] and row['block_out_at_utc'] and not row['flight_departure_confirmed']
+        and not row['event'] and not row['ownership_review'] and row['tail'] != '-' and tail_count == 1
+        and not operation.locked_at_utc and not operation.archived_at_utc
+        and (state is None or (state.deice_status in (None, 'unknown') and not state.deice_completed_at_utc))
+    )
+
+
+def _validate_add_deice(operation, mission, event, values, actor_id):
+    if (not actor_id or event is not None or not mission.actual_block_out_datetime_utc
+            or values.get('expected_block_out') != mission.actual_block_out_datetime_utc.isoformat()):
+        raise NeoSubZeroDepartureDeiceError('Departure changed. Reload the aircraft before adding deice.')
+    # Recheck the same tail, spray evidence, No Return and ownership rules under the Sort lock.
+    gateway = db.session.get(Gateway, operation.gateway_id)
+    rows = departure_deice_context(gateway, operation)['rows']
+    if not any(row['mission_id'] == mission.id and row['can_add_deice'] for row in rows):
+        raise NeoSubZeroDepartureDeiceError('This aircraft is no longer eligible for deice entry.')
+
+
 def _validate_departure_action(operation, mission, event, action):
     if mission.departure_status == 'cancelled':
         raise NeoSubZeroDepartureDeiceError('This flight is cancelled. Refresh the aircraft list.')
@@ -407,7 +431,11 @@ def mutate_departure_deice(operation, mission, action, values, *, event=None, ac
         raise NeoSubZeroDepartureDeiceError('This initiation was already reset. Reload current aircraft.')
     before=evidence_values(event)
     action = str(action or "").strip().lower()
-    _validate_departure_action(operation, mission, event, action)
+    if action == 'add_deice':
+        db.session.refresh(operation, attribute_names=['locked_at_utc', 'archived_at_utc'])
+        _validate_add_deice(operation, mission, event, values, actor_id)
+    else:
+        _validate_departure_action(operation, mission, event, action)
     if action in MOBILE_OBSERVATIONS or action == 'save_notes':
         return _save_mobile_departure_evidence(operation, mission, event, action, values, actor_id)
     if radio_pending(event) and action in {'initial_contact','move_to_planned'}:
@@ -426,6 +454,8 @@ def mutate_departure_deice(operation, mission, action, values, *, event=None, ac
             raise NeoSubZeroDepartureDeiceError('Confirm RESET before superseding this event.')
         # Keep original times, participation, queue position and readback for audit.
         event.reset_at_utc = datetime.utcnow()
+    elif action == 'add_deice':
+        event = _new_event(operation, mission)
     elif action in {"initial_contact", "move_to_planned"}:
         if event and event.status == 'cleared': event=None
         if event and has_actual:
