@@ -16,6 +16,11 @@ function harness(canEdit=true) {
     };
     const cut=node({dischargeCut:''});
     const stop=node({dischargeStop:''});
+    const dialog=node({dischargeStopConfirm:''});
+    dialog.open=false;
+    dialog.showModal=()=>{dialog.open=true;};
+    dialog.addEventListener=(name,fn)=>{dialog[name+'Handler']=fn;};
+    dialog.close=(value=dialog.returnValue)=>{dialog.open=false;dialog.returnValue=value;dialog.closeHandler();};
     const fill=node({dischargeFillWest:''});
     const back=node({dischargeBack:'east'});
     const west=node({dischargeBack:'west'});
@@ -44,7 +49,7 @@ function harness(canEdit=true) {
         onError:e=>errors.push(e),send:command=>new Promise((resolve,reject)=>{calls.push(command);pending.push({resolve,reject});})});
     const apply=next=>{state=next;api.apply(next);};
     const finish=async(next,fail=false)=>{apply(next);const p=pending.shift();fail?p.reject(new Error('conflict')):p.resolve();await tick();};
-    return {api,cut,stop,fill,back,west,slider,statusLabel,orderHost,calls,errors,listeners,orderListeners,apply,finish,get state(){return state;}};
+    return {api,cut,stop,dialog,fill,back,west,slider,statusLabel,orderHost,calls,errors,listeners,orderListeners,apply,finish,get state(){return state;}};
 }
 
 test('cut pending state survives a poll; acknowledgement reconciles with no global disabling', async()=>{
@@ -153,8 +158,26 @@ test('side Back Pickup ignores bay status, protects pending choice and sends gua
 });
 
 
+test('STOP prompts only on user activation and never writes on dismissal or stale confirmation',()=>{
+    const h=harness();
+    assert.equal(h.dialog.open,false);
+    h.apply({...h.state,routing:{...h.state.routing,stop_sign:true,stop_sign_version:1}});
+    assert.equal(h.stop.checked,true);assert.equal(h.dialog.open,false);
+    h.apply({...h.state,routing:{...h.state.routing,stop_sign:false,stop_sign_version:2}});
+    for(const update of [null,{stop_sign_version:4},{stop_sign_scope:'next-sort'}]){
+        h.stop.checked=true;h.listeners.change({target:h.stop});
+        assert.equal(h.dialog.open,true);assert.equal(h.stop.checked,false);
+        if(update) h.apply({...h.state,routing:{...h.state.routing,...update}});
+        h.dialog.close(update?'on':'cancel');
+        assert.equal(h.calls.length,0);assert.equal(h.stop.checked,false);
+    }
+    h.stop.checked=true;h.listeners.change({target:h.stop});h.dialog.close();
+    assert.equal(h.calls.length,0);
+});
+
 test('STOP uses existing scoped versioned transport, protects pending selection and reconciles conflicts',async()=>{
     const h=harness();h.stop.checked=true;h.listeners.change({target:h.stop});
+    assert.equal(h.calls.length,0);h.dialog.close('on');
     assert.equal(h.calls.length,1);assert.equal(h.calls[0].action,'stop_sign');
     assert.equal(h.calls[0].expected_version,0);assert.equal(h.calls[0].expected_scope,h.state.routing.stop_sign_scope);
     assert.equal(h.stop.disabled,true);assert.equal(h.back.disabled,false);assert.equal(h.cut.disabled,false);
@@ -162,12 +185,14 @@ test('STOP uses existing scoped versioned transport, protects pending selection 
     await h.finish({...h.state,routing:{...h.state.routing,stop_sign:true,stop_sign_version:1}});
     assert.equal(h.stop.checked,true);assert.equal(h.stop.disabled,false);
     h.stop.checked=false;h.listeners.change({target:h.stop});
+    assert.equal(h.dialog.open,false);assert.equal(h.calls[1].enabled,false);
     assert.equal(h.calls[1].expected_version,1);
     await h.finish({...h.state,routing:{...h.state.routing,stop_sign:true,stop_sign_version:3}},true);
     assert.equal(h.stop.checked,true);assert.equal(h.stop.disabled,false);
     assert.deepEqual(h.errors,['conflict']);assert.equal(h.calls.length,2);
     assert.equal(h.back.checked,false);assert.equal(h.west.checked,false);
     const readonly=harness(false);readonly.stop.checked=true;readonly.listeners.change({target:readonly.stop});
+    assert.equal(readonly.dialog.open,false);
     assert.equal(readonly.calls.length,0);assert.equal(readonly.stop.disabled,true);
 });
 

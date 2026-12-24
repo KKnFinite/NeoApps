@@ -321,11 +321,20 @@
         </div>
         <div class="form-feedback" data-neosektor-edit-error hidden role="status"></div>
     </main>
+    <dialog class="panel compact-panel" data-discharge-stop-confirm aria-labelledby="stop-sign-title" closedby="any">
+        <form method="dialog" class="operation-form">
+            <h2 id="stop-sign-title">Turn on Stop Sign?</h2>
+            <div>
+                <button type="submit" class="action-button" value="cancel" autofocus>Cancel</button>
+                <button type="submit" class="action-button" value="on">Turn On</button>
+            </div>
+        </form>
+    </dialog>
 </section>
 
 <script src="{{ url_for('static', filename='js/neosektor_live.js', v=config.STATIC_ASSET_VERSION, live='quiet-save-233', visibility='293') }}"></script>
 <script src="{{ url_for('static', filename='js/neosektor_spotter_modes.js', mode='sektor-feedback-191') }}"></script>
-<script src="{{ url_for('static', filename='js/neosektor_discharge_controls.js', controls='fill-west-296') }}"></script>
+<script src="{{ url_for('static', filename='js/neosektor_discharge_controls.js', v=config.STATIC_ASSET_VERSION) }}"></script>
 <script nonce="{{ csp_nonce() }}">
 (() => {
     const root = document.querySelector("[data-tunnel-conductor]");

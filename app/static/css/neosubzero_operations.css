@@ -936,7 +936,8 @@
 }
 
 .neosubzero-operations .ops-aircraft.ops-search-match {
-    outline:3px solid #ffd351; outline-offset:-3px;
+    outline:3px solid #00f5ff; outline-offset:-4px;
+    box-shadow:inset 0 0 0 5px #00151d;
 }
 .neosubzero-operations .ops-mission-workspace .ops-readback {
     background:#10141e; border:2px solid #f02d9f; padding:12px;
@@ -951,6 +952,10 @@
     font:inherit; color:#ffaddc;
 }
 @layer neo-type {
+    .neosubzero-operations[data-mode="outbound"][data-layout="list"]
+    :is(.ops-outbound-metadata > *, .ops-mission-line .ops-identity, .ops-mission-line .ops-location > span) {
+        font-weight:600 !important;
+    }
     .neosubzero-operations .ops-readback [data-radio-script] :is(strong,b) { font-weight:600 !important; }
 }
 .neosubzero-operations .ops-readback form,
