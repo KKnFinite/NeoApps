@@ -1597,8 +1597,16 @@ def _estimated_dispatch_fuel(mission, assignment, tail_fuel_state, remaining_lbs
                              fuel_density, inbound_fallback_lbs, *, work=None):
     """Shared current-cycle estimate for Dispatch and sort reports."""
     follow_up = bool(assignment and int(assignment.current_cycle_number or 1) > 1)
+    if lease_entry(assignment, mission, work):
+        # Lease has no tank plan. Only estimate from the recorded load and inbound fuel.
+        return estimate_fuel_demand_gallons(
+            mission.planned_fuel_load,
+            tail_fuel_state.inbound_fuel_lbs if tail_fuel_state and not follow_up else None,
+            fuel_density,
+            fallback_inbound_lbs=None,
+        )
     return estimate_fuel_demand_gallons(
-        None if lease_entry(assignment, mission, work) else mission.planned_fuel_load,
+        mission.planned_fuel_load,
         None if follow_up else tail_fuel_state.inbound_fuel_lbs if tail_fuel_state else None,
         fuel_density,
         measured_fob_lbs=(remaining_lbs if remaining_lbs is not None else
