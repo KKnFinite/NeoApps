@@ -64,6 +64,7 @@
         applyMissionSearch();
     });
     const autosaveSelector = ':is([data-ops-pretreat-autosave],[data-ops-outbound-autosave])';
+    const passTimes = ['pass1_start', 'pass1_end', 'pass2_start', 'pass2_end'];
     const pendingPretreat = new Set();
     let saveTimer = null;
     let visible = true;
@@ -103,6 +104,11 @@
                 if (busy) break;
                 continue;
             }
+            // A previous save can finish while the next time is still being typed.
+            // Don't let blur-style normalization turn three digits into a different time.
+            const active = document.activeElement;
+            if (active?.form === form && passTimes.includes(active.name) && active.value &&
+                !/^\d{2}:\d{2}$/.test(active.value)) continue;
             const invalid = [...form.querySelectorAll('[data-clock-time]:not([disabled])')]
                 .some(field => window.NeoAppsClockTime.normalizeInput(field) === null);
             if (invalid) {
@@ -185,9 +191,8 @@
         } else if (form.matches('[data-ops-inline-treatment]')) {
             if (!form.dataset.unlocked) form.dataset.unlocked = form.matches(autosaveSelector) && form.dataset.opsCompleted !== 'true' ? 'true' : 'false';
             const unlocked = form.dataset.unlocked === 'true';
-            const names = ['pass1_start', 'pass1_end', 'pass2_start', 'pass2_end'];
-            names.forEach((name, index) => {
-                form.elements[name].readOnly = !unlocked || (index > 0 && !form.elements[names[index-1]].value);
+            passTimes.forEach((name, index) => {
+                form.elements[name].readOnly = !unlocked || (index > 0 && !form.elements[passTimes[index-1]].value);
             });
 
             const edit = form.querySelector('[data-subzero-edit]');
@@ -562,7 +567,22 @@
     };
     root.addEventListener('input', event => {
         const form = event.target.closest('form'); if (!form || form.matches('[data-ops-autosave]')) return;
-        form.dataset.dirty = 'true'; sync(form); saveDraft();
+        form.dataset.dirty = 'true';
+        sync(form);
+        const field = event.target;
+        const index = passTimes.indexOf(field.name);
+        const complete = index >= 0 && field.matches('[data-clock-time]:focus:read-write') &&
+            !event.isComposing && event.inputType?.startsWith('insert') && /^\d{4}$/.test(field.value) &&
+            window.NeoAppsClockTime.normalizeInput(field) !== null;
+        saveDraft();
+        if (!complete) return;
+        const next = form.elements[passTimes[index + 1]];
+        if (next?.matches('[data-clock-time]:read-write') && next.getClientRects().length) {
+            next.focus();
+            next.select();
+        } else if (form.matches(autosaveSelector)) {
+            queuePretreat(form);
+        }
     });
     root.addEventListener('keydown', event => {
         if (event.key !== 'Enter' || !event.target.matches('[data-clock-time]')) return;

@@ -120,6 +120,62 @@ class OperationsBrowserTest(unittest.TestCase):
             db.session.add(SortDateTailState(sort_date=op.sort_date,gateway_code='RFD',sort_name='night',tail_number='N440UP',pretreat_status=True))
             db.session.commit()
 
+    def test_consecutive_pass_times_stay_on_one_aircraft(self):
+        for engine, width in (("chromium", 1440), ("webkit", 390)):
+            self.seed()
+            with self.subTest(engine=engine), getattr(self.pw, engine).launch() as browser:
+                with self.app.app_context():
+                    # Use separate, unoccupied pads for the two treatments.
+                    event = NeoSubZeroDepartureDeiceEvent.query.filter_by(sort_date_mission_id=self.missions[4]).one()
+                    event.status = 'configured'
+                    event.configured_at_utc = datetime(2026, 10, 23, 4)
+                    db.session.add(NeoSubZeroDepartureDeiceEvent(
+                        sort_date_operation_id=self.operation_id, sort_date_mission_id=self.flow_id,
+                        tail_number='N777UP', status='configured', configured_at_utc=event.configured_at_utc,
+                        treatment_plan='type_i_type_iv', pass1_surface_area='wings_tail', pass2_surface_area='wings_tail'))
+                    db.session.commit()
+                page = browser.new_page(viewport={"width": width, "height": 844},
+                                        is_mobile=width == 390, has_touch=width == 390)
+                page.clock.install(time=self.sort_now)
+                self.login(page)
+                for mission, digits in ((self.flow_id, "0134013501360137"), (self.missions[4], "01340135")):
+                    url = f'/neosubzero/operations?mode=outbound&mission={mission}'
+                    self.ready(page, url)
+                    row = page.locator(f'[data-ops-row][data-mission-id="{mission}"]')
+                    form = row.locator('.ops-outbound-pass-form')
+                    # Hold the first save until after all keystrokes, including on fast local servers.
+                    page.evaluate("""() => {
+                        const send = window.fetch;
+                        window.fetch = (url, options) => {
+                            if (!String(url).endsWith('/operations/mutate')) return send(url, options);
+                            window.fetch = send;
+                            return new Promise(resolve => { window.resumeSave = () => resolve(send(url, options)); });
+                        };
+                    }""")
+                    fields = form.locator('[data-clock-time]:visible')
+                    expect(fields).to_have_count(len(digits) // 4)
+                    first = fields.first
+                    first.click()
+                    page.keyboard.type("2460")
+                    expect(first).to_be_focused()
+                    first.fill("")
+                    page.keyboard.type(digits[:3])
+                    expect(first).to_be_focused()
+                    page.keyboard.type(digits[3:])
+                    expect(fields.last).to_be_focused()
+                    expected = ["01:34", "01:35", "01:36", "01:37"][:len(digits) // 4]
+                    expect(fields).to_have_count(len(expected))
+                    for i, value in enumerate(expected):
+                        expect(fields.nth(i)).to_have_value(value)
+                    page.wait_for_function("typeof window.resumeSave === 'function'")
+                    page.evaluate("window.resumeSave()")
+                    expect(row).to_have_attribute("data-status", "fin")
+                    self.ready(page, url)
+                    # Completed mobile treatments use the locked correction form.
+                    recorded = row.locator('[data-clock-time]:visible')
+                    for i, value in enumerate(expected):
+                        expect(recorded.nth(i)).to_have_value(value)
+
     def test_pretreat_priority_reorders_live_on_desktop_and_mobile(self):
         for engine, width in (("chromium", 1440), ("webkit", 390)):
             self.seed()
