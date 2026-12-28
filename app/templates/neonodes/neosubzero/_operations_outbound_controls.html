@@ -15,6 +15,9 @@
 {% macro quick_actions(row) %}
 <span class="ops-quick-actions ops-card-actions" data-ops-quick-actions>
 {% if row.radio_pending and not row.identity_conflict %}<button type="button" data-ops-radio>RADIO</button>{% endif %}
+{% if row.can_add_deice and can_edit and board == 'coordinator' %}
+<button type="submit" form="ops-{{ row.mission_id }}-add-deice" name="action" value="add_deice">ADD DEICE</button>
+{% endif %}
 {% if can_edit and not row.identity_conflict and (row.mobile_open or row.desktop_clear) %}
     {% for key,label in row.quick_actions %}
     {% if key != 'radio' %}
@@ -28,6 +31,14 @@
 {% endmacro %}
 
 {% macro quick_forms(row) %}
+{% if row.can_add_deice and can_edit and board == 'coordinator' %}
+<form hidden id="ops-{{ row.mission_id }}-add-deice" method="post" action="{{ url_for('neosubzero.departure_deice_mutate') }}"
+      data-subzero-confirm="Add deice for {{ row.flight }} · {{ row.tail }}? Block-Out {{ row.block_out }} will stay recorded.">
+    {{ mutation_identity(row, board, row.ramp) }}
+    <input type="hidden" name="expected_block_out" value="{{ row.block_out_at_utc.isoformat() }}">
+    <input type="hidden" name="action" value="add_deice">
+</form>
+{% endif %}
 {% if can_edit and user_can('neosubzero.coordinator.edit') and row.event and row.event.sort_date_mission_id == row.mission_id and not row.identity_conflict %}
 <form hidden id="ops-{{ row.mission_id }}-reset" method="post" action="{{ url_for('neosubzero.departure_deice_mutate') }}" data-ops-reset="{{ row.flight }} · {{ row.tail }}" data-departed="{{ '1' if row.block_out_at_utc or row.mission_departure_status == 'departed' else '0' }}">
     {{ mutation_identity(row, board, row.ramp) }}<input type="hidden" name="action" value="reset">

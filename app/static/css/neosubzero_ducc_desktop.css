@@ -846,3 +846,44 @@ body.neosubzero-ucc-tv-mode .ucc-tv-observation .neosubzero-weather-current {dis
 .ucc-tv-wallboard [data-ucc-marshaller-display][data-ucc-attendance="here"] { color:var(--tv-person); }
 .ucc-tv-wallboard [data-ucc-marshaller-display][data-ucc-attendance="unmarked"] { color:var(--tv-unmarked); }
 .ucc-tv-wallboard [data-ucc-marshaller-display][data-ucc-attendance="unavailable"] { color:var(--tv-unavailable); }
+
+/* Keep the existing icon box and orientation. Its shadow paints the rest
+   of the card, leaving a real hole through both layers of the silhouette. */
+.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane) {
+    isolation:isolate;
+    overflow:hidden;
+    background:transparent !important;
+    --card-ink:#000;
+    --card-fill:var(--aircraft-fill,#b6e1f9);
+}
+.blueprint-neosubzero .ucc-tv-plane {
+    --card-fill:var(--tv-plane-color,var(--tv-plane-neutral,#adc3d6));
+}
+.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane):is(.state-fin,.state-finished,.state-pretreated,
+    .state-negative,.state-gone,.state-cleared),
+.blueprint-neosubzero [data-ucc-tv-theme="light"] .ucc-tv-plane:not(.state-review) {
+    --card-ink:#fff;
+}
+.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane),
+.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane) > :not(.ucc-plane-icon,.ucc-tv-plane-icon) {
+    color:var(--card-ink) !important;
+}
+.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane) > :is(.ucc-plane-icon,.ucc-tv-plane-icon) {
+    position:relative;
+    z-index:-1;
+    background:none;
+    mask:none;
+    box-shadow:0 0 0 24rem var(--card-fill);
+}
+.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane) > :is(.ucc-plane-icon,.ucc-tv-plane-icon)::before {
+    content:"";
+    position:absolute;
+    inset:0;
+    background:var(--card-fill);
+    mask:linear-gradient(black,black),url('../images/neosubzero/ducc-aircraft.svg') center/contain no-repeat;
+    mask-composite:exclude;
+}
+.blueprint-neosubzero .neosubzero-ucc .ucc-plane[aria-pressed="true"] {
+    outline:2px solid #fff;
+    outline-offset:1px;
+}
