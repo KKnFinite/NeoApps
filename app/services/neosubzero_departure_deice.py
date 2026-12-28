@@ -851,7 +851,7 @@ def _validate_throat_start(operation, mission, confirmation=None):
                     return {'ramp': ramp['name'], 'queue_version': confirmation,
                             'projected_mission_id': occupant['mission_id']}
                 raise NeoSubZeroDepartureDeiceError(
-                    f"{ramp['name']} projects {occupant['flight']} first. Confirm the pad is clear of other aircraft "
+                    f"{ramp['name']} projects {occupant['flight']} first. Confirm the deice pad is clear of other aircraft "
                     f"and {mission.flight_number} ({mission.assigned_tail_number}) is physically on the pad for START.",
                     confirm_pad=ramp['queue_version'])
             if not occupant or not matches(occupant):
