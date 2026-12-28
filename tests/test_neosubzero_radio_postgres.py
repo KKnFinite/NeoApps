@@ -1,11 +1,13 @@
 """Independent PostgreSQL transactions and nullable legacy schema upgrades."""
 import unittest
+from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from unittest.mock import patch
 from sqlalchemy import text
 from app.extensions import db
-from app.models import Gateway,SortDateOperation,NeoSubZeroDepartureDeiceEvent as Event,NeoSubZeroAuditEntry as Audit
+from app.models import Gateway,SortDateOperation,NeoSubZeroDepartureDeiceEvent as Event,NeoSubZeroAuditEntry as Audit,SortDateParkingAssignment
+from app.services.neosubzero_ucc import neosubzero_ucc_context
 from app.services.live_collaboration import entity_version
 from app.services.neosubzero_schema import ensure_neosubzero_pretreat_table
 from app.services.neosubzero_radio import radio_pending,radio_complete
@@ -49,6 +51,59 @@ class RadioPostgresTest(unittest.TestCase):
         return dict(mode='outbound',target='/neosubzero/departure-deice/mutate',board='coordinator',
             operation_id=self.f.operation.id,mission_id=mission.id,physical_tail=mission.assigned_tail_number,
             event_id=event.id,expected_version=entity_version(event),action=action,**values)
+
+    def test_echo_confirmed_start_can_precede_projected_leader(self):
+        f = self.f
+        f.alpha.flight_number = 'UPS0970'
+        self.second.flight_number = 'UPS0928'
+        other = f._departure('UPS1216', 'N-ECHO', 'SDF', 4)
+        for index, mission in enumerate((f.alpha, self.second, other), 1):
+            parking = SortDateParkingAssignment.query.filter_by(
+                sort_date_operation_id=f.operation.id, tail_number=mission.assigned_tail_number).first()
+            if not parking:
+                parking = SortDateParkingAssignment(sort_date_operation_id=f.operation.id,
+                                                    tail_number=mission.assigned_tail_number)
+                db.session.add(parking)
+            parking.ramp_code, parking.position_code = 'E', f'E0{index}'
+        self.mutate(other, 'initial_contact')
+        prior = self.finish()
+        self.mutate(f.alpha, 'clear')
+        self.mutate(f.alpha, 'radio_complete')
+        prior.radio_completed_at_utc = datetime(2026, 9, 1, 8, 27)
+        self.second.actual_block_out_datetime_utc = datetime(2026, 9, 1, 8, 29)
+        other.actual_block_out_datetime_utc = datetime(2026, 9, 1, 8, 32)
+        event = self.mutate(other, 'toggle_configured')
+
+        def echo():
+            return next(r for r in neosubzero_ucc_context(f.gateway, f.operation)['ramps'] if r['name'] == 'Echo')
+
+        ramp = echo()
+        self.assertTrue(ramp['pad_is_planned'])
+        self.assertEqual(ramp['pad']['mission_id'], self.second.id)
+        data = self.data(event, other, 'save_treatment', treatment_plan='one_type_i',
+                         pass1_surface_area='wings_only', pass1_start='03:33')
+        send = lambda: self.client.post('/neosubzero/operations/mutate', data=data)
+        refused = send()
+        self.assertEqual(refused.status_code, 409)
+        self.assertEqual(refused.json.get('confirm_pad'), ramp['queue_version'], refused.json)
+        data['confirm_pad'] = 'stale'
+        self.assertEqual(send().status_code, 409)
+        data['confirm_pad'] = ramp['queue_version']
+        saved = send()
+        self.assertEqual(saved.status_code, 200, saved.json)
+        db.session.expire_all()
+        self.assertEqual(echo()['pad']['mission_id'], other.id)
+        self.assertFalse(echo()['pad_is_planned'])
+        self.assertTrue(radio_complete(prior))
+
+    def test_concurrent_starts_only_one_can_claim_pad(self):
+        starts = [self.data(Event.query.filter_by(sort_date_mission_id=m.id).one(), m,
+                            'save_treatment', treatment_plan='one_type_i',
+                            pass1_surface_area='wings_only', pass1_start='22:10')
+                  for m in (self.f.alpha, self.second)]
+        starts[1]['confirm_pad'] = self.ramp()['queue_version']
+        self.assertCountEqual(self.race(*starts), [200, 409])
+        self.assertEqual(Event.query.filter(Event.pass1_started_at_utc.isnot(None)).count(), 1)
 
     def test_two_confirmations_with_one_version_record_exactly_one_actor_timestamp_and_audit(self):
         event=self.finish();self.mutate(self.f.alpha,'clear')

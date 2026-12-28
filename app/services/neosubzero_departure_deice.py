@@ -67,9 +67,10 @@ DEFAULT_TYPE_IV_FLUID = "Type IV"
 class NeoSubZeroDepartureDeiceError(ValueError):
     """Safe operator-facing departure-deice validation error."""
 
-    def __init__(self, message, *, field=None):
+    def __init__(self, message, *, field=None, confirm_pad=None):
         super().__init__(message)
         self.field = field
+        self.confirm_pad = confirm_pad
 
 
 @dataclass(frozen=True)
@@ -430,6 +431,7 @@ def mutate_departure_deice(operation, mission, action, values, *, event=None, ac
     if event and event.reset_at_utc:
         raise NeoSubZeroDepartureDeiceError('This initiation was already reset. Reload current aircraft.')
     before=evidence_values(event)
+    pad_confirmation = None
     action = str(action or "").strip().lower()
     if action == 'add_deice':
         db.session.refresh(operation, attribute_names=['locked_at_utc', 'archived_at_utc'])
@@ -553,7 +555,7 @@ def mutate_departure_deice(operation, mission, action, values, *, event=None, ac
             if event.pass2_started_at_utc and values.get('treatment_plan') == 'one_type_i':
                 raise NeoSubZeroDepartureDeiceError('Recorded Pass 2 evidence cannot be removed.')
             if values.get('pass1_start') and not event.pass1_started_at_utc:
-                _validate_throat_start(operation, mission)
+                pad_confirmation = _validate_throat_start(operation, mission, values.get('confirm_pad'))
             _save_treatment(operation, mission, event, values)
             for milestone in ('pass1_started_at_utc', 'pass1_ended_at_utc', 'pass2_started_at_utc', 'pass2_ended_at_utc'):
                 if before.get(milestone) and getattr(event, milestone) is None:
@@ -569,6 +571,8 @@ def mutate_departure_deice(operation, mission, action, values, *, event=None, ac
 
     _sync_tail_deice_status(operation, mission, event)
     after=evidence_values(event)
+    if pad_confirmation:
+        after['confirmed_pad'] = pad_confirmation
     if action in {'manual_not_sprayed','clear'}:
         from app.services.frost_operational_evidence import capture
         observation=capture(operation,mission,event,actor_id=actor_id,action=action,previous=before)
@@ -805,25 +809,36 @@ def _departure_row(
     }
 
 
-def _validate_throat_start(operation, mission):
+def _validate_throat_start(operation, mission, confirmation=None):
     """The operation lock held by the caller serializes throat admission."""
-    from app.services.neosubzero_ucc import neosubzero_ucc_context
+    from app.services.neosubzero_ucc import neosubzero_ucc_context, _is_active_throat, _is_unverified_finish
     gateway = db.session.get(Gateway, operation.gateway_id) if operation.gateway_id else Gateway.query.filter_by(code=operation.gateway_code).one()
     context = neosubzero_ucc_context(gateway, operation)
-    if mission.actual_block_out_datetime_utc and any(radio_pending(row.get('event')) for row in context['unlocated_aircraft']):
-        raise NeoSubZeroDepartureDeiceError('RADIO PENDING aircraft location requires canonical identity/parking review before another throat START.')
+    if confirmation and not any(ramp['queue_version'] == confirmation and ramp['name'] != 'Remote'
+                                and any(row['mission_id'] == mission.id for row in ramp['waiting_queue'])
+                                for ramp in context['ramps']):
+        raise NeoSubZeroDepartureDeiceError('Pad or queue changed. Review the current aircraft before START.')
+    if any(_is_active_throat(row) or _is_unverified_finish(row) or row.get('pad_evidence_review')
+           for row in context['unlocated_aircraft']):
+        raise NeoSubZeroDepartureDeiceError('Treatment or RADIO PENDING aircraft location requires canonical identity/parking review before another throat START.')
     for ramp in context['ramps']:
         if ramp['name'] == 'Remote':
             if any(row['mission_id'] == mission.id for row in ramp['aircraft']):
                 return  # Remote retains its established physical treatment layout.
             continue
         if any(row['mission_id'] == mission.id for row in ramp['aircraft']):
-            if any((row.get('pad_evidence_review') or row['mission_id'] != mission.id
-                    or row['tail'] != _tail(mission.assigned_tail_number))
-                   for row in (ramp['pad'], *ramp['active_conflicts']) if row):
+            occupant = ramp['pad']
+            def matches(row):
+                return row['mission_id'] == mission.id and row['tail'] == _tail(mission.assigned_tail_number)
+
+            if ramp['active_conflicts'] or ramp['unverified_finishes'] or (
+                    occupant and not ramp['pad_is_planned'] and not matches(occupant)):
                 raise NeoSubZeroDepartureDeiceError(
                     'Another aircraft occupies this throat/deice pad. Complete its treatment, CLEAR and RADIO COMPLETE before START.')
+            out_of_order = occupant and not matches(occupant)
             if not mission.actual_block_out_datetime_utc:
+                if out_of_order:
+                    raise NeoSubZeroDepartureDeiceError('Review the planned pad and aircraft location before START.')
                 return  # Preserve parked START; the same operation lock protects its pad.
             conflict = next((row for row in ramp['parking_exceptions']
                              if str(row['parking']).upper().endswith('10')
@@ -831,8 +846,15 @@ def _validate_throat_start(operation, mission):
             if conflict:
                 raise NeoSubZeroDepartureDeiceError(
                     f"Position {int(str(conflict['parking'])[-2:])} also has a parked aircraft recorded. Resolve its MotherBrain parking before START.")
-            occupant = ramp['pad']
-            if not occupant or occupant['mission_id'] != mission.id or occupant['tail'] != _tail(mission.assigned_tail_number):
+            if out_of_order and any(matches(row) for row in ramp['waiting_queue']):
+                if confirmation:
+                    return {'ramp': ramp['name'], 'queue_version': confirmation,
+                            'projected_mission_id': occupant['mission_id']}
+                raise NeoSubZeroDepartureDeiceError(
+                    f"{ramp['name']} projects {occupant['flight']} first. Confirm the pad is clear of other aircraft "
+                    f"and {mission.flight_number} ({mission.assigned_tail_number}) is physically on the pad for START.",
+                    confirm_pad=ramp['queue_version'])
+            if not occupant or not matches(occupant):
                 raise NeoSubZeroDepartureDeiceError(
                     'Only the aircraft selected for the DEICE PAD may START. Correct the throat queue first.')
             return

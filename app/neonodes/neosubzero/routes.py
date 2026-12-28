@@ -1081,7 +1081,7 @@ def departure_deice_mutate():
     acknowledged_version = None
     entered_radio_pending = False
     action = str(request.form.get('action') or '').strip().lower()
-    if action in {'reset', 'undo_clear', 'radio_complete', 'add_deice'} and not user_can('neosubzero.coordinator.edit'):
+    if (action in {'reset', 'undo_clear', 'radio_complete', 'add_deice'} or request.form.get('confirm_pad')) and not user_can('neosubzero.coordinator.edit'):
         return 'Access denied.', 403
     board = str(request.form.get("board") or "").strip().lower()
     permission = {
@@ -1131,6 +1131,8 @@ def departure_deice_mutate():
         acknowledged_version = None
         db.session.rollback()
         if request.endpoint == "neosubzero.operations_mutate":
+            if getattr(exc, 'confirm_pad', None) and user_can('neosubzero.coordinator.edit'):
+                return jsonify(ok=False, error=str(exc), confirm_pad=exc.confirm_pad), 409
             return jsonify(ok=False, error=str(exc) if isinstance(exc, ValueError) else "Unable to save departure deice.",
                            field=getattr(exc, "field", None)), 409
         flash(

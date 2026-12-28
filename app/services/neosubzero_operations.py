@@ -106,6 +106,12 @@ def operations_context(gateway, operation, mode):
         return (group, datetime.max-(timestamp or datetime.min) if group==2 else timedelta(0),
                 row['sort_time'] is None,row['sort_time'] or datetime.max,row['flight'],row['mission_id'])
     rows.sort(key=order)
+    if mode == 'outbound':
+        # The canonical list still prioritizes pending radio. Static Dispatch
+        # restores schedule order among active aircraft, keeping completed rows last.
+        active = [row for row in rows if row['visual_state'] != 'gone']
+        for index, row in enumerate(sorted(active, key=lambda item: order(item)[2:])):
+            row['dispatch_order'] = index
     if mode=='pretreat':
         participants = {}
         occupied = {}

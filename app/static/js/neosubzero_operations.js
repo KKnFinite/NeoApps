@@ -51,7 +51,18 @@
             const normalized = normalizeSearch(text || '');
             const match = terms.every(term => normalized.includes(term));
             if (isPretreat) row.hidden = (ramp !== 'All' && row.dataset.ramp !== ramp) || !match;
-            else row.classList.toggle('ops-search-match', !!terms.length && match);
+            else {
+                row.classList.toggle('ops-search-match', !!terms.length && match);
+                row.querySelectorAll('.ops-search-hit').forEach(el => el.classList.remove('ops-search-hit'));
+                if (terms.length && match) {
+                    for (const el of row.querySelectorAll('.ops-mission-line *, .ops-outbound-metadata > *, .ops-outbound-status *')) {
+                        if ([...el.childNodes].some(n => n.nodeType === Node.TEXT_NODE &&
+                            terms.some(term => normalizeSearch(n.textContent).includes(term)))) {
+                            el.classList.add('ops-search-hit');
+                        }
+                    }
+                }
+            }
             if (match && !row.closest('[hidden]')) matches++;
         }
         searchClear.hidden = !searchInput.value;
@@ -271,12 +282,33 @@
     root.addEventListener('toggle', event => {
         if (isPretreat && event.target.matches('[data-ops-accordion]')) placePlanned(event.target.closest('[data-ops-row]'));
     }, true);
+    const orderControl = root.querySelector('[data-ops-order]');
+    const orderKey = 'neoapps.neosubzero.dispatch.order.' + root.dataset.userId;
+    const priorities = new Map([['radio-pending',0],['fin',1],['deicing',2],['configured',3],['planned',4],['untreated',4]]);
+    function orderedRows(rows) {
+        rows.sort((a,b) => Number(a.dataset.order) - Number(b.dataset.order));
+        if (orderControl?.value !== 'dynamic') return rows;
+        // Only reorder active slots. Preserve special rows and server tie order.
+        const active = rows.filter(row => priorities.has(row.dataset.status));
+        active.sort((a,b) => priorities.get(a.dataset.status) - priorities.get(b.dataset.status));
+        let index = 0;
+        return rows.map(row => priorities.has(row.dataset.status) ? active[index++] : row);
+    }
+    if (orderControl) {
+        try { if (localStorage.getItem(orderKey) === 'static') orderControl.value = 'static'; } catch {}
+        orderControl.addEventListener('change', () => {
+            try { localStorage.setItem(orderKey, orderControl.value); } catch {}
+            const board = root.querySelector('[data-ops-board]');
+            const groups = root.dataset.layout === 'visual' ? board.querySelectorAll('.ops-ramp-column') : [board];
+            for (const group of groups) {
+                orderedRows([...group.querySelectorAll('[data-ops-row]')]).forEach(row => group.append(row));
+            }
+        });
+    }
     const applyLayout = () => {
         const wasInline = desktopInline();
         const board = root.querySelector('[data-ops-board]');
-        const rows = [...board.querySelectorAll('[data-ops-row]')];
-        // Preserve global server ordering while moving rows into/out of columns.
-        rows.sort((a,b) => Number(a.dataset.order) - Number(b.dataset.order));
+        const rows = orderedRows([...board.querySelectorAll('[data-ops-row]')]);
         rows.forEach(row => board.append(row));
         board.querySelectorAll('.ops-ramp-column').forEach(e => e.remove());
         root.dataset.layout = (isPretreat || media.matches) ? 'list' : (root.dataset.desktopLayout || 'list');
@@ -333,7 +365,7 @@
                 if (!primaryRamps.includes(name)) column.classList.add('is-extra');
                 column.hidden = ramp !== 'All' && name !== ramp;
                 const heading = document.createElement('h2'); heading.textContent = name.toUpperCase(); column.append(heading);
-                rows.filter(row => row.dataset.ramp === name).forEach(row => { row.hidden = false; column.append(row); });
+                orderedRows(rows.filter(row => row.dataset.ramp === name)).forEach(row => { row.hidden = false; column.append(row); });
                 if (!column.querySelector('[data-ops-row]:not([hidden])')) { const empty = document.createElement('p'); empty.textContent = 'No aircraft'; column.append(empty); }
                 board.append(column);
             });
@@ -341,7 +373,9 @@
         applyMissionSearch();
         root.querySelectorAll('[data-ops-layout]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.opsLayout === root.dataset.layout)));
     };
-    const tagOrder = () => root.querySelectorAll('[data-ops-row]').forEach((row,index) => { row.dataset.order = index; });
+    const tagOrder = () => root.querySelectorAll('[data-ops-row]').forEach((row,index) => {
+        if (isPretreat || row.dataset.status === 'gone' || !row.hasAttribute('data-order')) row.dataset.order = index;
+    });
     const currentUrl = mission => {
         const url = new URL(root.dataset.workspaceUrl, location.origin);
         url.searchParams.set('mode',root.dataset.mode);
@@ -959,8 +993,14 @@
         else if (!planned) notify('SAVING…');
         let saved = false, correctionRequired = false, rejectedField;
         try {
-            const response = await fetch(root.dataset.mutateUrl,{method:'POST',body,signal:abort.signal});
+            const submit = () => fetch(root.dataset.mutateUrl,{method:'POST',body,signal:abort.signal});
+            let response = await submit();
             let payload; try { payload=await response.json(); } catch (_) { throw new Error(`Save could not be confirmed (${response.status}). Your entries are kept. Check current state before retrying.`); }
+            if (response.status === 409 && payload.confirm_pad && window.confirm(payload.error)) {
+                body.set('confirm_pad', payload.confirm_pad);
+                response = await submit();
+                payload = await response.json();
+            }
             if (!response.ok || !payload.ok) {
                 correctionRequired = payload.correction_required === true;
                 rejectedField = Array.from(form.elements).find(field => field.name === payload.field && field.type !== 'hidden');
