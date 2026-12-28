@@ -1010,8 +1010,9 @@
             }
             else notify(message, false, state);
             if (!reasonSave) unlock();
-            if (!isPretreat && !media.matches && root.dataset.layout === 'visual' && row &&
-                ['initial_contact','move_to_planned'].includes(body.get('action'))) {
+            const openNewPlan = body.get('action') === 'add_deice' ||
+                (!media.matches && root.dataset.layout === 'visual' && ['initial_contact','move_to_planned'].includes(body.get('action')));
+            if (!isPretreat && row && openNewPlan) {
                 await openAccordion(accordion(row), true, form);
             } else {
                 await fetchPage(selected, form, true);

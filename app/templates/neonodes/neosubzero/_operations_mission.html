@@ -23,7 +23,11 @@
         {% endif %}
         {% if row.visual_state == 'gone' and (row.block_out_at_utc or row.mission_departure_status == 'departed') %}
         <p>{% if row.block_out_at_utc %}Recorded Block-Out {{ row.block_out }}{% if row.block_out_source and row.block_out_source != 'unknown' %} · {{ row.block_out_source|replace('_',' ')|upper }}{% endif %}.{% else %}MotherBrain marks this mission departed.{% endif %}
+        {% if row.can_add_deice and can_edit and board == 'coordinator' %}
+        Choose ADD DEICE to enter treatment times and keep the recorded Block-Out.
+        {% else %}
         Deice RESET preserves the flight departure. Review the original source with a flight administrator.
+        {% endif %}
         {% if user_can('neomotherbrain.manage_sort.view') %}<a href="{{ url_for('neomotherbrain.mission_detail', operation_id=operation.id, mission_id=row.mission_id) }}">MotherBrain mission detail</a>{% endif %}</p>
         {% elif row.visual_state == 'gone' and not row.event %}
         <p>No matching departure deice event is available to reset. Review the recorded tail status.</p>
