@@ -130,7 +130,22 @@ checks covered clock and wake gating, shell metadata, HTTP protocol retirement,
 CSRF and flight eligibility. The PostgreSQL-backed Chromium/WebKit open-tab
 cutoff and withdrawn-schedule regression also passed.
 
-## Suggested follow-up issue
+## Refresh safeguards
+
+[#370](https://github.com/KKnFinite/NeoApps/pull/370) and [#371](https://github.com/KKnFinite/NeoApps/pull/371)
+addressed repeated requests and rate-limit collisions. Door View uses the initial
+rendered revision when present. Scorpion revision checks and Raiden respect the
+server floor on quick returns. Keep the configured intervals and physical Sort
+gates. The [browser comparison](https://github.com/KKnFinite/NeoApps/issues/270#issuecomment-7973380453)
+measured 11 to 8 requests and 6 to 0 rejections per engine. Compare production
+results under equivalent demand before attributing savings.
+
+## Shared weather and safety scans
+
+[Issue #297](https://github.com/KKnFinite/NeoApps/issues/297) tracks this assessment under
+[#270](https://github.com/KKnFinite/NeoApps/issues/270). The [later comparison](https://github.com/KKnFinite/NeoApps/issues/270#issuecomment-7821777846)
+found no repeat of the earlier closed-hours pattern in the sampled interval.
+Keep the shared schedule and independent deadlines while the audit continues.
 
 Evaluate demand-aware shared KRFD weather and cheaper safety scans. Measure
 no-consumer periods from existing authorized traffic. Prove immediate first-view

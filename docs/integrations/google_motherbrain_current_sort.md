@@ -78,7 +78,7 @@ X-Neo-Integration-Token: <configured token>
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | none | Compatibility fallback used only when the dedicated reader credential is absent. |
 | `GOOGLE_MOTHERBRAIN_IMPORT_ENABLED` | `false` | Enables the endpoint when explicitly set true. |
 | `GOOGLE_MOTHERBRAIN_IMPORT_TOKEN` | none | Required shared integration token. Never commit a real value. |
-| `GOOGLE_MOTHERBRAIN_SPREADSHEET_ID` | `10Il5VRW-O3-T9RhrVPvvDphUh03vD-heMbqJwxxmyDg` | Locked workbook ID. |
+| `GOOGLE_MOTHERBRAIN_SPREADSHEET_ID` | `APPROVED_WORKBOOK_ID` | Substitute the approved locked workbook ID. |
 | `GOOGLE_MOTHERBRAIN_MAX_REQUEST_BYTES` | `524288` | Maximum accepted JSON request size. |
 
 When disabled, the endpoint returns `404`. When enabled without a valid token, it returns a
@@ -86,11 +86,14 @@ generic `401` without exposing configuration details.
 
 The reader remains unavailable until its separate flag is enabled, even when credentials
 are present. Share the locked workbook as **Viewer** with the service account shown on the
-operation page. The configured spreadsheet ID must remain
-`10Il5VRW-O3-T9RhrVPvvDphUh03vD-heMbqJwxxmyDg`; the title must remain
+operation page. The configured spreadsheet ID must match the approved workbook; the title must remain
 `RFD-N-sim: Mother Brain`; and its timezone must remain `America/Chicago`.
 
-### Manual production setup
+### Historical preview setup
+
+The steps below describe the original preview rollout. Use the protected
+release procedure and confirm current live import settings before considering
+any changes. The workbook identifier in this guide is a placeholder.
 
 1. Deploy the reader code while leaving `GOOGLE_MOTHERBRAIN_READER_ENABLED=false`.
 2. Add or confirm the service-account JSON in Render without logging its contents.
@@ -113,12 +116,12 @@ The integration is locked to:
 The snapshot must contain inbound manual/ALP/order collections, outbound
 manual/ALP/order/tail-swap collections, and a complete parking assignment collection.
 
-### Complete Sample Request
+### Synthetic sample request
 
 ```json
 {
   "schema_version": 1,
-  "spreadsheet_id": "10Il5VRW-O3-T9RhrVPvvDphUh03vD-heMbqJwxxmyDg",
+  "spreadsheet_id": "APPROVED_WORKBOOK_ID",
   "spreadsheet_title": "RFD-N-sim: Mother Brain",
   "gateway_code": "RFD",
   "sort_name": "night",
@@ -131,9 +134,9 @@ manual/ALP/order/tail-swap collections, and a complete parking assignment collec
         {
           "sheet_row": 4,
           "date": "2026-08-05",
-          "flight_number": "UPS9998",
+          "flight_number": "UPS9001",
           "origin": "HERE",
-          "tail_number": "N123UP",
+          "tail_number": "TEST123",
           "parking": "A01",
           "status": "HERE",
           "time": ""
@@ -143,24 +146,24 @@ manual/ALP/order/tail-swap collections, and a complete parking assignment collec
         {
           "sheet_row": 15,
           "date": "2026-08-05",
-          "flight_number": "UPS1487",
+          "flight_number": "UPS9002",
           "origin": "DTW",
-          "tail_number": "N152UP",
+          "tail_number": "TEST152",
           "parking": "B01",
           "status": "ARR",
           "time": "03:09 (A)"
         }
       ],
-      "official_order": ["UPS1487"]
+      "official_order": ["UPS9002"]
     },
     "outbound": {
       "manual_rows": [
         {
           "sheet_row": 4,
           "date": "2026-08-05",
-          "flight_number": "UPS9329",
+          "flight_number": "UPS9003",
           "destination": "HOT",
-          "tail_number": "N445UP",
+          "tail_number": "TEST445",
           "parking": "A05",
           "status": "HOT",
           "time": ""
@@ -170,21 +173,21 @@ manual/ALP/order/tail-swap collections, and a complete parking assignment collec
         {
           "sheet_row": 15,
           "date": "2026-08-05",
-          "flight_number": "UPS7831",
+          "flight_number": "UPS9004",
           "destination": "SDF",
-          "tail_number": "N303UP",
+          "tail_number": "TEST303",
           "parking": "E06",
           "status": "",
           "time": "06:15 (S)"
         }
       ],
-      "official_order": ["UPS7831"],
+      "official_order": ["UPS9004"],
       "tail_swaps": [
         {
           "sheet_row": 4,
-          "flight_number": "UPS7831",
+          "flight_number": "UPS9004",
           "destination": "SDF",
-          "new_tail": "N999UP",
+          "new_tail": "TEST999",
           "scorpion_unlock": ""
         }
       ]
@@ -192,7 +195,7 @@ manual/ALP/order/tail-swap collections, and a complete parking assignment collec
     "parking": {
       "assignments": [
         {
-          "tail_number": "N303UP",
+          "tail_number": "TEST303",
           "position": "E06-b"
         }
       ]
@@ -271,7 +274,11 @@ Relevant codes include:
 - `operation_ambiguous` (`409`)
 - `preview_failed` (`500`)
 
-## Next Planned Step
+## Deferred preview proposal
+
+The proposal below applies only to these preview transports. The separate
+[live import service](../../app/services/google_motherbrain_live_missions.py)
+already processes operational rows. No preview Apply change is scheduled.
 
 After production preview validation, a separately reviewed atomic Apply design may use the
 fingerprint for duplicate/no-op protection. This release intentionally contains no Apply

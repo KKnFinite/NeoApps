@@ -1,6 +1,11 @@
 # NeoReptile implementation brief
 
-Use the current KKnFinite/NeoApps main and the companion NeoReptile-Ramp-Simulator.html (SHA-256 29a357dab7bee1cbf294e2650f42cc1ded30c52bd05dbf6fb5b786db11f45326) for design review. The owner approved starting implementation December 16, 2026. The HTML is a visual reference and test fixture. Keep demo identities, fake mission data, preview-as controls, Reset, embedded branding and sample navigation out of runtime.
+> **Released scope** · [#271 acceptance and deployment](https://github.com/KKnFinite/NeoApps/issues/271#issuecomment-7823850998)
+> supersedes the build instructions below. [#343](https://github.com/KKnFinite/NeoApps/pull/343)
+> added immediate crew entry and [#347](https://github.com/KKnFinite/NeoApps/pull/347)
+> narrowed eligibility. [#362](https://github.com/KKnFinite/NeoApps/pull/362) updated the assignment picker. See the [task register](../task-register.md) for deferred work.
+
+The original brief used the then-current main and the companion NeoReptile-Ramp-Simulator.html (SHA-256 29a357dab7bee1cbf294e2650f42cc1ded30c52bd05dbf6fb5b786db11f45326) for design review. The owner approved starting implementation December 16, 2026. The HTML is a visual reference and test fixture. Keep demo identities, fake mission data, preview-as controls, Reset, embedded branding and sample navigation out of runtime.
 
 Read #270 for resource constraints, #271 for integration, #272 for crews and sequencing, #273 for Unload, #274 for timing, #275 for Load, #276 for carry-forward and #277 for My Assignments. The owner's subsequent decisions below take precedence over older layouts.
 
@@ -13,7 +18,7 @@ Read #270 for resource constraints, #271 for integration, #272 for crews and seq
 - Show the original base ETD, applicable window and adjusted ETD, base and adjusted R-LC targets and the separate actual R-LC. Apply windows once. Only Topside reports and stays until Block-Out. Use Rain's canonical Block-In and actual R-LC values and preserve authority over imports. WALK is separate. Accept earlier official times with four-digit entry, automatic colon and focus advance. Keep manual inputs and history through corrections, failures and live updates. Completion controls are only for individual rolling P/belly work. Actual R-LC closes all remaining rolling work without erasing earlier completions.
 - Active PT supervisor pool from NeoStaffing, no attendance. Default alphabetical by last name. Stable identities, optional nicknames, current-Sort temporary crews and shared custom ordering. Use one source for counts, both boards, assignment lookup and personal work. Only the authenticated owner can act on their permitted assignments in My Assignments. No production identity selector. Test highlighting a crew, moving work 4 to 2, completing 1 and seeing 4 become CURRENT without moving any simulator rows. Verify undo restrictions, reassignment and R-LC races.
 
-## Integration and release
+## Original integration plan
 
 Start from the existing neoreptile skeleton. Inspect gateway launch and app registration, shell_metadata, account scope, permission rules, local navigation, manifest and service worker. Existing tests assert Coming Soon. Update these intentionally while preserving denied access. Inspect SortDateCrewAssignment, Crew and sync_crew_sections_for_aircraft before introducing storage. Use existing scoped operations, batched Rain planner contacts and shared timing, authority, aircraft and parking services. Avoid per-row queries. Never wake or resume suspended services.
 

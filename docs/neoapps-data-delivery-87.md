@@ -1,5 +1,10 @@
 # NeoApps data delivery and node finalization (#87)
 
+> **Historical only.** The [December 17 decision](https://github.com/KKnFinite/NeoApps/issues/87)
+> cancelled Data Delivery and superseded all pilot approvals. Use canonical direct reads.
+> Follow the [current release procedure](deployment/render.md) for ordinary releases.
+> Any future pilot requires a new plan and measured net savings.
+
 The reviewed Ermac candidate is ready for a separately authorized single-instance pilot. See the [current commissioning decision and rollback](neoermac-writer-contract-87.md). The design history below covers the original isolated prototype.
 
 ## Authority and read inventory

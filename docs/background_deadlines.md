@@ -1,5 +1,14 @@
 # Background deadlines and Neon idle windows
 
+> **December 2026 operating status** · [#280](https://github.com/KKnFinite/NeoApps/pull/280)
+> restricts periodic discovery to physical Sort windows and their boundaries.
+> Startup, commit hints and real recovery deadlines remain independent.
+> [SPEAR and FROST are suspended](https://github.com/KKnFinite/NeoApps/issues/244#issuecomment-7541204689).
+> [SubZero archive discovery, exports and retries are paused](https://github.com/KKnFinite/NeoApps/pull/279).
+> The descriptions below preserve the earlier behavior. See the [current inventory](visibility-server.md).
+
+## Historical scheduler design
+
 The existing web-worker recovery loop and archive heartbeat use UTC deadlines.
 Neither starts in Gunicorn's parent, creates a new service, nor holds a checked-out
 database connection while waiting. Existing SQLAlchemy pooling is unchanged.

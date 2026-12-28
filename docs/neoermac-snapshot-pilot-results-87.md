@@ -1,5 +1,10 @@
 # NeoErmac snapshot pilot validation (#87)
 
+> **Historical only.** The [December 17 decision](https://github.com/KKnFinite/NeoApps/issues/87)
+> cancelled Data Delivery and superseded all pilot approvals. Use canonical direct reads.
+> Follow the [current release procedure](deployment/render.md) for ordinary releases.
+> Any future pilot requires a new plan and measured net savings.
+
 The [December 3 readiness decision and soak](neoermac-readiness-87.md) follow the earlier trials below.
 
 ## Follow-up — CPU, publication races, and unattended restart

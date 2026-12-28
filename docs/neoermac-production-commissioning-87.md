@@ -1,5 +1,10 @@
 # NeoErmac pilot commissioning
 
+> **Historical only.** The [December 17 decision](https://github.com/KKnFinite/NeoApps/issues/87)
+> cancelled Data Delivery and superseded all pilot approvals. Use canonical direct reads.
+> Follow the [current release procedure](deployment/render.md) for ordinary releases.
+> Any future pilot requires a new plan and measured net savings.
+
 This runbook covers issue #87 on the existing NeoApps Render Starter service. The pilot starts with canonical direct reads. The first production release, credential and permission changes, and pilot activation each require explicit owner approval. Once commissioned, ordinary main-branch releases run automatically.
 
 ## Reviewed operating settings
