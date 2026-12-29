@@ -849,7 +849,7 @@ body.neosubzero-ucc-tv-mode .ucc-tv-observation .neosubzero-weather-current {dis
 
 /* Keep the existing icon box and orientation. Its shadow paints the rest
    of the card, leaving a real hole through both layers of the silhouette. */
-.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane) {
+.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane):not(.state-normal) {
     isolation:isolate;
     overflow:hidden;
     background:transparent !important;
@@ -864,18 +864,18 @@ body.neosubzero-ucc-tv-mode .ucc-tv-observation .neosubzero-weather-current {dis
 .blueprint-neosubzero [data-ucc-tv-theme="light"] .ucc-tv-plane:not(.state-review) {
     --card-ink:#fff;
 }
-.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane),
-.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane) > :not(.ucc-plane-icon,.ucc-tv-plane-icon) {
+.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane):not(.state-normal),
+.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane):not(.state-normal) > :not(.ucc-plane-icon,.ucc-tv-plane-icon) {
     color:var(--card-ink) !important;
 }
-.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane) > :is(.ucc-plane-icon,.ucc-tv-plane-icon) {
+.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane):not(.state-normal) > :is(.ucc-plane-icon,.ucc-tv-plane-icon) {
     position:relative;
     z-index:-1;
     background:none;
     mask:none;
     box-shadow:0 0 0 24rem var(--card-fill);
 }
-.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane) > :is(.ucc-plane-icon,.ucc-tv-plane-icon)::before {
+.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane):not(.state-normal) > :is(.ucc-plane-icon,.ucc-tv-plane-icon)::before {
     content:"";
     position:absolute;
     inset:0;
@@ -883,7 +883,7 @@ body.neosubzero-ucc-tv-mode .ucc-tv-observation .neosubzero-weather-current {dis
     mask:linear-gradient(black,black),url('../images/neosubzero/ducc-aircraft.svg') center/contain no-repeat;
     mask-composite:exclude;
 }
-.blueprint-neosubzero .neosubzero-ucc .ucc-plane[aria-pressed="true"] {
+.blueprint-neosubzero .neosubzero-ucc .ucc-plane:not(.state-normal)[aria-pressed="true"] {
     outline:2px solid #fff;
     outline-offset:1px;
 }

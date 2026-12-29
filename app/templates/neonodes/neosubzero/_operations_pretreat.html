@@ -54,6 +54,7 @@
         {% endif %}
     </form>
 {%- endmacro %}
+{% set can_edit_times = can_edit and not (operation.locked_at_utc or operation.archived_at_utc) %}
 {% macro pass_fields(row, number, locked) -%}
     {% set prefix = 'pass' ~ number %}
     {% set treatment = row.primary_passes[number - 1] %}
@@ -63,6 +64,9 @@
         <div class="ops-pretreat-treatment">
             <strong><span class="ops-pass-number">PASS {{ number }} · </span>{{ treatment.type }}</strong><span>{{ treatment.surface }}</span>
             {% if recorded %}<span class="ops-pretreat-review" title="Recorded: {{ recorded.plan or treatment.type }} · {{ recorded.surface or 'Surface unavailable' }}">Review record</span>{% endif %}
+            {% if number == 1 and row.completed and can_edit_times %}
+            <button type="button" data-ops-edit-times>EDIT TIMES</button>
+            {% endif %}
         </div>
         {% for milestone in ('start', 'end') %}
         {% set name = prefix ~ '_' ~ milestone %}
@@ -71,7 +75,7 @@
         {% endfor %}
     </fieldset>
 {%- endmacro %}
-{% set locked = not can_edit or row.completed %}
+{% set locked = not can_edit_times or row.completed %}
 <details class="ops-mobile-card" data-ops-accordion data-ops-pretreat-row{% if selected and row.mission_id == selected.mission_id %} data-ops-initial-open{% endif %}>
     <summary class="ops-pretreat-summary">
         <span class="ops-mobile-summary">{{ mobile_summary(row) }}</span>
@@ -89,17 +93,18 @@
             {% endif %}
             {% if row.completed or row.pass1_start or not can_edit %}<span class="ops-pretreat-state">{{ 'IN PROGRESS' if row.pass1_start and not row.completed else row.visual_label }}</span>{% endif %}
         </div>
-        <form method="post" action="{{ url_for('neosubzero.pretreat_mutate') }}" class="neosubzero-treatment-form ops-pretreat-form" data-ops-inline-treatment data-ops-completed="{{ 'true' if row.completed else 'false' }}" {% if can_edit %}data-ops-pretreat-autosave{% endif %}>
+        <form method="post" action="{{ url_for('neosubzero.pretreat_mutate') }}" class="neosubzero-treatment-form ops-pretreat-form" data-ops-inline-treatment data-ops-completed="{{ 'true' if row.completed else 'false' }}" {% if can_edit_times %}data-ops-pretreat-autosave{% endif %}>
             {{ identity(row) }}
             <input type="hidden" name="action" value="save_treatment">
             <div class="ops-pretreat-matrix-head" aria-hidden="true"><span>Treatment</span><span>Start</span><span>End</span></div>
             {{ pass_fields(row, 1, locked) }}
             {{ pass_fields(row, 2, locked) }}
-            {% if can_edit and (row.pass1_start or row.pass2_start or row.completed) %}
+            {% if can_edit_times and (row.pass1_start or row.pass2_start or row.completed) %}
             <details class="ops-pretreat-correction" data-ops-disclosure="correction">
                 <summary>Correct recorded treatment</summary>
                 {% if row.completed %}<button type="button" data-subzero-edit>UNLOCK CORRECTION</button>{% endif %}
                 <button type="submit" data-ops-apply-correction {% if row.completed %}hidden{% endif %}>APPLY CORRECTION</button>
+                {% if row.completed %}<button type="button" data-ops-cancel-times hidden>CANCEL</button>{% endif %}
             </details>
             {% endif %}
         </form>
@@ -134,13 +139,13 @@
                 {% endif %}
             </section>
             {% endfor %}
-            {% if row.recorded_passes or (can_edit and row.pass1_start) %}
+            {% if row.recorded_passes or (can_edit_times and row.pass1_start) %}
             <details class="ops-pretreat-history" data-ops-disclosure="recorded-treatment">
             <summary>Recorded treatment{% if row.recorded_passes %} · Review{% endif %}</summary>
             {% for number, recorded in row.recorded_passes.items() %}
                 <p class="ops-pretreat-review">Review recorded Pass {{ number }} · {{ recorded.plan or row.primary_passes[number - 1].type }} · {{ recorded.surface or 'Surface unavailable' }}{% if recorded.stored_surface %} · Stored surface {{ recorded.stored_surface }}{% endif %}{% if recorded.stored_plan_conflict %} · Stored plan differs{% endif %}</p>
             {% endfor %}
-            {% if can_edit and (row.pass1_start or row.pass2_start or row.completed) %}<button type="button" data-ops-pretreat-correction>Correct recorded treatment</button>{% endif %}
+            {% if can_edit_times and (row.pass1_start or row.pass2_start or row.completed) %}<button type="button" data-ops-pretreat-correction>Correct recorded treatment</button>{% endif %}
             </details>
             {% endif %}
             </div>
