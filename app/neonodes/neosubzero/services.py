@@ -161,7 +161,10 @@ def mutate_pretreat(operation, mission, action, values, state=None, *, actor_id=
             raise NeoSubZeroPretreatError("Notes must be 2,000 characters or fewer.", field="notes")
         state.notes = notes or None
     elif action == "save_treatment":
-        if not (before or {}).get('pass1_started_at_utc') or not state.reason_for_application:
+        correcting = pretreat_complete(state)
+        if operation.locked_at_utc or operation.archived_at_utc:
+            raise NeoSubZeroPretreatError("This Sort is locked or archived.")
+        if not correcting and (not (before or {}).get('pass1_started_at_utc') or not state.reason_for_application):
             state.reason_for_application = DEFAULT_PRETREAT_REASON
         for number, plan in enumerate(PRETREAT_PLANS, 1):
             if (values.get(f"pass{number}_plan", plan) != plan or
@@ -186,7 +189,7 @@ def mutate_pretreat(operation, mission, action, values, state=None, *, actor_id=
             if original and entered == original.replace(second=0, microsecond=0):
                 entered = original
             setattr(state, attribute, entered)
-        if "notes" in values:
+        if not correcting and "notes" in values:
             state.notes = str(values.get("notes") or "").strip() or None
         _validate_sequence(state)
         if state.pass1_started_at_utc and not (before or {}).get("pass1_started_at_utc") and not state.configured_at_utc:

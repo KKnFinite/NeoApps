@@ -81,9 +81,11 @@ class DuccTvLegibilityTest(unittest.TestCase):
                 planes = page.locator('.ucc-tv-wallboard .ucc-tv-plane:visible')
                 expect(planes.first).to_be_visible()
                 for plane in planes.all():
-                    expect(plane).to_have_css('background-color','rgba(0, 0, 0, 0)')
-                    self.assertNotEqual(plane.locator('.ucc-tv-plane-icon').evaluate(
-                        'el=>getComputedStyle(el).boxShadow'), 'none')
+                    neutral = 'state-normal' in plane.get_attribute('class').split()
+                    self.assertEqual(plane.evaluate('el=>getComputedStyle(el).backgroundColor')
+                                     == 'rgba(0, 0, 0, 0)', not neutral)
+                    self.assertEqual(plane.locator('.ucc-tv-plane-icon').evaluate(
+                        'el=>getComputedStyle(el).boxShadow') == 'none', neutral)
                     expect(plane.locator('.ucc-plane-status')).to_be_hidden()
                 page.screenshot(path=str(EVIDENCE/f'{engine}-tv-{width}.png'))
                 page.locator('[data-ucc-tv-exit]').click()

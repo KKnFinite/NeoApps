@@ -23,7 +23,7 @@ def locked_operation(gateway):
     current=legacy.current_neosubzero_operation(gateway)
     if current is None or request.form.get('operation_id',type=int)!=current.id:
         raise NeoSubZeroEvidenceError('The current sort changed. Your draft is kept; reload current operations.')
-    return SortDateOperation.query.filter_by(id=current.id,gateway_code=gateway.code).with_for_update().one()
+    return SortDateOperation.query.filter_by(id=current.id,gateway_code=gateway.code).populate_existing().with_for_update().one()
 
 
 def locked_mission(operation):

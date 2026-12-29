@@ -201,7 +201,7 @@
             }
         } else if (form.matches('[data-ops-inline-treatment]')) {
             if (!form.dataset.unlocked) form.dataset.unlocked = form.matches(autosaveSelector) && form.dataset.opsCompleted !== 'true' ? 'true' : 'false';
-            const unlocked = form.dataset.unlocked === 'true';
+            const unlocked = form.dataset.unlocked === 'true' && form.matches(autosaveSelector);
             passTimes.forEach((name, index) => {
                 form.elements[name].readOnly = !unlocked || (index > 0 && !form.elements[passTimes[index-1]].value);
             });
@@ -210,6 +210,12 @@
             const save = form.querySelector('[data-ops-apply-correction]');
             if (edit) edit.hidden = unlocked;
             if (save) save.hidden = !unlocked;
+            const times = form.querySelector('[data-ops-edit-times]');
+            if (times) {
+                times.hidden = unlocked;
+                form.querySelector('[data-ops-cancel-times]').hidden = !unlocked;
+                if (unlocked) form.querySelector('[data-ops-disclosure="correction"]').open = true;
+            }
         }
     };
     const initialize = (restore = false, onlyFresh = false) => {
@@ -904,7 +910,21 @@
             const changes = {layout:layout.dataset.opsLayout};
             if (await preferences(changes)) applyLayout(); return;
         }
-        const edit = event.target.closest('[data-subzero-edit]');
+        const cancelTimes = event.target.closest('[data-ops-cancel-times]');
+        if (cancelTimes) {
+            const form = cancelTimes.form;
+            form.reset();
+            form.dataset.unlocked = 'false';
+            delete form.dataset.dirty;
+            form.querySelector('[data-ops-disclosure="correction"]').open = false;
+            formFeedback.get(form)?.clearAll();
+            inlineMessage(inlineFor(form), '');
+            sync(form);
+            saveDraft();
+            form.querySelector('[data-ops-edit-times]').focus({preventScroll:true});
+            return;
+        }
+        const edit = event.target.closest('[data-subzero-edit],[data-ops-edit-times]');
         if (edit) {
             const form = edit.closest('form'); form.dataset.unlocked = 'true'; edit.hidden = true;
             form.querySelectorAll('textarea,input[name="reason_for_application"]').forEach(e => {e.readOnly=false;});
@@ -915,6 +935,7 @@
                 saveDraft();
                 form.querySelector('input[data-clock-time]:not([readonly])')?.focus();
             }
+            if (form.matches('[data-ops-inline-treatment]')) return;
             const editor = inline || form;
             editor.querySelectorAll('[data-subzero-spray-control]').forEach(e => {e.readOnly=e.dataset.sprayReady==='false';});
             editor.querySelectorAll('[data-subzero-spray-save]').forEach(e => {e.hidden=false;}); return;
@@ -1041,7 +1062,8 @@
             }
             if (!autosave || autosaveValues(form) === sentValues) delete form.dataset.dirty;
             saveDraft();
-            const automatic = autosave || reasonSave || planned || form.matches('[data-ops-pretreat-config]');
+            const automatic = autosave || reasonSave || planned || form.matches('[data-ops-pretreat-config]') ||
+                (isPretreat && form.dataset.opsCompleted === 'true');
             const message = automatic ? '' : payload.message;
             const state = automatic ? '' : 'success';
             if (inline) {
