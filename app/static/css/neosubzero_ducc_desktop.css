@@ -605,7 +605,7 @@ body.neosubzero-ucc-tv-mode .neosubzero-ucc .ucc-team-readonly { display:grid; }
         grid-template-columns:minmax(0,1fr); justify-items:center; text-align:center;
         line-height:1.04; gap:.08em; padding:.17em .24em;
     }
-    .ucc-tv-wallboard .ucc-tv-plane.is-stacked.is-in-throat { border:0; background:none; box-shadow:none; padding:0; }
+    .ucc-tv-wallboard .ucc-tv-plane.is-stacked.is-in-throat { border:0; box-shadow:none; padding:0; }
     .ucc-tv-plane.is-stacked > strong { font-size:1em; font-weight:750; }
     .ucc-tv-plane.is-stacked > .ucc-tv-plane-icon { width:1.8em; height:1.8em; }
     .ucc-tv-plane-route, .ucc-tv-plane-eta, .ucc-tv-plane-etd { font-size:.78em; }
@@ -659,7 +659,7 @@ body.neosubzero-ucc-tv-mode .neosubzero-ucc .ucc-team-readonly { display:grid; }
         --tv-unmarked:#000000;
         --tv-unavailable:#a12a3c;
     }
-    .ucc-tv-wallboard[data-ucc-tv-theme="light"] .ucc-tv-plane:not(.is-in-throat) {
+    .ucc-tv-wallboard[data-ucc-tv-theme="light"] .ucc-tv-plane {
         background:var(--tv-plane-surface); border-color:var(--tv-edge);
     }
     .ucc-tv-wallboard[data-ucc-tv-theme="light"] .ucc-tv-pad-idle .ucc-tv-plane-icon {
@@ -724,7 +724,7 @@ body.neosubzero-ucc-tv-mode .neosubzero-ucc .ucc-team-readonly { display:grid; }
     .ucc-mobile-projection .ucc-tv-stand > .ucc-tv-plane { width:100%; box-sizing:border-box; }
     .ucc-mobile-projection .ucc-tv-position { color:#a4c3d8; font-size:.69rem; font-weight:700; }
     .ucc-mobile-projection .ucc-tv-plane { padding:3px; background:#0e2133; border:1px solid #32475a; border-radius:5px; }
-    .ucc-mobile-projection .ucc-tv-plane.is-in-throat { border:0; background:none; padding:0; }
+    .ucc-mobile-projection .ucc-tv-plane.is-in-throat { border:0; padding:0; }
     .ucc-mobile-projection .ucc-tv-plane-icon { width:1.8em; height:1.8em; }
     .ucc-mobile-projection .ucc-tv-pad-idle .ucc-tv-plane-icon { opacity:.34; }
     .ucc-mobile-projection :is(.ucc-tv-plane-route,.ucc-tv-plane-etd) { color:#b9cfe1; font-size:.68rem; }
@@ -849,11 +849,13 @@ body.neosubzero-ucc-tv-mode .ucc-tv-observation .neosubzero-weather-current {dis
 
 /* Keep the existing icon box and orientation. Its shadow paints the rest
    of the card, leaving a real hole through both layers of the silhouette. */
-.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane):not(.state-normal) {
+.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane):not(.state-normal,.is-in-throat,.ucc-deice-pad *) {
     isolation:isolate;
     overflow:hidden;
     background:transparent !important;
     --card-ink:#000;
+}
+.blueprint-neosubzero .ucc-plane {
     --card-fill:var(--aircraft-fill,#b6e1f9);
 }
 .blueprint-neosubzero .ucc-tv-plane {
@@ -864,18 +866,18 @@ body.neosubzero-ucc-tv-mode .ucc-tv-observation .neosubzero-weather-current {dis
 .blueprint-neosubzero [data-ucc-tv-theme="light"] .ucc-tv-plane:not(.state-review) {
     --card-ink:#fff;
 }
-.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane):not(.state-normal),
-.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane):not(.state-normal) > :not(.ucc-plane-icon,.ucc-tv-plane-icon) {
+.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane):not(.state-normal,.is-in-throat,.ucc-deice-pad *),
+.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane):not(.state-normal,.is-in-throat,.ucc-deice-pad *) > :not(.ucc-plane-icon,.ucc-tv-plane-icon) {
     color:var(--card-ink) !important;
 }
-.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane):not(.state-normal) > :is(.ucc-plane-icon,.ucc-tv-plane-icon) {
+.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane):not(.state-normal,.is-in-throat,.ucc-deice-pad *) > :is(.ucc-plane-icon,.ucc-tv-plane-icon) {
     position:relative;
     z-index:-1;
     background:none;
     mask:none;
     box-shadow:0 0 0 24rem var(--card-fill);
 }
-.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane):not(.state-normal) > :is(.ucc-plane-icon,.ucc-tv-plane-icon)::before {
+.blueprint-neosubzero :is(.ucc-plane,.ucc-tv-plane):not(.state-normal,.is-in-throat,.ucc-deice-pad *) > :is(.ucc-plane-icon,.ucc-tv-plane-icon)::before {
     content:"";
     position:absolute;
     inset:0;
@@ -883,7 +885,7 @@ body.neosubzero-ucc-tv-mode .ucc-tv-observation .neosubzero-weather-current {dis
     mask:linear-gradient(black,black),url('../images/neosubzero/ducc-aircraft.svg') center/contain no-repeat;
     mask-composite:exclude;
 }
-.blueprint-neosubzero .neosubzero-ucc .ucc-plane:not(.state-normal)[aria-pressed="true"] {
+.blueprint-neosubzero .neosubzero-ucc .ucc-plane:not(.state-normal,.ucc-deice-pad *)[aria-pressed="true"] {
     outline:2px solid #fff;
     outline-offset:1px;
 }

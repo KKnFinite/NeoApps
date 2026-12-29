@@ -1,6 +1,7 @@
 """Signed-in Dispatch and DUCC on the shared loopback PostgreSQL fixture."""
 import re
 import unittest
+from datetime import datetime
 
 from playwright.sync_api import expect
 
@@ -28,15 +29,33 @@ class SubZeroBrowserTest(unittest.TestCase):
                 ucc.UccBrowserTest.ready(case, page, '/neosubzero/ucc')
                 attr = 'data-ucc-projected-aircraft' if tv else 'data-ucc-aircraft'
                 card = page.locator(f'[{attr}="{case.flow_id}"]:visible')
-                for action, state in ((None, 'normal'), ('initial_contact', 'deice-planned'), ('reset', 'normal')):
+                neutral_surfaces = {}
+                status_colors = {}
+                for action, state in ((None, 'normal'), ('initial_contact', 'deice-planned'),
+                                      ('pad', 'deice-planned'), ('reset', 'normal')):
                     if action:
                         with case.app.app_context():
-                            mutate_departure_deice(db.session.get(SortDateOperation, case.operation_id),
-                                db.session.get(SortDateMission, case.flow_id), action, {'confirm_reset': '1'},
-                                actor_id=User.query.filter_by(username='drawer-admin').one().id)
+                            mission = db.session.get(SortDateMission, case.flow_id)
+                            if action == 'pad':
+                                mission.actual_block_out_datetime_utc = datetime(2026, 10, 23, 2, 55)
+                                mission.actual_block_out_source = 'google_motherbrain'
+                            else:
+                                mutate_departure_deice(db.session.get(SortDateOperation, case.operation_id),
+                                    mission, action, {'confirm_reset': '1'},
+                                    actor_id=User.query.filter_by(username='drawer-admin').one().id)
+                                if action == 'reset':
+                                    mission.actual_block_out_datetime_utc = None
+                                    mission.actual_block_out_source = 'unknown'
                             db.session.commit()
                         page.clock.fast_forward(31000)
                     expect(card).to_have_class(re.compile('state-' + state))
+                    pad = '.ucc-tv-pad' if tv else '[data-ucc-deice-pad]'
+                    on_pad = action == 'pad'
+                    expect(page.locator(pad).locator(card)).to_have_count(int(on_pad))
+                    if not on_pad:
+                        placeholder = '.ucc-tv-pad-idle .ucc-tv-plane-icon' if tv else '.ucc-pad-outline'
+                        expect(page.locator(placeholder).first).to_be_visible()
+                    inverted = state != 'normal' and not on_pad
                     for theme in ('dark', 'light'):
                         if tv:
                             if theme == 'light':
@@ -45,9 +64,17 @@ class SubZeroBrowserTest(unittest.TestCase):
                             page.emulate_media(color_scheme=theme)
                         icon = card.locator('.ucc-plane-icon,.ucc-tv-plane-icon')
                         expect(icon).to_be_visible()
-                        self.assertEqual(icon.evaluate('e=>getComputedStyle(e).boxShadow') == 'none', state == 'normal')
+                        self.assertEqual(icon.evaluate('e=>getComputedStyle(e).boxShadow') == 'none', not inverted)
                         self.assertEqual(card.evaluate('e=>getComputedStyle(e).backgroundColor') ==
-                                         'rgba(0, 0, 0, 0)', state != 'normal')
+                                         'rgba(0, 0, 0, 0)', inverted)
+                        if state == 'normal':
+                            neutral_surfaces[theme] = card.evaluate('e=>getComputedStyle(e).backgroundColor')
+                        if inverted:
+                            status_colors[theme] = icon.evaluate('e=>getComputedStyle(e).boxShadow.split(")")[0] + ")"')
+                        if on_pad:
+                            expect(card).to_have_css('background-color', neutral_surfaces[theme])
+                            expect(icon).to_have_css('background-color', status_colors[theme])
+                            self.assertNotEqual(icon.evaluate('e=>getComputedStyle(e).maskImage'), 'none')
                     if tv:
                         page.locator('.ucc-tv-theme').click()
                 page.close()
