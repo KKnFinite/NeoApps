@@ -935,6 +935,28 @@
     }
 }
 
+.neosubzero-operations[data-mode="outbound"] .ops-status .ops-pass-indicator {
+    display:block; width:fit-content; max-width:100%; padding:3px 5px; border-radius:3px;
+    background:#12212d; color:#eef7fc; font-size:.82rem; line-height:1.2;
+    white-space:normal; overflow-wrap:normal;
+}
+.neosubzero-operations[data-mode="outbound"] .ops-status [data-ops-fluid="I"] { color:#ffb361; }
+.neosubzero-operations[data-mode="outbound"] .ops-status [data-ops-fluid="IV"] { color:#77e5a1; }
+@layer neo-type {
+    .neosubzero-operations .ops-status .ops-pass-indicator { font-weight:600 !important; }
+}
+@keyframes subzero-planned-block-out {
+    from { background-color:var(--subzero-planned); }
+    to { background-color:#e6b747; }
+}
+.neosubzero-operations[data-mode="outbound"] .state-planned[data-ops-planned-block-out] {
+    background-color:#e6b747;
+}
+@media (prefers-reduced-motion:no-preference) {
+    .neosubzero-operations[data-mode="outbound"] .state-planned[data-ops-planned-block-out] {
+        animation:subzero-planned-block-out 1.8s ease-in-out infinite alternate;
+    }
+}
 .neosubzero-operations .ops-aircraft.ops-search-match {
     outline:3px solid #00f5ff; outline-offset:-4px;
     box-shadow:inset 0 0 0 5px #00151d;

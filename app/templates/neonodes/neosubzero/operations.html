@@ -46,7 +46,7 @@
         </div>
         {% endif %}
         {% for row in rows %}
-        <article class="ops-aircraft state-{{ row.visual_state }}" data-ops-row data-mission-id="{{ row.mission_id }}" data-detail-key="{{ row.detail_key }}" data-tail="{{ row.tail }}" data-ramp="{{ row.ramp }}" data-status="{{ row.visual_state }}"{% if mode == 'pretreat' %} data-ops-search-text="{{ row.tail }} {{ row.flight }} {{ row.destination }} {{ row.parking }}"{% elif row.dispatch_order is defined %} data-order="{{ row.dispatch_order }}"{% endif %}>
+        <article class="ops-aircraft state-{{ row.visual_state }}" data-ops-row data-mission-id="{{ row.mission_id }}" data-detail-key="{{ row.detail_key }}" data-tail="{{ row.tail }}" data-ramp="{{ row.ramp }}" data-status="{{ row.visual_state }}"{% if mode == 'pretreat' %} data-ops-search-text="{{ row.tail }} {{ row.flight }} {{ row.destination }} {{ row.parking }}"{% elif row.dispatch_order is defined %} data-order="{{ row.dispatch_order }}"{% endif %}{% if mode == 'outbound' and row.visual_state == 'planned' and row.block_out_at_utc and not row.configured %} data-ops-planned-block-out{% endif %}>
             {% if mode == 'pretreat' %}
                 {% include 'neonodes/neosubzero/_operations_pretreat.html' %}
             {% else %}
