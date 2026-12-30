@@ -43,7 +43,7 @@
 .rp .rp-table .rp-slot .rp-picker{flex:1 1 17px;min-height:28px;height:auto;white-space:normal;overflow-wrap:anywhere}
 .rp .rp-slot button:not(.rp-picker),.rp .rp-slot .rp-rank{flex:0 0 14px;font-size:10px;color:var(--green);height:20px}
 .rp .rp-slot .rp-rank{background:var(--green);color:#132317}
-.rp .rp-table .off,.rp .rp-table .off :is(input,select),.rp-table .cancel,.rp-table .finished{color:#84929a;background:#080f14}
+.rp .rp-table .off,.rp .rp-table .off :is(input,select),.rp-table .cancel,.rp-table tbody tr.finished{color:#84929a;background:#080f14}
 .rp .off{display:block;padding:4px 1px;border-radius:4px}.rp .rp-slot.off{display:flex;padding:0}
 .rp .rp-table .rp-clash{box-shadow:inset 0 0 0 1px #ff786a}.rp .rp-table .rp-short{box-shadow:inset 0 0 0 1px #eabe60}
 .rp-detail{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;padding:8px;background:#1c302b;align-items:center;font-size:13px}
