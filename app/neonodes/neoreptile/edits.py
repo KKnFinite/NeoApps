@@ -270,10 +270,7 @@ def mission_edit(b, page, r, field, section, value):
             facts[field] = time_input(value)
     elif field in ("apu", "gpu", "hc"):
         require(r["tail"] and type(value) is bool and (inbound or field == "apu"))
-        if field == "apu":
-            b.node.setdefault("apu", {})[r["tail"]] = value
-        else:
-            b.local.setdefault("tails", {}).setdefault(r["tail"], {})[field] = value
+        b.local.setdefault("tails", {}).setdefault(r["tail"], {})[field] = value
     elif field in ("v31", "v34"):
         require(
             field in [BELLY.get(s) for s in r["sections"]] and not r["complete"] and not r.get("out")
@@ -315,6 +312,9 @@ def mission_edit(b, page, r, field, section, value):
             require(page == "mine" and section in r["undoable"], "Only your own completion can be undone.")
             facts["completed_by"].pop(section)
         facts["done"] = sorted(set(done) | {section} if value else set(done) - {section})
+    elif field == "percent":
+        require(inbound and not r["complete"])
+        facts[field] = "" if value == "" else number(value, 100)
     elif inbound and field in ("voids", "empties", "front", "rear", "pmt", "omni"):
         if field == "omni":
             require(value in ("", "T1", "T2", "T3"))

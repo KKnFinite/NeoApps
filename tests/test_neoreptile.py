@@ -404,6 +404,57 @@ class RampTests(unittest.TestCase):
         self.edit("slot", "p2", 6, "front_p")
         self.assertEqual(self.get("mine")["data"]["orders"]["p1"], order[1:])
 
+    def test_apu_is_shared_by_tail_only_within_each_sort(self):
+        from app.models import RampEdit, RampState
+
+        tail = self.row(1)["tail"]
+        node = db.session.get(RampState, (self.gateway.id, "node"))
+        if not node:
+            node = RampState(gateway_id=self.gateway.id, scope="node", data={})
+            db.session.add(node)
+        node.data = {**node.data, "apu": {tail: True}}
+        db.session.commit()
+        self.assertFalse(self.row(1)["equipment"]["apu"])
+        self.edit("apu", True, 1)
+        self.assertTrue(self.row(2)["equipment"]["apu"])
+        other = SortDateOperation(
+            gateway_id=self.gateway.id, gateway_code=self.gateway.code,
+            sort_name="night", sort_date=self.op.sort_date + timedelta(days=1),
+        )
+        db.session.add(other)
+        db.session.flush()
+        mission = SortDateMission(
+            sort_date_operation_id=other.id, gateway_code=self.gateway.code,
+            sort_date=other.sort_date, sort_name="night", mission_type="arrival",
+            flight_number="UPS0601", origin="MCI", destination=self.gateway.code,
+            assigned_tail_number=tail,
+        )
+        db.session.add(mission)
+        db.session.commit()
+        with patch("app.neonodes.neoreptile.routes.current_operational_sort_operation", return_value=other):
+            self.assertFalse(self.row(mission.id)["equipment"]["apu"])
+            self.edit("apu", True, mission.id)
+            self.edit("apu", False, mission.id)
+            self.assertFalse(self.row(mission.id)["equipment"]["apu"])
+        self.assertTrue(self.row(1)["equipment"]["apu"])
+        self.edit("apu", False, 2)
+        self.assertFalse(self.row(1)["equipment"]["apu"])
+        self.assertTrue(node.data["apu"][tail])
+        self.assertEqual(RampEdit.query.filter_by(operation_id=self.op.id).count(), 2)
+        self.assertEqual(RampEdit.query.filter_by(operation_id=other.id).count(), 2)
+
+    def test_unload_percent_is_manual_and_bounded(self):
+        for value in ("0", "73", "100", ""):
+            self.edit("percent", value, 1)
+            self.assertEqual(self.row(1)["fields"]["percent"], int(value) if value else "")
+        self.edit("percent", "101", 1, status=400)
+        self.edit("percent", "-1", 1, status=400)
+        self.edit("percent", "50", 2, status=400)
+        self.edit("percent", "45", 1)
+        self.edit("walk", "22:30", 1)
+        self.edit("percent", "20", 1, status=400)
+        self.assertEqual(self.row(1)["fields"]["percent"], 45)
+
     def test_belly_pairs_and_equipment(self):
         for mid in [1, 2, 3, 4, 5, 6, 7, 8]:
             section = "belly_34" if mid < 3 else "ab"
