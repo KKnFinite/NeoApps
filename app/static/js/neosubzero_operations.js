@@ -190,10 +190,46 @@
             }
         }
     };
+    // Project the same treatment fields into the collapsed card and the List row.
+    const updatePassLabel = form => {
+        const row = form.closest('[data-ops-row]');
+        const labels = row?.querySelectorAll('[data-ops-pass-label]');
+        if (!labels?.length) return;
+        const plan = form.elements.treatment_plan.value;
+        const second = plan === 'type_i_type_iv' ? 'IV' : plan === 'two_type_i' ? 'I' : '';
+        const times = passTimes.map(name => {
+            const value = form.elements[name].value;
+            return value.length >= 4 && window.NeoAppsClockTime.normalize(value);
+        });
+        const [start, end, nextStart, nextEnd] = times;
+        let text = labels[0].dataset.opsPassLabel;
+        let fluid = '';
+        if (plan && start) {
+            if (!end) {
+                fluid = 'I';
+                text = 'DEICING \u00b7 PASS 1 \u00b7 TYPE I';
+            } else if (second && !nextStart) {
+                text = 'PASS 1 COMPLETE \u00b7 TYPE ' + second + ' NEXT';
+            } else if (second && !nextEnd) {
+                fluid = second;
+                text = 'DEICING \u00b7 PASS 2 \u00b7 TYPE ' + second;
+            } else {
+                // The server determines FIN after the final end is accepted.
+                text = 'PASS ' + (second ? '2' : '1') + ' END ENTERED';
+            }
+        }
+        for (const label of labels) {
+            if (label.textContent !== text) label.textContent = text;
+            if (fluid) label.dataset.opsFluid = fluid;
+            else delete label.dataset.opsFluid;
+            label.classList.toggle('ops-pass-indicator', !!(plan && start));
+        }
+    };
     const sync = form => {
         if (form.matches('[data-subzero-deice-form]')) {
             if (!form.dataset.unlocked) form.dataset.unlocked = form.dataset.locked === 'true' ? 'false' : 'true';
             shared.syncForm(form);
+            if (form.matches('.ops-outbound-pass-form')) updatePassLabel(form);
             if (form.matches('[data-ops-treatment-correction]')) {
                 const unlocked = form.dataset.unlocked === 'true';
                 form.querySelector('[data-subzero-edit]').hidden = unlocked;
@@ -954,6 +990,7 @@
                 return;
             }
             form.elements[quickStamp.dataset.opsPassStamp].value = window.NeoAppsClockTime.normalize(shared.operationalHHMM());
+            updatePassLabel(form);
             form.requestSubmit(); return;
         }
         const stamp = event.target.closest('[data-subzero-deice-stamp]');
@@ -1094,6 +1131,10 @@
                 unlock();
                 feedbackFor(form).mark(rejectedField, message);
                 if (!autosave) window.NeoFormFeedback.focus(rejectedField);
+            }
+            if (!saved && form.matches('[data-ops-quick-clock]')) {
+                form.reset();
+                updatePassLabel(form);
             }
             if (toggle && !saved) toggle.checked = !toggle.checked;
             if (toggleError) {
