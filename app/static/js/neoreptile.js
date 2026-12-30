@@ -499,7 +499,7 @@ const load=[
     ["P sections","front_p FP 56","rear_p RP 56"],["Xtra","other CR 46"],...bellies,
     ["Load planning","planner Planner 117","channel CH 37"]
 ];
-const titles={block_in:"Block-In",rlc:"Actual R-LC",target:"R-LC target",wind:"Adjusted target",
+const titles={block_in:"Block-In",report:"Report",rlc:"Actual R-LC",target:"R-LC target",wind:"Adjusted target",
     apu:"APU INOP",v31:"31 volume",v34:"34/AB volume",front_p:"Front P",rear_p:"Rear P",
     other:"Extra crew",belly_31:"31 crew",aft:"34/AB crew",pmt:"P section empties",topside:"Topside"};
 function assign(r,k,title){
@@ -600,6 +600,21 @@ function cell(r,key,title){
         e.classList.toggle("off",e.value!==""&&+e.value===0);
     }else if(["block_in","rlc","walk","report","default"].includes(k)){
         e=draftInput(labelText,r[k]??r.fields[k],target,"time");e.disabled=!!r.out;
+        if(k==="report"&&r.report&&!drafts.has(e.dataset.edit)){
+            const display=el("span","rp-report",r.report);
+            if(state.editor){
+                const pencil=name(button("✎",()=>{
+                    display.replaceWith(e);
+                    e.focus();
+                    e.select();
+                }),"Edit "+labelText);
+                e.addEventListener("blur",()=>{
+                    if(e.isConnected&&!drafts.has(e.dataset.edit))e.replaceWith(display);
+                });
+                display.append(pencil);
+            }
+            return display;
+        }
     }else if(["voids","empties","front","rear","pmt","percent"].includes(k)){
         e=draftInput(labelText,r.fields[k],target,k==="pmt"?"text":"number");
         if(k==="pmt")e.maxLength=8;
@@ -671,8 +686,8 @@ function sim(){
         if(n){const th=el("th","",group);th.colSpan=n;groups.append(th);headers.lastChild.className="edge";cols.at(-1).push("edge");}
     }
     const total=cols.reduce((n,c)=>n+c[2],0);
-    const statusIndex=cols.findIndex(([key])=>key==="status");
-    const destinationIndex=cols.findIndex(([key])=>key==="next");
+    const entryStart=cols.findIndex(([key])=>key===(inbound?"status":"topside"))+(inbound?1:0);
+    const entryEnd=cols.findIndex(([key])=>key===(inbound?"next":"planner"));
     const widths=el("colgroup");
     for(const c of cols){const col=el("col");col.style.width=c[2]*100/total+"%";widths.append(col);}
     const tbody=el("tbody");
@@ -704,7 +719,7 @@ function sim(){
                 for(const [column,[k,t,,edge]] of cols.entries()){
                     const field=k==="flight"&&!hasDetails?el("span","rp-flight",r.flight):cell(r,k,t);
                     const td=el("td",edge,field);
-                    if(inbound&&column>statusIndex&&column<destinationIndex)td.classList.add("rp-unload-entry");
+                    if(column>=entryStart&&(entryEnd<0||column<entryEnd))td.classList.add("rp-entry");
                     tr.append(td);
                 }
                 tbody.append(tr);
