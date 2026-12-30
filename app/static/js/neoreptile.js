@@ -489,7 +489,8 @@ const unload=[
     ["Topside","voids Voids 40","empties MTs 34"],
     ["P sections","front FV 31","rear RV 31","pmt MTs 40"],
     ["APU","apu INOP 36"],["Crew","topside TOP 49","front_p FP 48","rear_p RP 48","walk Walk 51"],
-    ...bellies,["Tail","next Dest 44"],["GSE","gpu GPU 35","hc H/C 34"],["Omni","omni Unit 40"]
+    bellies[0],[...bellies[1],"percent % 34"],
+    ["Tail","next Dest 44"],["GSE","gpu GPU 35","hc H/C 34"],["Omni","omni Unit 40"]
 ];
 const load=[
     ["Departure","flight Flight 84","tail Tail 64","station Dest 44","pos Pos 40","eta ETD 48",
@@ -576,7 +577,7 @@ function cell(r,key,title){
     if(frozen){
         if(["apu","gpu","hc"].includes(k))return retained(r.equipment[k]?"✓":"");
         if(["v31","v34"].includes(k)&&!r.sections.some(x=>volume(x)===k))return retained("");
-        if(["block_in","rlc","walk","report","v31","v34","voids","empties","front","rear","pmt","omni"].includes(k))
+        if(["block_in","rlc","walk","report","v31","v34","voids","empties","front","rear","pmt","omni","percent"].includes(k))
             return retained(r[k]??r.fields[k]);
     }
     if(["apu","gpu","hc"].includes(k)){
@@ -599,9 +600,10 @@ function cell(r,key,title){
         e.classList.toggle("off",e.value!==""&&+e.value===0);
     }else if(["block_in","rlc","walk","report","default"].includes(k)){
         e=draftInput(labelText,r[k]??r.fields[k],target,"time");e.disabled=!!r.out;
-    }else if(["voids","empties","front","rear","pmt"].includes(k)){
+    }else if(["voids","empties","front","rear","pmt","percent"].includes(k)){
         e=draftInput(labelText,r.fields[k],target,k==="pmt"?"text":"number");
         if(k==="pmt")e.maxLength=8;
+        if(k==="percent")e.maxLength=3;
     }else{
         let v=r[k]??"";
         if(k==="win")v=v?(v>0?"+":"")+v:"";
@@ -669,6 +671,8 @@ function sim(){
         if(n){const th=el("th","",group);th.colSpan=n;groups.append(th);headers.lastChild.className="edge";cols.at(-1).push("edge");}
     }
     const total=cols.reduce((n,c)=>n+c[2],0);
+    const statusIndex=cols.findIndex(([key])=>key==="status");
+    const destinationIndex=cols.findIndex(([key])=>key==="next");
     const widths=el("colgroup");
     for(const c of cols){const col=el("col");col.style.width=c[2]*100/total+"%";widths.append(col);}
     const tbody=el("tbody");
@@ -694,12 +698,14 @@ function sim(){
                     }
                     if(!terms.join(" ").toLowerCase().includes(query.trim().toLowerCase()))continue;
                 }
-                const tr=el("tr",r.cancel?"cancel":r.complete?"finished":"");
+                const tr=el("tr",r.cancel?"cancel":r.complete||r.out?"finished":"");
                 tr.dataset.flight=r.flight;
                 const hasDetails=!inbound||hidden.length||Object.values(r.slots).some(id=>conflicts(r,id).length);
-                for(const [k,t,,edge] of cols){
+                for(const [column,[k,t,,edge]] of cols.entries()){
                     const field=k==="flight"&&!hasDetails?el("span","rp-flight",r.flight):cell(r,k,t);
-                    tr.append(el("td",edge,field));
+                    const td=el("td",edge,field);
+                    if(inbound&&column>statusIndex&&column<destinationIndex)td.classList.add("rp-unload-entry");
+                    tr.append(td);
                 }
                 tbody.append(tr);
                 if(hasDetails&&expanded.has(r.id)){

@@ -364,12 +364,7 @@ class Board:
             fields=facts,
             slots=slots,
             sections=applicable,
-            equipment={
-                **self.local.get("tails", {}).get(tail, {}),
-                "apu": self.node.get("apu", {}).get(tail, False),
-            }
-            if tail
-            else {},
+            equipment={"apu": False, **self.local.get("tails", {}).get(tail, {})} if tail else {},
         )
         if inbound:
             # Filter only the projected copy, never the stored evidence.
