@@ -312,8 +312,9 @@ def mission_edit(b, page, r, field, section, value):
             require(page == "mine" and section in r["undoable"], "Only your own completion can be undone.")
             facts["completed_by"].pop(section)
         facts["done"] = sorted(set(done) | {section} if value else set(done) - {section})
-    elif field == "percent":
+    elif field in ("percent31", "percent"):
         require(inbound and not r["complete"])
+        require(field != "percent31" or "belly_31" in r["sections"])
         facts[field] = "" if value == "" else number(value, 100)
     elif inbound and field in ("voids", "empties", "front", "rear", "pmt", "omni"):
         if field == "omni":
