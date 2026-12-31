@@ -455,6 +455,29 @@ class RampTests(unittest.TestCase):
         self.edit("percent", "20", 1, status=400)
         self.assertEqual(self.row(1)["fields"]["percent"], 45)
 
+    def test_unload_belly_percentages_save_independently(self):
+        self.edit("percent", "73", 1)
+        self.edit("percent31", "0", 1)
+        fields = self.row(1)["fields"]
+        self.assertEqual((fields["percent31"], fields["percent"]), (0, 73))
+        changes = [dict(mission=1, field="percent31", value="100"),
+                   dict(mission=1, field="percent", value="45")]
+        response = self.client.post("/neoreptile/state/sim", json={
+            "version": self.get()["version"], "changes": changes,
+        })
+        self.assertEqual(response.status_code, 200)
+        fields = self.row(1)["fields"]
+        self.assertEqual((fields["percent31"], fields["percent"]), (100, 45))
+        self.edit("percent31", "", 1)
+        for value in ("101", "-1", "2.5"):
+            self.edit("percent31", value, 1, status=400)
+        self.edit("percent31", "10", 2, status=400)  # Load
+        self.edit("percent31", "10", 3, status=400)  # AB only
+        self.edit("walk", "22:30", 1)
+        self.edit("percent31", "10", 1, status=400)
+        fields = self.row(1)["fields"]
+        self.assertEqual((fields["percent31"], fields["percent"]), ("", 45))
+
     def test_belly_pairs_and_equipment(self):
         for mid in [1, 2, 3, 4, 5, 6, 7, 8]:
             section = "belly_34" if mid < 3 else "ab"

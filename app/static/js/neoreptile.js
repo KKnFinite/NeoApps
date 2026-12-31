@@ -479,9 +479,10 @@ function crewBuilder(){
     draw();body.replaceChildren(el("div","rp-deck",left,detail));
 }
 // Each direction projects the same controls into the row or its expanded details.
+// Keep the original percent key for existing Belly 34/AB entries.
 const bellies=[
-    ["Belly 31","v31 Vol 36","belly_31 Crew 50"],
-    ["Belly 34/AB","v34 Vol 36","aft Crew 50"]
+    ["Belly 31","v31 Vol 36","percent31 % 34","belly_31 Crew 50"],
+    ["Belly 34/AB","v34 Vol 36","percent % 34","aft Crew 50"]
 ];
 const unload=[
     ["Arrival","flight Flight 84","tail Tail 64","station Orig 43","pos Pos 39"],
@@ -489,17 +490,19 @@ const unload=[
     ["Topside","voids Voids 40","empties MTs 34"],
     ["P sections","front FV 31","rear RV 31","pmt MTs 40"],
     ["APU","apu INOP 36"],["Crew","topside TOP 49","front_p FP 48","rear_p RP 48","walk Walk 51"],
-    bellies[0],[...bellies[1],"percent % 34"],
+    ...bellies,
     ["Tail","next Dest 44"],["GSE","gpu GPU 35","hc H/C 34"],["Omni","omni Unit 40"]
 ];
 const load=[
     ["Departure","flight Flight 84","tail Tail 64","station Dest 44","pos Pos 40","eta ETD 48",
         "win Win 36","adjusted Adj 48","status Status 99","apu APU 35"],
     ["Topside","topside Sup 51","report Report 55","target Target 51","wind Wind 48","rlc R-LC 53"],
-    ["P sections","front_p FP 56","rear_p RP 56"],["Xtra","other CR 46"],...bellies,
+    ["P sections","front_p FP 56","rear_p RP 56"],["Xtra","other CR 46"],
+    ...bellies.map(([group,vol,,crew])=>[group,vol,crew]),
     ["Load planning","planner Planner 117","channel CH 37"]
 ];
 const titles={block_in:"Block-In",report:"Report",rlc:"Actual R-LC",target:"R-LC target",wind:"Adjusted target",
+    percent31:"Belly 31 percent",percent:"Belly 34/AB percent",
     apu:"APU INOP",v31:"31 volume",v34:"34/AB volume",front_p:"Front P",rear_p:"Rear P",
     other:"Extra crew",belly_31:"31 crew",aft:"34/AB crew",pmt:"P section empties",topside:"Topside"};
 function assign(r,k,title){
@@ -574,10 +577,12 @@ function cell(r,key,title){
     }
     let e;
     if(["front","rear","pmt"].includes(k)&&!r.sections.includes("front_p"))return el("span");
+    if(k==="percent31"&&!r.sections.includes("belly_31"))return el("span");
+    const percent=k==="percent31"||k==="percent";
     if(frozen){
         if(["apu","gpu","hc"].includes(k))return retained(r.equipment[k]?"✓":"");
         if(["v31","v34"].includes(k)&&!r.sections.some(x=>volume(x)===k))return retained("");
-        if(["block_in","rlc","walk","report","v31","v34","voids","empties","front","rear","pmt","omni","percent"].includes(k))
+        if(percent||["block_in","rlc","walk","report","v31","v34","voids","empties","front","rear","pmt","omni"].includes(k))
             return retained(r[k]??r.fields[k]);
     }
     if(["apu","gpu","hc"].includes(k)){
@@ -615,10 +620,10 @@ function cell(r,key,title){
             }
             return display;
         }
-    }else if(["voids","empties","front","rear","pmt","percent"].includes(k)){
+    }else if(percent||["voids","empties","front","rear","pmt"].includes(k)){
         e=draftInput(labelText,r.fields[k],target,k==="pmt"?"text":"number");
         if(k==="pmt")e.maxLength=8;
-        if(k==="percent")e.maxLength=3;
+        if(percent)e.maxLength=3;
     }else{
         let v=r[k]??"";
         if(k==="win")v=v?(v>0?"+":"")+v:"";
