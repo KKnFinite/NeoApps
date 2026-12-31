@@ -69,7 +69,7 @@ class SubZeroRoleBrowserTest(unittest.TestCase):
 
             fixture.ready(page, UCC)
             empty = page.locator('[data-ucc-editor="Echo-4"] [data-ucc-crew-form="truck"] select')
-            pencil = page.locator('[data-ucc-editor="Alpha-1"] [data-ucc-crew-edit="driver"]')
+            pencil = page.locator('[data-ucc-editor="Alpha-1"] [data-plan-move]')
             if editable:
                 expect(empty).to_be_visible()
                 expect(pencil).to_be_visible()

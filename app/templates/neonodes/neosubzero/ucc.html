@@ -103,6 +103,34 @@
         <a class="ucc-current-link" href="{{ url_for('neosubzero.ucc') }}" target="_blank" rel="noopener" data-ucc-current-link hidden>OPEN CURRENT UCC IN NEW TAB · PRESERVE THIS DRAFT</a>
     </div>
     {% if not live_fragment %}<div class="ucc-mobile-projection" data-ucc-mobile-projection></div>{% endif %}
+    {% if not live_fragment %}
+<svg class="ucc-symbols" aria-hidden="true" width="0" height="0">
+    <symbol id="ucc-driver" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 11Q12 6 21 11M3 11Q10 12 10 21M21 11Q14 12 14 21"/><circle cx="12" cy="12" r="1"/></symbol>
+    <symbol id="ucc-flyer" viewBox="0 0 24 24"><path d="M3 21v-3q0-4 6-4t6 4v3M3 8h12M4 8a5 5 0 0 1 10 0M5.5 8a3.5 3.5 0 0 0 7 0M9 2v3M18 7l3-3M19 11h3M18 15l3 2"/></symbol>
+    <symbol id="ucc-truck" viewBox="0 0 24 24"><path d="M2 17V6h12v11H8m-6 0h2m10-8h4l4 5v3h-2m-6 0h2M15 14h7"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+    <symbol id="ucc-marshal" viewBox="0 0 24 24"><circle cx="12" cy="9" r="2.5"/><path d="M9 21v-7L4 9M15 21v-7l5-5M5 6 2 2M19 6l3-4M9 14h6"/></symbol>
+    <symbol id="ucc-swap" viewBox="0 0 24 24"><path d="M3 7h17l-4-4M21 17H4l4 4"/></symbol>
+    <symbol id="ucc-reset" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></symbol>
+    <symbol id="ucc-plane" viewBox="0 0 24 24"><path d="m2 13 8-5V4q2-5 4 0v4l8 5v2l-8-2v5l3 2v2l-5-1-5 1v-2l3-2v-5l-8 2Z"/></symbol>
+<symbol id="ucc-airframe" viewBox="-150 0 300 68" fill="none"><g stroke="#2f536a" stroke-width="1" stroke-dasharray="3 4"><path d="M-143 34h102m82 0h102"/><circle cx="0" cy="34" r="30"/></g><g stroke="#45768e" stroke-width="1.2"><path d="M-103 23h43l10 6h12M103 23H60l-10 6H38M-103 45h43l10-6h12M103 45H60l-10-6H38"/></g><g fill="#719db6"><circle cx="-103" cy="23" r="2"/><circle cx="103" cy="23" r="2"/><circle cx="-103" cy="45" r="2"/><circle cx="103" cy="45" r="2"/></g><g stroke="#93cce5" stroke-linejoin="round" stroke-width=".9" fill="#284a61"><rect x="-15" y="22" width="4" height="10" rx="1.5"/><rect x="11" y="22" width="4" height="10" rx="1.5"/><path d="M0 3Q3 4 3 12L3 22 30 39V42L3 34 2 52 10 59V61L1 59 0 64 -1 59 -10 61V59L-2 52 -3 34 -30 42V39L-3 22 -3 12Q-3 4 0 3Z"/><path d="M-2 10q2-2 4 0M-2 23v10m4-10v10M0 51v10" stroke="#b7deed"/></g></symbol>
+</svg>
+<div class="ucc-plan-tools" data-plan>
+    <strong data-plan-count></strong>
+    {% for role in ('driver', 'flyer', 'truck') %}<span><svg aria-hidden="true"><use href="#ucc-{{ role }}"/></svg>{{ role|capitalize }}</span>{% endfor %}
+    <span class="ucc-here">● Here</span><span>○ Unmarked</span><span class="ucc-open">◇ Open</span>
+    <input type="search" placeholder="Find name or truck" aria-label="Find name or truck" data-plan-search>
+    <output data-plan-matches></output>
+    <button type="button" data-plan-air aria-expanded="false"><svg aria-hidden="true"><use href="#ucc-plane"/></svg>Aircraft</button>
+    {% if can_edit %}<button type="button" data-plan-undo disabled><svg aria-hidden="true"><use href="#ucc-reset"/></svg>Undo</button>{% endif %}
+</div>
+{% if can_edit %}
+<dialog class="ucc-picker" aria-labelledby="ucc-picker-title">
+    <header><strong id="ucc-picker-title"></strong><button type="button" aria-label="Close choices">×</button></header>
+    <input type="search" aria-label="Search choices" autocomplete="off">
+    <div class="ucc-options"></div>
+</dialog>
+{% endif %}
+    {% endif %}
     {% include "neonodes/neosubzero/_ucc_board.html" %}
     {% if grid_fragment %}<template data-ucc-grid-csrf="{{ csrf_token() }}" data-ucc-unit-version="{{ staffing_version }}"></template>{% endif %}
     {% if can_edit and not live_fragment %}
@@ -122,7 +150,7 @@
 {% include "neonodes/_tv_switch_assets.html" %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/observed_weather.css', v='weather-117') }}">
 <script defer src="{{ url_for('static', filename='js/observed_weather.js', v='weather-153', visibility='293') }}"></script>
-<script src="{{ url_for('static', filename='js/neosubzero_ucc.js', v=STATIC_ASSET_VERSION, ucc='ducc-weather-2', visibility='293') }}" defer></script>
+<script src="{{ url_for('static', filename='js/neosubzero_ucc.js', v=STATIC_ASSET_VERSION, ucc='ducc-plan-407', visibility='293') }}" defer></script>
 <script src="{{ url_for('static', filename='js/neosubzero_board_view.js', v='tv-325', visibility='293') }}" defer></script>
 {% endif %}
 {% endblock %}

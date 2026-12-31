@@ -1,5 +1,6 @@
 """Cross-session DUCC TV refresh through the real staffing and settings routes."""
 import json
+from datetime import timedelta
 import unittest
 from urllib.parse import parse_qs, urlsplit
 
@@ -61,12 +62,14 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
                 """)
                 page.set_extra_http_headers({"X-Test-DUCC-Display": "primary"})
             case.login(page)
-            page.clock.install(time=case.sort_now)
+            page.clock.install(time=case.sort_now - timedelta(minutes=1))
+            page.clock.pause_at(case.sort_now)
             page.add_init_script("localStorage.setItem('neoapps.neosubzero.ucc.tv-mode','1')")
             requests = []
             page.on("requestfinished", lambda r: requests.append(r) if is_revision(r) or is_fragment(r) else None)
             with page.expect_response(lambda r: is_revision(r.request)) as first:
                 case.ready(page, "/neosubzero/ucc")
+            page.clock.run_for(350)  # allow the TV projection's animation frame
             expect(page.locator(".ucc-tv-wallboard")).to_be_visible()
             self.assertIn("view=tv", first.value.url)
             return page, requests, first.value.json()["refresh"]["live_screen_refresh_interval_ms"]
@@ -96,6 +99,7 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
                 page.clock.fast_forward(milliseconds)
             payload = refreshed.value.json()
             page.wait_for_timeout(250)
+            page.clock.run_for(150)
             return payload
 
         self.assertEqual(tick(tv, 30000)["refresh"]["live_screen_refresh_interval_ms"], 5000)
@@ -134,8 +138,8 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
             if value:
                 if team.locator(".ucc-team-controls:popover-open").is_visible():
                     team.locator("[data-ucc-crew-close]").click()
-                expect(pencil).to_be_visible()
-                expect(select).to_be_hidden()
+                expect(pencil).to_be_hidden()
+                expect(select).to_be_visible()
                 if role == "truck":
                     position = team.get_attribute("data-ucc-editor").rsplit("-", 1)[1]
                     truck = team.locator('[data-ucc-crew-line="truck"]')
@@ -210,9 +214,9 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
         assign("truck", "12")
         work.keyboard.press("Escape")
         case.ready(work, "/neosubzero/ucc")
-        slot.locator('[data-ucc-crew-edit="driver"]').click()
+        slot.locator('[data-plan-move]').click()
         unit = slot.locator("[data-ucc-unit-form]")
-        slot.locator('[data-ucc-editor="unit-Alpha-2"] > summary').click()
+        expect(unit).to_be_visible()
         unit.locator('[name="destination_ramp"]').select_option("Bravo")
         unit.locator('[name="destination_position"]').select_option("2")
         unit.locator('button[type="submit"]').click()
@@ -226,9 +230,9 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
         # Reassign an occupied team via the audited whole-crew swap.
         case.ready(work, "/neosubzero/ucc")
         bravo_slot = work.locator('[data-ucc-editor="Bravo-2"]')
-        bravo_slot.locator('[data-ucc-crew-edit="driver"]').click()
-        bravo_slot.locator('[data-ucc-editor="unit-Bravo-2"] > summary').click()
+        bravo_slot.locator('[data-plan-move]').click()
         unit = bravo_slot.locator("[data-ucc-unit-form]")
+        expect(unit).to_be_visible()
         unit.locator('[name="destination_ramp"]').select_option("Alpha")
         unit.locator('[name="destination_position"]').select_option("1")
         unit.locator('[name="resolution"]').select_option("swap")
@@ -254,7 +258,7 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
         case.ready(work, "/neosubzero/ucc")
         early = work.locator('[data-ucc-early-out] .position-1')
         assign("driver", case.people[0], early)
-        early.locator('[data-ucc-crew-edit="driver"]').click()
+        early.locator('[data-plan-move]').click()
         tick(tv, 5000)
         expect(board.locator(".ucc-tv-early")).to_contain_text("C. Longname-Deicer-0")
 
@@ -272,7 +276,9 @@ class DuccTvRefreshBrowserTest(unittest.TestCase):
         # Failed changed-fragment downloads must show degraded status and retry.
         failures.add("fragment")
         assign_truck = early.locator('[data-ucc-crew-form="truck"] select')
-        assign_truck.select_option("UCC-831")
+        with work.expect_response(lambda r: r.request.method == "POST") as saved:
+            assign_truck.select_option("UCC-831")
+        self.assertEqual(saved.value.status, 200)
         expect(early.locator("[data-ucc-management-save]")).to_be_hidden()
         for _ in range(3):
             with tv.expect_response(lambda r: is_fragment(r.request) and r.status == 503):

@@ -909,3 +909,175 @@ body.neosubzero-ucc-tv-mode .ucc-tv-observation .neosubzero-weather-current {dis
     outline:2px solid #fff;
     outline-offset:1px;
 }
+
+/* Desktop crew planner. The TV projection and mobile lenses use the original source. */
+.neosubzero-ucc [data-plan], .ucc-symbols { display:none; }
+@media (min-width:901px) {
+    .blueprint-neosubzero:not(.neosubzero-ucc-tv-mode,.operational-board-view) .neosubzero-ucc[data-ucc-inline-ready] {
+        --pad:clamp(4px,.5vw,10px);
+        --sky:#79d7ff;
+        --gold:#ffd284;
+        --field:clamp(26px,3.7vh,39px);
+        --edge:#294353;
+        --label:clamp(11px,.85vw,16px);
+        --value:clamp(12px,.95vw,18px);
+        gap:2px var(--pad);
+        & .ucc-ramp { margin-top:4px; }
+        & .ucc-board-heading { display:none; }
+        & .ucc-plan-tools {
+            display:flex; flex-wrap:wrap; align-items:center; gap:4px .85vw; min-width:0;
+            margin-top:3px; grid-area:7 / 1 / 8 / -1; font-size:var(--label); color:#a4bbce;
+        }
+        & .ucc-plan-tools :is(button,span), & .ucc-count {
+            display:inline-flex; align-items:center; gap:4px;
+        }
+        & .ucc-plan-tools :is(input,button), & .ucc-picker :is(button,input) {
+            background:#0e2030; border:1px solid #355062; border-radius:5px; padding:4px 8px;
+            min-height:30px; color:#edf7ff; font:inherit;
+        }
+        & .ucc-plan-tools input { margin-left:auto; width:clamp(130px,14vw,240px); }
+        & .ucc-plan-tools strong { color:#edf7ff; }
+        & .ucc-plan-tools .ucc-here { color:var(--ucc-here); }
+        & .ucc-plan-tools .ucc-open { color:var(--gold); }
+        & .ucc-plan-tools button:disabled { opacity:.46; }
+        & .ucc-plan-tools button[aria-expanded=true] { border-color:var(--sky); }
+        & :is(.ucc-plan-tools,.ucc-position,.ucc-pill) svg {
+            display:block; flex:none; width:1.08em; height:1.08em; fill:none; stroke:currentColor;
+            stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; color:#9abed4; pointer-events:none;
+        }
+        & .ucc-ramp {
+            background:#0c1a27; border:1px solid #2e485c; padding:0 var(--pad) var(--pad); border-radius:9px;
+            align-self:stretch; overflow-wrap:anywhere;
+        }
+        & .ucc-ramp > header {
+            display:flex; align-items:center; justify-content:space-between; margin:0 calc(-1 * var(--pad)) var(--pad);
+            padding:0 var(--pad); min-height:clamp(31px,4.3vh,47px); background:linear-gradient(100deg,#143144,#0d2333);
+            border-radius:8px 8px 0 0;
+        }
+        & .ucc-ramp > header h2 {
+            display:flex; align-items:center; gap:6px; margin:0; color:#e1f4ff; letter-spacing:.06em;
+            font:600 clamp(13px,1.07vw,21px)/1.15 NeoFontPlain,sans-serif;
+        }
+        & .ucc-ramp h2::before { content:""; width:3px; height:1em; border-radius:2px; background:var(--sky); }
+        & .ucc-count { color:var(--sky); font-size:var(--label); gap:2px; white-space:pre; }
+        & .ucc-count i { background:#375466; width:5px; height:9px; border-radius:1px; }
+        & .ucc-count i[data-filled="3"] { background:var(--sky); }
+        & .ucc-count i:is([data-filled="1"],[data-filled="2"]) { background:var(--gold); }
+        & .ucc-ramp > header .ucc-desktop-label { display:none; }
+        & .ucc-ramp .ucc-treatment-layout { display:flex; flex-direction:column; gap:5px; }
+        & .ucc-ramp .ucc-treatment-layout .ucc-staffing-grid, & .ucc-early-out .ucc-staffing-grid {
+            display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:auto;
+            column-gap:var(--pad); row-gap:0; min-height:0; width:100%; order:-1;
+        }
+        & .ucc-ramp .ucc-staffing-grid > .ucc-team {
+            display:flex; flex-direction:column; min-width:0; grid-area:auto; padding:0;
+            border:0; gap:0; align-self:stretch; background:none;
+        }
+        & .ucc-team.position-1 { order:1; }
+        & .ucc-team.position-4 { order:2; }
+        & .ucc-team.position-2 { order:4; }
+        & .ucc-team.position-3 { order:5; }
+        & .ucc-ramp .ucc-staffing-grid > .ucc-marshaller {
+            grid-column:1/-1; order:0; margin:0 0 2px;
+        }
+        & .ucc-staffing-grid > .ucc-team.ucc-marshaller {
+            display:grid; grid-template: auto / minmax(0,1fr) auto; align-items:center;
+        }
+        & .ucc-marshaller .ucc-team-controls:not(:popover-open) > form[data-ucc-crew-form] { grid-area:1 / 1; }
+        & .ucc-marshaller .ucc-marshal-move {
+            display:grid; place-items:center; grid-area:1 / 2; background:none; border:0; padding:3px;
+            color:var(--sky); min-height:var(--field);
+        }
+        & .ucc-marshal-move svg { width:15px; height:15px; stroke:currentColor; fill:none; }
+        & .ucc-plan-plane {
+            display:block; order:3; grid-column:1/-1; width:100%; height:clamp(37px,6vh,65px);
+            background:radial-gradient(ellipse,#1d425680,transparent 70%);
+        }
+        & .ucc-position {
+            display:flex; gap:2px; align-items:center; justify-content:space-between; color:var(--sky);
+            font-size:var(--label); min-height:clamp(24px,3.4vh,36px);
+        }
+        & .ucc-position button { padding:2px; color:inherit; border:none; background:transparent; min-height:22px; }
+        & .ucc-position button svg { width:15px; height:15px; }
+        & .ucc-team .ucc-crew-compact, & .ucc-team-controls:not(:popover-open) :is(.ucc-crew-position,.ucc-crew-field-label) { display:none; }
+        & .ucc-team .ucc-team-controls:not(:popover-open) > form[data-ucc-auto-save] {
+            display:block; width:100%; order:2; min-width:0;
+        }
+        & .ucc-team .ucc-team-controls:not(:popover-open) > form[data-ucc-crew-form=driver] { order:1; }
+        & .ucc-team .ucc-team-controls:not(:popover-open) > form[data-ucc-crew-form=truck] { order:3; }
+        & .ucc-team-controls:not(:popover-open) .ucc-truck-entry { display:block; }
+        & .ucc-team-controls:not(:popover-open) .ucc-pill, & [data-left-id] {
+            display:flex; align-items:center; gap:4px; margin:0; padding:3px 12px 3px 5px;
+            border:1px solid #2d495c; border-radius:0; min-height:var(--field); box-sizing:border-box;
+            background:#112637; color:#91adbf; line-height:1.2; font-size:var(--value); min-width:0;
+        }
+        & .ucc-team-controls:not(:popover-open) [data-ucc-assigned] .ucc-pill { color:#dcecf5; font-weight:600; }
+        & .ucc-team-controls:not(:popover-open) .ucc-pill::after { right:2px; top:50%; transform:translateY(-50%); font-size:11px; }
+        & .ucc-team-controls:not(:popover-open) .ucc-pill [data-ucc-selected-text] {
+            min-width:0; overflow-wrap:anywhere; white-space:normal; text-overflow:clip; line-height:1.2;
+        }
+        & .ucc-team-controls:not(:popover-open) [data-ucc-crew-form=driver] .ucc-pill { border-radius:5px 5px 0 0; border-bottom:0; }
+        & .ucc-team-controls:not(:popover-open) [data-ucc-crew-form=truck] .ucc-pill { border-radius:0 0 5px 5px; border-top:0; background:#0d1f2d; }
+        & .ucc-team-controls:not(:popover-open) [data-ucc-crew-form=marshaller] .ucc-pill {
+            min-height:calc(var(--field) + 3px); border-radius:5px;
+        }
+        & .ucc-marshaller .ucc-team-controls:not(:popover-open) [data-ucc-assigned] .ucc-crew-field-label {
+            display:inline; font-size:var(--label); margin-right:auto; color:#afc9da; font-weight:400;
+        }
+        & .ucc-team:is([data-filled="1"],[data-filled="2"]) {
+            & .ucc-position { color:var(--gold); }
+            & .ucc-team-controls:not(:popover-open) form:not([data-ucc-assigned]) .ucc-pill {
+                background:#362a1b; border-color:#976a29; color:var(--gold);
+            }
+        }
+        & .ucc-team-controls:popover-open svg[data-plan] { display:none; }
+        & :is(.ucc-hit,.ucc-hit .ucc-pill,.ucc-pill:focus-within,.ucc-pill:hover,[data-left-id]:hover) {
+            outline:2px solid var(--sky); outline-offset:-2px; border-radius:4px;
+        }
+        & [data-ucc-ramp="Remote"] { grid-area:11 / 1 / 12 / 5; width:100%; }
+        & .ucc-early-out { grid-area:11 / 5 / 12 / 9; }
+        & .ucc-whos-left { grid-area:11 / 9 / 12 / 11; }
+        & :is([data-ucc-ramp="Remote"],.ucc-early-out).ucc-ramp {
+            & .ucc-staffing-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+            & .ucc-staffing-grid > .ucc-team:not(.ucc-marshaller) { order:1; }
+        }
+        @media (min-width:1200px) {
+            & :is([data-ucc-ramp="Remote"],.ucc-early-out).ucc-ramp {
+                display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:0 var(--pad); align-content:start;
+                & > header { grid-area:1 / 1 / 2 / -1; margin-bottom:0; }
+                & .ucc-treatment-layout, & .ucc-staffing-grid { display:contents; }
+                & .ucc-staffing-grid > .ucc-team.ucc-marshaller {
+                    grid-area:1 / 2 / 2 / -1; margin:3px 0 3px 15%; z-index:1;
+                }
+                & .ucc-staffing-grid > .ucc-team:not(.ucc-marshaller) { grid-row:2; }
+                & :is(.ucc-ramp-diagram,.ucc-queue-exception) { grid-column:1/-1; order:2; }
+            }
+        }
+        & .ucc-whos-left ul { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; max-height:20vh; overflow:auto; }
+        & .ucc-whos-left li { display:block; min-width:0; }
+        & .ucc-whos-left li:is([data-left-name]) > :not([data-plan]) { display:none; }
+        & .ucc-whos-left header span { display:inline; }
+        & [data-left-id] { width:100%; font-size:var(--label); border-radius:5px; padding:4px; overflow-wrap:anywhere; white-space:normal; }
+        & :is([data-left-id],.ucc-options button)[data-ucc-attendance=here] { color:var(--ucc-here); }
+        & .ucc-picker {
+            border:1px solid #3d657c; border-radius:10px; background:#0c1a27; color:#eef8ff;
+            width:min(315px,90vw); padding:10px; max-height:80dvh; margin:0; position:fixed;
+            box-shadow:0 10px 26px #0007; font-size:var(--value);
+        }
+        & .ucc-picker::backdrop { background:transparent; }
+        & .ucc-picker header { display:flex; align-items:center; justify-content:space-between; }
+        & .ucc-picker input { width:100%; margin:8px 0; }
+        & .ucc-options { display:grid; gap:4px; overflow:auto; max-height:55dvh; }
+        & .ucc-options button { text-align:left; white-space:normal; overflow-wrap:anywhere; }
+        & .ucc-options button:disabled { opacity:.58; }
+        & .ucc-options button:is(:focus,:hover) { background:#21465e; border-color:var(--sky); }
+        & .ucc-ramp .ucc-treatment-layout .ucc-ramp-diagram { display:block; width:100%; }
+        & .ucc-ramp .ucc-treatment-layout .ucc-deice-pad { min-height:64px; }
+        & .ucc-team:has(.ucc-team-controls:popover-open) .ucc-crew-compact { display:grid; }
+        & .ucc-team:has(.ucc-team-controls:popover-open) .ucc-crew-line { display:flex; min-height:var(--field); }
+        & .ucc-team:has(.ucc-team-controls:popover-open) .ucc-crew-line button { visibility:hidden; }
+        & .ucc-team-controls:not(:popover-open) .ucc-pill [data-ucc-attendance] { color:var(--ucc-attendance-color); }
+        & .ucc-team-controls:not(:popover-open) .ucc-pill .ucc-truck-unavailable { color:var(--ucc-absent); }
+        &:not(.ucc-show-aircraft) :is(.ucc-ramp-diagram,.ucc-queue-exception,.ucc-location-exceptions,.ucc-aircraft-panel) { display:none !important; }
+    }
+}

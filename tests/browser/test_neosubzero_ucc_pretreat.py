@@ -46,6 +46,8 @@ class DuccPretreatBrowserTest(unittest.TestCase):
                 case.ready(page, "/neosubzero/ucc?view=ramp&ramp=Alpha" if page == mobile else "/neosubzero/ucc")
             page.on("request", lambda request: navigations.append(request.url) if request.is_navigation_request() else None)
 
+        work.locator("[data-plan-air]").click()
+
         def card(page, ramp):
             key = mission_ids[ramp]
             if page == work:
@@ -72,7 +74,9 @@ class DuccPretreatBrowserTest(unittest.TestCase):
             if page == work:
                 expect(aircraft.locator(".ucc-plane-icon")).to_have_css("color", color)
             else:
-                expect(aircraft.locator(".ucc-tv-plane-icon")).to_have_css("background-color", color)
+                # The existing masked TV/mobile aircraft paints the card via its pseudo-element.
+                self.assertEqual(aircraft.locator(".ucc-tv-plane-icon").evaluate(
+                    "icon => getComputedStyle(icon, '::before').backgroundColor"), color)
             if label:
                 expect(aircraft.locator(".ucc-plane-pretreat")).to_have_text(label)
 
@@ -113,7 +117,7 @@ class DuccPretreatBrowserTest(unittest.TestCase):
             tv.locator(".ucc-tv-theme").click()
             expect(tv.locator(".ucc-tv-wallboard")).to_have_attribute("data-ucc-tv-theme", "light")
             expect_state(tv, "Alpha", "pretreated", blue, "PRETREATED")
-            expect(card(tv, "Alpha").locator(".ucc-plane-pretreat")).to_have_css("color", "rgb(35, 79, 140)")
+            expect(card(tv, "Alpha").locator(".ucc-plane-pretreat")).to_have_css("color", "rgb(255, 255, 255)")
             tv.screenshot(path=str(evidence / f"{engine}-tv-light-{width}.png"))
             tv.locator(".ucc-tv-theme").click()
         for width in (375, 390, 430):

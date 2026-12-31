@@ -109,6 +109,21 @@ class NeoSubZeroStaffingTest(unittest.TestCase):
         db.drop_all()
         self.context.pop()
 
+    def test_eligibility_filters_compose_before_pagination(self):
+        from app.services.neosubzero_staffing import qualification_page
+        for person in (self.permanent, self.callout):
+            set_staffing_person_qualification(person, DEICE_QUALIFICATION_KEY, True)
+        db.session.commit()
+        first = qualification_page(trained="yes", limit=1)
+        self.assertEqual((first["total"], len(first["rows"])), (2, 1))
+        for search in ("P200", "Qualified Callout"):
+            result = qualification_page(search, trained="yes", area=self.unload.id)
+            self.assertEqual([row["person"] for row in result["rows"]], [self.callout])
+            self.assertEqual(qualification_page(search, area=self.deice.id)["total"], 0)
+        untrained = qualification_page(trained="no", area=self.unload.id)
+        self.assertEqual([row["person"] for row in untrained["rows"]], [self.other])
+        self.assertEqual(qualification_page()["total"], 3)
+
     def test_shared_deice_qualification_is_reversible_and_searchable(self):
         row = set_staffing_person_qualification(
             self.callout,

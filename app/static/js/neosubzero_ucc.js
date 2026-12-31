@@ -224,6 +224,7 @@
     function closeCrew({restoreFocus = true, force = false} = {}) {
         if (!crewEditor || (crewSaving && !force)) return;
         const trigger = crewTrigger;
+        crewEditor.closest(".ucc-team").style.removeProperty("min-height");
         crewEditor.hidePopover();
         crewEditor.removeAttribute("popover");
         crewEditor.removeAttribute("role");
@@ -236,7 +237,8 @@
         if (!normalDesktop() || !team) return;
         const editor = team.querySelector(".ucc-team-controls");
         const triggers = [...team.querySelectorAll("[data-ucc-crew-line][data-ucc-assigned] [data-ucc-crew-edit], [data-ucc-crew-edit=marshaller]")];
-        const trigger = triggers.find(button => button.dataset.uccCrewEdit === role) || triggers[0];
+        const trigger = role === "unit" ? team.querySelector("[data-plan-move]") :
+            triggers.find(button => button.dataset.uccCrewEdit === role) || triggers[0];
         if (!editor || !trigger || crewEditor === editor) return;
         closeCrew({restoreFocus: false, force: true});
         crewEditor = editor;
@@ -251,13 +253,14 @@
         const {scrollX, scrollY} = window;
         const scrollingBoard = boardScroll();
         const boardTop = scrollingBoard?.scrollTop;
+        if (planMode()) team.style.minHeight = getComputedStyle(team).height;
         editor.showPopover();
         if (scrollingBoard) scrollingBoard.scrollTop = boardTop;
         if (window.scrollX !== scrollX || window.scrollY !== scrollY) {
             window.scrollTo({left: scrollX, top: scrollY, behavior: "instant"});
         }
         positionCrew();
-        const selectedRole = crewTrigger.dataset.uccCrewEdit;
+        const selectedRole = crewTrigger.dataset.uccCrewEdit || (team.classList.contains("ucc-marshaller") ? "marshaller" : "unit");
         (editor.querySelector(crewFocusId ? `#${CSS.escape(crewFocusId)}` : `[data-ucc-crew-form="${selectedRole}"] select:enabled`)
             || editor.querySelector("[data-ucc-crew-close]")).focus({preventScroll: true});
     }
@@ -402,6 +405,165 @@
         });
     }
 
+    // The planner drives the original versioned forms. No separate assignment state.
+    const picker = root.querySelector(".ucc-picker");
+    const findCrew = root.querySelector("[data-plan-search]");
+    const undoButton = root.querySelector("[data-plan-undo]");
+    const aircraftButton = root.querySelector("[data-plan-air]");
+    let undo = null;
+    const clean = value => value.toLowerCase().replace(/[.\s-]+/g, "");
+    const planMode = () => normalDesktop() && Boolean(findCrew) && !boardScroll();
+    const busy = () => crewSaving || root.dataset.saving === "true";
+    const selected = form => form.querySelector("select").selectedOptions[0];
+    const slotName = form => form.querySelector("select").getAttribute("aria-label");
+
+    function highlightCrew() {
+        if (!findCrew) return;
+        const q = clean(findCrew.value);
+        let matches = 0;
+        const items = undoButton ? "[data-ucc-auto-save], [data-left-name]" : ".ucc-team-readonly > *, [data-left-name]";
+        for (const item of root.querySelectorAll(items)) {
+            const value = item.dataset.leftName || item.dataset.currentPersonName ||
+                (item.matches("form") ? selected(item)?.value && selected(item).text : item.textContent);
+            const hit = Boolean(q && value && clean(value).includes(q));
+            item.classList.toggle("ucc-hit", hit);
+            if (hit) matches++;
+        }
+        root.querySelector("[data-plan-matches]").textContent = q ? String(matches) : "";
+    }
+    function syncPlan() {
+        if (!findCrew) return;
+        let count = 0, total = 0;
+        for (const ramp of root.querySelectorAll('[data-ucc-ramp]:not([data-ucc-ramp="Remote"])')) {
+            const units = [...ramp.querySelectorAll(".ucc-team[data-filled]")];
+            const n = units.filter(team => team.dataset.filled === "3").length;
+            count += n;
+            total += units.length;
+            const meter = ramp.querySelector(".ucc-count");
+            meter.replaceChildren(...units.map(team => {
+                const bar = document.createElement("i");
+                bar.dataset.filled = team.dataset.filled;
+                return bar;
+            }), " " + n + " / " + units.length);
+        }
+        root.querySelector("[data-plan-count]").textContent = count + " / " + total + " positions filled · A–E";
+        if (undoButton) undoButton.disabled = !undo || !root.querySelector("[data-undo-form]") || root.dataset.dirty === "true";
+        highlightCrew();
+    }
+    findCrew?.addEventListener("input", highlightCrew);
+    aircraftButton?.addEventListener("click", () => {
+        const show = root.classList.toggle("ucc-show-aircraft");
+        aircraftButton.setAttribute("aria-expanded", String(show));
+        if (!show) showAircraft("");
+    });
+
+    function choose(anchor, title, placeholder, options) {
+        const input = picker.querySelector("input");
+        const list = picker.querySelector(".ucc-options");
+        picker.querySelector("strong").textContent = title;
+        input.placeholder = placeholder;
+        input.value = "";
+        const draw = () => {
+            const query = clean(input.value);
+            const rows = options.filter(o => clean(o.text).includes(query));
+            list.replaceChildren(...rows.map(o => {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.textContent = o.text;
+                button.disabled = !!o.disabled;
+                if (o.attendance) button.dataset.uccAttendance = o.attendance;
+                button.onclick = () => {
+                    picker.close();
+                    if (anchor.isConnected && !busy()) o.apply();
+                };
+                return button;
+            }));
+            if (!rows.length) list.textContent = "No matches";
+        };
+        input.oninput = draw;
+        draw();
+        const rect = anchor.getBoundingClientRect();
+        picker.showModal();
+        const below = innerHeight - rect.bottom - 8;
+        const above = rect.top - 8;
+        picker.style.maxHeight = Math.max(120, Math.max(above, below)) + "px";
+        picker.style.left = Math.max(4, Math.min(rect.left, document.documentElement.clientWidth - picker.offsetWidth - 4)) + "px";
+        picker.style.top = (below >= picker.offsetHeight || below >= above
+            ? rect.bottom + 4 : Math.max(4, rect.top - picker.offsetHeight - 4)) + "px";
+        input.focus({preventScroll:true});
+    }
+    if (picker) {
+        picker.querySelector("header button").onclick = () => picker.close();
+        picker.addEventListener("keydown", event => {
+            const options = [...picker.querySelectorAll(".ucc-options button:enabled")];
+            if (event.key === "Enter" && event.target.matches("input")) {
+                event.preventDefault();
+                options[0]?.click();
+            } else if (["ArrowDown", "ArrowUp"].includes(event.key)) {
+                event.preventDefault();
+                const i = options.indexOf(event.target) + (event.key === "ArrowDown" ? 1 : -1);
+                (options[i] || picker.querySelector("input")).focus();
+            }
+        });
+        const dismiss = () => { if (picker.open) picker.close(); };
+        picker.addEventListener("click", event => { if (event.target === picker) dismiss(); });
+        window.addEventListener("resize", dismiss);
+        tvDesktop.addEventListener("change", dismiss);
+        tvEnter?.addEventListener("click", dismiss);
+        document.addEventListener("neo:board-enter", dismiss);
+    }
+    function applyChoice(select, value) {
+        if (!select.isConnected || select.disabled || select.value === value) return;
+        select.value = value;
+        select.dispatchEvent(new Event("change", {bubbles: true}));
+    }
+    function openPicker(event) {
+        const select = event.target.closest("[data-ucc-auto-save] select");
+        if (!planMode() || !picker || !select || select.closest(":popover-open") || busy()) return;
+        event.preventDefault();
+        const truck = select.name === "truck_number";
+        const choices = [...select.options].filter(o => o.value && !o.disabled).map(o => {
+            const other = truck
+                ? [...root.querySelectorAll("[data-ucc-truck-form]")].find(f => f !== select.form && selected(f)?.value === o.value)
+                : sourceFormFor(o.value, select.form);
+            const person = root.querySelector('[data-left-id="' + CSS.escape(o.value) + '"]');
+            const name = truck ? o.text : other?.dataset.currentPersonName ||
+                person?.closest("li").dataset.leftName || (o.selected && select.form.dataset.currentPersonName) || o.text;
+            return {text:name + (other?.querySelector ? " · " + slotName(other) : o.selected ? " · Current" : ""),
+                disabled:o.selected || (truck && !!other), attendance:o.dataset.uccAttendance || person?.dataset.uccAttendance,
+                apply:() => applyChoice(select, o.value)};
+        });
+        choices.sort((a,b) => Number(a.disabled) - Number(b.disabled));
+        if (select.value) choices.push({text:"Clear assignment", apply:() => applyChoice(select, "")});
+        choose(select, slotName(select.form), truck ? "Search truck number" : "Search employee", choices);
+    }
+    root.addEventListener("mousedown", event => { if (event.button === 0) openPicker(event); });
+    root.addEventListener("keydown", event => {
+        if ([" ", "Enter", "ArrowDown", "ArrowUp"].includes(event.key)) openPicker(event);
+    });
+    root.addEventListener("click", event => {
+        const left = event.target.closest("button[data-left-id]");
+        if (!left || !planMode() || busy()) return;
+        const id = left.dataset.leftId;
+        const choices = forms.filter(f => f.dataset.assignmentScope === "regular" && !selected(f)?.value &&
+            !f.dataset.currentPersonId && [...f.querySelector("select").options].some(o => o.value === id && !o.disabled));
+        choose(left, left.closest("li").dataset.leftName, "Search open roles", choices.map(f => ({
+            text:slotName(f), apply:() => applyChoice(f.querySelector("select"), id)
+        })));
+    });
+    undoButton?.addEventListener("click", () => {
+        if (undo && !busy() && root.dataset.dirty !== "true") root.querySelector("[data-undo-form]")?.requestSubmit();
+    });
+    function rememberChange(form, body, payload) {
+        if (payload.undo) undo = {url:root.querySelector("[data-undo-form]").action, fields:{undo:payload.undo}};
+        else if (payload.inverse_version && !form.hasAttribute("data-undo-form")) {
+            const [ramp, position] = (body.get("source_slot") || (body.get("ramp")+"|"+body.get("position_number"))).split("|");
+            undo = {url:form.action, fields:{ramp:body.get("destination_ramp"), position_number:body.get("destination_position"),
+                destination_ramp:ramp, destination_position:position, resolution:"swap", expected_version:payload.inverse_version}};
+        } else undo = null;
+        if (undoButton) undoButton.disabled = !undo;
+    }
+
     const bindBoard = () => {
     forms = Array.from(root.querySelectorAll("[data-ucc-assignment-form]"));
     root.querySelectorAll("[data-ucc-live-board] form").forEach((form) => {
@@ -467,6 +629,7 @@
     });
     };
     bindBoard();
+    syncPlan();
 
     dialog?.querySelectorAll("[data-ucc-move-choice]").forEach((button) => {
         button.addEventListener("click", () => {
@@ -515,6 +678,13 @@
         plane.click();
     });
     root.addEventListener("click", (event) => {
+        const unit = event.target.closest("[data-plan-move]");
+        if (unit && !busy()) {
+            const team = unit.closest(".ucc-team");
+            team.querySelector("details").open = true;
+            openCrew(team, "unit");
+            return;
+        }
         const edit = event.target.closest("[data-ucc-crew-edit]");
         if (edit) {
             if (!crewSaving) openCrew(edit.closest(".ucc-team"), edit.dataset.uccCrewEdit);
@@ -564,7 +734,7 @@
     root.addEventListener("change", ({target}) => {
         if (target.form) feedbackByForm.get(target.form)?.clear(target);
     });
-    const editing = () => root.dataset.dirty === "true" || root.dataset.saving === "true" || Boolean(root.querySelector("input:focus, select:focus, textarea:focus")) || dialog?.open;
+    const editing = () => root.dataset.dirty === "true" || root.dataset.saving === "true" || Boolean(root.querySelector("input:focus:not([data-plan-search]), select:focus, textarea:focus")) || dialog?.open || picker?.open;
     let loading = null;
     let mutationEpoch = 0;
     let deferredRevision = null;
@@ -671,7 +841,7 @@
                 notify("The current sort changed. Your draft has not been applied; open current UCC before continuing.", true);
                 return false;
             }
-            if (operationId !== nextOperationId) lastStaffingFeedback = null;
+            if (operationId !== nextOperationId) { lastStaffingFeedback = null; undo = null; }
             const expanded = Array.from(root.querySelectorAll("[data-ucc-editor][open]")).map((el) => el.dataset.uccEditor);
             const scrollingBoard = boardScroll();
             const scroll = scrollingBoard?.scrollTop ?? window.scrollY;
@@ -681,13 +851,18 @@
                 next.querySelectorAll(".ucc-team[data-ucc-editor]").forEach(team => {
                     const current = crewTeam(team.dataset.uccEditor);
                     if (!current) return;
+                    if (team.dataset.filled && !picker?.open) {
+                        current.dataset.filled = team.dataset.filled;
+                        const label = current.querySelector(".ucc-position span");
+                        if (label) label.replaceWith(team.querySelector(".ucc-position span"));
+                    }
                     team.querySelectorAll("[data-ucc-crew-line]").forEach(line => {
                         const role = line.dataset.uccCrewLine;
                         const form = current.querySelector(`[data-ucc-crew-form="${role}"]`);
                         if (!form) return;
                         const nextForm = team.querySelector(`[data-ucc-crew-form="${role}"]`);
                         const currentLine = current.querySelector(`[data-ucc-crew-line="${role}"]`);
-                        if (form.dataset.dirty === "true" || form.contains(document.activeElement)) {
+                        if (form.dataset.dirty === "true" || form.contains(document.activeElement) || picker?.open || pendingForm === form) {
                             // Refresh the saved employee's color without replacing the operator's draft.
                             const personId = form.dataset.currentPersonId;
                             if (personId && personId === nextForm.dataset.currentPersonId) {
@@ -719,8 +894,8 @@
                     else if (diagram) diagram.replaceChildren();
                     ramp.querySelectorAll(".ucc-queue-exception").forEach((element) => element.remove());
                     newRamp?.querySelectorAll(".ucc-queue-exception").forEach((element) => ramp.append(element));
-                    const count = ramp.querySelector("header > span");
-                    if (count) count.textContent = newRamp?.querySelector("header > span")?.textContent || "No current aircraft";
+                    const count = ramp.querySelector("header > span.ucc-desktop-label");
+                    if (count) count.textContent = newRamp?.querySelector("header > span.ucc-desktop-label")?.textContent || "No current aircraft";
                 });
                 next.querySelectorAll("[data-ucc-ramp]").forEach((ramp) => {
                     if (!root.querySelector(`[data-ucc-ramp="${CSS.escape(ramp.dataset.uccRamp)}"]`)) root.querySelector(".ucc-ramp-board").append(ramp);
@@ -738,7 +913,7 @@
                 root.querySelector("[data-ucc-info]")?.replaceWith(next.querySelector("[data-ucc-info]"));
             } else {
                 const team = crewEditor?.closest(".ucc-team");
-                const crewRole = crewTrigger?.dataset.uccCrewEdit;
+                const crewRole = crewTrigger?.hasAttribute("data-plan-move") ? "unit" : crewTrigger?.dataset.uccCrewEdit;
                 const crewKey = operationId === nextOperationId ? team?.dataset.uccEditor : null;
                 const movesEnabled = Boolean(team?.querySelector('[data-ucc-enable-moves][aria-pressed="true"]'));
                 closeCrew({restoreFocus: false, force: true});
@@ -753,6 +928,7 @@
                 }
             }
             if (deferred) bindBoard();
+            syncPlan();
             paintStaffingFeedback();
             const newWeather = next.querySelector(".neosubzero-weather");
             if (weather && newWeather) {
@@ -787,7 +963,7 @@
         const form = event.target;
         if (event.defaultPrevented || !form.closest("[data-ucc-live-board]")) return;
         event.preventDefault();
-        if (root.dataset.saving === "true" || crewSaving) return;
+        if (busy() || ("undoForm" in form.dataset && !undo)) return;
         crewSaving = Boolean(crewEditor?.contains(form));
         crewFocusId = crewSaving ? document.activeElement?.id || form.querySelector("select")?.id || "" : "";
         mutationEpoch += 1;
@@ -798,6 +974,9 @@
         select?.removeAttribute("aria-invalid");
         select?.removeAttribute("title");
         const body = new FormData(form);
+        const restoring = "undoForm" in form.dataset;
+        if (planMode()) body.set("crew_planning", "1");
+        if (restoring) for (const [key, value] of Object.entries(undo.fields)) body.set(key, value);
         const controls = Array.from(root.querySelectorAll('[data-ucc-live-board] :is(select,[data-ucc-crew-edit],[data-ucc-crew-close]):enabled'));
         if (crewSaving) controls.push(...document.querySelectorAll('[data-ucc-tv-enter]:enabled,[data-operational-board-toggle]:enabled'));
         controls.forEach(control => { control.disabled = true; });
@@ -808,11 +987,12 @@
         const timeout = window.setTimeout(() => abort.abort(), 20000);
         let accepted = false;
         try {
-            const response = await fetch(form.action, {method: "POST", body, credentials: "same-origin", headers: {"X-UCC-Request": "1"}, signal: abort.signal});
+            const response = await fetch(restoring ? undo.url : form.action, {method: "POST", body, credentials: "same-origin", headers: {"X-UCC-Request": "1"}, signal: abort.signal});
             const payload = await response.json().catch(() => null);
             if (!payload) throw new Error("No save confirmation was received. Check current UCC and your sign-in before retrying; your draft is preserved.");
             if (!response.ok || payload.ok !== true) throw new Error(payload.error || "Change not accepted. Review current UCC before retrying.");
             accepted = true;
+            rememberChange(form, body, payload);
             form.dataset.dirty = "false";
             form.querySelectorAll("input, select").forEach((input) => {
                 if (input.tagName === "SELECT") Array.from(input.options).forEach((option) => { option.defaultSelected = option.selected; });
