@@ -10,6 +10,11 @@
     let pendingForm = null;
 
     const weather = root.querySelector(".neosubzero-weather");
+    // Live fragments replace the forecast, but keep the working board header.
+    const weatherToggle = weather?.querySelector("[data-ucc-weather-toggle]");
+    weatherToggle?.addEventListener("click", () => {
+        weatherToggle.setAttribute("aria-expanded", String(weatherToggle.getAttribute("aria-expanded") !== "true"));
+    });
 
     // Presentation only: the same server-rendered physical ramp is used at
     // every width. Nothing here predicts movement or changes operational data.

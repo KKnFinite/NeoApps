@@ -37,7 +37,12 @@
     <section id="ucc-weather-current" class="neosubzero-weather" aria-labelledby="subzero-weather-heading"
              data-frost-explanations="{{ 'on' if frost_risk_explanations_enabled else 'off' }}"
              data-frost-explanation-preference-url="{{ url_for('neosubzero.ucc_frost_explanation_preference') }}">
-        <header><h2 id="subzero-weather-heading">{{ title(gateway.code == 'RFD') }}</h2></header>
+        <header>
+            <button type="button" data-ucc-weather-toggle aria-expanded="true"
+                    aria-controls="ucc-weather-current ucc-weather-upcoming"
+                    aria-labelledby="subzero-weather-heading"></button>
+            <h2 id="subzero-weather-heading">{{ title(gateway.code == 'RFD') }}</h2>
+        </header>
         <div class="neosubzero-weather-current" {{ freshness(observed) }}>
             {{ primary(weather.timezone|default(config.DEFAULT_GATEWAY_TIMEZONE), observed.temperature) }}
             <dl class="wx-facts">
@@ -117,7 +122,7 @@
 {% include "neonodes/_tv_switch_assets.html" %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/observed_weather.css', v='weather-117') }}">
 <script defer src="{{ url_for('static', filename='js/observed_weather.js', v='weather-153', visibility='293') }}"></script>
-<script src="{{ url_for('static', filename='js/neosubzero_ucc.js', v=STATIC_ASSET_VERSION, ucc='ducc-229-230', visibility='293') }}" defer></script>
+<script src="{{ url_for('static', filename='js/neosubzero_ucc.js', v=STATIC_ASSET_VERSION, ucc='ducc-weather-2', visibility='293') }}" defer></script>
 <script src="{{ url_for('static', filename='js/neosubzero_board_view.js', v='tv-325', visibility='293') }}" defer></script>
 {% endif %}
 {% endblock %}

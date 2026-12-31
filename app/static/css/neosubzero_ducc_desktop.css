@@ -290,8 +290,26 @@ body.neosubzero-ucc-tv-mode .neosubzero-ucc .ucc-team-readonly { display:grid; }
         }
         & .neosubzero-weather {
             grid-column:1 / 8;
-            grid-template-columns:minmax(125px,1fr) minmax(0,3fr); grid-template-rows:auto 1fr;
+            grid-template-columns:minmax(16.5rem,1fr) minmax(0,3fr); grid-template-rows:auto 1fr;
             align-items:start; align-content:start; gap:6px 10px;
+        }
+        & .neosubzero-weather > header {
+            grid-column:1; display:flex; justify-content:flex-start; align-items:center; gap:6px;
+        }
+        & [data-ucc-weather-toggle] {
+            display:grid; place-items:center; flex:none; width:28px; height:28px; padding:0;
+            color:#b4e2f4; background:#132b3b; border:1px solid #38586c; border-radius:5px; cursor:pointer;
+        }
+        & [data-ucc-weather-toggle]::before {
+            content:""; width:7px; height:7px; border:solid currentColor; border-width:0 2px 2px 0;
+            transform:translateY(-2px) rotate(45deg);
+        }
+        & [data-ucc-weather-toggle][aria-expanded="false"]::before { transform:translateX(-2px) rotate(-45deg); }
+        & [data-ucc-weather-toggle]:hover { background:#20435b; }
+        &:has(> .neosubzero-weather > header > [data-ucc-weather-toggle][aria-expanded="false"]) {
+            align-content:start;
+            & .neosubzero-weather { grid-column:1 / -1; grid-template: auto / 1fr; padding-block:4px; }
+            & .neosubzero-weather > :not(header), & .neosubzero-ucc-upcoming { display:none; }
         }
         & .neosubzero-ucc-upcoming { grid-column:8 / -1; }
         & .neosubzero-weather-source { justify-items:start; margin-top:3px; }
@@ -310,6 +328,7 @@ body.neosubzero-ucc-tv-mode .neosubzero-ucc .ucc-team-readonly { display:grid; }
         & .neosubzero-weather-current-sort > article { padding:4px; border-top:1px solid #294352; }
         & .neosubzero-weather-current-sort time { color:#b4e2f4; font-size:.78rem; }
         & .neosubzero-weather-hour-priority { gap:3px 6px; }
+        & .neosubzero-weather-hour-priority > span { display:grid; min-width:0; gap:2px; }
         & .neosubzero-weather-hour-priority em { color:#b7cad7; font-size:.68rem; }
         & .neosubzero-weather-hour-secondary { color:#a7bdcd; font-size:.68rem; line-height:1.2; }
         & .neosubzero-weather-hour-secondary > span:nth-child(-n+4) { display:block; }
@@ -804,6 +823,7 @@ body.neosubzero-ucc-tv-mode .neosubzero-ucc .ucc-team-readonly { display:grid; }
     [data-ucc-tv-view="crew"] .ucc-tv-crew-column .ucc-tv-crew { font-size:1em; }
 }
 
+.neosubzero-ucc [data-ucc-weather-toggle] {display:none}
 .neosubzero-ucc .neosubzero-weather > header {display:block; grid-column:1/-1; text-align:center}
 .neosubzero-ucc .neosubzero-weather > header h2 {font-weight:400; letter-spacing:normal}
 .neosubzero-ucc .neosubzero-weather-current {display:block; min-width:0}
