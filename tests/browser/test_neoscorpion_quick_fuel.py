@@ -22,7 +22,7 @@ class QuickFuelBrowserTest(unittest.TestCase):
                     page.goto(_Fixture.origin + "/neoscorpion", wait_until="commit")
                     if width > 900:
                         expect(page).to_have_url(_Fixture.origin + "/neoscorpion/fuel-dispatch")
-                        expect(page.locator(".node-secondary-tools a[href='/neoscorpion/quick-fuel']")).to_have_count(1)
+                        expect(page.locator("a.motherbrain-desktop-side-link[href='/neoscorpion/quick-fuel']")).to_have_count(1)
                     else:
                         expect(page.locator('[data-node-dashboard-tile="quick-fuel"]')).to_be_visible()
                     response = page.goto(_Fixture.origin + "/neoscorpion/quick-fuel")
@@ -75,6 +75,10 @@ class QuickFuelBrowserTest(unittest.TestCase):
                     transfer.fill("500")
                     expect(error).to_have_count(0)
                     expect(page.locator('[data-quick-total="neo_fuel"]')).to_have_text("29.5")
+                    for code, value in (("left", "12.34"), ("right", "12.34"), ("ctr", "0")):
+                        page.locator(f'[name="actual_{code}"]').fill(value)
+                    expect(page.locator('[data-quick-total="actual"]')).to_have_text("24.68")
+                    expect(page.locator('[data-quick-total="neo_fuel"]')).to_have_text("24.1")
                     page.locator('[name="tail_number"]').fill("N123UP")
                     expect(page.locator("[data-quick-aircraft]")).to_contain_text("A300")
                     expect(page.locator("[data-quick-tank-code]")).to_have_count(6)

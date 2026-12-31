@@ -24,6 +24,7 @@ from app.models import (
     SortDateOperation as Operation, SortDateParkingAssignment as Parking,
     SortDateTailState as Tail, SortTimelineSortSetting as Setting,
 )
+from app.services import neoscorpion_handoff as handoff
 from app.services.departure_labels import effective_departure_utc
 from app.services.gateway_matrix import configured_sort_window_utc, gateway_timezone
 from app.services.neoermac_tail_presence import normalize_tail_number
@@ -136,7 +137,7 @@ def _receipts(op, aids):
     ).filter(Audit.sort_date_operation_id == op.id, Audit.fuel_assignment_id.in_(aids),
              db.or_(Audit.field_name == "confirmed_tail_number",
                     db.and_(Audit.action == "segment_transfer", Audit.field_name == "fuel_entry",
-                            Audit.new_value.contains("remaining_")))).order_by(Audit.created_at, Audit.id)):
+                            db.or_(Audit.new_value.contains("remaining_"), Audit.new_value.contains("apu_"))))).order_by(Audit.created_at, Audit.id)):
         if field == "confirmed_tail_number":
             links[aid, normalize_tail_number(value)] = at
             continue
@@ -145,19 +146,32 @@ def _receipts(op, aids):
         except (ValueError, TypeError):
             continue
         if isinstance(change, dict):
-            readings[wid].append((at, {k[10:]: v for k, v in change.items() if k.startswith("remaining_")}))
+            fields = {k[10:]: v for k, v in change.items() if k.startswith("remaining_")}
+            for field, key in (("apu_running", "_running"), ("apu_source_tank_code", "_source"),
+                               ("apu_override_allowance", "_manual"), ("applied_apu_lbs", "_applied")):
+                if field in change:
+                    fields[key] = change[field]
+            if fields:
+                readings[wid].append((at, fields))
     previous = History.snapshot["_uplift_rollbacks"][-1]
     # SQLite's JSON path syntax differs. The prior mission is frozen on the first reopen.
     if db.session.get_bind().dialect.name == "sqlite":
         previous = History.snapshot["_uplift_rollbacks"][0]
-    for aid, cycle, tail, stamp, target, nxt, at in _bounded(db.session.query(
+    work = previous["work"]
+    for aid, cycle, tail, stamp, target, nxt, at, wid, off, running, source, rate, departure, tanks in _bounded(db.session.query(
         History.fuel_assignment_id, History.cycle_number, previous["tail"].as_string(),
         previous["mission"]["planned_fuel_updated_at"].as_string(),
         previous["mission"]["planned_fuel_load"].as_integer(),
         previous["cycle"].as_integer(), previous["started_at"].as_string(),
+        work["id"].as_integer(), work["off_at_utc"].as_string(), work["apu_running"].as_boolean(),
+        work["apu_source_tank_code"].as_string(), work["applied_apu_rate_thousand_lbs_per_hour"].as_string(),
+        work["performance_context"]["planned_departure_at"].as_string(), previous["tanks"],
     ).filter(History.sort_date_operation_id == op.id, History.fuel_assignment_id.in_(aids))):
         loads[aid, cycle, normalize_tail_number(tail)] = (_stamp(stamp), target)
-        opened[aid, nxt] = _stamp(at)
+        parent = SimpleNamespace(id=wid, physical_cycle_number=cycle, tail_number=normalize_tail_number(tail),
+            off_at_utc=_stamp(off), apu_running=running, apu_source_tank_code=source,
+            applied_apu_rate_thousand_lbs_per_hour=rate, departure=_stamp(departure))
+        opened[aid, nxt] = (_stamp(at), parent, {t["tank_code"]:t.get("actual_lbs") for t in tanks or []})
     return readings, loads, links, opened
 
 
@@ -173,7 +187,7 @@ def _tank_baselines(aids, readings):
         Work.fuel_assignment_id.in_(aids), Tank.remaining_lbs.isnot(None))
     for wid, prepared, code, lbs, saved in _bounded(query):
         if not any(code in change for _, change in readings[wid]) and (prepared or saved):
-            readings[wid].append((prepared or saved, {code: lbs}))
+            readings[wid].append((saved or prepared, {code: lbs, '_fallback': True}))
 
 
 def _visits(op, aids, minute):
@@ -248,6 +262,8 @@ def _quantities(m, kind, aircraft, load, lbs, visits, readings, steps, minute, *
         tanks = {}
         measured = False
         for at, changes in sorted(readings[wid], key=lambda change: change[0]):
+            if not any(code in codes for code in changes):
+                continue
             tanks.update(changes)
             if not all(isinstance(tanks.get(k), int) and tanks[k] >= 0 for k in codes):
                 if measured:
@@ -261,6 +277,10 @@ def _quantities(m, kind, aircraft, load, lbs, visits, readings, steps, minute, *
             measured = True
             values.append((when, target - baseline, "Tank readings"))
 
+    return _convert_demand(values, steps, minute)
+
+
+def _convert_demand(values, steps, minute):
     # Revisions are cycle totals. Never expose a later truck's T/F at initial dispatch.
     quantities = []
     step = 0
@@ -280,6 +300,57 @@ def _quantities(m, kind, aircraft, load, lbs, visits, readings, steps, minute, *
             step += 1
             when, source = steps[step][0], "Truck density change"
     return quantities
+
+
+def _uplift_quantities(mission, operation, load, lbs, opened, prior, visits, readings, steps, minute):
+    """Replay dated evidence only. The prior OFF starts the clock, activation exposes it."""
+    if not opened or not load or not lbs or not visits or not prior:
+        return []
+    activation, parent, actual = opened
+    last = max(prior, key=lambda r: r.ended_at_utc or datetime.min)
+    if (not activation or not parent or parent.id != last.fuel_work_state_id
+            or not parent.off_at_utc or parent.off_at_utc != last.ended_at_utc
+            or parent.off_at_utc > activation or parent.tail_number != mission.assigned_tail_number
+            or not actual or any(v is None for v in actual.values())):
+        return []
+    frozen = SimpleNamespace(id=mission.id, planned_datetime_utc=parent.departure)
+    record = handoff.inherited(parent, actual, frozen, operation, activation)
+    values = handoff.remaining(record)
+    timeline = [(activation, {})]
+    visit = visits[0]
+    cutoff = getattr(visit, "ended_at_utc", None)
+    if cutoff and load > cutoff:
+        return []
+    for at, edit in readings[visit.fuel_work_state_id]:
+        if at >= activation and (not cutoff or at <= cutoff) and not edit.get("_fallback"):
+            timeline.append((at, edit))
+    running = source = applied = None
+    plan = {}
+    for at, edit in sorted(timeline, key=lambda point: point[0]):
+        fields = {k:v for k,v in edit.items() if k in actual}
+        running = edit.get("_running", running)
+        source = edit.get("_source", source)
+        record = handoff.revise(record, {"remaining_"+k for k in fields}, at, running, source)
+        values.update(fields)
+        if record["source"] in actual and record["source"] not in record["fresh"]:
+            values[record["source"]] = handoff.remaining(record)[record["source"]]
+        if "_applied" in edit:
+            applied = edit["_applied"]
+        elif running is False:
+            applied = 0
+        elif running and edit.get("_manual") is not None:
+            applied = edit["_manual"]
+        elif "_running" in edit or "_manual" in edit:
+            applied = None
+        needed = None
+        if (all(v is not None for v in values.values())
+                and (applied is not None or (running is None and
+                     ("projected" in record or parent.apu_running is False)))):
+            baseline, extra = handoff.demand_baseline(record, sum(values.values()), applied)
+            needed = lbs + extra - baseline
+        label = "Incomplete uplift evidence" if needed is None else record.get("uncertain", "Uplift estimate")
+        plan[max(at, activation, load)] = (needed, label)
+    return _convert_demand([(at, *entry) for at, entry in sorted(plan.items())], steps, minute)
 
 
 def evidence(gateway, sort_id):
@@ -341,20 +412,25 @@ def evidence(gateway, sort_id):
             if not lbs or lbs <= 0:
                 load = None
             steps, density_label = _density_steps(m, rows)
-            quantities = _quantities(m, kind, model, load, lbs, rows, readings, steps, minute,
-                                     current=cycle == current)
+            opening = opened.get((m.aid, cycle))
+            if kind == "uplift":
+                previous = visits.get((m.aid, tail, opening[1].physical_cycle_number)) if opening else None
+                quantities = _uplift_quantities(m, op, load, lbs, opening, previous, rows, readings, steps, minute)
+            else:
+                quantities = _quantities(m, kind, model, load, lbs, rows, readings, steps, minute,
+                                         current=cycle == current)
             # A frozen prior target proves the old load by OFF, never at an
             # earlier speculative receipt time. Revisions replace cycle totals.
             frozen = next((r for r in rows if r.ended_at_utc and r.required_fuel_lbs
                            and (not load or r.ended_at_utc < load) and r.required_fuel_lbs != lbs), None)
-            if frozen:
+            if frozen and kind != "uplift":
                 prior = _quantities(m, kind, model, frozen.ended_at_utc, frozen.required_fuel_lbs,
                                     rows, readings, steps, minute)
                 prior = [q for q in prior if not load or q[0] < minute(load)]
                 if prior:
                     quantities = prior + quantities
                     load = frozen.ended_at_utc
-            conflict = bool(quantities and quantities[-1][1] == 0
+            conflict = bool(kind != "uplift" and quantities and quantities[-1][1] == 0
                             and any((r.transfer_fuel_gallons or 0) > 0 for r in rows))
             # A reopened transfer with no positive calculated delta needs review.
             # Never feed a future actual transfer back into the dispatch decision.
@@ -378,7 +454,7 @@ def evidence(gateway, sort_id):
                 flight=m.flight_number, dest=m.destination, tail=tail, type=model, park=m.position_code,
                 ramp="Remote" if ramp == "R" else ramp if ramp in ("A","B","C","D","E") else "",
                 parkAt=minute(m.assigned_at), created=minute(m.created_at), linked=minute(linked),
-                open=minute(opened.get((m.aid, cycle), load if cycle > 1 else m.created_at)),
+                open=minute(opening[0] if opening else load if cycle > 1 else m.created_at),
                 arrival=minute(arrived), eta=minute(eta), etaAt=minute(linked),
                 load=minute(load), lbs=lbs, gal=gal, qty=qty, source=source, edits=edits,
                 densityLabel=density_label, conflict=conflict,

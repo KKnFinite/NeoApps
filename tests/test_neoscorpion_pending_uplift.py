@@ -80,16 +80,17 @@ class PendingUpliftTest(unittest.TestCase):
         self.assertEqual(self.pending.status,'promoted',self.pending.review_reason)
         self.assertIsNone(self.pending.review_reason);self.assertEqual(self.assignment.current_cycle_number,2)
         event=NeoScorpionFuelingEvent.query.one()
-        self.assertEqual(event.neo_fuel_lbs,34680);self.assertEqual(event.apu_allowance_lbs,560)
+        self.assertEqual(event.neo_fuel_lbs,34600);self.assertEqual(event.apu_allowance_lbs,560)
         self.assertEqual(event.fuel_work_state_id,old_id)
         fresh=db.session.get(NeoScorpionFuelWorkState,self.assignment.active_work_state_id)
-        self.assertEqual({t.tank_code:t.remaining_lbs for t in fresh.tank_states},{'left':17620,'ctr':0,'right':17620})
+        self.assertEqual({t.tank_code:t.remaining_lbs for t in fresh.tank_states},{'left':17600,'ctr':0,'right':17620})
+        self.assertEqual(fresh.performance_context["fuel_handoff"]["actual"]["left"],17620)
         self.assertTrue(all(t.actual_lbs is None for t in fresh.tank_states))
         self.assertIsNone(fresh.apu_running);self.assertIsNone(fresh.on_at_utc);self.assertIsNone(fresh.off_at_utc)
         self.assertEqual(self.selection.current_gallons,7000)
         history=NeoScorpionFuelCycleHistory.query.one()
         self.assertEqual(history.snapshot['required_fuel_lbs'],34800)
-        self.assertEqual(history.snapshot['neo_fuel_lbs'],34680)
+        self.assertEqual(history.snapshot['neo_fuel_lbs'],34600)
     def test_existing_false_review_can_retry_after_fix_without_reposting_parent(self):
         self.queue('34.8');self.complete_apu_parent(defer=True)
         self.pending.status='review';self.pending.review_reason='Verified final fuel already meets or exceeds the pending TOTAL target; review required.'
@@ -102,8 +103,103 @@ class PendingUpliftTest(unittest.TestCase):
         response=self.client.get('/neoscorpion/fuel-dispatch/live-panel')
         self.assertEqual(response.status_code,200)
         self.assertNotIn('PENDING UPLIFT — REVIEW REQUIRED',response.json['html'])
+    def test_confirm_off_keeps_activation_burn_and_accepts_identical_measurement(self):
+        self.queue("40.0")
+        self.complete_apu_parent()
+        at = self.start + timedelta(minutes=20)
+        work = self.save(at, apu_running="no").fuel_work_state
+        origin = work.performance_context["fuel_handoff"]
+        self.assertEqual(origin["through"], origin["activated"])
+        self.assertIn("unknown", origin["uncertain"])
+        self.assertEqual(work.apu_allowance_lbs, 0)
+        self.assertEqual({t.tank_code:t.remaining_lbs for t in work.tank_states}["left"], 17600)
+        self.save(at + timedelta(minutes=1), remaining_left="17.60")
+        db.session.expire_all()
+        receipt = self.row()["fuel_work_state"].performance_context["fuel_handoff"]
+        self.assertNotIn("uncertain", receipt)
+        self.assertEqual(set(receipt["fresh"]), {"left"})
+        self.assertEqual(self.selection.current_gallons, 7000)
+
+    def test_identical_fresh_remaining_wins_over_elapsed_estimate(self):
+        self.queue('40.0')
+        self.complete_apu_parent()
+        at = self.start + timedelta(minutes=17)
+        self.save(at, remaining_left='17.60')
+        result = self.save(at + timedelta(minutes=4), apu_running="yes", apu_source_tank_code="left")
+        work = result.fuel_work_state
+        evidence = work.performance_context['fuel_handoff']
+        self.assertEqual(evidence['fresh'], {'left': at.isoformat()})
+        self.assertEqual(evidence['actual']['left'], 17620)
+        self.assertEqual({t.tank_code:t.remaining_lbs for t in work.tank_states}['left'],17600)
+        self.assertFalse(self.save(at + timedelta(minutes=5), remaining_left='17.60').changed)
+        self.assertEqual(NeoScorpionFuelingEvent.query.count(),1)
+        self.assertEqual(self.selection.current_gallons,7000)
+
+    def test_second_uplift_starts_from_second_actual_and_off(self):
+        self.queue()
+        self.complete_apu_parent()
+        second = self.assignment.active_work_state_id
+        def at(minutes):
+            return self.start + timedelta(minutes=minutes)
+        fuel.confirm_fueler_truck_on(self.gateway, self.fueler, self.assignment.id,
+            expected_cycle=2, expected_tail=self.mission.assigned_tail_number,
+            expected_truck_id=self.truck.id, now_utc=at(17))
+        db.session.commit()
+        self.pending = pending.save_pending_uplift(self.gateway,self.dispatcher,dict(
+            assignment_id=self.assignment.id,pending_action='create',expected_cycle=2,
+            expected_tail=self.mission.assigned_tail_number)).pending
+        db.session.commit()
+        self.edit(target='43.0')
+        self.save(at(19), actual_left='20.34', actual_right='20.34', actual_ctr='0',
+                  apu_running='yes', apu_source_tank_code='right', transfer_fuel_gallons='800')
+        self.off(at(20))
+        self.submit()
+        fuel.complete_fueled_assignment(self.gateway,self.dispatcher,self.assignment.id,now_utc=at(24))
+        db.session.commit()
+        self.assertEqual(self.pending.status, 'promoted', self.pending.review_reason)
+        work = self.row()['fuel_work_state']
+        record = work.performance_context['fuel_handoff']
+        self.assertEqual(record['parent'],second)
+        self.assertEqual(record['off'],at(20).isoformat())
+        self.assertEqual(record['actual'],{'left':20340,'ctr':0,'right':20340})
+        self.assertEqual({t.tank_code:t.remaining_lbs for t in work.tank_states},
+                         {'left':20340,'ctr':0,'right':20320})
+        events = NeoScorpionFuelingEvent.query.all()
+        self.assertEqual(len(events), 2)
+        for event in events:
+            self.assertNotIn('fuel_handoff', event.performance_snapshot)
+            self.assertNotIn('published_neo_lbs', event.performance_snapshot)
+        self.assertEqual(self.selection.current_gallons,6200)
+        from app.services.neoscorpion_simulator import _receipts
+        opened = _receipts(self.operation,[self.assignment.id])[3]
+        for cycle, parent, activated, off in ((2,self.work.id,16,12),(3,second,24,20)):
+            when, prior, tanks = opened[self.assignment.id,cycle]
+            self.assertEqual((when,prior.id,prior.off_at_utc),(at(activated),parent,at(off)))
+            self.assertEqual(tanks['left'],17620 if cycle==2 else 20340)
+
+    def test_confirmation_closes_source_clock_once_across_reload(self):
+        self.queue('40.0')
+        self.complete_apu_parent()
+        at = self.start + timedelta(minutes=21)
+        original = self.row()['fuel_work_state']
+        first = original.performance_context['fuel_handoff']
+        self.assertEqual(first['source'], 'left')
+        self.assertEqual(self.row()['estimated_fuel_source'], 'apu_estimate')
+        self.assertEqual(first['actual']['left'], 17620)
+        result = self.save(at, apu_running='yes', apu_source_tank_code='left')
+        record = result.fuel_work_state.performance_context['fuel_handoff']
+        self.assertEqual(record['through'], at.isoformat())
+        self.assertIn('forward',record)
+        self.assertEqual(record['fresh'], {})
+        db.session.expire_all()
+        self.save(at + timedelta(minutes=4), notes='Recheck')
+        after = self.row()['fuel_work_state']
+        self.assertEqual(record, after.performance_context['fuel_handoff'])
+        self.assertEqual(NeoScorpionFuelingEvent.query.count(),1)
+        self.assertEqual(self.selection.current_gallons,7000)
+
     def test_net_target_equality_and_missing_apu_still_preserve_completed_parent(self):
-        self.queue('34.68');self.complete_apu_parent()
+        self.queue('34.6');self.complete_apu_parent()
         self.assertEqual(self.pending.status,'review');self.assertIn('Neo Fuel already meets or exceeds',self.pending.review_reason)
         self.assertIsNotNone(self.assignment.completed_at_utc);self.assertEqual(NeoScorpionFuelingEvent.query.count(),1)
         self.edit(target='34.8')

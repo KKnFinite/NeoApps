@@ -95,11 +95,8 @@ def plan_fuel_by_tank(
         planner(required, remaining, actual),
         required,
     )
-    if apu_running:
-        if apu_allowance_lbs is None or apu_source_tank_code not in planned:
-            return None
-        planned[apu_source_tank_code] += _decimal(apu_allowance_lbs)
-
+    # Balance Required against Remaining first. The forward allowance
+    # cannot fund a base shortfall or be redistributed to another tank.
     if rebalance_remaining_floors:
         planned = _rebalance_remaining_floors(
             aircraft_type,
@@ -107,6 +104,14 @@ def plan_fuel_by_tank(
             remaining,
             max_lateral_imbalance_lbs=max_lateral_imbalance_lbs,
         )
+        if planned is None:
+            return None
+
+    if apu_running:
+        if apu_allowance_lbs is None or apu_source_tank_code not in planned:
+            return None
+        planned[apu_source_tank_code] += _decimal(apu_allowance_lbs)
+
     return planned
 
 
@@ -122,14 +127,13 @@ def _rebalance_remaining_floors(
     if layout is None:
         return planned
 
-    original = dict(planned)
     result = dict(planned)
     floors = {
         code: max(Decimal("0"), remaining.get(code, Decimal("0")))
         for code in result
     }
 
-    baseline_imbalance = _lateral_imbalance(original, layout)
+    baseline_imbalance = _lateral_imbalance(planned, layout)
     if max_lateral_imbalance_lbs is None:
         # Until a type-specific operational limit is configured, only accept a
         # correction that does not make the original plan less balanced.
@@ -159,8 +163,8 @@ def _rebalance_remaining_floors(
         result = candidate
 
     # A wing tank whose measured Remaining exceeds plan becomes a hard floor.
-    # Offset those pounds from the opposite wing, then enforce the configured
-    # lateral side-to-side limit.
+    # Evaluate balance after all offsets. Two opposing adjustments
+    # may each exceed the limit in isolation but cancel one another.
     side_codes = tuple(layout["left"]) + tuple(layout["right"])
     excesses = sorted(
         (
@@ -195,10 +199,13 @@ def _rebalance_remaining_floors(
             preferred=layout["mirrors"].get(tank_code),
         ):
             continue
-        if _lateral_imbalance(candidate, layout) > allowed_imbalance:
-            continue
         result = candidate
 
+    # Failed offsets must never leave an actionable plan below Remaining.
+    if any(result[code] < floor for code, floor in floors.items()):
+        return None
+    if _lateral_imbalance(result, layout) > allowed_imbalance:
+        return None
     return result
 
 

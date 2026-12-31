@@ -300,7 +300,7 @@ class NeoScorpionFuelOnBoardTest(unittest.TestCase):
 
     def test_success_completes_mission_without_requiring_off_and_repeat_is_noop(self):
         operation, mission, assignment = self._assignment()
-        self._save_complete(assignment)
+        self._save_complete(assignment, actual_left="9.05")
         db.session.commit()
         self._login(self.dispatcher)
         with patch.object(db.session, "commit", wraps=db.session.commit) as commit:
@@ -317,6 +317,8 @@ class NeoScorpionFuelOnBoardTest(unittest.TestCase):
         work = NeoScorpionFuelWorkState.query.filter_by(
             fuel_assignment_id=assignment.id
         ).one()
+        self.assertEqual(work.performance_context["published_neo_lbs"], 54000)
+        self.assertIn("fuel_density_source", work.performance_context)
         self.assertIsNotNone(assignment.fuel_on_board_at_utc)
         self.assertEqual(assignment.fuel_on_board_by_user_id, self.dispatcher.id)
         self.assertEqual(assignment.transfer_fuel_gallons, 0)
@@ -405,7 +407,7 @@ class NeoScorpionFuelOnBoardTest(unittest.TestCase):
         self.assertIn(b"neoscorpion-dispatch-secondary", response.data)
         self.assertIsNone(assignment.fuel_on_board_at_utc)
 
-    def _save_complete(self, assignment):
+    def _save_complete(self, assignment, *, actual_left="9.0"):
         return save_fueler_entry(
             self.gateway,
             self.fueler,
@@ -413,7 +415,7 @@ class NeoScorpionFuelOnBoardTest(unittest.TestCase):
                 assignment,
                 apu_running="no",
                 remaining_left="10.0",
-                actual_left="9.0",
+                actual_left=actual_left,
                 remaining_ctr="20.0",
                 actual_ctr="18.0",
                 remaining_right="30.0",

@@ -141,8 +141,8 @@ class NeoScorpionRoutesTest(unittest.TestCase):
         self.assertTrue(any("Departure has passed" in issue for issue in past_time["issues"]))
         manual = calculate_quick_fuel(self.gateway, {**apu_form, "departure_local": "",
                     "apu_override_enabled": "1", "apu_override_allowance": "0.55"})
-        self.assertEqual(manual["apu"]["allowance"], "0.6")
-        self.assertEqual(manual["totals"]["fuel_load"], "30.6")
+        self.assertEqual(manual["apu"]["allowance"], "0.55")
+        self.assertEqual(manual["totals"]["fuel_load"], "30.55")
         self.assertEqual(manual["totals"]["estimated_gallons"], 3110)
 
     def test_quick_fuel_route_is_available_to_watcher_without_a_sort_and_does_not_write(self):

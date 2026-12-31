@@ -13,7 +13,7 @@ from app.services.neoscorpion import (
     NEOSCORPION_TANK_LAYOUTS,
     calculate_apu_allowance_lbs,
     detailed_aircraft_type_for_tail,
-    display_thousands_to_lbs,
+    display_thousands_to_lbs, parse_authoritative_fuel_load, final_neo_lbs,
     format_dispatch_thousands,
 )
 from app.services.neoscorpion_dispatch_planning import estimate_fuel_demand_gallons
@@ -23,8 +23,13 @@ from app.services.neoscorpion_transfer_fuel import parse_transfer_fuel_gallons
 
 def _reading(form, name, errors):
     try:
+        if name == "required_fuel":
+            return parse_authoritative_fuel_load(form.get(name))
         return display_thousands_to_lbs(form.get(name))
-    except ValueError:
+    except ValueError as exc:
+        if name == "required_fuel":
+            errors[name] = str(exc)
+            return None
         errors[name] = f"{name.replace('_', ' ').title()} must be a nonnegative K-LB value."
         return None
 
@@ -132,7 +137,7 @@ def calculate_quick_fuel(gateway, form, *, now_utc=None):
     planned_total = sum(planned.values()) if planned is not None else None
     fuel_load = required + allowance if required is not None and allowance is not None else None
     uplift = max(0, fuel_load - remaining_total) if fuel_load is not None and remaining_total is not None else None
-    neo_fuel = actual_total - allowance if actual_total is not None and allowance is not None else None
+    neo_fuel = final_neo_lbs(actual_total, allowance)
     try:
         estimate = estimate_fuel_demand_gallons(
             fuel_load, None, density, measured_fob_lbs=remaining_total,

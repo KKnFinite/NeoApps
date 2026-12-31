@@ -130,7 +130,7 @@ window.NeoLiveUpdates = {...sharedLive, create(options) {
                             work=db.session.get(NeoScorpionFuelWorkState,a.active_work_state_id)
                             self.assertTrue(all(t.actual_lbs is None for t in work.tank_states));self.assertIsNone(work.manual_on_at_utc)
                             self.assertEqual(NeoScorpionFuelingEvent.query.filter_by(fuel_assignment_id=aid).count(),1)
-                            if engine.name=='webkit':self.assertEqual(NeoScorpionFuelingEvent.query.filter_by(fuel_assignment_id=aid).one().neo_fuel_lbs,34680)
+                            if engine.name=='webkit':self.assertEqual(NeoScorpionFuelingEvent.query.filter_by(fuel_assignment_id=aid).one().neo_fuel_lbs,34600)
                         for width in (1440,390):
                             dispatch.set_viewport_size({'width':width,'height':900})
                             expect(row).not_to_contain_text('REVIEW REQUIRED')

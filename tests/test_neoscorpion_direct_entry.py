@@ -49,6 +49,19 @@ class DirectEntryTest(unittest.TestCase):
         self.assertEqual(row['neo_fuel_display'],'UNKNOWN');self.assertEqual(row['apu_allowance_display'],'UNKNOWN')
         self.assertIsNone(record.snapshot['planned_lbs_by_tank']);self.assertIsNone(record.snapshot['transfer_fuel_gallons'])
 
+    def test_density_and_manual_precision_survive_direct_entry_retry(self):
+        form = self.form(apu_running="yes", apu_source_tank_code="left",
+                         apu_override_enabled="1", apu_override_allowance="0.17")
+        form.update(actual_left="14.05", actual_right="14.15")
+        record, _ = self.complete(form)
+        self.assertEqual(record.snapshot["apu_allowance_lbs"], 170)
+        self.assertEqual(record.snapshot["neo_fuel_lbs"], 28000)
+        self.assertEqual(self.row()["actual_total_lbs"], 28200)
+        self.assertIn("fuel_density_source", record.snapshot)
+        retry, changed = self.complete(form)
+        self.assertFalse(changed)
+        self.assertEqual(retry.snapshot, record.snapshot)
+
     def test_optional_fields_use_canonical_calculations_and_freeze_evidence(self):
         record,_=self.complete(self.form(remaining_left='6',remaining_ctr='0',remaining_right='6',
             apu_running='yes',apu_source_tank_code='left',apu_override_enabled='1',
