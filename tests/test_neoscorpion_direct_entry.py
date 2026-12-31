@@ -80,8 +80,15 @@ class DirectEntryTest(unittest.TestCase):
                 self.assertNotEqual(self.mission.fuel_status,'complete')
 
     def test_duplicate_is_idempotent_but_changed_retry_or_second_dispatcher_is_conflict(self):
+        from app.models import NeoScorpionSettings
+        NeoScorpionSettings.query.filter_by(gateway_id=self.gateway.id).delete()
+        db.session.commit()
         form=self.form();record,_=self.complete(form)
+        db.session.add(NeoScorpionSettings(gateway_id=self.gateway.id, fuel_density_lbs_per_gallon=6.87))
+        db.session.commit()
         duplicate,changed=self.complete(form);self.assertFalse(changed);self.assertEqual(record.id,duplicate.id)
+        self.assertEqual(duplicate.snapshot["fuel_density_lbs_per_gallon"], "6.7")
+        self.assertEqual(duplicate.snapshot["fuel_density_source"], "fallback")
         for payload in ({**form,'actual_left':'15'},self.form()):
             with self.assertRaises(direct.DirectEntryConflict):self.complete(payload)
             db.session.rollback()

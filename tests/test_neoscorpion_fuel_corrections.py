@@ -219,7 +219,10 @@ class NeoScorpionFuelCorrectionTest(unittest.TestCase):
             now_utc=datetime(2026,8,18,6))
         db.session.commit()
         event=result.fueling_event
+        self.assertEqual(event.performance_snapshot["fuel_density_lbs_per_gallon"], "6.7")
         frozen=self._event_facts(event)
+        NeoScorpionSettings.query.filter_by(gateway_id=self.gateway.id).one().fuel_density_lbs_per_gallon = 6.82
+        db.session.commit()
         baseline=(self._revision(assignment.sort_date_operation),self._audit_facts(),work.off_at_utc)
         self.assertEqual(self._stock(assignment).current_gallons,850)
 
@@ -246,12 +249,15 @@ class NeoScorpionFuelCorrectionTest(unittest.TestCase):
         # completed assignment by clearing its completion columns.
         operation,other_mission,other=self._assignment(operation=assignment.sort_date_operation,
             flight_number='UPS1202',tail_number='N413UP')
-        fuel.autosave_dispatch_field(self.gateway,other_mission.id,'required_fuel','30',
-            expected_value='50',user=self.dispatcher)
+        fuel.autosave_dispatch_field(self.gateway,other_mission.id,'required_fuel','30.0',
+            expected_value='50.0',user=self.dispatcher)
         save_fueler_entry(self.gateway,self.fueler,{**self._fuel_form(other,actual_left='10'),
             'transfer_fuel_gallons':''})
         fuel.complete_fuel_on_board(self.gateway,self.dispatcher,other.id)
         db.session.commit()
+        fob = fuel.NeoScorpionFuelWorkState.query.filter_by(fuel_assignment_id=other.id).one()
+        self.assertEqual(fob.performance_context["fuel_density_lbs_per_gallon"], "6.82")
+        self.assertEqual(self._event_facts(event), frozen)
         with self.assertRaisesRegex(ValueError, "Fuel On Board"):
             reopen_fueler_off(
                 self.gateway,

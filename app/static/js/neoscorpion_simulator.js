@@ -222,8 +222,8 @@ function review(){
         const missingFields=missing(j,config);
         if(missingFields.length&&(j.cancel==null||j.cancel>data.end))gaps++;
         return [btn(j.flight,()=>edit(j)),j.dest,j.tail,j.type,j.park||j.ramp,j.kind,clock(j.arrival),clock(j.load),
-            clock(j.qty),num(j.gal),clock(j.etd),el("span",j.cancel!=null?"Cancellation "+clock(j.cancel):
-            missingFields.join(", ")||(j.manual?"Manual":j.source),missingFields.length?"warn":"")];
+            clock(j.qty),num(j.gal),clock(j.etd),el("span",(j.cancel!=null?"Cancellation "+clock(j.cancel):
+            missingFields.join(", ")||(j.manual?"Manual":j.source))+" · "+j.densityLabel+" lb/US gal",missingFields.length?"warn":"")];
     });
     $("coverage").textContent=jobs.length+" requests · "+gaps+" with gaps · "+overrides.size+" overrides";
     table($("requests"),["Flight","To","Tail","Aircraft","Parking","Cycle","Block-In","Load","Qty at","Gal","ETD","Source / gaps"],rows,[],true);
@@ -369,6 +369,7 @@ function inspect(b,j,d){
         ["Available",clock(s?.available,true)],["Effective ETD",clock(sim?s?.deadline??j?.etd:x?.finalEtd,true)],
         ["Margin at dispatch",mins(s?.margin)],["Assigned / moved gal",num(s?.gal)+" / "+num(top&&numeric(b.before)&&numeric(b.after)?b.after-b.before:s?.delivered??b?.gal,1)],
         ["Inventory · gal",num(b?.before??s?.before,1)+" → "+num(b?.after,1)],
+        ["Density · lb/US gal",b?.densityLabel||x?.densityLabel||"—"],
         ["Evidence",x?.manual?"Manual override":b?.provenance||x?.source],["Location",top?"Fuel farm":ramps[b?.location]||b?.location]
     ];
     h.replaceChildren(el("strong",b?caption(b):(x?.flight||"")+" "+(x?.dest||"")+" · "+(d?.reason||"Request")));
@@ -531,7 +532,7 @@ function runNext(){
     display(runs.get(config.count)||runs.values().next().value);
     $("fleets").open=runs.size>1;
     $("settings").open=$("review").open=false;
-    say(runs.size+" scenario(s) · "+num(elapsed,1)+" ms locally · "+num(data.density,2)+" lb/gal · "+clock(0)+" – "+clock(data.end)+" "+data.zone);
+    say(runs.size+" scenario(s) · "+num(elapsed,1)+" ms locally · "+clock(0)+" – "+clock(data.end)+" "+data.zone);
 }
 function generate(compareFleet){
     check();

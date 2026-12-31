@@ -5,6 +5,7 @@ Only display formatting uses wall time. Never infer a load from fleet history.
 """
 from collections import defaultdict
 from datetime import datetime, timezone
+from decimal import Decimal
 import json
 from statistics import mean, median
 from types import SimpleNamespace
@@ -17,7 +18,7 @@ from app.models import (
     NeoScorpionFuelAssignment as Assignment,
     NeoScorpionFuelAuditEntry as Audit, NeoScorpionFuelCycleHistory as History,
     NeoScorpionFuelingEvent as Event, NeoScorpionFuelTruck as Truck, NeoScorpionFuelTankState as Tank,
-    NeoScorpionFuelWorkState as Work, NeoScorpionSettings as Settings,
+    NeoScorpionFuelWorkState as Work, NeoScorpionDirectEntry as Direct,
     NeoScorpionSortTruck as Selected, NeoScorpionTailFuelState as Fuel,
     NeoScorpionTopOffEvent as Trip, SortDateMission as Mission,
     SortDateOperation as Operation, SortDateParkingAssignment as Parking,
@@ -32,6 +33,7 @@ from app.services.neoscorpion import (
     mission_aircraft_model,
 )
 from app.services.neoscorpion_analytics import _block_in, _bounded, _label, _movement_index, _sorts, _stamp
+from app.services.neoscorpion_density import recorded_density
 from app.services.neoscorpion_dispatch_planning import estimate_fuel_demand_gallons
 
 
@@ -98,9 +100,20 @@ def _departures(op):
         a.fuel_on_board_at_utc, a.completed_at_utc,
         Tail.tail_number, Tail.aircraft_type, Tail.aircraft_type_source,
         Fuel.inbound_fuel_lbs, Fuel.updated_at.label("fuel_stamp"),
+        Direct.snapshot["fuel_density_lbs_per_gallon"].as_string().label("direct_density"),
+        Direct.snapshot["fuel_density_source"].as_string().label("direct_source"),
+        Work.performance_context["fuel_density_lbs_per_gallon"].as_string().label("work_density"),
+        Work.performance_context["fuel_density_source"].as_string().label("work_source"),
         Parking.ramp_code, Parking.position_code, Parking.assigned_at,
     ).select_from(m).outerjoin(a, db.and_(
         a.sort_date_mission_id == m.id, a.sort_date_operation_id == op.id
+    )).outerjoin(Direct, db.and_(
+        Direct.sort_date_mission_id == m.id, Direct.sort_date_operation_id == op.id,
+        Direct.gateway_id == op.gateway_id, Direct.tail_number == m.assigned_tail_number,
+    )).outerjoin(Work, db.and_(
+        Work.id == a.active_work_state_id, Work.fuel_assignment_id == a.id,
+        Work.tail_number == m.assigned_tail_number, Work.physical_finalized_at_utc.isnot(None),
+        db.or_(Work.physical_cycle_number == a.current_cycle_number, Work.physical_cycle_number.is_(None)),
     )).outerjoin(Tail, db.and_(
         Tail.gateway_code == op.gateway_code, Tail.sort_date == op.sort_date,
         Tail.sort_name == op.sort_name, Tail.tail_number == m.assigned_tail_number,
@@ -172,6 +185,8 @@ def _visits(op, aids, minute):
         e.fuel_assignment_id, e.fuel_work_state_id, e.tail_number, e.event_type, e.cycle_number,
         e.started_at_utc, e.ended_at_utc, e.transfer_fuel_gallons, e.required_fuel_lbs,
         Truck.truck_number, e.performance_snapshot["aircraft_type"].as_string().label("aircraft"),
+        e.performance_snapshot["fuel_density_lbs_per_gallon"].as_string().label("density"),
+        e.performance_snapshot["fuel_density_source"].as_string().label("density_source"),
         e.performance_snapshot["truck_assigned_at"].as_string().label("dispatch"),
         e.performance_snapshot["on_source"].as_string().label("provenance"),
     ).join(Truck, Truck.id == e.fuel_truck_id).filter(
@@ -184,21 +199,49 @@ def _visits(op, aids, minute):
             blocks.append(dict(truck=row.truck_number, state="defuel" if row.event_type == "defuel" else "pump",
                                start=minute(row.started_at_utc), end=minute(row.ended_at_utc),
                                receipt=minute(_stamp(row.dispatch)), gal=row.transfer_fuel_gallons,
+                               densityLabel=_density_label(recorded_density(row.density, row.density_source)),
                                provenance=row.provenance or "Legacy ON · unverified",
                                job=f"{key[0]}-{key[2]}", tail=key[1], type=row.aircraft))
     return grouped, blocks
 
 
-def _quantities(m, kind, aircraft, load, lbs, visits, readings, density, minute, *, current=True):
+def _density_label(evidence):
+    value, source = evidence
+    return f"{value} ({source})" if value else source.capitalize()
+
+
+def _density_steps(m, visits):
+    """Only a completed preceding transfer can offset the next segment's demand."""
+    records = [recorded_density(r.density, r.density_source) for r in visits]
+    if not records:
+        records = [recorded_density(m.direct_density, m.direct_source) if m.direct_source
+                   else recorded_density(m.work_density, m.work_source)]
+    rates = [Decimal(value or str(DEFAULT_FUEL_DENSITY_LBS_PER_GALLON)) for value, _ in records]
+    steps = [(None, rates[0], 0, Decimal(0))]
+    transferred = pounds = 0
+    for i, previous in enumerate(visits[:-1], 1):
+        at = visits[i].started_at_utc
+        if (not at or not previous.ended_at_utc or previous.ended_at_utc > at
+                or previous.transfer_fuel_gallons is None):
+            break
+        transferred += previous.transfer_fuel_gallons
+        pounds += previous.transfer_fuel_gallons * rates[i-1]
+        if rates[i] != rates[i-1]:
+            steps.append((at, rates[i], transferred, pounds))
+    labels = [_density_label(r) if r[0] else f"{r[1]} (modeled {rates[i]})"
+              for i, r in enumerate(records)]
+    return steps, " → ".join(labels)
+
+
+def _quantities(m, kind, aircraft, load, lbs, visits, readings, steps, minute, *, current=True):
     """Target minus available onboard fuel. Only use first segment baselines in a split."""
     if not load or not lbs or lbs <= 0:
         return []
     values = []
     if kind == "fuel" and m.inbound_fuel_lbs is not None and m.fuel_stamp:
         # Last surviving timestamp is conservative. Never backdate to row creation.
-        estimate = estimate_fuel_demand_gallons(lbs, m.inbound_fuel_lbs, density, fallback_inbound_lbs=None)
-        if estimate.gallons is not None:
-            values.append((max(load, m.fuel_stamp), estimate.gallons, "Inbound · last edit"))
+        if m.inbound_fuel_lbs >= 0:
+            values.append((max(load, m.fuel_stamp), lbs - m.inbound_fuel_lbs, "Inbound · last edit"))
     codes = {code for code, _ in NEOSCORPION_TANK_LAYOUTS.get(aircraft, ())}
     wid = visits[0].fuel_work_state_id if visits else m.active_work_state_id if current else None
     if wid and codes:
@@ -213,13 +256,31 @@ def _quantities(m, kind, aircraft, load, lbs, visits, readings, density, minute,
                 continue
             onboard = sum(tanks[k] for k in codes)
             target, baseline = (onboard, lbs) if kind == "defuel" else (lbs, onboard)
-            estimate = estimate_fuel_demand_gallons(target, None, density, measured_fob_lbs=baseline,
-                                                     fallback_inbound_lbs=None)
             when = max(at, load)
             values = [v for v in values if v[0] < when]
             measured = True
-            values.append((when, estimate.gallons, "Tank readings"))
-    return [(minute(at), gal, source) for at, gal, source in values]
+            values.append((when, target - baseline, "Tank readings"))
+
+    # Revisions are cycle totals. Never expose a later truck's T/F at initial dispatch.
+    quantities = []
+    step = 0
+    for i, (when, needed, source) in enumerate(values):
+        until = values[i+1][0] if i+1 < len(values) else None
+        while step+1 < len(steps) and steps[step+1][0] <= when:
+            step += 1
+        if needed is None:
+            quantities.append((minute(when), None, source))
+            continue
+        while True:
+            _, density, transferred, pounds = steps[step]
+            estimate = estimate_fuel_demand_gallons(needed, pounds, density, fallback_inbound_lbs=None)
+            quantities.append((minute(when), transferred + estimate.gallons, source))
+            if step+1 == len(steps) or (until and steps[step+1][0] >= until):
+                break
+            step += 1
+            when, source = steps[step][0], "Truck density change"
+    return quantities
+
 
 def evidence(gateway, sort_id):
     if not 0 < sort_id <= 2147483647:
@@ -239,8 +300,6 @@ def evidence(gateway, sort_id):
         return (dt - origin).total_seconds() / 60 if dt is not None else None
 
     duration = (end-start).total_seconds()/60
-    density = db.session.query(Settings.fuel_density_lbs_per_gallon).filter_by(
-        gateway_id=gateway.id).scalar() or DEFAULT_FUEL_DENSITY_LBS_PER_GALLON
     departures = _departures(op)
     aids = [m.aid for m in departures if m.aid]
     moves = _movement_index(gateway, [op], departures) if departures else {}
@@ -281,7 +340,8 @@ def evidence(gateway, sort_id):
                 load, lbs = None, None
             if not lbs or lbs <= 0:
                 load = None
-            quantities = _quantities(m, kind, model, load, lbs, rows, readings, density, minute,
+            steps, density_label = _density_steps(m, rows)
+            quantities = _quantities(m, kind, model, load, lbs, rows, readings, steps, minute,
                                      current=cycle == current)
             # A frozen prior target proves the old load by OFF, never at an
             # earlier speculative receipt time. Revisions replace cycle totals.
@@ -289,7 +349,7 @@ def evidence(gateway, sort_id):
                            and (not load or r.ended_at_utc < load) and r.required_fuel_lbs != lbs), None)
             if frozen:
                 prior = _quantities(m, kind, model, frozen.ended_at_utc, frozen.required_fuel_lbs,
-                                    rows, readings, density, minute)
+                                    rows, readings, steps, minute)
                 prior = [q for q in prior if not load or q[0] < minute(load)]
                 if prior:
                     quantities = prior + quantities
@@ -321,7 +381,7 @@ def evidence(gateway, sort_id):
                 open=minute(opened.get((m.aid, cycle), load if cycle > 1 else m.created_at)),
                 arrival=minute(arrived), eta=minute(eta), etaAt=minute(linked),
                 load=minute(load), lbs=lbs, gal=gal, qty=qty, source=source, edits=edits,
-                conflict=conflict,
+                densityLabel=density_label, conflict=conflict,
                 cancel=minute(m.updated_at) if m.departure_status == "cancelled" else None,
                 etd=minute(scheduled), finalEtd=minute(final),
                 duration=sum(measured) if kind == "defuel" and measured and len(measured)==len(rows) else None,
@@ -332,4 +392,4 @@ def evidence(gateway, sort_id):
     if len(jobs) > 500:
         raise ValueError("Too many requests in this Sort.")
     return dict(id=op.id, label=_label(op), zone=str(zone), anchor=start.isoformat(), end=duration,
-                density=density, jobs=jobs, actual=blocks+trips, fleet=fleet, stats=stats)
+                jobs=jobs, actual=blocks+trips, fleet=fleet, stats=stats)

@@ -5,8 +5,10 @@ import unittest
 from sqlalchemy import event
 
 from app.extensions import db
-from app.models import Gateway, NeoScorpionTopOffEvent as Trip, SortDateOperation
+from app.models import Gateway, NeoScorpionSettings, NeoScorpionTopOffEvent as Trip, SortDateOperation
 from app.services.neoscorpion_simulator import evidence
+from app.services.neoscorpion_density import density_evidence, density_label
+from tests import test_neoscorpion_sort_fuel_totals as totals
 from tests import test_neoscorpion_analytics as analytics
 from tests.test_neorain_sort_refresh import configure_sort_window
 
@@ -37,6 +39,8 @@ class SimulatorTest(unittest.TestCase):
                 db.session.add(Trip(**keys, kind="returned", occurred_at_utc=sent + timedelta(minutes=duration),
                                     gallons=9900, sent_event_id=row.id))
         db.session.commit()
+        db.session.add(NeoScorpionSettings(gateway_id=f.gateway.id, fuel_density_lbs_per_gallon=8))
+        db.session.commit()
         result = evidence(f.gateway, t.op.id)
         self.assertEqual(result["end"], 480)
         self.assertEqual(result["stats"]["count"], 2)
@@ -44,6 +48,31 @@ class SimulatorTest(unittest.TestCase):
         job, = result["jobs"]
         self.assertEqual((job["load"], job["qty"], job["gal"]), (120, 120, 5000))
         self.assertEqual(job["arrival"], 195)
+        self.assertEqual(job["densityLabel"], "unknown (modeled 6.7)")
+
+    def test_segment_densities_revise_only_remaining_pounds_at_truck_change(self):
+        t, f = self.t, self.f
+        f._tail_fuel(t.m, inbound_lbs=11500).updated_at = t.start
+        t.m.planned_fuel_updated_at = t.start
+        self.operation = t.op
+        self.truck = f._nightly_truck("102")
+        assignment = f._assignment(t.m, self.truck)
+        for i, (rate, gallons) in enumerate(((6.7, 1000), (6.8, 3900)), 1):
+            segment = totals.SortFuelTotalsIntegrationTest._event(self, assignment, i, gallons)
+            segment.performance_snapshot = density_evidence(1, rate)
+            segment.started_at_utc = t.start + timedelta(minutes=20*i)
+            segment.ended_at_utc = segment.started_at_utc + timedelta(minutes=10)
+        db.session.commit()
+        data = evidence(f.gateway, t.op.id)
+        job, = data["jobs"]
+        self.assertEqual((job["gal"], job["actualGal"]), (5000, 4900))
+        self.assertEqual((job["edits"][0]["at"], job["edits"][0]["gal"]), (160, 4941))
+        self.assertEqual([b["densityLabel"] for b in data["actual"]], ["6.7 (configured)", "6.8 (configured)"])
+
+    def test_unknown_and_unavailable_are_distinct(self):
+        self.assertEqual(density_label({}), "Unknown")
+        for invalid in (None, 0, -1, "NaN", "Infinity"):
+            self.assertEqual(density_label(density_evidence(1, invalid)), "Unavailable")
 
     def test_unclassified_lease_uses_only_dated_inbound_and_actual_arrival(self):
         t, f = self.t, self.f

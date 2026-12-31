@@ -156,6 +156,7 @@ class PhysicalSegmentPostgresTest(unittest.TestCase):
         self.assertIsNone(event.apu_running)
         self.assertIsNone(event.required_fuel_lbs)
         self.assertEqual(event.performance_snapshot["lease_entry"], "automatic")
+        self.assertEqual(event.performance_snapshot["fuel_density_lbs_per_gallon"], "6.7")
         work = db.session.get(NeoScorpionFuelWorkState, self.ids[4])
         self.assertFalse(work.tank_states)
         self.assertEqual(work.notes, "Lease receipt")
@@ -163,10 +164,14 @@ class PhysicalSegmentPostgresTest(unittest.TestCase):
     def test_duplicate_source_completion_posts_event_and_inventory_once(self):
         self.save(self.start+timedelta(minutes=1),**self.final_data())
         identity=self.swap_tail(); self.off(defer_completion=True,**identity)
+        self.settings.fuel_density_lbs_per_gallon = 6.7534567
+        db.session.commit()
         self.submit_current(**identity)
         result=self.concurrent(lambda i,g,f,d: service.complete_fueled_assignment(g,d,self.ids[3],**identity).changed)
         self.assertEqual(sorted(result),[False,True])
         event=NeoScorpionFuelingEvent.query.one()
+        self.assertEqual(event.performance_snapshot["fuel_density_lbs_per_gallon"], "6.7534567")
+        self.assertEqual(event.performance_snapshot["fuel_density_source"], "configured")
         self.assertEqual((event.tail_number,event.transfer_fuel_gallons),("N491UP",3000))
         self.assertEqual(NeoScorpionSortTruck.query.one().current_gallons,7000)
         self.assertIsNone(service.NeoScorpionFuelAssignment.query.one().completed_at_utc)

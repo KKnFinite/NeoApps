@@ -33,6 +33,7 @@
             {% include "neonodes/neoscorpion/_sort_fuel_totals.html" %}
         </div>
 
+        <small>Estimates and load totals use current Sort settings. T/F is recorded gallons.</small>
         {% if fuel_report_rows %}
         <div class="neoscorpion-report-table-wrap">
             <table class="neoscorpion-report-table">
@@ -63,7 +64,7 @@
                         <td>{{ row.truck_number }}</td>
                         <td>{{ row.started_time }}</td>
                         <td>{{ row.ended_time }}</td>
-                        <td>{{ '{:,}'.format(row.transfer_fuel_gallons) if row.transfer_fuel_gallons is not none else '-' }} GAL</td>
+                        <td>{{ '{:,}'.format(row.transfer_fuel_gallons) if row.transfer_fuel_gallons is not none else '-' }} GAL<br><small>Density {{ row.density_label }}</small></td>
                         <td>{{ row.required_fuel_display }}</td>
                         <td>{{ row.fob_display }}</td>
                         <td>{{ row.neo_fuel_display }}</td>

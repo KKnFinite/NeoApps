@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from types import SimpleNamespace
 
 from app.extensions import db
+from app.services.neoscorpion_density import density_label
 from app.models import (NeoScorpionFuelingEvent, NeoScorpionFuelAssignment, NeoScorpionFuelWorkState,
                         NeoScorpionFuelTruck, NeoScorpionFuelCycleHistory, SortDateMission, SortDateOperation, User)
 
@@ -318,7 +319,7 @@ def report_context(gateway, operation, *, fueler_id=None, truck_id=None, page=1)
             "Setup Time min": display(facts.get("setup_minutes")), "Setup allowance min": display(job["setup_allowance"]),
             "Setup reason": facts.get("setup_reason", "Historical policy unavailable"),
             "Preparation ready": clock(facts.get("preparation_completed_at")),
-            "T/F gallons": e.transfer_fuel_gallons, "Pump gal/min": display(facts.get("pump_rate")),
+            "Density": density_label(facts), "T/F gallons": e.transfer_fuel_gallons, "Pump gal/min": display(facts.get("pump_rate")),
             "Pump calculation": f"{e.transfer_fuel_gallons or '—'} ÷ {display(facts.get('pump_rate'))} = {display(job['pump_minutes'])} min",
             "TRUCK ON": clock(e.started_at_utc), "ON source": facts.get("on_source", "legacy/unknown"),
             "TRUCK OFF": clock(e.ended_at_utc), "Physical elapsed sec": display(job["actual_minutes"]*60 if job["actual_minutes"] is not None else None),
