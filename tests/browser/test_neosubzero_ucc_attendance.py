@@ -171,7 +171,7 @@ class DuccAttendanceBrowserTest(unittest.TestCase):
             trucks = wallboard.locator('.ucc-tv-crew [data-ucc-tv-crew-field="truck"]')
             expect(trucks.first).to_have_css("color", "rgb(18, 95, 157)" if light else "rgb(121, 198, 255)")
             expect(trucks.last).to_have_css("color", "rgb(161, 42, 60)" if light else red)
-            self.assertEqual(work.evaluate("document.documentElement.scrollWidth - innerWidth"), 0)
+            self.assertTrue(work.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"))
             self.assertLessEqual(wallboard.evaluate("el => el.scrollWidth"), width)
         self.assertEqual(navigations, [])
 
