@@ -51,8 +51,8 @@ test("preview APU allowance uses the server rounding rule", () => {
     const plannedDepartureUtc = "2026-08-18T05:00:00Z";
     const examples = [
         [Date.parse("2026-08-18T03:45:00Z"), 0.4],
-        [Date.parse("2026-08-18T03:30:00Z"), 0.5],
-        [Date.parse("2026-08-18T02:30:00Z"), 0.8],
+        [Date.parse("2026-08-18T03:30:00Z"), 0.45],
+        [Date.parse("2026-08-18T02:30:00Z"), 0.75],
     ];
     for (const [confirmedAtMs, expected] of examples) {
         assert.equal(
@@ -134,11 +134,14 @@ test("physical measurements keep hundredths and only the final net floors", () =
     assert.deepEqual([12.15,12.34,6.05,24.68].map(displayFuel), ["12.15","12.34","6.05","24.68"]);
 });
 
-test("APU allowance changes only above the exact 100-pound boundary", () => {
+test("standard and uplift ceilings stay independent across midnight", () => {
     const departure = "2026-12-20T00:01:00Z";
-    for (const [offset, expected] of [[-1,.1], [0,.1], [1,.2]]) {
-        assert.equal(calculateApuAllowance({plannedDepartureUtc:departure, windowMinutes:0,
-            confirmedAtMs:Date.parse(departure)-1200000-offset, rate:.3}), expected);
+    for (const [millis, standard, uplift] of [[599999,.05,.1],[600000,.05,.1],[600001,.1,.1],
+        [1199999,.1,.1],[1200000,.1,.1],[1200001,.15,.2],[4200000,.35,.4]]) {
+        const input = {plannedDepartureUtc:departure, windowMinutes:0,
+            confirmedAtMs:Date.parse(departure)-millis, rate:.3};
+        assert.equal(calculateApuAllowance(input), standard);
+        assert.equal(calculateApuAllowance({...input, uplift:true}), uplift);
     }
 });
 

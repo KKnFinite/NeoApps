@@ -72,7 +72,7 @@ from app.services.neoscorpion_fueler_names import (
     operational_fueler_name,
 )
 from app.services import neoscorpion_handoff as handoff
-from app.services.neoscorpion_fuel_math import allowance_lbs, consumed_lbs, final_neo_lbs
+from app.services.neoscorpion_fuel_math import allowance_lbs, consumed_lbs, final_neo_lbs, uplift_allowance_lbs
 from app.services.neoscorpion_fuel_planning import plan_fuel_by_tank
 from app.services.neoermac_tail_presence import (
     TAIL_PRESENCE_ASSUMED_HERE,
@@ -219,11 +219,13 @@ def calculate_apu_allowance_lbs(
     window_minutes,
     confirmed_at_utc,
     rate_thousand_lbs_per_hour,
+    *, uplift=False,
 ):
     if planned_departure_utc is None:
         raise ValueError("Planned departure is required to confirm APU Running as Yes.")
     end = planned_departure_utc + timedelta(minutes=int(window_minutes or 0))
-    return allowance_lbs(consumed_lbs(confirmed_at_utc, end, rate_thousand_lbs_per_hour))
+    round_allowance = uplift_allowance_lbs if uplift else allowance_lbs
+    return round_allowance(consumed_lbs(confirmed_at_utc, end, rate_thousand_lbs_per_hour))
 
 
 def display_thousands_to_lbs(value):
@@ -2843,6 +2845,7 @@ def save_fueler_entry(gateway, user, form, *, now_utc=None, dispatcher=False, re
                 operation.window_minutes,
                 now_utc,
                 target_apu_rate,
+                uplift=_assignment_cycle_type(assignment) == "uplift",
             )
     elif target_apu_running is True and target_automatic_apu_allowance_lbs is None:
         # A legacy pre-override row may not have the new automatic snapshot.
@@ -3732,13 +3735,15 @@ def complete_fuel_on_board(gateway, user, assignment_id, *, now_utc=None):
     confirmed_apu = (_effective_apu_allowance_lbs(fuel_work_state) if fuel_work_state
         and fuel_work_state.apu_running is not None
         and _apu_source_is_valid(fuel_work_state,mission_tank_layout(mission, fuel_work_state)) else None)
-    inherited_fob_ready = bool(inherited_measurement and mission.planned_fuel_load is not None
-                              and confirmed_apu is not None
-                              and final_neo_lbs(inherited_measurement["total_lbs"], confirmed_apu) >= mission.planned_fuel_load)
+    inherited_neo = final_neo_lbs(inherited_measurement["total_lbs"], confirmed_apu) if inherited_measurement else None
+    inherited_fob_ready = (inherited_neo is not None and mission.planned_fuel_load is not None
+                           and inherited_neo >= mission.planned_fuel_load)
     if _assignment_cycle_type(assignment) == "defuel":
         raise ValueError("DEFUEL requires physical completion, not Fuel On Board.")
 
-    if not inherited_fob_ready:
+    if inherited_fob_ready:
+        neo_fuel_lbs = inherited_neo
+    else:
         if assignment.assigned_fueler_user_id is None:
             raise ValueError("Assign a fueler before Fuel On Board.")
         if assignment.assigned_truck_id is not None:
@@ -3781,6 +3786,7 @@ def complete_fuel_on_board(gateway, user, assignment_id, *, now_utc=None):
     assignment.transfer_fuel_gallons = 0
     if fuel_work_state is not None:
         fuel_work_state.performance_context = {**(fuel_work_state.performance_context or {}),
+                                               "published_neo_lbs": neo_fuel_lbs,
                                                **density_evidence(settings_id, density)}
         fuel_work_state.physical_transfer_gallons=0
         fuel_work_state.physical_finalized_at_utc=now_utc
@@ -4518,6 +4524,7 @@ def complete_fueled_assignment(gateway, user, assignment_id, *, now_utc=None,
     fuel_work_state.completion_ready_at_utc = now_utc
     if fueling_event is None:
         fuel_work_state.performance_context = {**(fuel_work_state.performance_context or {}),
+                                               "published_neo_lbs": neo_fuel_lbs,
                                                **density_evidence(settings_id, density)}
     else:
         fueling_event.performance_snapshot = {**(fueling_event.performance_snapshot or {}),
@@ -7093,7 +7100,7 @@ def _fuel_rows(
             apu_running,
             apu_allowance_lbs,
         )
-        if has_prior_fueling_events and neo_fuel_lbs is not None:
+        if (has_prior_fueling_events or (fuel_work_state and fuel_work_state.physical_finalized_at_utc)) and neo_fuel_lbs is not None:
             # Previously posted events used unrounded net pounds.
             neo_fuel_lbs = (fuel_work_state.performance_context or {}).get(
                 "published_neo_lbs", actual_total_lbs - apu_allowance_lbs)
@@ -7172,6 +7179,7 @@ def _fuel_rows(
                     effective_apu_rates.get(
                         detailed_aircraft_type, DEFAULT_APU_RATE_THOUSAND_LBS_PER_HOUR
                     ),
+                    uplift=cycle_type == "uplift",
                 )
         fob = fob_assessment(
             required=mission.planned_fuel_load,

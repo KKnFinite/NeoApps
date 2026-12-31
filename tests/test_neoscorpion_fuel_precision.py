@@ -4,8 +4,8 @@ from types import SimpleNamespace as Row
 import unittest
 
 from app.services import neoscorpion_handoff as h
-from app.services.neoscorpion import _fuel_work_calculation, format_display_thousands, lbs_to_gallons
-from app.services.neoscorpion_fuel_math import allowance_lbs, consumed_lbs, final_neo_lbs
+from app.services.neoscorpion import _fuel_work_calculation, calculate_apu_allowance_lbs, format_display_thousands, lbs_to_gallons
+from app.services.neoscorpion_fuel_math import allowance_lbs, consumed_lbs, final_neo_lbs, uplift_allowance_lbs
 from app.services.neoscorpion_simulator import _uplift_quantities
 
 
@@ -34,15 +34,20 @@ class FuelPrecisionTest(unittest.TestCase):
         self.assertEqual(lbs_to_gallons(46100+400-46240,D("6.9")),38)
 
     def test_decimal_boundaries(self):
-        for raw, rounded in [(0,0),(10,100),(100,100),(110,200),(150,200),
-                             (210,300),(300,300),(350,400),(1140,1200),(1200,1200)]:
-            self.assertEqual(allowance_lbs(raw), rounded)
-        for offset, ceiling, floor in ((-1,100,9900),(0,100,10000),(1,200,10000)):
+        for raw, standard, uplift in [(0,0,0),(10,50,100),(50,50,100),(100,100,100),
+                                     (110,150,200),(150,150,200),(210,250,300),
+                                     (300,300,300),(350,350,400),(1140,1150,1200)]:
+            self.assertEqual(allowance_lbs(raw), standard)
+            self.assertEqual(uplift_allowance_lbs(raw), uplift)
+        for offset, ceiling, floor in ((-1,100,9900),(0,100,10000),(1,150,10000)):
             end = datetime(2026, 12, 18)
             elapsed = consumed_lbs(end-timedelta(minutes=20, microseconds=offset), end, D(".3"))
             self.assertEqual(allowance_lbs(elapsed), ceiling)
             self.assertEqual(final_neo_lbs(10100+offset, 100), floor)
-        self.assertEqual(h.budget(D(1140), D(140), 200), 1400)
+        automatic = calculate_apu_allowance_lbs(end, 0, end-timedelta(minutes=28), D(".3"))
+        forward = calculate_apu_allowance_lbs(end, 0, end-timedelta(minutes=28), D(".3"), uplift=True)
+        self.assertEqual((automatic, forward), (150, 200))
+        self.assertEqual(h.budget(D(1140), D(140), forward), 1400)
 
     def setUp(self):
         self.off = datetime(2026,12,18,5,56,11,528650)
@@ -75,10 +80,9 @@ class FuelPrecisionTest(unittest.TestCase):
         self.assertEqual(final_neo_lbs(37100,200),36900)
         self.assertEqual(final_neo_lbs(46640,300),46300)
 
-    def test_missing_clock_source_or_insufficient_fuel(self):
+    def test_missing_clock_source_or_rate(self):
         for field, value in (("apu_source_tank_code",None),("off_at_utc",None),
-                             ("applied_apu_rate_thousand_lbs_per_hour",None),
-                             ("applied_apu_rate_thousand_lbs_per_hour",D(4))):
+                             ("applied_apu_rate_thousand_lbs_per_hour",None)):
             with self.subTest(field=field):
                 before = getattr(self.parent,field)
                 setattr(self.parent,field,value)
@@ -89,12 +93,33 @@ class FuelPrecisionTest(unittest.TestCase):
         self.parent.apu_running=False
         self.assertEqual(h.remaining(self.inherit()), self.tanks)
 
+    def test_depleted_source_never_borrows_from_another_tank(self):
+        self.tanks["ctr"] = 350
+        plan = self.inherit()
+        self.assertTrue(plan["depleted"])
+        self.assertEqual(h.remaining(plan), dict(self.tanks, ctr=0))
+        confirmed = h.revise(plan, {}, self.confirm, True, "ctr")
+        self.assertEqual(D(confirmed["elapsed"]), 350)
+        self.assertEqual(h.remaining(confirmed), dict(self.tanks, ctr=0))
+        self.assertEqual(h.demand_baseline(confirmed,29500,200), (29850,600))
+
+    def test_off_confirmation_keeps_only_activation_estimate_until_fresh(self):
+        plan = self.inherit()
+        stopped = h.revise(plan, {}, self.confirm, False, None)
+        self.assertEqual(stopped["through"], self.start.isoformat())
+        self.assertEqual(stopped["elapsed"], plan["elapsed"])
+        self.assertIn("unknown", stopped["uncertain"])
+        self.assertEqual(h.demand_baseline(stopped,35340,0), (36100,800))
+        measured = h.revise(stopped, {"remaining_ctr"}, self.confirm, False, None)
+        self.assertNotIn("uncertain", measured)
+        self.assertEqual(h.demand_baseline(measured,35340,0), (35340,0))
+
     def test_simulator_only_reveals_dated_evidence(self):
         prior = [Row(fuel_work_state_id=2,ended_at_utc=self.off)]
         current = Row(fuel_work_state_id=3,transfer_fuel_gallons=300)
         def replay(edits):
             return _uplift_quantities(self.mission,self.sort,self.start,36000,
-                (self.start,self.parent,self.tanks),prior,[current],{3:edits},D("6.9"),lambda t:t)
+                (self.start,self.parent,self.tanks),prior,[current],{3:edits},[(None,D("6.9"),0,D(0))],lambda t:t)
         later = [(self.confirm,{"ctr":5000,"_running":True,"_source":"ctr","_manual":300})]
         self.assertEqual(replay([]),replay(later)[:1])
         self.assertEqual(replay(later)[1][:2],(self.confirm,261))
@@ -103,5 +128,12 @@ class FuelPrecisionTest(unittest.TestCase):
         self.assertEqual(replay(later),before)
         current.ended_at_utc = self.confirm
         self.assertEqual(replay(later+[(self.confirm+timedelta(minutes=5),{"ctr":1})]),before)
+        # Only the first receipt is known at the second truck's start.
+        second = self.confirm + timedelta(minutes=5)
+        steps = [(None, D("6.9"), 0, D(0)), (second, D("6.5"), 50, D("345"))]
+        mixed = _uplift_quantities(self.mission,self.sort,self.start,36000,
+            (self.start,self.parent,self.tanks),prior,[current],{3:later},steps,lambda t:t)
+        self.assertEqual(mixed[:-1], before)
+        self.assertEqual(mixed[-1][:2], (second, 274))
         self.parent.tail_number="OTHER"
         self.assertEqual(replay(later),[])

@@ -72,12 +72,12 @@ window.NeoLiveUpdates = {...sharedLive, create(options) {
                         plan_card=dispatch.locator(f'[data-dispatch-sort-group="{mid}"] [data-action-key="plan-{plan_id}"]:visible')
                         pending=plan_card.locator('[data-pending-uplift-form]')
                         expect(pending).to_be_visible()
-                        pending.locator('[name="required_fuel"]').fill('40.1')
+                        pending.locator('[name="required_fuel"]').fill('40.12')
                         with dispatch.expect_response(lambda r: r.request.method=='POST' and r.url.endswith('/pending-uplift')) as saved:
                             pending.locator('button[value="save"]').click()
                         self.assertEqual(saved.value.status, 200)
                         expect(pending.locator('[name="expected_version"]')).to_have_value(str(saved.value.json()['pending_version']))
-                        expect(pending.locator('[name="required_fuel"]')).to_have_value('40.1')
+                        expect(pending.locator('[name="required_fuel"]')).to_have_value('40.12')
                         expect(pending.locator('[data-lifecycle-status]')).not_to_contain_text('Save Failed')
                         expect(pending.locator('button[value="save"]')).to_be_enabled()
                         # A revision arriving while a pending field is dirty must not erase it.

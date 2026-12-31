@@ -12,6 +12,12 @@ def consumed_lbs(start, end, rate):
 
 
 def allowance_lbs(consumption):
+    """Standard automatic APU, in 0.05 K-lb increments."""
+    return int((consumption / Decimal(50)).to_integral_value(rounding=ROUND_CEILING)) * 50
+
+
+def uplift_allowance_lbs(consumption):
+    """Uplift forward allowance and combined planning budget use 0.10 K-lb."""
     return int((consumption / Decimal(100)).to_integral_value(rounding=ROUND_CEILING)) * 100
 
 

@@ -20,13 +20,13 @@ class PendingUpliftTest(unittest.TestCase):
     submit=fixtures.SubmissionTest.submit
     row=fixtures.SubmissionTest.row
     login=fixtures.SubmissionTest.login
-    def queue(self,target='40.0'):
+    def queue(self,target='40'):
         self.prepare()
         result=pending.save_pending_uplift(self.gateway,self.dispatcher,dict(assignment_id=self.assignment.id,pending_action='create',expected_cycle=self.assignment.current_cycle_number,expected_tail=self.mission.assigned_tail_number))
         db.session.commit();self.pending=result.pending
         self.edit(target=target)
         return self.pending
-    def edit(self,*,target='40.0',fueler='current',truck='current',action='save',expected=None):
+    def edit(self,*,target='40',fueler='current',truck='current',action='save',expected=None):
         p=self.pending
         result=pending.save_pending_uplift(self.gateway,self.dispatcher,dict(assignment_id=self.assignment.id,
             pending_id=p.id,expected_version=p.version if expected is None else expected,pending_action=action,
@@ -53,7 +53,7 @@ class PendingUpliftTest(unittest.TestCase):
         row = NeoScorpionSortFueler.query.filter_by(user_id=self.fueler.id).one()
         set_nightly_fueler_deice(self.operation, self.fueler, "1", "0", row.availability_version)
         db.session.commit()
-        self.edit(target="41.0")
+        self.edit(target="41")
         self.assertEqual(self.pending.proposed_fueler_user_id, self.fueler.id)
         self.edit(fueler="")
         with self.assertRaisesRegex(ValueError, "on DEICE"):
@@ -103,6 +103,23 @@ class PendingUpliftTest(unittest.TestCase):
         response=self.client.get('/neoscorpion/fuel-dispatch/live-panel')
         self.assertEqual(response.status_code,200)
         self.assertNotIn('PENDING UPLIFT — REVIEW REQUIRED',response.json['html'])
+    def test_confirm_off_keeps_activation_burn_and_accepts_identical_measurement(self):
+        self.queue("40.0")
+        self.complete_apu_parent()
+        at = self.start + timedelta(minutes=20)
+        work = self.save(at, apu_running="no").fuel_work_state
+        origin = work.performance_context["fuel_handoff"]
+        self.assertEqual(origin["through"], origin["activated"])
+        self.assertIn("unknown", origin["uncertain"])
+        self.assertEqual(work.apu_allowance_lbs, 0)
+        self.assertEqual({t.tank_code:t.remaining_lbs for t in work.tank_states}["left"], 17600)
+        self.save(at + timedelta(minutes=1), remaining_left="17.60")
+        db.session.expire_all()
+        receipt = self.row()["fuel_work_state"].performance_context["fuel_handoff"]
+        self.assertNotIn("uncertain", receipt)
+        self.assertEqual(set(receipt["fresh"]), {"left"})
+        self.assertEqual(self.selection.current_gallons, 7000)
+
     def test_identical_fresh_remaining_wins_over_elapsed_estimate(self):
         self.queue('40.0')
         self.complete_apu_parent()
@@ -199,12 +216,9 @@ class PendingUpliftTest(unittest.TestCase):
     def test_edit_pending_while_on_never_changes_active_work_or_counts(self):
         self.queue();original=(self.assignment.current_cycle_number,self.assignment.assigned_truck_id,self.assignment.assigned_fueler_user_id,self.mission.planned_fuel_load,self.work.manual_on_at_utc,self.work.off_at_utc,self.selection.current_gallons)
         self.save(self.start+timedelta(minutes=2),notes='Current physical note',remaining_left='6',remaining_ctr='0',remaining_right='6',apu_running='no')
-        with self.assertRaisesRegex(ValueError, 'one decimal'):
-            self.edit(target='45.12',truck='',fueler='')
-        db.session.rollback()
-        self.edit(target='45.1',truck='',fueler='');self.edit(target='41.1')
+        self.edit(target='45.12',truck='',fueler='');self.edit(target='41.12')
         self.assertEqual((self.assignment.current_cycle_number,self.assignment.assigned_truck_id,self.assignment.assigned_fueler_user_id,self.mission.planned_fuel_load,self.work.manual_on_at_utc,self.work.off_at_utc,self.selection.current_gallons),original)
-        self.assertEqual(self.pending.required_fuel_lbs,41100);self.assertEqual(self.work.notes,'Current physical note')
+        self.assertEqual(self.pending.required_fuel_lbs,41120);self.assertEqual(self.work.notes,'Current physical note')
         current=fuel.fueler_context(self.gateway,self.fueler)['rows'][0];self.assertEqual(current['required_fuel_lbs'],25000)
         self.assertEqual(NeoScorpionFuelingEvent.query.count(),0);self.assertEqual(NeoScorpionFuelCycleHistory.query.count(),0)
         self.assertEqual(NeoScorpionFuelWorkState.query.count(),1)
@@ -242,7 +256,7 @@ class PendingUpliftTest(unittest.TestCase):
         self.assertEqual(self.selection.current_gallons,7000);self.assertEqual(NeoScorpionFuelingEvent.query.count(),1)
         self.edit(action='retry');self.assertEqual(self.pending.status,'promoted',self.pending.review_reason)
     def test_target_already_met_requires_review_and_cancel_preserves_audit(self):
-        self.queue('29.0');self.complete_parent()
+        self.queue('29');self.complete_parent()
         self.assertEqual(self.pending.status,'review');self.assertIn('meets or exceeds',self.pending.review_reason)
         self.edit(action='cancel');self.assertEqual(self.pending.status,'cancelled');self.assertIsNotNone(self.assignment.completed_at_utc)
         self.assertEqual(NeoScorpionFuelingEvent.query.count(),1)
@@ -250,12 +264,12 @@ class PendingUpliftTest(unittest.TestCase):
         self.queue();version=self.pending.version
         again=pending.save_pending_uplift(self.gateway,self.dispatcher,dict(assignment_id=self.assignment.id,pending_action='create',expected_cycle=1,expected_tail='N491UP'))
         self.assertFalse(again.changed);self.assertEqual(NeoScorpionPendingUplift.query.count(),1)
-        self.edit(target='42.0')
-        with self.assertRaises(pending.PendingUpliftConflict):self.edit(target='43.0',expected=version)
+        self.edit(target='42')
+        with self.assertRaises(pending.PendingUpliftConflict):self.edit(target='43',expected=version)
         db.session.rollback();self.edit(action='cancel')
         self.assertEqual(self.pending.status,'cancelled');self.assertIsNone(self.work.off_at_utc);self.assertEqual(self.mission.planned_fuel_load,25000)
     def test_insufficient_truck_reserve_requires_review_without_extra_inventory_post(self):
-        self.queue('100.0');self.complete_parent()
+        self.queue('100');self.complete_parent()
         self.assertEqual(self.pending.status,'review');self.assertIn('reserve',self.pending.review_reason)
         self.assertEqual(self.assignment.current_cycle_number,1);self.assertEqual(self.selection.current_gallons,7000)
     def test_cancellation_after_promotion_uses_existing_cycle_rollback(self):
@@ -269,7 +283,7 @@ class PendingUpliftTest(unittest.TestCase):
         self.queue()
         other=type(self.operation)(generated_by_user_id=self.dispatcher.id,gateway_id=self.gateway.id,gateway_code=self.gateway.code,sort_date=self.operation.sort_date+timedelta(days=1),sort_name='night',window_minutes=60)
         db.session.add(other);db.session.commit()
-        with patch.object(fuel,'current_sort_operation',return_value=other),self.assertRaises(ValueError):self.edit(target='44.0')
+        with patch.object(fuel,'current_sort_operation',return_value=other),self.assertRaises(ValueError):self.edit(target='44')
         db.session.rollback();self.assertEqual(self.pending.required_fuel_lbs,40000)
     def test_missing_verified_parent_measurements_retains_review_without_history_rewrite(self):
         self.queue()

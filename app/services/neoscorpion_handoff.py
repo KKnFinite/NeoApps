@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
-from app.services.neoscorpion_fuel_math import consumed_lbs, allowance_lbs
+from app.services.neoscorpion_fuel_math import consumed_lbs, uplift_allowance_lbs
 
 KEY = "fuel_handoff"
 
@@ -40,9 +40,9 @@ def inherited(parent, readings, mission, operation, activation):
 def _through(record, end):
     elapsed = consumed_lbs(datetime.fromisoformat(record["off"]), end, record["rate"])
     source = record["actual"][record["source"]]
-    if elapsed > source:
-        return dict(record, uncertain="Elapsed burn exceeds source reading")
-    return dict(record, elapsed=str(elapsed), through=end.isoformat())
+    # Do not infer a shutdown time or draw from a different tank.
+    return dict(record, elapsed=str(min(elapsed, source)), through=end.isoformat(),
+                depleted=elapsed >= source)
 
 
 def remaining(record):
@@ -67,16 +67,18 @@ def revise(record, submitted, now, running, source):
     if running is not None and "confirmed" not in record:
         result["confirmed"] = now.isoformat()
         if record.get("through") and code not in fresh:
-            if running and code == source and now >= datetime.fromisoformat(record["activated"]):
+            if running and now >= datetime.fromisoformat(record["activated"]):
                 result = _through(result, now)
-            else:
-                result["uncertain"] = "APU state or source changed before confirmation"
+            elif not running:
+                result["uncertain"] = "Shutdown time unknown. Burn estimated through uplift activation."
+    if code in fresh:
+        result.pop("uncertain", None)
     return result
 
 
 def budget(elapsed, forward, applied):
     """Planning pounds above pre-burn gross, including the physical target floor."""
-    return allowance_lbs(elapsed + max(forward, Decimal(applied)))
+    return uplift_allowance_lbs(elapsed + max(forward, Decimal(applied)))
 
 
 def demand_baseline(record, gross, applied):
@@ -85,7 +87,7 @@ def demand_baseline(record, gross, applied):
         return gross, applied or 0
     source = record["source"]
     if applied is None and "confirmed" not in record and "projected" in record:
-        applied = allowance_lbs(Decimal(record["projected"]))
+        applied = uplift_allowance_lbs(Decimal(record["projected"]))
     if source in record["fresh"] or not record.get("through"):
         return gross, applied or 0
     original = gross - remaining(record)[source] + record["actual"][source]

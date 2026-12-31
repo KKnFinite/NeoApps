@@ -429,7 +429,7 @@ def save_pending_uplift(gateway,user,form,*,now_utc=None):
         if action=='cancel':
             p.status='cancelled';p.review_reason=None
         elif action=='save':
-            target=fuel.parse_authoritative_fuel_load(form.get('required_fuel'))
+            target=fuel.display_thousands_to_lbs(form.get('required_fuel'))
             if target is None or target<=0:raise ValueError('Enter a positive TOTAL Required Fuel target.')
             # Native forms omit a selected disabled ON BREAK option. Preserve
             # the saved proposal for validation; only an explicit blank clears it.
@@ -582,7 +582,7 @@ def attach_pending(context, *, plans=None):
             planned.console_target=format(Decimal(planned.required_fuel_lbs)/Decimal(1000),'.3f').rstrip('0').rstrip('.')
             planned.console_review=bool(planned.status=='review' or planned.proposed_truck_id is None or planned.tail_number!=row['tail_number'])
         if p:
-            row['pending_uplift_target_input']=format(Decimal(p.required_fuel_lbs)/Decimal(1000),'.1f') if p.required_fuel_lbs%100==0 else p.console_target
+            row['pending_uplift_target_input']=format(Decimal(p.required_fuel_lbs)/Decimal(1000),'.3f').rstrip('0').rstrip('.')
             messages=[]
             if fuelers.get(p.proposed_fueler_user_id):messages.append('Fueler currently committed; rechecked at promotion')
             if trucks.get(p.proposed_truck_id):messages.append('Truck currently committed; rechecked at promotion')

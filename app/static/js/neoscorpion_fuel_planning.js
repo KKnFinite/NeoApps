@@ -224,6 +224,7 @@
         windowMinutes,
         confirmedAtMs,
         rate,
+        uplift = false,
     }) => {
         const departureMs = Date.parse(plannedDepartureUtc);
         if (!Number.isFinite(departureMs) || !Number.isFinite(rate) || rate < 0) {
@@ -233,8 +234,10 @@
         if (!Number.isFinite(effectiveDepartureMs) || !Number.isFinite(confirmedAtMs)) return null;
         const millis = BigInt(Math.max(0, effectiveDepartureMs - confirmedAtMs));
         const scaledRate = BigInt(Math.round(rate * 10000));
-        const unit = 3600000000n;
-        return Number((millis * scaledRate + unit - 1n) / unit) / 10;
+        // Rate is K-lb/hour to four decimals. Round once, in integer units.
+        const step = uplift ? 100n : 50n;
+        const unit = 36000000n * step;
+        return Number(((millis * scaledRate + unit - 1n) / unit) * step) / 1000;
     };
 
     const remainingReadingsComplete = (tankCodes, remaining) => (
@@ -357,6 +360,7 @@
                         windowMinutes,
                         confirmedAtMs: Date.now(),
                         rate,
+                        uplift: form.dataset.uplift === "1",
                     });
             }
             const overrideAllowance = (

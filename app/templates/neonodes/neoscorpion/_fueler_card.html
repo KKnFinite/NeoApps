@@ -150,6 +150,7 @@
                     data-persisted-automatic-apu-allowance-lbs="{{ row.automatic_apu_allowance_lbs if row.automatic_apu_allowance_lbs is not none else '' }}"
                     data-effective-apu-rate="{{ row.effective_apu_rate }}"
                     data-lateral-limit="{{ row.lateral_limit_lbs if row.lateral_limit_lbs is not none else '' }}"
+                    data-uplift="{{ 1 if row.cycle_type == 'uplift' else 0 }}"
                     data-defuel="{{ 1 if row.cycle_type == 'defuel' else 0 }}"
                     data-planned-departure-utc="{{ row.planned_departure_utc }}"
                     data-window-minutes="{{ row.operation_window_minutes }}"
@@ -161,6 +162,11 @@
                     {% if not row.lease_entry %}
                     <input type="hidden" name="apu_override_present" value="1">
                     <input type="hidden" name="apu_override_enabled" value="{{ '1' if row.apu_override_enabled else '0' }}" data-apu-override-enabled>
+                    {% if row.handoff and row.handoff.uncertain %}
+                        <small class="neoscorpion-helper">{{ row.handoff.uncertain }}</small>
+                    {% elif row.handoff and row.handoff.depleted and row.handoff.source not in row.handoff.fresh %}
+                        <small class="neoscorpion-helper">Estimated APU source depleted. No other tank used.</small>
+                    {% endif %}
                     {% set apu_controls %}<div class="neoscorpion-apu-controls">
                         <label>APU Running
                             <select name="apu_running" data-apu-running>
