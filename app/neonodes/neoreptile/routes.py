@@ -131,7 +131,7 @@ def save(page):
                 continue
             if (page not in ("sim", "mine") or type(mission) is not int
                     or field not in ("walk", "rlc", "block_in", "report", "v31", "v34",
-                                     "voids", "empties", "front", "rear", "pmt", "omni", "percent")
+                                     "voids", "empties", "front", "rear", "pmt", "omni", "percent31", "percent")
                     or (mission, field) in seen):
                 abort(400)
             seen.add((mission, field))
