@@ -41,13 +41,13 @@ class CrewEditorBrowserTest(unittest.TestCase):
         editor = page.locator(".ucc-team-controls:popover-open")
         close = editor.get_by_role("button", name="Close crew editor")
         team = lambda name: page.locator(f'.ucc-team[data-ucc-editor="{name}"]')
-        pencil = lambda name, role: team(name).locator(f'[data-ucc-crew-edit="{role}"]')
+        move_button = lambda name: team(name).locator('[data-plan-move]')
         line = lambda name, role: team(name).locator(f'[data-ucc-crew-line="{role}"] .ucc-crew-value')
         field = lambda crew, role: crew.locator(f'[data-ucc-crew-form="{role}"] select')
         slot = "Bravo-2"
 
-        def open_slot(name, role):
-            pencil(name, role).click()
+        def open_slot(name):
+            move_button(name).click()
             expect(editor).to_have_count(1)
 
         def select(crew, role, value, *, match):
@@ -60,14 +60,14 @@ class CrewEditorBrowserTest(unittest.TestCase):
             expect(field_control).to_have_value(str(value))
 
         geometry = '''() => Array.from(document.querySelectorAll('.ucc-ramp, [data-ucc-deice-pad], [data-ucc-parking]'),
-            node => { const {x,y,width,height} = node.getBoundingClientRect(); return [x + scrollX,y + scrollY,width,height]; })'''
+            node => { const {x,y,width,height} = node.getBoundingClientRect(); return [x + scrollX,y + scrollY,width,height].map(Math.round); })'''
         for width in (1366, 1920):
             page.set_viewport_size({"width": width, "height": 1080 if width == 1920 else 900})
-            expect(page.locator("[data-ucc-crew-edit]:visible")).to_have_count(1)
+            expect(page.locator("[data-plan-move]:visible")).to_have_count(35)
             expect(editor).to_have_count(0)
             for position in range(1, 5):
                 empty = team(f"Bravo-{position}")
-                expect(empty.locator(".ucc-crew-position:visible")).to_have_text(str(position))
+                expect(empty.locator(".ucc-position b")).to_have_text(str(position))
                 for role in ("truck", "driver", "flyer"):
                     expect(field(empty, role)).to_be_visible()
                     expect(field(empty, role).locator("option:checked")).to_have_text(role.capitalize())
@@ -77,9 +77,9 @@ class CrewEditorBrowserTest(unittest.TestCase):
                     expect(field(empty, "driver").locator(f'option[value="{person_id}"]')).to_have_text("T. Longname-Deicer-1")
             expect(line("Alpha-1", "driver")).to_have_text("C. Longname-Deicer-0")
             page.screenshot(path=str(EVIDENCE / f"{engine}-{width}-compact.png"))
-            pencil("Alpha-1", "driver").scroll_into_view_if_needed()
+            move_button("Alpha-1").scroll_into_view_if_needed()
             before = page.evaluate(geometry)
-            open_slot("Alpha-1", "driver")
+            open_slot("Alpha-1")
             self.assertEqual(page.evaluate(geometry), before)
             box = editor.bounding_box()
             self.assertGreaterEqual(box["x"], 0)
@@ -87,14 +87,14 @@ class CrewEditorBrowserTest(unittest.TestCase):
             self.assertLessEqual(box["x"] + box["width"], width)
             self.assertLessEqual(box["y"] + box["height"], page.viewport_size["height"])
             expect(editor).to_have_accessible_name("EDIT CREW — ALPHA POSITION 1")
-            expect(field(editor, "driver")).to_be_focused()
+            expect(editor.locator("[name=destination_ramp]")).to_be_focused()
             expect(field(editor, "driver").locator("option:checked")).to_have_text("C. Longname-Deicer-0")
-            editor.get_by_text("MOVE / SWAP", exact=True).click()
+            expect(editor.locator("[data-ucc-unit-form]")).to_be_visible()
             self.assertEqual(page.evaluate(geometry), before)
             page.screenshot(path=str(EVIDENCE / f"{engine}-{width}-editor.png"))
             page.keyboard.press("Escape")
             expect(editor).to_have_count(0)
-            expect(pencil("Alpha-1", "driver")).to_be_focused()
+            expect(move_button("Alpha-1")).to_be_focused()
             self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth - innerWidth"), 1)
 
         # Exercise both columns and both rows without reusing a truck on two active slots.
@@ -102,7 +102,6 @@ class CrewEditorBrowserTest(unittest.TestCase):
             crew = team(f"Bravo-{position}")
             select(crew, "truck", "12", match="/truck")
             expect(line(f"Bravo-{position}", "truck")).to_have_text("12")
-            open_slot(f"Bravo-{position}", "truck")
             select(crew, "truck", "", match="/truck")
             expect(editor).to_have_count(0)
             expect(field(crew, "truck").locator("option:checked")).to_have_text("Truck")
@@ -114,13 +113,12 @@ class CrewEditorBrowserTest(unittest.TestCase):
         expect(line(slot, "driver")).to_have_text("T. Longname-Deicer-1")
         expect(line(slot, "flyer")).to_have_text("T. Longname-Deicer-1")
 
-        open_slot(slot, "driver")
+        open_slot(slot)
         expect(editor).to_have_accessible_name("EDIT CREW — BRAVO POSITION 2")
         driver = editor.locator('[data-ucc-crew-form="driver"] select')
         expect(driver.locator(f'option[value="{fixture.people[0]}"]')).to_have_attribute("hidden", "")
         expect(driver.locator(f'option[value="{fixture.people[1]}"]')).to_have_text("T. Longname-Deicer-1")
         expect(field(editor, "flyer")).to_have_value(str(duplicate_id))
-        editor.get_by_text("MOVE / SWAP", exact=True).click()
         editor.get_by_role("button", name="MOVE PERSON INTO SLOT").click()
         driver.select_option(str(fixture.people[0]))
         confirmation = page.locator("[data-ucc-move-dialog]")
@@ -131,7 +129,7 @@ class CrewEditorBrowserTest(unittest.TestCase):
         expect(driver).to_have_value(str(fixture.people[1]))
         close.click()
         page.reload()
-        open_slot(slot, "truck")
+        open_slot(slot)
         expect(editor.locator('[name="truck_number"]')).to_have_value("12")
         expect(driver).to_have_value(str(fixture.people[1]))
 
@@ -150,7 +148,8 @@ class CrewEditorBrowserTest(unittest.TestCase):
         select(team(slot), "truck", "12", match="/truck")
 
         def move(destination, position, resolution):
-            editor.get_by_text("MOVE / SWAP", exact=True).click()
+            if not editor.locator("[data-ucc-unit-form]").is_visible():
+                editor.get_by_text("MOVE / SWAP", exact=True).click()
             unit = editor.locator("[data-ucc-unit-form]")
             unit.locator('[name="destination_ramp"]').select_option(destination)
             unit.locator('[name="destination_position"]').select_option(str(position))
@@ -158,11 +157,11 @@ class CrewEditorBrowserTest(unittest.TestCase):
             with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/ucc/unit")) as response:
                 unit.get_by_role("button", name="APPLY UNIT MOVE").click()
             self.assertEqual(response.value.status, 200, response.value.text())
-            expect(editor.locator("[data-ucc-management-save]")).to_be_hidden()
+            expect(editor.locator("[data-ucc-management-save]")).to_have_attribute("data-state", "saved")
 
         move("Echo", 4, "move")
         expect(line("Echo-4", "truck")).to_have_text("12")
-        open_slot("Echo-4", "truck")
+        open_slot("Echo-4")
         move("Alpha", 1, "swap")
         expect(line("Alpha-1", "truck")).to_have_text("12")
         expect(line("Echo-4", "driver")).to_have_text("C. Longname-Deicer-0")
@@ -195,7 +194,9 @@ class CrewEditorBrowserTest(unittest.TestCase):
         expect(page.locator("[data-ucc-crew-edit]:visible")).to_have_count(0)
         expect(page.locator(".ucc-pill select:visible").first).to_be_visible()
         page.locator('[data-ucc-view="ramp"]').click()
-        expect(page.locator('[data-ucc-ramp="Alpha"] .ucc-ramp-diagram')).to_be_visible()
+        mobile = page.locator("[data-ucc-mobile-projection]")
+        expect(mobile.locator(".ucc-tv-ramp")).to_be_visible()
+        expect(mobile.locator("h2")).to_have_text("Alpha")
         self.assertEqual(errors, [])
 
     def test_chromium(self):

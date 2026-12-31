@@ -41,12 +41,13 @@ class DuccEchoPadBrowserTest(unittest.TestCase):
         navigations = []
         for page in (work, tv):
             case.login(page)
-            page.clock.install()
+            page.clock.install(time=case.sort_now)
             if page == tv:
                 page.add_init_script("localStorage.setItem('neoapps.neosubzero.ucc.tv-mode','1')")
             with page.expect_response(lambda response: urlsplit(response.url).path.endswith("/ucc/revision")):
                 case.ready(page, "/neosubzero/ucc")
             page.on("framenavigated", lambda frame, tab=page: navigations.append(frame.url) if frame == tab.main_frame else None)
+        work.locator("[data-plan-air]").click()
         echo = work.locator('[data-ucc-ramp="Echo"]')
         tv_echo = tv.locator(".ucc-tv-ramp").filter(has=tv.get_by_role("heading", name="Echo", exact=True))
         work_pad, tv_pad = echo.locator("[data-ucc-deice-pad]"), tv_echo.locator(".ucc-tv-pad")

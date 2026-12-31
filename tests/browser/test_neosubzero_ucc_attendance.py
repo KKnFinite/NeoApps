@@ -1,12 +1,12 @@
 """Both DUCC surfaces reconcile recorded NeoStaffing attendance while open."""
 import unittest
-from datetime import datetime
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect
 
 from app.extensions import db
+from app.models.staffing_account_identity import StaffingAccountIdentity
 from app.models import (
     NeoSubZeroTruck, SortDateOperation, StaffingDailyAttendance,
     StaffingLeadershipAssignment, StaffingPerson, StaffingUnit, User,
@@ -24,24 +24,20 @@ class DuccAttendanceBrowserTest(unittest.TestCase):
         case = fixture.UccBrowserTest()
         case.setUpClass()
         self.addCleanup(case.tearDownClass)
-        case.refresh.stop()
-        current_clock = patch(
-            "app.services.node_refresh.current_gateway_local_datetime",
-            return_value=datetime(2026, 10, 22, 22),
-        )
-        current_clock.start()
-        self.addCleanup(current_clock.stop)
         with case.app.app_context():
             operation = db.session.get(SortDateOperation, case.operation_id)
             for key in ("neosubzero.ucc", "neosubzero.ucc_tv"):
                 save_live_screen_refresh_override(operation.gateway, key, "5")
             sort = StaffingUnit.query.filter_by(unit_type="sort", name="Night").one()
             writer = User.query.filter_by(username="drawer-admin").one()
-            writer.employee_id = "DUCC-ATTENDANCE-LEAD"
+            writer.employee_id = "0001234"
             manager = create_person({
                 "employee_id": writer.employee_id, "first_name": "Fixture", "last_name": "Manager",
                 "seniority_date": "2020-01-01", "classification": "division_manager",
             })
+            db.session.merge(StaffingAccountIdentity(
+                user_id=writer.id, person_id=manager.id, state="linked", evidence="manual",
+            ))
             db.session.add(StaffingLeadershipAssignment(person=manager, unit=sort, leadership_level="sort"))
             existing = db.session.get(StaffingPerson, case.people[0])
             area = db.session.get(StaffingUnit, existing.work_assignments[0].work_area_unit_id)
@@ -84,7 +80,7 @@ class DuccAttendanceBrowserTest(unittest.TestCase):
         navigations = []
         for page in (work, tv):
             case.login(page)
-            page.clock.install()
+            page.clock.install(time=case.sort_now)
             with page.expect_response(lambda r: urlsplit(r.url).path.endswith("/ucc/revision")) as initial:
                 case.ready(page, "/neosubzero/ucc")
             self.assertTrue(initial.value.json()["refresh"]["auto_refresh_enabled"])
@@ -92,20 +88,20 @@ class DuccAttendanceBrowserTest(unittest.TestCase):
 
         wallboard = tv.locator(".ucc-tv-wallboard")
         expect(wallboard).to_be_visible()
-        working_names = work.locator('[data-ucc-editor$="-2"] .ucc-crew-compact [data-ucc-attendance]')
+        working_names = work.locator('[data-ucc-editor$="-2"] [data-ucc-selected-text][data-ucc-attendance]')
         tv_names = wallboard.locator('[data-ucc-tv-position="2"] [data-ucc-attendance]')
         expect(working_names).to_have_count(14)
         expect(tv_names).to_have_count(14)
         for name in (working_names.first, tv_names.first):
             expect(name).to_have_css("color", "rgb(146, 223, 166)")
         expect(tv_names.first).to_have_text("D · A. Crew0")
-        expect(tv_names.first).to_have_css("font-weight", "750")
+        expect(tv_names.first).to_have_css("font-weight", "400")
         expect(wallboard.locator('.ucc-tv-crew [data-ucc-tv-crew-field="truck"]')).to_have_count(2)
         expect(wallboard.locator('.ucc-tv-ramp').nth(1).locator('.ucc-tv-crew')).to_have_count(1)
 
         editor = work.locator('[data-ucc-editor="Alpha-2"] .ucc-team-controls')
-        work.locator('[data-ucc-editor="Alpha-2"] [data-ucc-crew-edit="driver"]').click()
         focused = editor.locator('[data-ucc-crew-form="driver"] select')
+        focused.focus()
         expect(focused).to_be_focused()
         original_value = focused.input_value()
         original_version = editor.locator('[data-ucc-crew-form="driver"] [name="expected_version"]').input_value()
@@ -128,7 +124,7 @@ class DuccAttendanceBrowserTest(unittest.TestCase):
             )
 
         names_selector = {
-            working_names: '[data-ucc-editor$="-2"] .ucc-crew-compact [data-ucc-attendance]',
+            working_names: '[data-ucc-editor$="-2"] [data-ucc-selected-text][data-ucc-attendance]',
             tv_names: '.ucc-tv-wallboard [data-ucc-tv-position="2"] [data-ucc-attendance]',
         }
         white, green, red = "rgb(244, 248, 252)", "rgb(146, 223, 166)", "rgb(255, 156, 156)"
@@ -175,7 +171,7 @@ class DuccAttendanceBrowserTest(unittest.TestCase):
             trucks = wallboard.locator('.ucc-tv-crew [data-ucc-tv-crew-field="truck"]')
             expect(trucks.first).to_have_css("color", "rgb(18, 95, 157)" if light else "rgb(121, 198, 255)")
             expect(trucks.last).to_have_css("color", "rgb(161, 42, 60)" if light else red)
-            self.assertEqual(work.evaluate("document.documentElement.scrollWidth - innerWidth"), 0)
+            self.assertTrue(work.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"))
             self.assertLessEqual(wallboard.evaluate("el => el.scrollWidth"), width)
         self.assertEqual(navigations, [])
 

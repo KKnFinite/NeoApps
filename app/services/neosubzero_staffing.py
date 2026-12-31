@@ -74,16 +74,31 @@ def save_employee_deice_training(person, value, *, actor_id, expected_version):
 
 
 def neosubzero_qualification_people(search="", *, limit=250):
-    """Return a bounded active-person projection for qualification management."""
+    return qualification_page(search, limit=limit)["rows"]
+
+
+def qualification_page(search="", *, trained="", area=None, page=1, limit=250):
+    """Apply filters to the authorized roster before paging or fetching row details."""
     normalized_search = str(search or "").strip().casefold()
     units_by_id = _staffing_units_by_id(active_only=True)
+    areas = {key: _unit_path(units_by_id[key], units_by_id) for key in _ramp_work_area_ids(units_by_id)}
+    trained = trained if trained in ("yes", "no") else ""
+    limit = max(1, min(int(limit), 500))
+    page = max(1, min(page, 100000))
     ramp_assignments = StaffingWorkAssignment.query.with_entities(StaffingWorkAssignment.person_id).filter(
         StaffingWorkAssignment.active.is_(True),
-        StaffingWorkAssignment.work_area_unit_id.in_(_ramp_work_area_ids(units_by_id)),
+        StaffingWorkAssignment.work_area_unit_id.in_([area] if area in areas else areas.keys()),
     )
     query = StaffingPerson.query.filter(
         StaffingPerson.active.is_(True), StaffingPerson.id.in_(ramp_assignments.statement),
     )
+    if trained:
+        qualified = StaffingPersonQualification.query.filter(
+            StaffingPersonQualification.person_id == StaffingPerson.id,
+            StaffingPersonQualification.qualification_key == DEICE_QUALIFICATION_KEY,
+            StaffingPersonQualification.active.is_(True),
+        ).exists()
+        query = query.filter(qualified if trained == "yes" else ~qualified)
     if normalized_search:
         pattern = f"%{normalized_search}%"
         query = query.filter(
@@ -96,20 +111,22 @@ def neosubzero_qualification_people(search="", *, limit=250):
                 ).like(pattern),
             )
         )
-    people = (
-        query.order_by(
+    matches = (
+        query.add_columns(func.count().over()).order_by(
             StaffingPerson.last_name,
             StaffingPerson.first_name,
             StaffingPerson.employee_id,
             StaffingPerson.id,
         )
-        .limit(max(1, min(int(limit), 500)))
+        .offset((page - 1) * limit).limit(limit)
         .all()
     )
-    person_ids = [person.id for person in people]
+    if page > 1 and not matches:
+        return qualification_page(search, trained=trained, area=area, limit=limit)
+    person_ids = [person.id for person, _ in matches]
     assignments = _assignments_by_person(person_ids)
     qualifications = _qualification_rows_by_person(person_ids)
-    return tuple(
+    rows = tuple(
         {
             "person": person,
             "work_area": _work_area_for_person(person.id, assignments, units_by_id),
@@ -124,8 +141,11 @@ def neosubzero_qualification_people(search="", *, limit=250):
             "qualification": qualifications.get(person.id),
             "version": entity_version(qualifications.get(person.id)),
         }
-        for person in people
+        for person, _ in matches
     )
+    return dict(rows=rows, areas=sorted(areas.items(), key=lambda item: item[1]),
+                trained=trained, area=area if area in areas else None, page=page,
+                total=matches[0][1] if matches else 0, limit=limit)
 
 
 def set_staffing_person_qualification(

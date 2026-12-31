@@ -177,3 +177,30 @@ body.blueprint-neosubzero.neosubzero-ucc-tv-mode > .shell > main.content { paddi
     .neosubzero-ucc[data-ucc-mobile-view="ramp"] .ucc-aircraft-panel:not([hidden]) { display:block; font-size:.75rem; }
     .neosubzero-ucc[data-ucc-mobile-view="ramp"] .ucc-aircraft-panel h2 { overflow-wrap:anywhere; }
 }
+
+.blueprint-neosubzero .ucc-eligibility {
+    display:flex; flex-wrap:wrap; align-items:end; gap:8px;
+}
+.blueprint-neosubzero .ucc-eligibility label {
+    display:grid; gap:4px; min-width:0; flex:1 1 170px; font-size:.84rem;
+}
+.blueprint-neosubzero .ucc-eligibility label:nth-of-type(2) { flex-grow:2; }
+.blueprint-neosubzero .ucc-eligibility :is(input,select) {
+    width:100%; min-width:0; min-height:36px; padding:4px 8px; border:1px solid #38627e;
+    border-radius:4px; color:#e2f1fb; background:#101f2c;
+}
+.blueprint-neosubzero .ucc-eligibility :is(a,output) {
+    display:flex; align-items:center; min-height:36px; color:#9ddcff; font-size:.85rem;
+}
+@media (max-width:600px) {
+    .blueprint-neosubzero .ucc-eligibility label { flex-basis:100%; }
+    .ucc-eligibility + .neosubzero-staffing-table-wrap .neosubzero-staffing-table {
+        & :is(th,td) { padding:5px 3px; overflow-wrap:anywhere; }
+        & :is(th,td):nth-child(1) { width:30%; }
+        & :is(th,td):nth-child(2) { width:auto; }
+        & :is(th,td):nth-child(3) { width:54px; }
+        & :is(th,td):last-child { width:64px; }
+        & button { padding-inline:4px; white-space:nowrap; }
+    }
+    .blueprint-neosubzero [data-tab="eligibility"] :is(td,th) { white-space:normal; overflow-wrap:anywhere; }
+}

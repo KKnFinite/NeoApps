@@ -35,11 +35,32 @@
 {% endmacro %}
 
 {% if tab == 'eligibility' %}
-    <form class="neosubzero-staffing-search" method="get" action="{{ url_for('neosubzero.callouts') }}">
+    <form class="neosubzero-staffing-search ucc-eligibility" method="get" action="{{ url_for('neosubzero.callouts') }}">
         <input type="hidden" name="tab" value="eligibility">
-        <label for="subzero-qualification-search">RAMP EMPLOYEES</label>
-        <input id="subzero-qualification-search" type="search" name="search" value="{{ search }}" placeholder="Employee ID or name">
+        <label>Deice Trained
+            <select name="trained" data-submit-on-change>
+                {% for key, label in (('', 'All'), ('yes', 'Yes'), ('no', 'No')) %}
+                <option value="{{ key }}"{% if trained == key %} selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label>Home Work Area
+            <select name="area" data-submit-on-change>
+                <option value="">All</option>
+                {% for key, label in areas %}
+                <option value="{{ key }}"{% if area == key %} selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label for="subzero-qualification-search">Ramp Employees
+        <input id="subzero-qualification-search" type="search" name="search" value="{{ search }}" placeholder="Employee ID or name"></label>
         <button type="submit">SEARCH</button>
+        <a href="{{ url_for('neosubzero.callouts', tab='eligibility') }}">Clear filters</a>
+        <output>{{ total }} {{ 'match' if total == 1 else 'matches' }}</output>
+        {% for number, label in ((page-1, 'Previous'), (page+1, 'Next')) if number > 0 and (number-1)*limit < total %}
+        <a href="{{ url_for('neosubzero.callouts', tab='eligibility', search=search, trained=trained, area=area, page=number) }}">{{ label }}</a>
+        {% endfor %}
+        {{ missing_row_receipts('subzero-qualification-', rows|map(attribute='person.id')|map('string')|list) }}
         {{ receipts('subzero-qualification') }}
     </form>
     <div class="neosubzero-staffing-table-wrap">
@@ -52,6 +73,9 @@
                         <form method="post" action="{{ url_for('neosubzero.callouts', tab='eligibility') }}">
                             {{ csrf_field() }}
                             <input type="hidden" name="search" value="{{ search }}">
+                            <input type="hidden" name="trained" value="{{ trained }}">
+                            <input type="hidden" name="area" value="{{ area or '' }}">
+                            <input type="hidden" name="page" value="{{ page }}">
                             <input type="hidden" name="person_id" value="{{ row.person.id }}">
                             <input type="hidden" name="expected_version" value="{{ row.version }}">
                             <button name="action" value="{{ 'unqualify' if row.qualified else 'qualify' }}">{{ 'REVOKE' if row.qualified else 'GRANT' }}</button>

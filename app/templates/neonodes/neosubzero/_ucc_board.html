@@ -65,7 +65,7 @@
                 {% if not grid_fragment %}{{ csrf_field() }}{% endif %}
                 <input type="hidden" name="operation_id" value="{{ operation.id }}"><input type="hidden" name="ramp" value="{{ ramp.name }}"><input type="hidden" name="position_number" value="{{ position }}"><input type="hidden" name="team_role" value="{{ role }}"><input type="hidden" name="expected_version" value="{{ person_slot.version }}"><input type="hidden" name="source_assignment_id" value=""><input type="hidden" name="source_expected_version" value=""><input type="hidden" name="move_resolution" value="">
                 {% set label = ramp.name ~ ' Marshaller' if role == 'marshaller' else ramp.name ~ ' position ' ~ position ~ ' ' ~ role %}
-                <label class="ucc-pill"><span class="ucc-crew-field-label">{{ role|capitalize }}</span><select id="{{ editor_id }}-{{ role }}" name="person_id" aria-label="{{ label }}">
+                <label class="ucc-pill"><svg data-plan aria-hidden="true"><use href="#ucc-{{ 'marshal' if role == 'marshaller' else role }}"/></svg><span class="ucc-crew-field-label">{{ role|capitalize }}</span><select id="{{ editor_id }}-{{ role }}" name="person_id" aria-label="{{ label }}">
                     <option value="">{{ role|capitalize }}</option>
                     {% if person_slot.person and not person_slot.available %}<option value="{{ person_slot.person.id }}" selected disabled data-ucc-attendance="{{ person_slot.attendance_display }}">{{ crew_name(person_slot.person) }}</option>{% endif %}
                     {% if not shared_pool %}{% for person_row in staffing_pool %}<option value="{{ person_row.person.id }}"{% if person_slot.person and person_slot.person.id == person_row.person.id %} selected data-ucc-attendance="{{ person_slot.attendance_display }}"{% elif person_row.person.id|string in assignment_index[scope] %} data-ucc-assigned-elsewhere hidden{% endif %}>{{ crew_name(person_row.person) }}</option>{% endfor %}{% endif %}
@@ -94,6 +94,7 @@
                 {% if crew.available %}<button type="button" class="ucc-move-person" draggable="true" data-ucc-drag-assignee data-person-id="{{ crew.person.id }}">MOVE MARSHALLER</button>{% endif %}
             </details>
         </div>
+        <button type="button" class="ucc-marshal-move" data-plan data-plan-move aria-label="Move or swap {{ ramp.name }} Marshaller" aria-haspopup="dialog" title="Move or swap Marshaller"><svg aria-hidden="true"><use href="#ucc-swap"/></svg></button>
         <span class="ucc-marshaller-save" data-ucc-management-save role="status"></span>
         {% endif %}
     </div>
@@ -101,11 +102,19 @@
 {% macro staffing_slots(ramp) -%}
         <div class="ucc-staffing-grid">
         {% set scope = 'early' if ramp.name == 'Early Out' else 'regular' %}
+        {% if ramp.name not in ('Remote', 'Early Out') %}
+        <svg class="ucc-plan-plane" aria-hidden="true" data-plan viewBox="0 0 300 68"><use href="#ucc-airframe"/></svg>
+        {% endif %}
         {% for slot in ramp.slots %}
         {% set mirrored = slot.position in (3,4) %}
         {% set no_truck = 'NO TRUCK · ' ~ slot.position if mirrored else slot.position ~ ' · NO TRUCK' %}
         {% set truck_display = numbered_truck(slot.position, slot.truck_number) if slot.truck_number else no_truck %}
-        <div class="ucc-team position-{{ slot.position }}{{ ' is-mirrored' if mirrored else '' }}" data-ucc-editor="{{ ramp.name }}-{{ slot.position }}">
+        {% set filled = (slot.roles.driver.person, slot.roles.flyer.person, slot.truck_number)|select|list|length %}
+        <div data-filled="{{ filled }}" class="ucc-team position-{{ slot.position }}{{ ' is-mirrored' if mirrored else '' }}" data-ucc-editor="{{ ramp.name }}-{{ slot.position }}">
+            <div class="ucc-position" data-plan>
+                <span>POS <b>{{ slot.position }}</b>{% if filled in (1,2) %} · OPEN{% endif %}</span>
+                {% if can_edit %}<button type="button" data-plan-move aria-label="Move or swap {{ ramp.name }} position {{ slot.position }}" aria-haspopup="dialog" title="Move or swap crew"><svg aria-hidden="true"><use href="#ucc-swap"/></svg></button>{% endif %}
+            </div>
             <div class="ucc-team-readonly">
                 <strong{% if slot.truck_number %} data-ucc-tv-crew-field="truck"{% endif %}{% if slot.truck_unavailable %} class="ucc-truck-unavailable"{% endif %}>{{ truck_display }}</strong>
                 {% for role in ('driver','flyer') %}{% set person_slot = slot.roles[role] %}
@@ -133,7 +142,7 @@
                 {% set label = ramp.name ~ ' position ' ~ slot.position ~ ' truck' %}
                 <div class="ucc-truck-entry">
                     {{ crew_position(slot.position) }}
-                    <label class="ucc-pill"><span class="ucc-crew-field-label">Truck</span><select id="{{ editor_id }}-truck" name="truck_number" aria-label="{{ label }}">
+                    <label class="ucc-pill"><svg data-plan aria-hidden="true"><use href="#ucc-truck"/></svg><span class="ucc-crew-field-label">Truck</span><select id="{{ editor_id }}-truck" name="truck_number" aria-label="{{ label }}">
                         <option value="">Truck</option>
                         {% if slot.truck_unavailable %}<option value="{{ slot.truck_number }}" selected disabled>{{ slot.truck_number }}</option>{% endif %}
                         {% for truck in truck_options %}<option value="{{ truck.number }}"{% if truck.number == slot.truck_number %} selected{% endif %}>{{ truck.number }}</option>{% endfor %}
@@ -156,9 +165,14 @@
         </div>
 {%- endmacro %}
 <div data-ucc-live-board>
+{% if operation and can_edit %}
+<form hidden data-undo-form method="post" action="{{ url_for('neosubzero.ucc_planning_mutate', planning_action='undo') }}">
+    {{ csrf_field() }}<input type="hidden" name="operation_id" value="{{ operation.id }}">
+</form>
+{% endif %}
 {% if shared_pool %}<template data-ucc-staffing-options><select>{% for row in staffing_pool %}<option value="{{ row.person.id }}">{{ crew_name(row.person) }}</option>{% endfor %}</select></template>{% endif %}
 {# Fragment replacement also upgrades already-open tabs without stale geometry. #}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/neosubzero_ducc_desktop.css', v='ducc-229-230') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/neosubzero_ducc_desktop.css', v='ducc-plan-407') }}">
 {% if not operation %}<p class="neosubzero-empty">No current sort. Staffing management is unavailable.</p>{% endif %}
 <script nonce="{{ csp_nonce() }}" type="application/json" data-ucc-assignment-index>{{ assignment_index|tojson }}</script>
 <header class="ucc-board-heading"><h2>RAMP OPERATIONS <span class="ucc-mobile-label">· STAFFING</span></h2><span class="ucc-desktop-label">Select an aircraft for planning information · treatment entry is in Deice Dispatch</span></header>
@@ -178,7 +192,7 @@
 <div class="ucc-ramp-board {{ 'is-no-sort' if not operation else '' }}">
 {% for ramp in ramps %}
 <section class="ucc-ramp{{ ' is-mobile-selected' if ramp.name == mobile_ramp|default('Alpha') else '' }}" data-ucc-ramp="{{ ramp.name }}" data-ucc-relevant="{{ 'true' if ramp.aircraft or (ramp.marshaller is defined and ramp.marshaller.person) or ramp.slots|selectattr('truck_number')|list or ramp.slots|selectattr('roles.driver.person')|list or ramp.slots|selectattr('roles.flyer.person')|list else 'false' }}">
-    <header><h2>{{ ramp.name|upper }}</h2><span class="ucc-desktop-label">{{ ramp.aircraft|length }} aircraft</span></header>
+    <header><h2>{{ ramp.name|upper }}</h2><span data-plan class="ucc-count"></span><span class="ucc-desktop-label">{{ ramp.aircraft|length }} aircraft</span></header>
     <div class="ucc-treatment-layout">
         {{ physical_ramp(ramp) }}
         {{ grid_fragment(staffing_slots(ramp)) if grid_fragment else staffing_slots(ramp) }}
@@ -195,8 +209,10 @@
     {{ grid_fragment(staffing_slots(early_out)) if grid_fragment else staffing_slots(early_out) }}
 </section>
 <section class="ucc-ramp ucc-whos-left" data-ucc-whos-left>
-    <header><h2>WHO’S LEFT</h2></header>
-    <ul>{% for row in whos_left %}<li><strong>{{ row.person.full_name }}</strong>
+    <header><h2>WHO’S LEFT</h2><span data-plan>{{ whos_left|length }}</span></header>
+    <ul>{% for row in whos_left %}<li data-left-name="{{ row.person.full_name }}">
+        <strong>{{ row.person.full_name }}</strong>
+        <button type="button"{% if not can_edit %} disabled{% endif %} data-plan data-left-id="{{ row.person.id if can_edit else '' }}" data-ucc-attendance="{{ 'here' if row.attendance_status == 'here' else 'unmarked' }}" title="{{ row.person.full_name }} · {{ row.source }} · {{ row.attendance_label }}">{{ crew_name(row.person) }}</button>
         <small>{{ 'Permanent' if row.source == 'permanent' else 'Callout' }} · {{ row.attendance_label }}{% if row.attendance_source == 'assumed_here' %} (assumed){% endif %}</small></li>
     {% else %}<li>No available unassigned employees.</li>{% endfor %}</ul>
 </section>
