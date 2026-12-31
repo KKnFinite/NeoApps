@@ -80,7 +80,7 @@
                     {% if row.fuel_work_state and row.fuel_work_state.target_frozen and not row.is_source_segment and row.departure_required_fuel_lbs != row.required_fuel_lbs %}<small>Departure target {{ row.required_fuel_display }}K · separate next-truck plan</small>{% endif %}
                 </header>
                 {% if direct_entry %}<p class="neoscorpion-helper" data-direct-entry-mode><strong>DISPATCHER DIRECT ENTRY</strong> · Previously fueled; no Neo truck movement or Fueler submission.
-                {% if row.direct_entry_record %}Completed by {{ row.direct_entry_record.completed_by.display_name }} · {{ direct_completed_time }}{% else %}Measured Actual required for every tank. Remaining, APU, T/F and notes are optional; unknown values stay unknown.{% endif %}</p>{% endif %}
+                {% if row.direct_entry_record %}Completed by {{ row.direct_entry_record.completed_by.display_name }} · {{ direct_completed_time }} · Density {{ row.density_label }}{% else %}Measured Actual required for every tank. Remaining, APU, T/F and notes are optional; unknown values stay unknown.{% endif %}</p>{% endif %}
                 {% if direct_entry and row.direct_entry_current_tail and row.direct_entry_current_tail != row.tail_number %}<p class="neoscorpion-calculation-warning">Recorded aircraft {{ row.tail_number }}. Current mission aircraft is {{ row.direct_entry_current_tail }}; these measurements do not verify the replacement aircraft.</p>{% endif %}
                 {% with tail_notes_readonly=true %}{% include "neonodes/neoscorpion/_tail_notes.html" %}{% endwith %}
                 {% if row.fueler_work_blocked %}

@@ -12,6 +12,9 @@ from flask_login import current_user
 from sqlalchemy.orm import contains_eager, joinedload, selectinload, lazyload, load_only
 from sqlalchemy.orm.attributes import flag_modified, set_committed_value
 
+from app.services.neoscorpion_density import (
+    DEFAULT_FUEL_DENSITY_LBS_PER_GALLON, density_evidence, density_label, with_density,
+)
 from app.extensions import db
 from app.services.departure_labels import departure_occurrences, destination_label, operation_departure_occurrences
 from app.services.form_feedback import FormFieldError, parse_form_field
@@ -101,7 +104,6 @@ from app.services.time_display import format_local_hhmm
 from app.services.gateway_matrix import gateway_timezone
 
 
-DEFAULT_FUEL_DENSITY_LBS_PER_GALLON = 6.7
 DEFAULT_APU_RATE_THOUSAND_LBS_PER_HOUR = Decimal("0.30")
 DEFAULT_ASSIGNMENT_ETA_SAFETY_BUFFER_MINUTES = Decimal("5")
 DEFAULT_ASSIGNMENT_SETUP_MINUTES = Decimal("10")
@@ -1691,6 +1693,7 @@ def fuel_report_context(gateway):
                 {
                     "number": index,
                     "event_id": event.id,
+                    "density_label": density_label(event.performance_snapshot),
                     "event_type": event_type,
                     "event_type_label": event_type.upper(),
                     "cycle_number": int(event.cycle_number or 1),
@@ -3627,6 +3630,13 @@ def _try_finalize_retired_segment(gateway, user, assignment, mission, work, now)
         return False
 
 
+def _assignment_query(*, density_gateway_id=None):
+    query = db.session.query(NeoScorpionFuelAssignment, SortDateMission).join(
+        SortDateMission, SortDateMission.id == NeoScorpionFuelAssignment.sort_date_mission_id,
+    )
+    return with_density(query, density_gateway_id) if density_gateway_id is not None else query
+
+
 def complete_fuel_on_board(gateway, user, assignment_id, *, now_utc=None):
     operation = current_sort_operation(gateway)
     if not operation:
@@ -3637,11 +3647,7 @@ def complete_fuel_on_board(gateway, user, assignment_id, *, now_utc=None):
 
     operation, asset_state = lock_nightly_asset_scope_for_mutation(operation)
     assignment_row = (
-        db.session.query(NeoScorpionFuelAssignment, SortDateMission)
-        .join(
-            SortDateMission,
-            SortDateMission.id == NeoScorpionFuelAssignment.sort_date_mission_id,
-        )
+        _assignment_query(density_gateway_id=gateway.id)
         .filter(
             NeoScorpionFuelAssignment.id == _int_or_none(assignment_id),
             NeoScorpionFuelAssignment.sort_date_operation_id == operation.id,
@@ -3658,7 +3664,7 @@ def complete_fuel_on_board(gateway, user, assignment_id, *, now_utc=None):
             "Fuel assignment was not found for the current sort operation."
         )
 
-    assignment, mission = assignment_row
+    assignment, mission, settings_id, density = assignment_row
     set_committed_value(assignment, "sort_date_mission", mission)
     if assignment.fuel_on_board_at_utc is not None:
         return FuelOnBoardResult(
@@ -3742,6 +3748,8 @@ def complete_fuel_on_board(gateway, user, assignment_id, *, now_utc=None):
     assignment.review_status = "complete"
     assignment.transfer_fuel_gallons = 0
     if fuel_work_state is not None:
+        fuel_work_state.performance_context = {**(fuel_work_state.performance_context or {}),
+                                               **density_evidence(settings_id, density)}
         fuel_work_state.physical_transfer_gallons=0
         fuel_work_state.physical_finalized_at_utc=now_utc
         fuel_work_state.physical_finalized_by_user_id=user.id
@@ -4281,11 +4289,7 @@ def complete_fueled_assignment(gateway, user, assignment_id, *, now_utc=None,
 
     operation, asset_state = lock_nightly_asset_scope_for_mutation(operation)
     assignment_row = (
-        db.session.query(NeoScorpionFuelAssignment, SortDateMission)
-        .join(
-            SortDateMission,
-            SortDateMission.id == NeoScorpionFuelAssignment.sort_date_mission_id,
-        )
+        _assignment_query(density_gateway_id=gateway.id)
         .filter(
             NeoScorpionFuelAssignment.id == _int_or_none(assignment_id),
             NeoScorpionFuelAssignment.sort_date_operation_id == operation.id,
@@ -4303,7 +4307,7 @@ def complete_fueled_assignment(gateway, user, assignment_id, *, now_utc=None,
             "Fuel assignment was not found for the current sort operation."
         )
 
-    assignment, mission = assignment_row
+    assignment, mission, settings_id, density = assignment_row
     set_committed_value(assignment, "sort_date_mission", mission)
     source_work = None
     parent_assignment, parent_mission = assignment, mission
@@ -4455,6 +4459,7 @@ def complete_fueled_assignment(gateway, user, assignment_id, *, now_utc=None,
             tank_states,
             existing_events,
             fuel_work_state.off_at_utc,
+            density_snapshot=density_evidence(settings_id, density),
             changed_by_user=user,
         )
 
@@ -4468,7 +4473,10 @@ def complete_fueled_assignment(gateway, user, assignment_id, *, now_utc=None,
     fuel_work_state.physical_finalized_by_user_id = user.id
     assignment.completed_at_utc = now_utc
     fuel_work_state.completion_ready_at_utc = now_utc
-    if fueling_event is not None:
+    if fueling_event is None:
+        fuel_work_state.performance_context = {**(fuel_work_state.performance_context or {}),
+                                               **density_evidence(settings_id, density)}
+    else:
         fueling_event.performance_snapshot = {**(fueling_event.performance_snapshot or {}),
             "completion_ready_at": prof_iso(now_utc), "completed_at": prof_iso(now_utc)}
     assignment.completed_by_user_id = user.id
@@ -5312,10 +5320,10 @@ def end_fuel_work_early(
     now_utc = now_utc or datetime.utcnow()
     reason = _required_interruption_reason(reason, "END EARLY", field="end_early_reason")
     operation, asset_state = lock_nightly_asset_scope_for_mutation(operation)
-    assignment, mission = _locked_current_fuel_assignment(
+    assignment, mission, settings_id, density = _locked_current_fuel_assignment(
         operation,
         assignment_id,
-        action_label="END EARLY",
+        action_label="END EARLY", density_gateway_id=gateway.id,
     )
     source_work = None
     if physical_work_id is not None:
@@ -5365,6 +5373,7 @@ def end_fuel_work_early(
             tank_states,
             existing_events,
             now_utc,
+            density_snapshot=density_evidence(settings_id, density),
             changed_by_user=user,
         )
     elif fuel_work_state.physical_sequence_number is not None:
@@ -5409,13 +5418,10 @@ def end_fuel_work_early(
     )
 
 
-def _locked_current_fuel_assignment(operation, assignment_id, *, action_label, current_work_only=False):
+def _locked_current_fuel_assignment(operation, assignment_id, *, action_label, current_work_only=False,
+                                    density_gateway_id=None):
     assignment_row = (
-        db.session.query(NeoScorpionFuelAssignment, SortDateMission)
-        .join(
-            SortDateMission,
-            SortDateMission.id == NeoScorpionFuelAssignment.sort_date_mission_id,
-        )
+        _assignment_query(density_gateway_id=density_gateway_id)
         .filter(
             NeoScorpionFuelAssignment.id == _int_or_none(assignment_id),
             NeoScorpionFuelAssignment.sort_date_operation_id == operation.id,
@@ -5876,6 +5882,7 @@ def _close_current_truck_segment(
     existing_events,
     ended_at_utc,
     *,
+    density_snapshot,
     changed_by_user,
 ):
     if fuel_work_state is None:
@@ -5994,6 +6001,7 @@ def _close_current_truck_segment(
         facts['fueler_work_end_at']=prof_iso(fueler_work_end(fuel_work_state))
     facts.update(physical_work_id=fuel_work_state.id, physical_sequence=sequence_number,
                  physical_tail=fuel_work_state.tail_number)
+    facts.update(density_snapshot)
     fueling_event.performance_snapshot = facts
     if cycle_type != "defuel" and discrepancy:
         db.session.flush()

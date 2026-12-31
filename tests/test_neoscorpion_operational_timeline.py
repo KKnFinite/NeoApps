@@ -533,6 +533,8 @@ class OperationalTimelineTest(unittest.TestCase):
         self.assertEqual(self.selection.current_gallons,6000 if different_truck else 4000)
         record=build_completed_learning_record(self.gateway,self.operation,self.assignment,self.mission)
         _validate_learning_record(record)
+        self.assertTrue(all(e.performance_snapshot.get("fuel_density_lbs_per_gallon") for e in events))
+        self.assertTrue(all("fuel_density_source" not in item["facts"] for item in record["operational_timelines"]))
         self.assertEqual({item["work_state_id"] for item in record["fuel_events"]},{original_id,b_work.id,new_a.id})
         if not different_truck:
             # These v4 fixtures deliberately lack staging/accessibility proof.

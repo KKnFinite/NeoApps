@@ -2040,6 +2040,7 @@ def fueling_analytics_data():
 @bp.get("/reports/analytics/simulator")
 @gateway_node_required("scorpion")
 def fueling_simulator():
+    from app.services.neoscorpion_density import DEFAULT_FUEL_DENSITY_LBS_PER_GALLON
     from app.services.neoscorpion_simulator import choices, evidence
 
     if not permission_access(HISTORY_VIEW_PERMISSION)["can_view"]:
@@ -2047,7 +2048,7 @@ def fueling_simulator():
     gateway = get_current_gateway()
     if "sort" not in request.args:
         return render_template("neonodes/neoscorpion/simulator.html", gateway=gateway,
-                               choices=choices(gateway))
+                               choices=choices(gateway), modeled_density=DEFAULT_FUEL_DENSITY_LBS_PER_GALLON)
     try:
         response = jsonify(evidence(gateway, request.args.get("sort", 0, type=int)))
     except ValueError as error:

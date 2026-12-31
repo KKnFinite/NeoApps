@@ -374,6 +374,8 @@ class NeoScorpionFuelInterruptionTest(unittest.TestCase):
         operation, _mission, assignment = self._assignment()
         old_truck, old_nightly = self._truck(operation, "INT-M1", 100)
         new_truck, new_nightly = self._truck(operation, "INT-M2", 100)
+        settings = NeoScorpionSettings.query.filter_by(gateway_id=self.gateway.id).one()
+        settings.fuel_density_lbs_per_gallon = 6.731234567
         assignment.assigned_truck_id = old_truck.id
         db.session.commit()
         confirm_fueler_truck_on(self.gateway,self.fueler,assignment.id,expected_cycle=1,
@@ -393,6 +395,8 @@ class NeoScorpionFuelInterruptionTest(unittest.TestCase):
             now_utc=swap_time,
         )
         self.assertEqual(swapped.fueling_event.sequence_number, 1)
+        db.session.commit()
+        settings.fuel_density_lbs_per_gallon = 6.85
         db.session.commit()
         self.assertEqual(old_nightly.current_gallons, 90)
         self.assertIsNone(assignment.transfer_fuel_gallons)
@@ -425,9 +429,14 @@ class NeoScorpionFuelInterruptionTest(unittest.TestCase):
         self.assertEqual(NeoScorpionFuelingEvent.query.filter_by(
             fuel_work_state_id=assignment.active_work_state_id).one().sequence_number,2)
         db.session.commit()
+        settings.fuel_density_lbs_per_gallon = 6.5
+        db.session.commit()
         events = NeoScorpionFuelingEvent.query.order_by(
             NeoScorpionFuelingEvent.sequence_number
         ).all()
+        self.assertEqual([(event.performance_snapshot["fuel_density_lbs_per_gallon"],
+                           event.performance_snapshot["fuel_density_source"]) for event in events],
+                         [("6.731234567", "configured"), ("6.85", "configured")])
         self.assertEqual(len({event.fuel_work_state_id for event in events}), 2)
         self.assertEqual([event.fuel_truck_id for event in events], [old_truck.id, new_truck.id])
         self.assertEqual([event.transfer_fuel_gallons for event in events], [10, 7])

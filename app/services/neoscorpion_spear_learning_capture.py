@@ -256,10 +256,18 @@ def build_completed_learning_record(gateway, operation, assignment, mission):
     exclusion_reasons = sorted(set(exclusion_reasons))
     terminal_at = assignment.fuel_on_board_at_utc or assignment.completed_at_utc
 
+    def timeline_facts(event):
+        # Density belongs to the event receipt, outside the closed learning schema.
+        facts = dict(event.performance_snapshot or {})
+        facts.pop("fuel_density_lbs_per_gallon", None)
+        facts.pop("fuel_density_source", None)
+        facts["prof_participation"] = participation[key(event)]
+        return facts
+
     return {
         "schema_version": "spear-learning/v3" if any((e.performance_snapshot or {}).get('version')==4 for e in events) else "spear-learning/v2",
         "operational_timelines": [dict(event_id=event.id,
-            facts={**(event.performance_snapshot or {}),'prof_participation':participation[key(event)]},
+            facts=timeline_facts(event),
             fueler_prof=math_by_event[event.id]["fueler_prof"], truck_prof=math_by_event[event.id]["truck_prof"],
             exclusions=list(dict.fromkeys([*math_by_event[event.id]["fueler_reasons"],
                 *(math_by_event[event.id]['truck_reasons'] if (event.performance_snapshot or {}).get('version')==4 else ())]))) for event in events],
