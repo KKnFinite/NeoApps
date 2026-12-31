@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect
 
 from app.extensions import db
+from app.models.staffing_account_identity import StaffingAccountIdentity
 from app.models import (
     NeoSubZeroTruck, SortDateOperation, StaffingDailyAttendance,
     StaffingLeadershipAssignment, StaffingPerson, StaffingUnit, User,
@@ -34,6 +35,9 @@ class DuccAttendanceBrowserTest(unittest.TestCase):
                 "employee_id": writer.employee_id, "first_name": "Fixture", "last_name": "Manager",
                 "seniority_date": "2020-01-01", "classification": "division_manager",
             })
+            db.session.merge(StaffingAccountIdentity(
+                user_id=writer.id, person_id=manager.id, state="linked", evidence="manual",
+            ))
             db.session.add(StaffingLeadershipAssignment(person=manager, unit=sort, leadership_level="sort"))
             existing = db.session.get(StaffingPerson, case.people[0])
             area = db.session.get(StaffingUnit, existing.work_assignments[0].work_area_unit_id)

@@ -913,7 +913,7 @@ body.neosubzero-ucc-tv-mode .ucc-tv-observation .neosubzero-weather-current {dis
 /* Desktop crew planner. The TV projection and mobile lenses use the original source. */
 .neosubzero-ucc [data-plan], .ucc-symbols { display:none; }
 @media (min-width:901px) {
-    .blueprint-neosubzero:not(.neosubzero-ucc-tv-mode,.operational-board-view) .neosubzero-ucc[data-ucc-inline-ready] {
+    .blueprint-neosubzero:not(.neosubzero-ucc-tv-mode,.operational-board-view) .neosubzero-ucc[data-ucc-planner] {
         --pad:clamp(4px,.5vw,10px);
         --sky:#79d7ff;
         --gold:#ffd284;

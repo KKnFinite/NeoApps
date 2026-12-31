@@ -410,6 +410,8 @@
     const findCrew = root.querySelector("[data-plan-search]");
     const undoButton = root.querySelector("[data-plan-undo]");
     const aircraftButton = root.querySelector("[data-plan-air]");
+    // A pre-release tab can receive new grid fragments before a full page navigation.
+    if (findCrew) root.dataset.uccPlanner = "true";
     let undo = null;
     const clean = value => value.toLowerCase().replace(/[.\s-]+/g, "");
     const planMode = () => normalDesktop() && Boolean(findCrew) && !boardScroll();

@@ -194,7 +194,9 @@ class CrewEditorBrowserTest(unittest.TestCase):
         expect(page.locator("[data-ucc-crew-edit]:visible")).to_have_count(0)
         expect(page.locator(".ucc-pill select:visible").first).to_be_visible()
         page.locator('[data-ucc-view="ramp"]').click()
-        expect(page.locator('[data-ucc-ramp="Alpha"] .ucc-ramp-diagram')).to_be_visible()
+        mobile = page.locator("[data-ucc-mobile-projection]")
+        expect(mobile.locator(".ucc-tv-ramp")).to_be_visible()
+        expect(mobile.locator("h2")).to_have_text("Alpha")
         self.assertEqual(errors, [])
 
     def test_chromium(self):
