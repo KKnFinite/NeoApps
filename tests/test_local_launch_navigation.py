@@ -620,6 +620,20 @@ class LocalLaunchNavigationTest(unittest.TestCase):
         self.assertNotIn("NeoRFD", service_worker)
         self.assertNotIn("neorfd", service_worker.lower())
 
+    def test_immutable_bundle_urls_follow_content_without_changing_image_or_manual_links(self):
+        from flask import url_for
+        from hashlib import sha256
+        from pathlib import Path
+        version = self.app.config["STATIC_ASSET_VERSION"]
+        with self.app.test_request_context():
+            for filename in ("css/base.css", "js/live_revision.js"):
+                digest = sha256((Path(self.app.static_folder) / filename).read_bytes()).hexdigest()[:16]
+                url = url_for("static", filename=filename, v=version)
+                self.assertIn("content=" + digest, url)
+                self.assertEqual(url, url_for("static", filename=filename, v=version))
+                self.assertNotIn("content=", url_for("static", filename=filename, v="legacy"))
+            self.assertNotIn("content=", url_for("static", filename="images/logo.png", v=version))
+
     def test_current_versioned_static_asset_has_immutable_cache_control(self):
         version = self.app.config["STATIC_ASSET_VERSION"]
 

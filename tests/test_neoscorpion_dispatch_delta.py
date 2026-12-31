@@ -39,6 +39,23 @@ class DispatchDeltaTest(unittest.TestCase):
                 'X-Neo-Dispatch-Parts':json.dumps(full or {}),
                 'X-Neo-Dispatch-Fingerprints':json.dumps(critical or {})})
 
+    def test_suspended_planner_seeds_from_one_render_and_matches_the_critical_response(self):
+        from jinja2 import Template
+        original = Template.render
+        rendered = []
+        def trace(template, *args, **kwargs):
+            rendered.append(template.name)
+            return original(template, *args, **kwargs)
+        with patch.dict(self.case.client.application.config, SPEAR_PROCESSING_ENABLED=False):
+            with patch.object(Template, "render", trace):
+                _, critical = self.initial()
+            self.assertNotIn('neonodes/neoscorpion/_dispatch_mission_rows.html', rendered)
+            self.assertNotIn('neonodes/neoscorpion/_nightly_assets.html', rendered)
+            response = self.case.capture(critical)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn('data-dispatch-mission-id', response.json['html'])
+            self.assertNotIn('data-assets-workspace', response.json['html'])
+
     def test_initial_snapshot_seeds_critical_fingerprints_without_another_request(self):
         full, critical = self.initial()
         response = self.case.client.get('/neoscorpion/fuel-dispatch/live-panel?completion_only=1&delta=1',
@@ -47,6 +64,15 @@ class DispatchDeltaTest(unittest.TestCase):
         self.assertNotIn('data-dispatch-mission-id', response.json['html'])
         self.assertNotIn('data-assets-workspace', response.json['html'])
         self.assertEqual(set(response.json['mission_manifest']), {str(self.case.mission.id)})
+
+    def test_reuse_without_critical_map_does_not_render_discarded_bodies(self):
+        from app.services import neoscorpion_dispatch_fragments as fragments
+        full, critical = self.initial()
+        with patch.object(fragments, '_digest', wraps=fragments._digest) as digest:
+            response = self.delta(full)
+        self.assertIn('data-dispatch-reuse="mission-', response.json['html'])
+        self.assertFalse(any(call.args[2] in critical for call in digest.call_args_list
+                             if call.args[2] != 'assets'))
 
     def test_identical_full_snapshot_reuses_missions_and_assets(self):
         full, critical = self.initial()

@@ -230,6 +230,7 @@ def configure_runtime_database_options(config):
     options = dict(config.get("SQLALCHEMY_ENGINE_OPTIONS") or {})
     connect_args = dict(options.get("connect_args") or {})
     options.setdefault("pool_pre_ping", True)
+    options.setdefault("hide_parameters", True)
     connect_args.setdefault("connect_timeout", 5)
     options["connect_args"] = connect_args
     config["SQLALCHEMY_ENGINE_OPTIONS"] = options

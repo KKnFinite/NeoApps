@@ -23,6 +23,7 @@ from app.services.neoscorpion_drivers import DRIVER_VIEW, DRIVER_EDIT, change_dr
 from app.services.neoscorpion import (
     acknowledge_fueler_assignment_update,
     autosave_dispatch_field,
+    DispatchFieldConflict,
     CALCULATION_NOT_CONFIGURED_MESSAGE,
     confirm_assignment_tail,
     complete_fueled_assignment,
@@ -393,7 +394,6 @@ def fuel_dispatch_live_panel():
                 can_view_spear_settings=user_can(SETTINGS_VIEW_PERMISSION),
                 **({'dispatch_parts': DispatchParts(context, gateway, access,
                     supplied=request.headers.get('X-Neo-Dispatch-Parts', ''),
-                    critical_supplied=request.headers.get('X-Neo-Dispatch-Fingerprints', ''),
                     settings_view=user_can(SETTINGS_VIEW_PERMISSION)).render} if request.args.get('missions_delta') == '1' else {}),
                 **dispatch_template_context(context),
             ),
@@ -458,7 +458,8 @@ def fuel_dispatch_autosave():
         )
     except ValueError as exc:
         db.session.rollback()
-        return _json_no_store({"ok": False, "error": str(exc)}, 400)
+        reason = "conflict" if isinstance(exc, DispatchFieldConflict) else "validation"
+        return _json_no_store({"ok": False, "error": str(exc), "reason": reason}, 400)
     if result.changed:
         db.session.commit()
     return _json_no_store(
@@ -2039,6 +2040,7 @@ def fueling_analytics_data():
 @bp.get("/reports/analytics/simulator")
 @gateway_node_required("scorpion")
 def fueling_simulator():
+    from app.services.neoscorpion_density import DEFAULT_FUEL_DENSITY_LBS_PER_GALLON
     from app.services.neoscorpion_simulator import choices, evidence
 
     if not permission_access(HISTORY_VIEW_PERMISSION)["can_view"]:
@@ -2046,7 +2048,7 @@ def fueling_simulator():
     gateway = get_current_gateway()
     if "sort" not in request.args:
         return render_template("neonodes/neoscorpion/simulator.html", gateway=gateway,
-                               choices=choices(gateway))
+                               choices=choices(gateway), modeled_density=DEFAULT_FUEL_DENSITY_LBS_PER_GALLON)
     try:
         response = jsonify(evidence(gateway, request.args.get("sort", 0, type=int)))
     except ValueError as error:
@@ -2200,6 +2202,9 @@ def completed_fuel():
 
 def _dispatch_presentation_context(gateway, *, include_asset_choices=False, include_spear=True, capture_manual=False):
     captured = []
+    # Without enrichment the manual mission and asset markup already is
+    # the critical presentation. Avoid cloning and presenting it twice.
+    capture_manual = capture_manual and current_app.config["SPEAR_PROCESSING_ENABLED"]
     context = fuel_dispatch_context(gateway, include_asset_choices=include_asset_choices, include_spear=include_spear,
         capture_manual=captured.append if capture_manual else None)
     from app.services.neoscorpion_dispatch_preferences import dispatch_preferences

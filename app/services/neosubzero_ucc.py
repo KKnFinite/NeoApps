@@ -4,6 +4,8 @@ import hashlib
 import json
 from datetime import datetime, timezone
 
+from flask import current_app
+from itsdangerous import BadData, URLSafeSerializer
 from sqlalchemy import and_, func, or_, select, union_all
 from sqlalchemy.orm import joinedload
 
@@ -218,7 +220,7 @@ def neosubzero_ucc_context(gateway, operation):
         "staffing_pool": staffing_pool,
         "truck_options": truck_options,
         "fluid_settings": fluid_settings,
-        "staffing_version": ucc_staffing_version(operation),
+        "staffing_version": _staffing_digest(operation, assignment_rows, truck_by_position.values()),
         "assignment_index": assignment_index,
         "early_out": {"name": EARLY_OUT, "slots": staffing_slots(EARLY_OUT),
                       "marshaller": crew_slot(EARLY_OUT, MARSHALLER_POSITION, MARSHALLER_ROLE)},
@@ -475,7 +477,15 @@ def _queue_version(rows):
 
 
 def ucc_staffing_version(operation):
-    values = [(model.__tablename__, row.id, entity_version(row)) for model in (NeoSubZeroUccAssignment, NeoSubZeroUccTruckAssignment) for row in model.query.filter_by(sort_date_operation_id=operation.id).order_by(model.id).all()]
+    return _staffing_digest(operation, *(
+        model.query.filter_by(sort_date_operation_id=operation.id).all()
+        for model in (NeoSubZeroUccAssignment, NeoSubZeroUccTruckAssignment)
+    ))
+
+
+def _staffing_digest(operation, people, trucks):
+    values = [(row.__tablename__, row.id, entity_version(row))
+              for group in (people, trucks) for row in sorted(group, key=lambda row: row.id)]
     return hashlib.sha256(json.dumps([operation.id, values]).encode()).hexdigest()
 
 
@@ -488,8 +498,6 @@ def move_ucc_unit(
     from app.services.neosubzero_trucks import validate_registered_truck
     source_ramp, source_position, _ = _validated_slot(operation, source_ramp, source_position, "driver", None)
     destination_ramp, destination_position, _ = _validated_slot(operation, destination_ramp, destination_position, "driver", None)
-    if expected_version != ucc_staffing_version(operation):
-        raise NeoSubZeroUccError("Staffing or trucks changed. Your draft is preserved; open current UCC in a new tab and review before retrying.")
     if (source_ramp, source_position) == (destination_ramp, destination_position):
         raise NeoSubZeroUccError("Choose a different treatment position.")
     people = {
@@ -500,6 +508,8 @@ def move_ucc_unit(
         (row.ramp, row.position_number): row
         for row in NeoSubZeroUccTruckAssignment.query.filter_by(sort_date_operation_id=operation.id).with_for_update().all()
     }
+    if expected_version != _staffing_digest(operation, people.values(), trucks.values()):
+        raise NeoSubZeroUccError("Staffing or trucks changed. Your draft is preserved; open current UCC in a new tab and review before retrying.")
     source, destination = (source_ramp, source_position), (destination_ramp, destination_position)
     units = {key: {role: getattr(people.get((*key, role)), "person", None) for role in UCC_ROLES} for key in (source, destination)}
     numbers = {key: getattr(trucks.get(key), "truck_number", None) or "" for key in (source, destination)}
@@ -531,14 +541,74 @@ def move_ucc_unit(
     db.session.flush()
     for key, baseline in ((destination, source), (source, destination if swap else None)):
         for role in UCC_ROLES:
-            set_neosubzero_ucc_assignment(
+            people[(*key, role)] = set_neosubzero_ucc_assignment(
                 operation, *key, role, units[baseline][role] if baseline else None,
                 user_id=user_id, assignment=people.get((*key, role)),
             )
-        set_neosubzero_ucc_truck(
+        truck = set_neosubzero_ucc_truck(
             operation, *key, numbers[baseline] if baseline else "",
             user_id=user_id, assignment=trucks.get(key),
         )
+        if truck is not None:
+            trucks[key] = truck
+    db.session.flush()
+    return _staffing_digest(operation, people.values(), trucks.values())
+
+
+def _undo_signer():
+    return URLSafeSerializer(current_app.secret_key, salt="ducc-staffing-undo-v1")
+
+
+def staffing_undo(operation, actor, kind, changes):
+    """Bind the inverse to the committed slot identities, versions, Sort and editor."""
+    db.session.flush()
+    slots = [(row.id, entity_version(row), previous) for row, previous in changes if row is not None]
+    return _undo_signer().dumps([operation.id, actor, kind, slots]) if slots else None
+
+
+def undo_staffing(operation, actor, token):
+    """Caller holds the operation lock and has checked edit authority."""
+    from app.services.neosubzero_evidence import audit_change, evidence_values
+    from app.services.neosubzero_spray import set_neosubzero_ucc_truck
+
+    try:
+        sort_id, editor, kind, changes = _undo_signer().loads(token)
+    except BadData as exc:
+        raise NeoSubZeroUccError("Invalid undo. Reload DUCC.") from exc
+    if (sort_id, editor) != (operation.id, actor):
+        raise NeoSubZeroUccError("Undo belongs to a different Sort or editor.")
+    model = NeoSubZeroUccTruckAssignment if kind == "truck" else NeoSubZeroUccAssignment
+    rows = {row.id: row for row in model.query.filter(
+        model.sort_date_operation_id == operation.id,
+        model.id.in_([key for key, _, _ in changes]),
+    ).populate_existing().with_for_update().all()}
+    if any(key not in rows or not version or entity_version(rows[key]) != version
+           for key, version, _ in changes):
+        raise NeoSubZeroUccError("Assignment changed. Undo declined. Review current DUCC.")
+    if kind == "truck":
+        key, _, number = changes[0]
+        row = rows[key]
+        before = evidence_values(row)
+        set_neosubzero_ucc_truck(operation, row.ramp, row.position_number, number or "",
+                                user_id=actor, assignment=row)
+        db.session.flush()
+        audit_change(operation, "ucc_truck", actor_id=actor, before=before, after=evidence_values(row))
+        return
+
+    # Release both sides first, just like a swap. Revalidate restored staff
+    # against current attendance, qualification and regular / Early Out scope.
+    ids = [previous for _, _, previous in changes if previous is not None]
+    people = {p.id: p for p in StaffingPerson.query.filter(
+        StaffingPerson.id.in_(ids), StaffingPerson.active.is_(True)).all()} if ids else {}
+    if any(key not in people for key in ids):
+        raise NeoSubZeroUccError("Employee no longer available. Review current DUCC.")
+    for row in rows.values():
+        _stage_slot_person(row, None, user_id=None)
+    db.session.flush()
+    for key, _, previous in changes:
+        row = rows[key]
+        set_neosubzero_ucc_assignment(operation, row.ramp, row.position_number, row.team_role,
+                                       people.get(previous), user_id=actor, assignment=row)
 
 
 def reorder_ucc_queue(gateway, operation, ramp_name, mission_id, direction, *, expected_version, user_id):

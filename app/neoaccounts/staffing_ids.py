@@ -5,6 +5,7 @@ from flask_login import current_user, login_required
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import contains_eager
 
+from app.services.auth_session_security import admin_change_committed
 from app.auth import bp
 from app.neoaccounts.accounts import _tabs
 from app.extensions import db
@@ -153,6 +154,7 @@ def staffing_id_resolution(user_id):
             **changes
         )
         db.session.commit()
+        admin_change_committed()
         flash_form_feedback("staffing-id-resolution", "Staffing identity decision saved.")
     except (ValueError, IntegrityError) as exc:
         db.session.rollback()

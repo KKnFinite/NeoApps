@@ -3,6 +3,7 @@ from flask import abort,g,redirect,render_template,request,url_for
 from sqlalchemy import or_
 from flask_login import current_user,login_required
 from sqlalchemy.exc import SQLAlchemyError
+from app.services.auth_session_security import admin_change_committed
 from app.auth import bp
 from app.extensions import db
 from app.models import NeoNode,User,AccountAuthorizationState
@@ -125,6 +126,7 @@ def scoped_permissions(owner):
             else:
                 management.set_policy(scope,request.form.get('policy_token',''),updates)
             db.session.commit()
+            admin_change_committed()
         except (ValueError,SQLAlchemyError) as error:return _error(error)
         flash_form_feedback("scoped-permissions", "Scoped permission rules saved.")
         return redirect(request.full_path if standalone else url_for('auth.scoped_permissions',owner=owner))
@@ -161,6 +163,7 @@ def scoped_roles(owner):
                 management.set_role(request.form.get("user_id", type=int), scope, request.form.get("role", ""),
                                     request.form.get("review_token", ""), request.form.get("reason", ""))
             db.session.commit()
+            admin_change_committed()
         except (ValueError,SQLAlchemyError) as error:return _error(error)
         flash_form_feedback(f"scoped-role-{request.form.get('user_id', type=int)}", "Scoped role saved; affected sessions invalidated.")
         if standalone:
@@ -201,6 +204,7 @@ def scoped_application_access(owner):
     if request.method=='POST':
         try:
             management.decide_application(request.form.get('user_id',type=int),scope,request.form.get('role',''),request.form.get('outcome',''),request.form.get('review_token',''),request.form.get('reason',''));db.session.commit()
+            admin_change_committed()
         except (ValueError,SQLAlchemyError) as error:return _error(error)
         flash_form_feedback(f"scoped-app-{request.form.get('user_id', type=int)}", "Application decision saved.")
         if request.endpoint == 'auth.neoaccounts_application_access':
@@ -236,6 +240,7 @@ def scoped_cutover():
             action(request.form.get("review_token", ""), request.form.get("current_password", ""),
                    request.form.get("confirmation", ""))
             db.session.commit()
+            admin_change_committed()
         except (ValueError, SQLAlchemyError) as error:
             def retry(message, field):
                 return render_template(
@@ -265,7 +270,9 @@ def scoped_commission(owner):
         if login_is_limited(client_ip_for_request(request),current_user.email):abort(429)
         try:
             management.commission_scope(target.id,scope,request.form.get('review_token',''),request.form.get('current_password',''),
-                request.form.get('confirmation',''),request.form.get('reason',''));db.session.commit()
+                request.form.get('confirmation',''),request.form.get('reason',''))
+            db.session.commit()
+            admin_change_committed()
         except (ValueError, SQLAlchemyError) as error:
             def retry(message, field):
                 return render_template(

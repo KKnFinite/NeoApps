@@ -2,11 +2,12 @@
  * The future input tape is private to the clock. Scheduling only sees released facts. */
 "use strict";
 const EPS=1e-7;
+const DEFAULT_TRUCK_GPM=300;
 const locations=["Remote","A","B","C","D","E"];
 const defaults={
     count:6, min:3, max:8, reserve:500, threshold:5000, manual:false, trucks:[],
     start:0, delay:5, setup:5, wrap:3, same:2, adjacent:4, extra:2,
-    remote:[0,1,3,5,7,9], rates:{}, islands:3, mode:"fixed", fixed:40,
+    remote:[0,1,3,5,7,9], islands:3, mode:"fixed", fixed:40,
     out:5, connect:3, farm:300, disconnect:2, back:5,
     strategy:"unused", defuel:0, unused:null, replacement:null
 };
@@ -33,7 +34,6 @@ function missing(j,c){
     if(!numeric(j.gal)||j.gal<0)out.push("gallons");
     if(!numeric(j.etd))out.push("departure");
     if(!locations.includes(j.ramp))out.push("ramp");
-    if(!c.rates[j.type])out.push("aircraft / rate");
     if(j.kind==="defuel"&&!(j.duration>0||c.defuel>0))out.push("defuel duration or rate");
     return out;
 }
@@ -51,7 +51,9 @@ function* transitions(data,c,count=c.count){
         const cap=spec?.cap??9900, id=spec?.id||"T"+(index+1);
         const gas=role==="fleet"&&!c.manual?cap:spec?.gas??cap;
         if(!(cap>c.reserve&&gas>=0&&gas<=cap)||trucks.some(t=>t.id===id))throw Error("Check capacity, starting fuel and unique ID for "+id);
-        const t={id,cap,gas,initial:gas,role,origin:spec?.loc||"Remote",loc:spec?.loc||"Remote",state:"inactive",at:now,
+        const gpm=spec?.gpm??DEFAULT_TRUCK_GPM;
+        if(!numeric(gpm)||gpm<1||gpm>10000)throw Error("Check pump GPM for "+id);
+        const t={id,cap,gas,gpm,initial:gas,role,origin:spec?.loc||"Remote",loc:spec?.loc||"Remote",state:"inactive",at:now,
             start:Math.max(now,c.start,spec?.start??0),next:Infinity,stops:spec?.stops||[],used:0};
         trucks.push(t);
         return t;
@@ -109,10 +111,10 @@ function* transitions(data,c,count=c.count){
     const priority=(a,b)=>a.margin-b.margin||a.drive-b.drive||a.j.key.localeCompare(b.j.key);
     const earlier=j=>jobs.some(k=>j.mid===k.mid&&k.cycle<j.cycle&&k.visible&&!k.cancelled&&k.off==null);
     const waiting=j=>j.visible&&j.linked&&j.placed&&j.opened&&!j.cancelled&&j.off==null&&
-        numeric(j.load)&&numeric(j.qty)&&numeric(j.gal)&&numeric(j.etd)&&j.tail&&
-        locations.includes(j.ramp)&&c.rates[j.type]&&!earlier(j)&&!crew(j).length;
+        numeric(j.load)&&numeric(j.qty)&&numeric(j.gal)&&j.gal>=0&&numeric(j.etd)&&j.tail&&
+        locations.includes(j.ramp)&&!earlier(j)&&!crew(j).length;
     const eligible=j=>waiting(j)&&!trucks.some(t=>t.job?.tail===j.tail)&&numeric(j.arrival)&&now+EPS>=j.arrival+c.delay;
-    const minutes=(j,g)=>j.kind==="defuel"?(c.defuel?g/c.defuel:0):g/c.rates[j.type];
+    const minutes=(j,t,g)=>j.kind==="defuel"?(c.defuel?g/c.defuel:0):g/t.gpm;
     const choices=(j,pool)=>pool.map(t=>({t,drive:travel(c,t.loc,j.ramp)}))
         .sort((a,b)=>a.drive-b.drive||a.t.gas-b.t.gas||a.t.id.localeCompare(b.t.id));
     function close(t,interrupted=false){
@@ -172,7 +174,7 @@ function* transitions(data,c,count=c.count){
         case "setup":{
             const def=j.kind==="defuel";
             // Only the in-service clock uses historical duration, never priority or retention.
-            t.rate=def?(measured.has(j.key)?j.gal/measured.get(j.key):c.defuel):c.rates[j.type];
+            t.rate=def?(measured.has(j.key)?j.gal/measured.get(j.key):c.defuel):t.gpm;
             t.segment.on=now; j.on??=now;
             begin(t,def?"defuel":"pump",t.amount/t.rate);
             break;
@@ -271,29 +273,29 @@ function* transitions(data,c,count=c.count){
             return {pair:[t],drive:travel(c,t.loc,j.ramp),reason:t.role==="unused"?"Unused defuel truck":"Lowest inventory with space"};
         }
         const candidates=choices(j,pool.filter(fueling));
-        const single=candidates.find(x=>deliver(x.t)+EPS>=g);
+        const singles=candidates.filter(x=>deliver(x.t)+EPS>=g);
+        const single=singles.find(x=>now+x.drive+c.setup+g/x.t.gpm<=j.etd)||singles[0];
         if(single)return {pair:[single.t],drive:single.drive,reason:"Single · nearest, then best fit"};
         const home=travel(c,"Remote",j.ramp);
-        const latest=j.etd-home-c.setup-minutes(j,g);
-        const returning=returns.find(t=>t.cap-c.reserve>=g&&(!t.refillFor||t.refillFor===j.key)&&returningAt(t)<=latest);
+        const latest=t=>j.etd-home-c.setup-g/t.gpm;
+        const returning=returns.find(t=>t.cap-c.reserve>=g&&(!t.refillFor||t.refillFor===j.key)&&returningAt(t)<=latest(t));
         if(returning){
             returns.splice(returns.indexOf(returning),1);
             return {reason:"Single truck returning before deadline"};
         }
         if(trucks.some(t=>t.state==="wrap"&&!t.contaminated&&deliver(t)>=g&&
-            t.next+travel(c,t.loc,j.ramp)+c.setup+minutes(j,g)<=j.etd))
+            t.next+travel(c,t.loc,j.ramp)+c.setup+g/t.gpm<=j.etd))
             return {reason:"Waiting for sufficient truck in wrap-up"};
         const refills=candidates.map(x=>x.t).filter(t=>t.cap>t.gas+EPS)
             .sort((a,b)=>trip(c,a).total-trip(c,b).total||a.cap-b.cap||a.id.localeCompare(b.id));
-        const refill=refills.find(t=>t.cap-c.reserve>=g);
-        if(refill&&now+trip(c,refill).total+queueDelay(refill)<=latest){
-            return {refill,drive:home,reason:"Single after refill"};
-        }
+        const sufficient=refills.filter(t=>t.cap-c.reserve>=g);
+        const refill=sufficient.find(t=>now+trip(c,t).total+queueDelay(t)<=latest(t));
+        if(refill)return {refill,drive:home,reason:"Single after refill"};
         let best;
         for(const a of candidates)for(const b of candidates){
             if(a===b||deliver(a.t)+deliver(b.t)+EPS<g)continue;
             const over=deliver(a.t)+deliver(b.t)-g;
-            const duration=Math.max(a.drive+c.setup+minutes(j,deliver(a.t)),b.drive)+c.setup+minutes(j,g-deliver(a.t));
+            const duration=Math.max(a.drive+c.setup+deliver(a.t)/a.t.gpm,b.drive)+c.setup+(g-deliver(a.t))/b.t.gpm;
             if(!best||duration<best.duration-EPS||(Math.abs(duration-best.duration)<EPS&&over<best.over))
                 best={pair:[a.t,b.t],duration,drive:a.drive,over,reason:"Sequential split · no timely single"};
         }
@@ -306,7 +308,7 @@ function* transitions(data,c,count=c.count){
         // For heavy demand replenish only the uncovered part of the pair.
         const extra=refills.find(t=>Math.max(0,...pending.map(x=>x.cap-c.reserve),
             ...candidates.filter(x=>x.t!==t).map(x=>deliver(x.t)))+t.cap-c.reserve>=g);
-        const need=refill||extra||(!pending.length&&refills.sort((a,b)=>b.cap-a.cap)[0]);
+        const need=sufficient[0]||extra||(!pending.length&&refills.sort((a,b)=>b.cap-a.cap)[0]);
         return need?{refill:need,drive:home,reason:"Necessary replenishment"}:{reason:"Awaiting available inventory"};
     }
     function dispatch(){
@@ -329,7 +331,7 @@ function* transitions(data,c,count=c.count){
                 const plan=pick(j,pool,returns);
                 j.reason=plan.reason;
                 if(!plan.pair&&!plan.refill)continue;
-                const margin=j.etd-now-(plan.duration??(plan.drive+c.setup+minutes(j,remaining(j))));
+                const margin=j.etd-now-(plan.duration??(plan.drive+c.setup+minutes(j,plan.refill||plan.pair[0],remaining(j))));
                 ranked.push({...plan,j,margin});
             }
             ranked.sort(priority);
@@ -447,7 +449,7 @@ function* transitions(data,c,count=c.count){
             note("Unfinished",j,null,j.reason);
         }
     }
-    return {jobs,blocks,history,count,trucks:trucks.map(({id,cap,gas,initial,loc,origin,start,role,state})=>({id,cap,gas,initial,loc,origin,start,role,state}))};
+    return {jobs,blocks,history,count,trucks:trucks.map(({id,cap,gas,gpm,initial,loc,origin,start,role,state})=>({id,cap,gas,gpm,initial,loc,origin,start,role,state}))};
 }
 if(typeof module!=="undefined"){
     const simulate=(...args)=>{

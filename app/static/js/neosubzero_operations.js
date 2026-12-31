@@ -51,7 +51,18 @@
             const normalized = normalizeSearch(text || '');
             const match = terms.every(term => normalized.includes(term));
             if (isPretreat) row.hidden = (ramp !== 'All' && row.dataset.ramp !== ramp) || !match;
-            else row.classList.toggle('ops-search-match', !!terms.length && match);
+            else {
+                row.classList.toggle('ops-search-match', !!terms.length && match);
+                row.querySelectorAll('.ops-search-hit').forEach(el => el.classList.remove('ops-search-hit'));
+                if (terms.length && match) {
+                    for (const el of row.querySelectorAll('.ops-mission-line *, .ops-outbound-metadata > *, .ops-outbound-status *')) {
+                        if ([...el.childNodes].some(n => n.nodeType === Node.TEXT_NODE &&
+                            terms.some(term => normalizeSearch(n.textContent).includes(term)))) {
+                            el.classList.add('ops-search-hit');
+                        }
+                    }
+                }
+            }
             if (match && !row.closest('[hidden]')) matches++;
         }
         searchClear.hidden = !searchInput.value;
@@ -64,6 +75,7 @@
         applyMissionSearch();
     });
     const autosaveSelector = ':is([data-ops-pretreat-autosave],[data-ops-outbound-autosave])';
+    const passTimes = ['pass1_start', 'pass1_end', 'pass2_start', 'pass2_end'];
     const pendingPretreat = new Set();
     let saveTimer = null;
     let visible = true;
@@ -103,6 +115,11 @@
                 if (busy) break;
                 continue;
             }
+            // A previous save can finish while the next time is still being typed.
+            // Don't let blur-style normalization turn three digits into a different time.
+            const active = document.activeElement;
+            if (active?.form === form && passTimes.includes(active.name) && active.value &&
+                !/^\d{2}:\d{2}$/.test(active.value)) continue;
             const invalid = [...form.querySelectorAll('[data-clock-time]:not([disabled])')]
                 .some(field => window.NeoAppsClockTime.normalizeInput(field) === null);
             if (invalid) {
@@ -173,10 +190,46 @@
             }
         }
     };
+    // Project the same treatment fields into the collapsed card and the List row.
+    const updatePassLabel = form => {
+        const row = form.closest('[data-ops-row]');
+        const labels = row?.querySelectorAll('[data-ops-pass-label]');
+        if (!labels?.length) return;
+        const plan = form.elements.treatment_plan.value;
+        const second = plan === 'type_i_type_iv' ? 'IV' : plan === 'two_type_i' ? 'I' : '';
+        const times = passTimes.map(name => {
+            const value = form.elements[name].value;
+            return value.length >= 4 && window.NeoAppsClockTime.normalize(value);
+        });
+        const [start, end, nextStart, nextEnd] = times;
+        let text = labels[0].dataset.opsPassLabel;
+        let fluid = '';
+        if (plan && start) {
+            if (!end) {
+                fluid = 'I';
+                text = 'DEICING \u00b7 PASS 1 \u00b7 TYPE I';
+            } else if (second && !nextStart) {
+                text = 'PASS 1 COMPLETE \u00b7 TYPE ' + second + ' NEXT';
+            } else if (second && !nextEnd) {
+                fluid = second;
+                text = 'DEICING \u00b7 PASS 2 \u00b7 TYPE ' + second;
+            } else {
+                // The server determines FIN after the final end is accepted.
+                text = 'PASS ' + (second ? '2' : '1') + ' END ENTERED';
+            }
+        }
+        for (const label of labels) {
+            if (label.textContent !== text) label.textContent = text;
+            if (fluid) label.dataset.opsFluid = fluid;
+            else delete label.dataset.opsFluid;
+            label.classList.toggle('ops-pass-indicator', !!(plan && start));
+        }
+    };
     const sync = form => {
         if (form.matches('[data-subzero-deice-form]')) {
             if (!form.dataset.unlocked) form.dataset.unlocked = form.dataset.locked === 'true' ? 'false' : 'true';
             shared.syncForm(form);
+            if (form.matches('.ops-outbound-pass-form')) updatePassLabel(form);
             if (form.matches('[data-ops-treatment-correction]')) {
                 const unlocked = form.dataset.unlocked === 'true';
                 form.querySelector('[data-subzero-edit]').hidden = unlocked;
@@ -184,16 +237,21 @@
             }
         } else if (form.matches('[data-ops-inline-treatment]')) {
             if (!form.dataset.unlocked) form.dataset.unlocked = form.matches(autosaveSelector) && form.dataset.opsCompleted !== 'true' ? 'true' : 'false';
-            const unlocked = form.dataset.unlocked === 'true';
-            const names = ['pass1_start', 'pass1_end', 'pass2_start', 'pass2_end'];
-            names.forEach((name, index) => {
-                form.elements[name].readOnly = !unlocked || (index > 0 && !form.elements[names[index-1]].value);
+            const unlocked = form.dataset.unlocked === 'true' && form.matches(autosaveSelector);
+            passTimes.forEach((name, index) => {
+                form.elements[name].readOnly = !unlocked || (index > 0 && !form.elements[passTimes[index-1]].value);
             });
 
             const edit = form.querySelector('[data-subzero-edit]');
             const save = form.querySelector('[data-ops-apply-correction]');
             if (edit) edit.hidden = unlocked;
             if (save) save.hidden = !unlocked;
+            const times = form.querySelector('[data-ops-edit-times]');
+            if (times) {
+                times.hidden = unlocked;
+                form.querySelector('[data-ops-cancel-times]').hidden = !unlocked;
+                if (unlocked) form.querySelector('[data-ops-disclosure="correction"]').open = true;
+            }
         }
     };
     const initialize = (restore = false, onlyFresh = false) => {
@@ -266,12 +324,33 @@
     root.addEventListener('toggle', event => {
         if (isPretreat && event.target.matches('[data-ops-accordion]')) placePlanned(event.target.closest('[data-ops-row]'));
     }, true);
+    const orderControl = root.querySelector('[data-ops-order]');
+    const orderKey = 'neoapps.neosubzero.dispatch.order.' + root.dataset.userId;
+    const priorities = new Map([['radio-pending',0],['fin',1],['deicing',2],['configured',3],['planned',4],['untreated',4]]);
+    function orderedRows(rows) {
+        rows.sort((a,b) => Number(a.dataset.order) - Number(b.dataset.order));
+        if (orderControl?.value !== 'dynamic') return rows;
+        // Only reorder active slots. Preserve special rows and server tie order.
+        const active = rows.filter(row => priorities.has(row.dataset.status));
+        active.sort((a,b) => priorities.get(a.dataset.status) - priorities.get(b.dataset.status));
+        let index = 0;
+        return rows.map(row => priorities.has(row.dataset.status) ? active[index++] : row);
+    }
+    if (orderControl) {
+        try { if (localStorage.getItem(orderKey) === 'static') orderControl.value = 'static'; } catch {}
+        orderControl.addEventListener('change', () => {
+            try { localStorage.setItem(orderKey, orderControl.value); } catch {}
+            const board = root.querySelector('[data-ops-board]');
+            const groups = root.dataset.layout === 'visual' ? board.querySelectorAll('.ops-ramp-column') : [board];
+            for (const group of groups) {
+                orderedRows([...group.querySelectorAll('[data-ops-row]')]).forEach(row => group.append(row));
+            }
+        });
+    }
     const applyLayout = () => {
         const wasInline = desktopInline();
         const board = root.querySelector('[data-ops-board]');
-        const rows = [...board.querySelectorAll('[data-ops-row]')];
-        // Preserve global server ordering while moving rows into/out of columns.
-        rows.sort((a,b) => Number(a.dataset.order) - Number(b.dataset.order));
+        const rows = orderedRows([...board.querySelectorAll('[data-ops-row]')]);
         rows.forEach(row => board.append(row));
         board.querySelectorAll('.ops-ramp-column').forEach(e => e.remove());
         root.dataset.layout = (isPretreat || media.matches) ? 'list' : (root.dataset.desktopLayout || 'list');
@@ -328,7 +407,7 @@
                 if (!primaryRamps.includes(name)) column.classList.add('is-extra');
                 column.hidden = ramp !== 'All' && name !== ramp;
                 const heading = document.createElement('h2'); heading.textContent = name.toUpperCase(); column.append(heading);
-                rows.filter(row => row.dataset.ramp === name).forEach(row => { row.hidden = false; column.append(row); });
+                orderedRows(rows.filter(row => row.dataset.ramp === name)).forEach(row => { row.hidden = false; column.append(row); });
                 if (!column.querySelector('[data-ops-row]:not([hidden])')) { const empty = document.createElement('p'); empty.textContent = 'No aircraft'; column.append(empty); }
                 board.append(column);
             });
@@ -336,7 +415,9 @@
         applyMissionSearch();
         root.querySelectorAll('[data-ops-layout]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.opsLayout === root.dataset.layout)));
     };
-    const tagOrder = () => root.querySelectorAll('[data-ops-row]').forEach((row,index) => { row.dataset.order = index; });
+    const tagOrder = () => root.querySelectorAll('[data-ops-row]').forEach((row,index) => {
+        if (isPretreat || row.dataset.status === 'gone' || !row.hasAttribute('data-order')) row.dataset.order = index;
+    });
     const currentUrl = mission => {
         const url = new URL(root.dataset.workspaceUrl, location.origin);
         url.searchParams.set('mode',root.dataset.mode);
@@ -431,6 +512,8 @@
                         draftNotice.textContent = 'LIVE DATA UPDATED · Unsaved entries and their original versions were kept. Conflicting saves require review.';
                     }
                     for (const form of current.querySelectorAll('form')) {
+                        // PLANNED has a separate row slot and pending-save handoff above.
+                        if (form === plan) continue;
                         // Peer confirmation removes the action even if its button had focus.
                         if (radioFinished && form.querySelector('button[value="radio_complete"]')) continue;
                         if (form.dataset.dirty !== 'true' && !pendingPretreat.has(form) &&
@@ -528,7 +611,9 @@
             const nextRow = newRow?.closest('[data-ops-row]');
             const sameDetail = nextRow?.dataset.detailKey === activeContent?.dataset.detailKey;
             const focus = activeRowField?.isConnected ? activeRowField :
-                replacement || (disclosure && sameDetail && nextRow?.querySelector(disclosure));
+                replacement || (activeRowField?.closest('[data-ops-planned]') &&
+                    nextRow?.querySelector('[data-ops-planned] [data-ops-quick-toggle]')) ||
+                (disclosure && sameDetail && nextRow?.querySelector(disclosure));
             if (focus && !focus.disabled && !focus.readOnly) {
                 focus.focus({preventScroll:true});
                 if (caret && caret[0] !== null) focus.setSelectionRange(...caret);
@@ -558,7 +643,22 @@
     };
     root.addEventListener('input', event => {
         const form = event.target.closest('form'); if (!form || form.matches('[data-ops-autosave]')) return;
-        form.dataset.dirty = 'true'; sync(form); saveDraft();
+        form.dataset.dirty = 'true';
+        sync(form);
+        const field = event.target;
+        const index = passTimes.indexOf(field.name);
+        const complete = index >= 0 && field.matches('[data-clock-time]:focus:read-write') &&
+            !event.isComposing && event.inputType?.startsWith('insert') && /^\d{4}$/.test(field.value) &&
+            window.NeoAppsClockTime.normalizeInput(field) !== null;
+        saveDraft();
+        if (!complete) return;
+        const next = form.elements[passTimes[index + 1]];
+        if (next?.matches('[data-clock-time]:read-write') && next.getClientRects().length) {
+            next.focus();
+            next.select();
+        } else if (form.matches(autosaveSelector)) {
+            queuePretreat(form);
+        }
     });
     root.addEventListener('keydown', event => {
         if (event.key !== 'Enter' || !event.target.matches('[data-clock-time]')) return;
@@ -846,7 +946,21 @@
             const changes = {layout:layout.dataset.opsLayout};
             if (await preferences(changes)) applyLayout(); return;
         }
-        const edit = event.target.closest('[data-subzero-edit]');
+        const cancelTimes = event.target.closest('[data-ops-cancel-times]');
+        if (cancelTimes) {
+            const form = cancelTimes.form;
+            form.reset();
+            form.dataset.unlocked = 'false';
+            delete form.dataset.dirty;
+            form.querySelector('[data-ops-disclosure="correction"]').open = false;
+            formFeedback.get(form)?.clearAll();
+            inlineMessage(inlineFor(form), '');
+            sync(form);
+            saveDraft();
+            form.querySelector('[data-ops-edit-times]').focus({preventScroll:true});
+            return;
+        }
+        const edit = event.target.closest('[data-subzero-edit],[data-ops-edit-times]');
         if (edit) {
             const form = edit.closest('form'); form.dataset.unlocked = 'true'; edit.hidden = true;
             form.querySelectorAll('textarea,input[name="reason_for_application"]').forEach(e => {e.readOnly=false;});
@@ -857,6 +971,7 @@
                 saveDraft();
                 form.querySelector('input[data-clock-time]:not([readonly])')?.focus();
             }
+            if (form.matches('[data-ops-inline-treatment]')) return;
             const editor = inline || form;
             editor.querySelectorAll('[data-subzero-spray-control]').forEach(e => {e.readOnly=e.dataset.sprayReady==='false';});
             editor.querySelectorAll('[data-subzero-spray-save]').forEach(e => {e.hidden=false;}); return;
@@ -875,6 +990,7 @@
                 return;
             }
             form.elements[quickStamp.dataset.opsPassStamp].value = window.NeoAppsClockTime.normalize(shared.operationalHHMM());
+            updatePassLabel(form);
             form.requestSubmit(); return;
         }
         const stamp = event.target.closest('[data-subzero-deice-stamp]');
@@ -935,8 +1051,14 @@
         else if (!planned) notify('SAVING…');
         let saved = false, correctionRequired = false, rejectedField;
         try {
-            const response = await fetch(root.dataset.mutateUrl,{method:'POST',body,signal:abort.signal});
+            const submit = () => fetch(root.dataset.mutateUrl,{method:'POST',body,signal:abort.signal});
+            let response = await submit();
             let payload; try { payload=await response.json(); } catch (_) { throw new Error(`Save could not be confirmed (${response.status}). Your entries are kept. Check current state before retrying.`); }
+            if (response.status === 409 && payload.confirm_pad && window.confirm(payload.error)) {
+                body.set('confirm_pad', payload.confirm_pad);
+                response = await submit();
+                payload = await response.json();
+            }
             if (!response.ok || !payload.ok) {
                 correctionRequired = payload.correction_required === true;
                 rejectedField = Array.from(form.elements).find(field => field.name === payload.field && field.type !== 'hidden');
@@ -977,7 +1099,8 @@
             }
             if (!autosave || autosaveValues(form) === sentValues) delete form.dataset.dirty;
             saveDraft();
-            const automatic = autosave || reasonSave || planned || form.matches('[data-ops-pretreat-config]');
+            const automatic = autosave || reasonSave || planned || form.matches('[data-ops-pretreat-config]') ||
+                (isPretreat && form.dataset.opsCompleted === 'true');
             const message = automatic ? '' : payload.message;
             const state = automatic ? '' : 'success';
             if (inline) {
@@ -986,8 +1109,9 @@
             }
             else notify(message, false, state);
             if (!reasonSave) unlock();
-            if (!isPretreat && !media.matches && root.dataset.layout === 'visual' && row &&
-                ['initial_contact','move_to_planned'].includes(body.get('action'))) {
+            const openNewPlan = body.get('action') === 'add_deice' ||
+                (!media.matches && root.dataset.layout === 'visual' && ['initial_contact','move_to_planned'].includes(body.get('action')));
+            if (!isPretreat && row && openNewPlan) {
                 await openAccordion(accordion(row), true, form);
             } else {
                 await fetchPage(selected, form, true);
@@ -1007,6 +1131,10 @@
                 unlock();
                 feedbackFor(form).mark(rejectedField, message);
                 if (!autosave) window.NeoFormFeedback.focus(rejectedField);
+            }
+            if (!saved && form.matches('[data-ops-quick-clock]')) {
+                form.reset();
+                updatePassLabel(form);
             }
             if (toggle && !saved) toggle.checked = !toggle.checked;
             if (toggleError) {

@@ -1,6 +1,7 @@
 /* Tunnel content polish. Shared shell/navigation and mobile geometry stay intact. */
 .tunnel-polish-mobile-only { display:none; }
 .tunnel-lower-controls { display:contents; }
+#neosektor-tunnel-panel [data-discharge-stop-confirm] { background:#11191f; color:#edf2f5; }
 #neosektor-tunnel-panel .tunnel-driver-routing { min-width:0; margin:0 0 12px; }
 #neosektor-tunnel-panel .tunnel-driver-routing h2 { margin:0 0 6px; font:600 14px/1.3 var(--font-sans); color:#e1e8ee; text-align:center; }
 #neosektor-tunnel-panel .tunnel-driver-routing-rows { display:grid; grid-template-columns:max-content minmax(0,max-content); justify-content:center; align-items:center; gap:4px 12px; padding:0 4px; }

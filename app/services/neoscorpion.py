@@ -12,6 +12,9 @@ from flask_login import current_user
 from sqlalchemy.orm import contains_eager, joinedload, selectinload, lazyload, load_only
 from sqlalchemy.orm.attributes import flag_modified, set_committed_value
 
+from app.services.neoscorpion_density import (
+    DEFAULT_FUEL_DENSITY_LBS_PER_GALLON, density_evidence, density_label, with_density,
+)
 from app.extensions import db
 from app.services.departure_labels import departure_occurrences, destination_label, operation_departure_occurrences
 from app.services.form_feedback import FormFieldError, parse_form_field
@@ -55,6 +58,7 @@ from app.services.flight_rules import (
 from app.services.operation_lifecycle import current_existing_operational_sort_operations
 from app.services.live_screen_refresh import live_screen_refresh_value
 from app.services.neoscorpion_dispatch_checks import checked_dispatch_mission_ids
+from app.services.neoscorpion_submission import lease_entry, lease_problem
 from app.services.neoscorpion_assets import (
     eligible_nightly_fueler_users,
     hold_active_assignments_for_truck,
@@ -102,7 +106,6 @@ from app.services.time_display import format_local_hhmm
 from app.services.gateway_matrix import gateway_timezone
 
 
-DEFAULT_FUEL_DENSITY_LBS_PER_GALLON = 6.7
 DEFAULT_APU_RATE_THOUSAND_LBS_PER_HOUR = Decimal("0.30")
 DEFAULT_ASSIGNMENT_ETA_SAFETY_BUFFER_MINUTES = Decimal("5")
 DEFAULT_ASSIGNMENT_SETUP_MINUTES = Decimal("10")
@@ -1585,9 +1588,17 @@ def _sort_fuel_totals(rows, events, fuel_density_lbs_per_gallon):
 
 
 def _estimated_dispatch_fuel(mission, assignment, tail_fuel_state, remaining_lbs,
-                             fuel_density, inbound_fallback_lbs, work=None):
+                             fuel_density, inbound_fallback_lbs, *, work=None):
     """Shared current-cycle estimate for Dispatch and sort reports."""
     follow_up = bool(assignment and int(assignment.current_cycle_number or 1) > 1)
+    if lease_entry(assignment, mission, work):
+        # Lease has no tank plan. Only estimate from the recorded load and inbound fuel.
+        return estimate_fuel_demand_gallons(
+            mission.planned_fuel_load,
+            tail_fuel_state.inbound_fuel_lbs if tail_fuel_state and not follow_up else None,
+            fuel_density,
+            fallback_inbound_lbs=None,
+        )
     record = handoff.evidence(work)
     target = mission.planned_fuel_load
     if target is not None and (record or _assignment_cycle_type(assignment) == "uplift"):
@@ -1627,7 +1638,7 @@ def _fuel_report_current_rows(operation, settings, missions):
         remaining_lbs = _fuel_work_calculation(mission_tank_layout(mission, work), tanks,
                                              None, None)[1]
         estimate = _estimated_dispatch_fuel(mission, assignment, tail_fuel_states.get(tail),
-                                            remaining_lbs, density, fallback, work)
+                                            remaining_lbs, density, fallback, work=work)
         rows.append({"mission": mission, "estimated_fuel_gallons": estimate.gallons,
                      "required_fuel_lbs": mission.planned_fuel_load})
     return rows
@@ -1684,6 +1695,7 @@ def fuel_report_context(gateway):
                 {
                     "number": index,
                     "event_id": event.id,
+                    "density_label": density_label(event.performance_snapshot),
                     "event_type": event_type,
                     "event_type_label": event_type.upper(),
                     "cycle_number": int(event.cycle_number or 1),
@@ -1870,6 +1882,10 @@ def save_dispatch_assignment(gateway, form):
     return _save_dispatch_assignment(gateway, form, include_legacy_fields=False)
 
 
+class DispatchFieldConflict(ValueError):
+    """Stored evidence changed since this field was displayed."""
+
+
 def autosave_dispatch_field(
     gateway,
     mission_id,
@@ -1940,7 +1956,7 @@ def autosave_dispatch_field(
         current_lbs = tail_fuel_state.inbound_fuel_lbs if tail_fuel_state else None
 
     if current_lbs != expected_stored_lbs and current_lbs != requested_lbs:
-        raise ValueError(
+        raise DispatchFieldConflict(
             "Live data changed for this field. Refresh Fuel Dispatch and review the current value."
         )
     revision = int(asset_state.revision if asset_state else 0)
@@ -2416,6 +2432,9 @@ def fueler_edit_state(assignment, mission, work, tail, tanks):
         "work_ref": getattr(assignment, "active_work_state_id", None),
         "fresh_readings": sorted((handoff.evidence(work) or {}).get("fresh", {})),
     }
+    if mode := lease_entry(assignment, mission, work):
+        state.update(lease_entry=mode, lease_flight=mission.flight_number)
+        return state
     by_code = {tank.tank_code: tank for tank in tanks}
     for code, _label in mission_tank_layout(mission, work):
         tank = by_code.get(code)
@@ -2440,6 +2459,8 @@ def _fueler_expected(form, *, required=False):
 def _check_fueler_expected(expected, current, requested):
     if expected is None:
         return
+    if "submission_version" in current and any(expected.get(k) != current.get(k) for k in ("lease_entry", "lease_flight")):
+        raise FuelerDataConflict()
     for key in ("operation_id", "mission_id", "cycle", "tail", "assigned_fueler_user_id", "assigned_truck_id"):
         if key not in expected or expected[key] != current[key]:
             raise FuelerDataConflict()
@@ -2640,7 +2661,20 @@ def save_fueler_entry(gateway, user, form, *, now_utc=None, dispatcher=False, re
             .all()
         )
     aircraft_type = mission_aircraft_model(mission, fuel_work_state)
-    tank_layout = NEOSCORPION_TANK_LAYOUTS.get(aircraft_type, ())
+    mode = lease_entry(assignment, mission, fuel_work_state)
+    switch = form.get("manual_lease")
+    if switch is not None:
+        if (expected is None or switch not in {"0", "1"} or mode == "automatic"
+                or _assignment_cycle_type(assignment) != "fuel"
+                or (fuel_work_state and fuel_work_state.fueler_submitted_at_utc)):
+            raise FuelerDataConflict()
+    if mode or switch is not None:
+        if (tank_states or (fuel_work_state and (fuel_work_state.apu_running is not None
+                or fuel_work_state.apu_allowance_lbs is not None))
+                or any(k.startswith(("remaining_", "actual_", "apu_")) for k in form)):
+            raise ValueError("Lease entry cannot replace aircraft readings or APU data.")
+    next_mode = ("manual" if switch == "1" else None) if switch is not None else mode
+    tank_layout = () if mode or next_mode else NEOSCORPION_TANK_LAYOUTS.get(aircraft_type, ())
     expected_tank_codes = {code for code, _label in tank_layout}
     submitted_tank_codes = _submitted_tank_codes(form)
     invalid_tank_codes = submitted_tank_codes - expected_tank_codes
@@ -2653,7 +2687,8 @@ def save_fueler_entry(gateway, user, form, *, now_utc=None, dispatcher=False, re
     if set(tank_states_by_code) - expected_tank_codes:
         raise ValueError("Recorded tank data conflicts with this aircraft configuration. Review the existing visit before editing.")
 
-    tail_fuel_state = (
+    # A visit-only receipt neither consumes nor replaces shared tail readings.
+    tail_fuel_state = None if mode or next_mode else (
         NeoScorpionTailFuelState.query.filter_by(
             sort_date_operation_id=operation.id,
             tail_number=tail_number,
@@ -2921,7 +2956,7 @@ def save_fueler_entry(gateway, user, form, *, now_utc=None, dispatcher=False, re
     current_fob_lbs = tail_fuel_state.fob_lbs if tail_fuel_state else None
     current_actual_lbs = tail_fuel_state.actual_fuel_lbs if tail_fuel_state else None
     current_center_lbs = tail_fuel_state.center_fuel_lbs if tail_fuel_state else None
-    tail_changed = any(
+    tail_changed = not (mode or next_mode) and any(
         (
             current_apu_lbs != target_apu_lbs,
             current_notes != target_notes,
@@ -2931,8 +2966,11 @@ def save_fueler_entry(gateway, user, form, *, now_utc=None, dispatcher=False, re
         )
     )
     transfer_changed = assignment.transfer_fuel_gallons != target_transfer_gallons
+    mode_changed = mode != next_mode
     changed = (
-        tank_changed
+        mode_changed
+        or current_notes != target_notes
+        or tank_changed
         or apu_changed
         or apu_source_changed
         or apu_override_changed
@@ -2949,10 +2987,17 @@ def save_fueler_entry(gateway, user, form, *, now_utc=None, dispatcher=False, re
             saved_edit_state=current,
         )
 
-    if tank_changed or apu_changed or apu_source_changed or apu_override_changed or transfer_changed or current_notes != target_notes:
+    if (mode_changed or tank_changed or apu_changed or apu_source_changed or apu_override_changed
+            or transfer_changed or current_notes != target_notes):
         if fuel_work_state is None:
             fuel_work_state = new_work(assignment, tail_number, user, now_utc)
             fuel_work_state.physical_required_fuel_lbs = mission.planned_fuel_load
+        if mode_changed:
+            fuel_work_state.performance_context = {**(fuel_work_state.performance_context or {}),
+                                                    "lease_entry": next_mode}
+            _new_fuel_audit(operation, assignment, user, "segment_transfer", "lease_entry",
+                            mode, next_mode, "Manual entry mode selection.",
+                            fuel_work_state=fuel_work_state, now_utc=now_utc)
         if not dispatcher:
             from app.services.neoscorpion_participation import record
             record(fuel_work_state, user.id)
@@ -3174,7 +3219,8 @@ def confirm_fueler_truck_on(gateway, user, assignment_id, *, expected_cycle,
     work.manual_on_truck_id = assignment.assigned_truck_id
     work.manual_on_cycle_number = cycle
     work.truck_segment_started_at_utc = now_utc
-    _snapshot_physical_start(gateway, assignment, mission, work, now_utc, source="manual", actor=user)
+    _snapshot_physical_start(gateway, assignment, mission, work, now_utc, source="manual", actor=user,
+                             dispatcher=dispatcher)
     _capture_physical_forecast(gateway, assignment, mission, work, now_utc)
     db.session.flush()
     _new_fuel_audit(operation, assignment, user, "truck_on", "manual_on_at_utc",
@@ -3489,7 +3535,7 @@ def _capture_resource_data_milestones(assignment, work, layout, tanks, now, *, p
     work.performance_context=facts
 
 
-def _snapshot_physical_start(gateway, assignment, mission, work, now, *, source, actor=None):
+def _snapshot_physical_start(gateway, assignment, mission, work, now, *, source, actor=None, dispatcher=False):
     if _normalize_tail(assignment.confirmed_tail_number) not in ("", work.tail_number):
         assignment.transfer_fuel_gallons = work.physical_transfer_gallons
     _bind_physical_segment(assignment, mission, work)
@@ -3521,7 +3567,7 @@ def _snapshot_physical_start(gateway, assignment, mission, work, now, *, source,
                 truck_reasons=['Resource evidence capture unavailable'],fueler_reasons=['Resource evidence capture unavailable'])
         facts = policy_snapshot(assignment, settings, planning,
                                 mission_aircraft_model(mission, work), resources=resources)
-    for key in ('preparation_evidence','fueler_data_ready','participation', handoff.KEY):
+    for key in ('preparation_evidence','fueler_data_ready','participation','lease_entry', handoff.KEY):
         if key in previous:facts[key]=previous[key]
     facts.update(aircraft_type=mission_aircraft_model(mission, work),
                  on_source=source, on_at=prof_iso(now), forecasts=previous.get("forecasts", []),
@@ -3530,7 +3576,8 @@ def _snapshot_physical_start(gateway, assignment, mission, work, now, *, source,
                  required_fuel_lbs=mission.planned_fuel_load)
     work.performance_context = facts
     from app.services.neoscorpion_participation import record
-    record(work, assignment.assigned_fueler_user_id, truck_id=assignment.assigned_truck_id)
+    record(work, assignment.assigned_fueler_user_id, truck_id=assignment.assigned_truck_id,
+           dispatcher_on_id=actor.id if dispatcher else None)
 
 
 def _lock_physical_truck_start(operation_id, truck_id, work_id):
@@ -3615,6 +3662,13 @@ def _try_finalize_retired_segment(gateway, user, assignment, mission, work, now)
         return False
 
 
+def _assignment_query(*, density_gateway_id=None):
+    query = db.session.query(NeoScorpionFuelAssignment, SortDateMission).join(
+        SortDateMission, SortDateMission.id == NeoScorpionFuelAssignment.sort_date_mission_id,
+    )
+    return with_density(query, density_gateway_id) if density_gateway_id is not None else query
+
+
 def complete_fuel_on_board(gateway, user, assignment_id, *, now_utc=None):
     operation = current_sort_operation(gateway)
     if not operation:
@@ -3625,11 +3679,7 @@ def complete_fuel_on_board(gateway, user, assignment_id, *, now_utc=None):
 
     operation, asset_state = lock_nightly_asset_scope_for_mutation(operation)
     assignment_row = (
-        db.session.query(NeoScorpionFuelAssignment, SortDateMission)
-        .join(
-            SortDateMission,
-            SortDateMission.id == NeoScorpionFuelAssignment.sort_date_mission_id,
-        )
+        _assignment_query(density_gateway_id=gateway.id)
         .filter(
             NeoScorpionFuelAssignment.id == _int_or_none(assignment_id),
             NeoScorpionFuelAssignment.sort_date_operation_id == operation.id,
@@ -3646,7 +3696,7 @@ def complete_fuel_on_board(gateway, user, assignment_id, *, now_utc=None):
             "Fuel assignment was not found for the current sort operation."
         )
 
-    assignment, mission = assignment_row
+    assignment, mission, settings_id, density = assignment_row
     set_committed_value(assignment, "sort_date_mission", mission)
     if assignment.fuel_on_board_at_utc is not None:
         return FuelOnBoardResult(
@@ -3730,6 +3780,8 @@ def complete_fuel_on_board(gateway, user, assignment_id, *, now_utc=None):
     assignment.review_status = "complete"
     assignment.transfer_fuel_gallons = 0
     if fuel_work_state is not None:
+        fuel_work_state.performance_context = {**(fuel_work_state.performance_context or {}),
+                                               **density_evidence(settings_id, density)}
         fuel_work_state.physical_transfer_gallons=0
         fuel_work_state.physical_finalized_at_utc=now_utc
         fuel_work_state.physical_finalized_by_user_id=user.id
@@ -4280,11 +4332,7 @@ def complete_fueled_assignment(gateway, user, assignment_id, *, now_utc=None,
 
     operation, asset_state = lock_nightly_asset_scope_for_mutation(operation)
     assignment_row = (
-        db.session.query(NeoScorpionFuelAssignment, SortDateMission)
-        .join(
-            SortDateMission,
-            SortDateMission.id == NeoScorpionFuelAssignment.sort_date_mission_id,
-        )
+        _assignment_query(density_gateway_id=gateway.id)
         .filter(
             NeoScorpionFuelAssignment.id == _int_or_none(assignment_id),
             NeoScorpionFuelAssignment.sort_date_operation_id == operation.id,
@@ -4302,7 +4350,7 @@ def complete_fueled_assignment(gateway, user, assignment_id, *, now_utc=None,
             "Fuel assignment was not found for the current sort operation."
         )
 
-    assignment, mission = assignment_row
+    assignment, mission, settings_id, density = assignment_row
     set_committed_value(assignment, "sort_date_mission", mission)
     source_work = None
     parent_assignment, parent_mission = assignment, mission
@@ -4379,7 +4427,12 @@ def complete_fueled_assignment(gateway, user, assignment_id, *, now_utc=None,
     tank_layout = mission_tank_layout(mission, fuel_work_state)
     if set(tank_states_by_code) - {code for code, _ in tank_layout}:
         raise ValueError("Recorded tank data conflicts with this aircraft configuration. Review the existing visit before completing.")
-    if not _apu_source_is_valid(fuel_work_state, tank_layout):
+    mode = lease_entry(assignment, mission, fuel_work_state)
+    if mode:
+        problem = lease_problem(assignment, fuel_work_state, tank_states)
+        if problem:
+            raise ValueError(problem)
+    elif not _apu_source_is_valid(fuel_work_state, tank_layout):
         raise ValueError("Select a valid APU source tank before COMPLETE.")
     (
         _remaining_complete,
@@ -4393,7 +4446,7 @@ def complete_fueled_assignment(gateway, user, assignment_id, *, now_utc=None,
         fuel_work_state.apu_running,
         fuel_work_state.apu_allowance_lbs,
     )
-    if neo_fuel_lbs is None:
+    if not mode and neo_fuel_lbs is None:
         raise ValueError("Complete Actual fuel and confirm APU before COMPLETE.")
 
     from app.services.neoscorpion_submission import evidence
@@ -4434,6 +4487,8 @@ def complete_fueled_assignment(gateway, user, assignment_id, *, now_utc=None,
             "in the selected direction."
         )
 
+    if mode:
+        fuel_work_state.performance_context = {**(fuel_work_state.performance_context or {}), "lease_entry": mode}
     fueling_event = None
     if current_cycle_events and assignment.transfer_fuel_gallons in (None, 0):
         fueling_event = None
@@ -4447,6 +4502,7 @@ def complete_fueled_assignment(gateway, user, assignment_id, *, now_utc=None,
             tank_states,
             existing_events,
             fuel_work_state.off_at_utc,
+            density_snapshot=density_evidence(settings_id, density),
             changed_by_user=user,
         )
 
@@ -4460,7 +4516,10 @@ def complete_fueled_assignment(gateway, user, assignment_id, *, now_utc=None,
     fuel_work_state.physical_finalized_by_user_id = user.id
     assignment.completed_at_utc = now_utc
     fuel_work_state.completion_ready_at_utc = now_utc
-    if fueling_event is not None:
+    if fueling_event is None:
+        fuel_work_state.performance_context = {**(fuel_work_state.performance_context or {}),
+                                               **density_evidence(settings_id, density)}
+    else:
         fueling_event.performance_snapshot = {**(fueling_event.performance_snapshot or {}),
             "completion_ready_at": prof_iso(now_utc), "completed_at": prof_iso(now_utc)}
     assignment.completed_by_user_id = user.id
@@ -5305,10 +5364,10 @@ def end_fuel_work_early(
     now_utc = now_utc or datetime.utcnow()
     reason = _required_interruption_reason(reason, "END EARLY", field="end_early_reason")
     operation, asset_state = lock_nightly_asset_scope_for_mutation(operation)
-    assignment, mission = _locked_current_fuel_assignment(
+    assignment, mission, settings_id, density = _locked_current_fuel_assignment(
         operation,
         assignment_id,
-        action_label="END EARLY",
+        action_label="END EARLY", density_gateway_id=gateway.id,
     )
     source_work = None
     if physical_work_id is not None:
@@ -5358,6 +5417,7 @@ def end_fuel_work_early(
             tank_states,
             existing_events,
             now_utc,
+            density_snapshot=density_evidence(settings_id, density),
             changed_by_user=user,
         )
     elif fuel_work_state.physical_sequence_number is not None:
@@ -5402,13 +5462,10 @@ def end_fuel_work_early(
     )
 
 
-def _locked_current_fuel_assignment(operation, assignment_id, *, action_label, current_work_only=False):
+def _locked_current_fuel_assignment(operation, assignment_id, *, action_label, current_work_only=False,
+                                    density_gateway_id=None):
     assignment_row = (
-        db.session.query(NeoScorpionFuelAssignment, SortDateMission)
-        .join(
-            SortDateMission,
-            SortDateMission.id == NeoScorpionFuelAssignment.sort_date_mission_id,
-        )
+        _assignment_query(density_gateway_id=density_gateway_id)
         .filter(
             NeoScorpionFuelAssignment.id == _int_or_none(assignment_id),
             NeoScorpionFuelAssignment.sort_date_operation_id == operation.id,
@@ -5876,6 +5933,7 @@ def _close_current_truck_segment(
     existing_events,
     ended_at_utc,
     *,
+    density_snapshot,
     changed_by_user,
 ):
     if fuel_work_state is None:
@@ -5998,6 +6056,7 @@ def _close_current_truck_segment(
         facts['fueler_work_end_at']=prof_iso(fueler_work_end(fuel_work_state))
     facts.update(physical_work_id=fuel_work_state.id, physical_sequence=sequence_number,
                  physical_tail=fuel_work_state.tail_number)
+    facts.update(density_snapshot)
     fueling_event.performance_snapshot = facts
     if cycle_type != "defuel" and discrepancy:
         db.session.flush()
@@ -6078,6 +6137,8 @@ def _populate_fueling_event_snapshot(
 ):
     fueling_event.fueler_user_id = (fuel_work_state.physical_fueler_user_id
         if fuel_work_state.physical_sequence_number is not None else assignment.assigned_fueler_user_id)
+    if lease_entry(assignment, mission, fuel_work_state):
+        return
     fueling_event.required_fuel_lbs = mission.planned_fuel_load
     fueling_event.apu_running = fuel_work_state.apu_running
     fueling_event.apu_allowance_lbs = fuel_work_state.apu_allowance_lbs
@@ -6914,7 +6975,8 @@ def _fuel_rows(
         work_tail_number = tail_number
         aircraft_type = _aircraft_type_for_mission(mission, tail_state)
         detailed_aircraft_type = mission_aircraft_model(mission, fuel_work_state, tail_state=tail_state)
-        tank_layout = NEOSCORPION_TANK_LAYOUTS.get(detailed_aircraft_type, ())
+        mode = lease_entry(assignment, mission, fuel_work_state)
+        tank_layout = () if mode else NEOSCORPION_TANK_LAYOUTS.get(detailed_aircraft_type, ())
         tank_states_by_code = {
             state.tank_code: state
             for state in (fuel_work_state.tank_states if fuel_work_state else ())
@@ -7043,7 +7105,7 @@ def _fuel_rows(
         )
         estimated_fuel = _estimated_dispatch_fuel(
             mission, assignment, tail_fuel_state, remaining_total_lbs,
-            fuel_density_lbs_per_gallon, planning_inbound_fallback_lbs, fuel_work_state,
+            fuel_density_lbs_per_gallon, planning_inbound_fallback_lbs, work=fuel_work_state,
         )
         cycle_type = _assignment_cycle_type(assignment)
         planning_demand_gallons = (
@@ -7098,7 +7160,7 @@ def _fuel_rows(
             else None
         )
         fob_apu_allowance = apu_allowance_lbs
-        if apu_running is None:
+        if apu_running is None and not mode:
             # Forecast-only APU burn needs a departure time. A mission without
             # ETD must remain viewable; leave FOB likelihood unknown rather
             # than treating missing timing as zero burn or crashing Dispatch.
@@ -7192,7 +7254,8 @@ def _fuel_rows(
             and fuel_work_state.physical_finalized_at_utc is None
             and fuel_work_state.off_at_utc
             and apu_source_valid
-            and neo_fuel_lbs is not None
+            and (neo_fuel_lbs is not None or (mode and not lease_problem(
+                assignment, fuel_work_state, tank_states_by_code)))
             and movement_status != "unknown"
             and direction_evidence != "opposite"
             and (
@@ -7233,7 +7296,7 @@ def _fuel_rows(
             normal_completion_reason = "Fueler OFF required."
         elif not apu_source_valid:
             normal_completion_reason = "APU source tank required."
-        elif neo_fuel_lbs is None:
+        elif not mode and neo_fuel_lbs is None:
             normal_completion_reason = "NEO FUEL incomplete."
         elif direction_evidence == "opposite":
             normal_completion_reason = "REVIEW REQUIRED: opposite fuel direction."
@@ -7330,11 +7393,14 @@ def _fuel_rows(
                 ),
                 "aircraft_type": aircraft_type,
                 "detailed_aircraft_type": detailed_aircraft_type,
+                "lease_entry": mode,
+                "can_select_lease": (cycle_type == "fuel" and mode != "automatic" and not tank_states_by_code
+                                     and apu_running is None and not (fuel_work_state and fuel_work_state.fueler_submitted_at_utc)),
                 "fuel_configuration_message": (
                     "Awaiting tail / aircraft type"
                     if not tail_number
                     else CALCULATION_NOT_CONFIGURED_MESSAGE
-                    if not tank_layout
+                    if not tank_layout and not mode
                     else ""
                 ),
                 "fuel_work_state": fuel_work_state,

@@ -56,7 +56,12 @@ class PollQueriesTest(unittest.TestCase):
             finally:
                 event.remove(engine, 'before_cursor_execute', capture)
                 event.remove(engine, 'commit', committed)
-        sql.assert_boundary(self)
+        self.assertEqual(sql.vendor_reads, [])
+        self.assertEqual(sum('from users left outer join neoscorpion_vendor_accounts' in s for s in sql), 1)
+        for unused in ('users.employee_id', 'users.full_name', 'users.password_hash'):
+            self.assertFalse(any(unused in s for s in sql), unused)
+        self.assertFalse(any('sort_timeline_sort_settings.google_polling_start_local' in s
+                             and 'from sort_date_operations' in s for s in sql))
         self.assertEqual(response.status_code, 200, response.json)
         self.assertFalse(commits)
         self.assertFalse(any(s.startswith(('insert ', 'update ', 'delete ')) for s in sql))

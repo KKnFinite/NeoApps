@@ -36,6 +36,10 @@ class SourceTest(TestCase):
         for day, count in ((date(2026, 3, 8), 2), (date(2026, 11, 1), 3)):
             slots = list(ramp.slots(day))
             self.assertEqual(len(set(slots)), count)
+            if day.month == 11:
+                first = slots[1]
+                self.assertEqual(first.astimezone(ramp.CENTRAL).fold, 0)
+                self.assertNotIn(first + timedelta(hours=1), slots)
             self.assertEqual(len({slot.astimezone(ramp.CENTRAL).strftime('%H:%M') for slot in slots}), count)
 
 
@@ -64,6 +68,21 @@ class RampStaffingTest(TestCase):
 
     def acquire(self, at, reader):
         ramp.acquire(self.gid, clock=lambda: at, reader=reader)
+
+    def test_interrupted_claim_expires_without_another_read_or_a_fabricated_result(self):
+        slot = self.slots[0]
+        reader = Mock(side_effect=SystemExit)
+        with self.assertRaises(SystemExit):
+            self.acquire(slot, reader)
+        db.session.remove()
+        self.acquire(slot + timedelta(seconds=20), reader)
+        reader.assert_called_once()
+        operation = SortDateOperation.query.filter_by(gateway_id=self.gid).one()
+        self.assertIn("awaiting", ramp.projection(operation, authorized=True, now=slot)["source"])
+        missed = ramp.projection(operation, authorized=True, now=slot + timedelta(minutes=1))
+        self.assertIn("missed", missed["source"])
+        self.assertIsNone(missed["value"])
+        self.assertEqual(operation.ramp_staffing_observation["status"], "pending")
 
     def test_slots_failures_zero_restart_shared_projections_and_history(self):
         self.assertEqual([s.astimezone(ramp.CENTRAL).strftime("%H:%M") for s in self.slots],
@@ -219,6 +238,27 @@ class RampStaffingTest(TestCase):
         self.assertEqual(missed.ramp_staffing_observation["payroll"]["status"], "missed")
         self.assertEqual(missed.ramp_staffing_observation["payroll"]["attempts"], 0)
         original.assert_not_called()
+
+    def test_department_move_counts_here_once(self):
+        from app.models import StaffingUnit, StaffingPerson, StaffingWorkAssignment, StaffingDailyAttendance
+        from app.services.neorain_staffing import native_counts
+
+        sort = StaffingUnit(unit_type="sort", name="Night")
+        ramp = StaffingUnit(unit_type="operation", name="Ramp", parent=sort)
+        shift = StaffingUnit(unit_type="department", name="Shift", parent=ramp)
+        load = StaffingUnit(unit_type="department", name="Unload/Load", parent=ramp)
+        former = StaffingUnit(unit_type="work_area", name="Former", parent=shift)
+        current = StaffingUnit(unit_type="work_area", name="Current", parent=load)
+        person = StaffingPerson(employee_id="7000123", first_name="Test", last_name="Move", classification="seasonal")
+        db.session.add(StaffingWorkAssignment(work_area=current, person=person))
+        db.session.add(StaffingDailyAttendance(person=person, sort=sort, operation=ramp,
+            department=shift, work_area=former, attendance_date=self.op.sort_date,
+            sort_date_operation=self.op, status="here"))
+        db.session.commit()
+        counts = native_counts(self.op, current=True)
+        self.assertEqual(counts["load_unload_actual_worked"], 1)
+        self.assertEqual(counts["shift_actual_worked"], 0)
+        self.assertEqual(native_counts(self.op, current=False)["shift_actual_worked"], 1)
 
     def test_component_authority_scope_and_archive(self):
         from app.models import (StaffingUnit, StaffingPerson, StaffingWorkAssignment,

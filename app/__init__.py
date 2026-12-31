@@ -1,4 +1,6 @@
 import base64
+import hashlib
+from functools import lru_cache
 import json
 import os
 import secrets
@@ -41,10 +43,12 @@ from app.services.auth_session_security import (
     clear_authenticated_session_security_state,
     session_version_matches_user,
     password_session_allowed,
+    temporary_password_is_expired,
 )
 from app.services.auth_rate_limits import initialize_auth_rate_limit_storage
 from app.services.browser_titles import browser_tab_title
 from app.services.csrf import (
+    clear_csrf_session_state,
     csrf_failure_response,
     csrf_field,
     csrf_token,
@@ -594,14 +598,18 @@ def register_request_guards(app):
     def force_required_password_change():
         if _is_public_asset_request():
             return None
-        if not current_user.is_authenticated:
+        # A revoked browser may still carry a signed cookie from an in-flight response.
+        if not current_user.is_authenticated and "_user_id" not in session:
             return None
 
         vendor = getattr(g, "scorpion_vendor_account", None)
-        if (not password_session_allowed(current_user) or not session_version_matches_user(session, current_user)
+        if (not current_user.is_authenticated or not password_session_allowed(current_user)
+                or not session_version_matches_user(session, current_user)
+                or temporary_password_is_expired(current_user)
                 or (vendor and not vendor.enabled)):
             logout_user()
             clear_authenticated_session_security_state(session)
+            clear_csrf_session_state()
             flash("Your session has expired. Please sign in again.", "info")
             return redirect(url_for("auth.login"))
 
@@ -620,6 +628,9 @@ def register_request_guards(app):
         if validate_csrf_request():
             return None
         return csrf_failure_response()
+
+    from app.auth.admin_reauth import require_recent_admin
+    app.before_request(require_recent_admin)
 
     @app.before_request
     def ensure_gateway_operation_lifecycle():
@@ -818,6 +829,24 @@ def _content_security_policy(nonce):
 
 def register_pwa_assets(app):
     manifest_definitions = _pwa_manifest_definitions()
+
+    @lru_cache(maxsize=512)
+    def asset_digest(filename):
+        # Static files belong to one immutable release per worker. Read only
+        # referenced public bundles, once, without any startup or client fetch.
+        from werkzeug.security import safe_join
+        path = safe_join(app.static_folder, filename)
+        if path and Path(path).is_file():
+            return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+
+    @app.url_defaults
+    def version_static_bundle(endpoint, values):
+        if endpoint == "static" and values.get("v") == app.config.get("STATIC_ASSET_VERSION"):
+            filename = values.get("filename")
+            if isinstance(filename, str) and filename.endswith((".css", ".js")):
+                digest = asset_digest(filename)
+                if digest:
+                    values["content"] = digest
 
     @app.after_request
     def cache_current_versioned_static_assets(response):

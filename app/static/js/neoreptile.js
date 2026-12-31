@@ -77,48 +77,137 @@ function choices(title,options,value,onchange) {
     for(const [v,n] of options)s.add(new Option(n,v));
     s.value=value;s.onchange=()=>onchange(s.value);return s;
 }
+// Keep the picker in the top layer, outside the scrolling table's clipping area.
+let picker;
+function placePicker(panel,anchor,reveal){
+    const view=window.visualViewport;
+    const gap=4, left=view.offsetLeft+gap, top=view.offsetTop+gap;
+    const dock=document.querySelector(".neo-mobile-bottom, [data-mobile-bottom-nav]");
+    const bottom=Math.min(view.offsetTop+view.height,
+        dock?.getBoundingClientRect().top||Infinity)-gap;
+    let rect=anchor.getBoundingClientRect();
+    const table=anchor.closest(".rp-scroll");
+    const visibleTop=Math.max(top,table?.querySelector("thead").getBoundingClientRect().bottom||0);
+    const visibleBottom=Math.min(bottom,table?.getBoundingClientRect().bottom||Infinity);
+    // The phone keyboard can shrink the visual viewport without resizing the board.
+    if(reveal&&(rect.top<visibleTop||rect.bottom>visibleBottom)){
+        anchor.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"});
+        rect=anchor.getBoundingClientRect();
+    }
+    if(rect.bottom<=visibleTop||rect.top>=visibleBottom){picker.close(false);return;}
+    const below=bottom-rect.bottom-gap, above=rect.top-top-gap;
+    const up=below<280&&above>below;
+    panel.style.maxHeight=Math.max(0,up?above:below)+"px";
+    panel.style.maxWidth=Math.max(0,view.width-2*gap)+"px";
+    panel.style.left=Math.max(left,Math.min(rect.left,view.offsetLeft+view.width-panel.offsetWidth-gap))+"px";
+    panel.style.top=(up?rect.top-gap:rect.bottom+gap)+"px";
+    panel.classList.toggle("rp-up",up);
+}
 function personSelect(title,current,fn,assign=false,confirmInherited=false){
-    const ids=roster();
+    roster();
     const text=assign?(displayNames.get(current)||current):(state.crew[current]?full(state.crew[current]):title);
     const trigger=name(button(text,()=>open(""),"rp-picker"),title);
     trigger.value=current;
+    if(!assign)trigger.id="rp-highlight";
     trigger.setAttribute("aria-haspopup","dialog");
+    trigger.setAttribute("aria-expanded","false");
     if(state.crew[current])trigger.title+=" · "+full(state.crew[current]);
     trigger.onkeydown=e=>{
-        if(e.key.length===1&&e.key!==" "&&!e.altKey&&!e.ctrlKey&&!e.metaKey){
-            e.preventDefault();open(e.key);
+        if(e.key==="ArrowDown"||(e.key.length===1&&e.key!==" "&&!e.altKey&&!e.ctrlKey&&!e.metaKey)){
+            e.preventDefault();open(e.key==="ArrowDown"?"":e.key);
         }
     };
     function open(initial){
+        if(picker?.anchor===trigger){picker.close();return;}
+        picker?.close();
         const filter=name(el("input"),"Filter crew options");
         filter.type="search";filter.placeholder="Name, initials or nickname";filter.value=initial;
+        filter.autocomplete="off";
         const list=el("div","rp-options");
-        const dialog=name(el("dialog","rp-panel rp-choose",bar(el("strong","",title),
-            button("Close",()=>dialog.close())),filter,list),title+" options");
+        list.id="rp-options";list.setAttribute("role","listbox");
+        filter.setAttribute("role","combobox");filter.setAttribute("aria-controls",list.id);
+        filter.setAttribute("aria-expanded","true");filter.setAttribute("aria-autocomplete","list");
+        const panel=name(el("dialog","rp-panel rp-choose",bar(el("strong","",title),
+            name(button("×",()=>close()),"Close")),filter,list),title+" options");
+        panel.popover="manual";
+        const events=new AbortController(), signal=events.signal;
+        let active;
+        function close(restore=true){
+            events.abort();
+            panel.remove();
+            const anchor=picker.anchor;
+            picker=null;
+            anchor.setAttribute("aria-expanded","false");
+            if(restore)anchor.focus({preventScroll:true});
+            fitBoard();
+        }
         function option(id,text){
             const b=button(text,()=>{
-                dialog.close();
+                close();
                 if(id!==current||confirmInherited)fn(id);
             },id===current?"enabled":"");
-            b.value=id;
+            b.value=id;b.tabIndex=-1;b.id="rp-option-"+list.childElementCount;
+            b.setAttribute("role","option");b.setAttribute("aria-selected",id===current);
             return b;
+        }
+        function highlight(b){
+            active?.classList.remove("rp-active");
+            active=b;
+            if(!b){filter.removeAttribute("aria-activedescendant");return;}
+            b.classList.add("rp-active");filter.setAttribute("aria-activedescendant",b.id);
+            b.scrollIntoView({block:"nearest"});
         }
         function draw(){
             const term=filter.value.trim().toLowerCase();
             list.replaceChildren();
             if(!term)list.append(option("",assign?"Clear assignment":"Clear highlight"));
             if(assign&&"void".startsWith(term))list.append(option("VOID","VOID"));
-            for(const id of ids){
+            for(const id of roster()){
                 const c=state.crew[id];
                 if((assign&&!c.active)||!searchNames.get(id).includes(term))continue;
                 list.append(option(id,full(c)+" · "+label(id)+(c.temporary?" · This Sort":"")));
             }
             if(!list.childElementCount)list.append(el("small","","No matching supervisors"));
             list.scrollTop=0;
+            highlight(term?list.querySelector("button"):null);
         }
         filter.oninput=draw;
-        dialog.onclose=()=>{dialog.remove();fitBoard();};
-        root.append(dialog);draw();dialog.showModal();filter.focus();
+        panel.onkeydown=e=>{
+            if(e.isComposing)return;
+            if(e.key==="Escape"){e.preventDefault();close();}
+            else if(e.key==="Tab")close();
+            else if(e.target===filter){
+                if(e.key==="Enter"){e.preventDefault();active?.click();}
+                if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+                    e.preventDefault();
+                    const down=e.key==="ArrowDown";
+                    highlight((down?active?.nextElementSibling:active?.previousElementSibling)||
+                        list.querySelector(down?"button:first-child":"button:last-child"));
+                }
+            }
+        };
+        function position(e){
+            placePicker(panel,picker.anchor,e?.type!=="scroll");
+        }
+        // A pending volume save can replace the table while a crew search is open.
+        function refresh(){
+            const anchor=$(trigger.id);
+            if(!anchor||anchor.disabled||anchor.value!==current){close(false);return;}
+            picker.anchor=anchor;
+            anchor.setAttribute("aria-expanded","true");
+            draw();position();
+        }
+        picker={anchor:trigger,close,refresh};
+        root.append(panel);panel.showPopover();refresh();
+        if(signal.aborted)return;
+        filter.focus({preventScroll:true});
+        document.addEventListener("pointerdown",e=>{
+            if(!panel.contains(e.target)&&!picker.anchor.contains(e.target))close(false);
+        },{capture:true,signal});
+        window.addEventListener("scroll",e=>{if(!panel.contains(e.target))position(e);},{capture:true,signal});
+        window.addEventListener("resize",position,{signal});
+        visualViewport.addEventListener("scroll",position,{signal});
+        visualViewport.addEventListener("resize",position,{signal});
     }
     return trigger;
 }
@@ -178,7 +267,8 @@ function draftInput(title,value,change,type){
             const fields=[...body.querySelectorAll("input:enabled,select:enabled")];
             stage(true);
             fields[fields.indexOf(e)+1]?.focus();
-        }else stage(false);
+        }else stage((type==="number" && /^\d{1,4}$/.test(e.value)) ||
+            (type==="time" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(e.value)));
     };
     e.onblur=()=>{if(e.isConnected&&drafts.has(key)&&!drafts.get(key).ready)stage(true);};
     return e;
@@ -206,6 +296,7 @@ function showIssues(){
 function error(message){feedback.textContent=message;}
 function deny(){
     blocked=true;clearTimeout(timer);drafts.clear();
+    picker?.close(false);
     root.replaceChildren("Access changed. Reopen NeoReptile.");
     live.setEnabled(false);
 }
@@ -230,7 +321,7 @@ function accept(result,sent){
             d.problem="Current value: "+(saved||"blank");d.conflict=true;
         }
     }
-    render();showIssues();
+    render();picker?.refresh();showIssues();
     const target=focus?body.querySelector('[data-edit="'+CSS.escape(focus)+'"]'):
         searchFocus?root.querySelector(".rp-search"):null;
     if(target){
@@ -388,9 +479,10 @@ function crewBuilder(){
     draw();body.replaceChildren(el("div","rp-deck",left,detail));
 }
 // Each direction projects the same controls into the row or its expanded details.
+// Keep the original percent key for existing Belly 34/AB entries.
 const bellies=[
-    ["Belly 31","v31 Vol 36","belly_31 Crew 50"],
-    ["Belly 34/AB","v34 Vol 36","aft Crew 50"]
+    ["Belly 31","v31 Vol 36","percent31 % 34","belly_31 Crew 50"],
+    ["Belly 34/AB","v34 Vol 36","percent % 34","aft Crew 50"]
 ];
 const unload=[
     ["Arrival","flight Flight 84","tail Tail 64","station Orig 43","pos Pos 39"],
@@ -398,16 +490,19 @@ const unload=[
     ["Topside","voids Voids 40","empties MTs 34"],
     ["P sections","front FV 31","rear RV 31","pmt MTs 40"],
     ["APU","apu INOP 36"],["Crew","topside TOP 49","front_p FP 48","rear_p RP 48","walk Walk 51"],
-    ...bellies,["Tail","next Dest 44"],["GSE","gpu GPU 35","hc H/C 34"],["Omni","omni Unit 40"]
+    ...bellies,
+    ["Tail","next Dest 44"],["GSE","gpu GPU 35","hc H/C 34"],["Omni","omni Unit 40"]
 ];
 const load=[
     ["Departure","flight Flight 84","tail Tail 64","station Dest 44","pos Pos 40","eta ETD 48",
         "win Win 36","adjusted Adj 48","status Status 99","apu APU 35"],
     ["Topside","topside Sup 51","report Report 55","target Target 51","wind Wind 48","rlc R-LC 53"],
-    ["P sections","front_p FP 56","rear_p RP 56"],["Xtra","other CR 46"],...bellies,
+    ["P sections","front_p FP 56","rear_p RP 56"],["Xtra","other CR 46"],
+    ...bellies.map(([group,vol,,crew])=>[group,vol,crew]),
     ["Load planning","planner Planner 117","channel CH 37"]
 ];
-const titles={block_in:"Block-In",rlc:"Actual R-LC",target:"R-LC target",wind:"Adjusted target",
+const titles={block_in:"Block-In",report:"Report",rlc:"Actual R-LC",target:"R-LC target",wind:"Adjusted target",
+    percent31:"Belly 31 percent",percent:"Belly 34/AB percent",
     apu:"APU INOP",v31:"31 volume",v34:"34/AB volume",front_p:"Front P",rear_p:"Rear P",
     other:"Extra crew",belly_31:"31 crew",aft:"34/AB crew",pmt:"P section empties",topside:"Topside"};
 function assign(r,k,title){
@@ -432,6 +527,7 @@ function assign(r,k,title){
     };
     const s=personSelect(title,id,choose,true,
         k==="topside"&&r.inherited_topside);
+    s.id="rp-slot-"+keyOf(r,k)+"-"+r.tail;
     s.disabled=!state.editor||!!finished||r.complete||r.cancel;
     box.append(s);
     if(id&&id===focusCrew)s.classList.add("hit");
@@ -481,10 +577,12 @@ function cell(r,key,title){
     }
     let e;
     if(["front","rear","pmt"].includes(k)&&!r.sections.includes("front_p"))return el("span");
+    if(k==="percent31"&&!r.sections.includes("belly_31"))return el("span");
+    const percent=k==="percent31"||k==="percent";
     if(frozen){
         if(["apu","gpu","hc"].includes(k))return retained(r.equipment[k]?"✓":"");
         if(["v31","v34"].includes(k)&&!r.sections.some(x=>volume(x)===k))return retained("");
-        if(["block_in","rlc","walk","report","v31","v34","voids","empties","front","rear","pmt","omni"].includes(k))
+        if(percent||["block_in","rlc","walk","report","v31","v34","voids","empties","front","rear","pmt","omni"].includes(k))
             return retained(r[k]??r.fields[k]);
     }
     if(["apu","gpu","hc"].includes(k)){
@@ -507,9 +605,25 @@ function cell(r,key,title){
         e.classList.toggle("off",e.value!==""&&+e.value===0);
     }else if(["block_in","rlc","walk","report","default"].includes(k)){
         e=draftInput(labelText,r[k]??r.fields[k],target,"time");e.disabled=!!r.out;
-    }else if(["voids","empties","front","rear","pmt"].includes(k)){
+        if(k==="report"&&r.report&&!drafts.has(e.dataset.edit)){
+            const display=el("span","rp-report",r.report);
+            if(state.editor){
+                const pencil=name(button("✎",()=>{
+                    display.replaceWith(e);
+                    e.focus();
+                    e.select();
+                }),"Edit "+labelText);
+                e.addEventListener("blur",()=>{
+                    if(e.isConnected&&!drafts.has(e.dataset.edit))e.replaceWith(display);
+                });
+                display.append(pencil);
+            }
+            return display;
+        }
+    }else if(percent||["voids","empties","front","rear","pmt"].includes(k)){
         e=draftInput(labelText,r.fields[k],target,k==="pmt"?"text":"number");
         if(k==="pmt")e.maxLength=8;
+        if(percent)e.maxLength=3;
     }else{
         let v=r[k]??"";
         if(k==="win")v=v?(v>0?"+":"")+v:"";
@@ -577,6 +691,8 @@ function sim(){
         if(n){const th=el("th","",group);th.colSpan=n;groups.append(th);headers.lastChild.className="edge";cols.at(-1).push("edge");}
     }
     const total=cols.reduce((n,c)=>n+c[2],0);
+    const entryStart=cols.findIndex(([key])=>key===(inbound?"status":"topside"))+(inbound?1:0);
+    const entryEnd=cols.findIndex(([key])=>key===(inbound?"next":"planner"));
     const widths=el("colgroup");
     for(const c of cols){const col=el("col");col.style.width=c[2]*100/total+"%";widths.append(col);}
     const tbody=el("tbody");
@@ -602,12 +718,14 @@ function sim(){
                     }
                     if(!terms.join(" ").toLowerCase().includes(query.trim().toLowerCase()))continue;
                 }
-                const tr=el("tr",r.cancel?"cancel":r.complete?"finished":"");
+                const tr=el("tr",r.cancel?"cancel":r.complete||r.out?"finished":"");
                 tr.dataset.flight=r.flight;
                 const hasDetails=!inbound||hidden.length||Object.values(r.slots).some(id=>conflicts(r,id).length);
-                for(const [k,t,,edge] of cols){
+                for(const [column,[k,t,,edge]] of cols.entries()){
                     const field=k==="flight"&&!hasDetails?el("span","rp-flight",r.flight):cell(r,k,t);
-                    tr.append(el("td",edge,field));
+                    const td=el("td",edge,field);
+                    if(column>=entryStart&&(entryEnd<0||column<entryEnd))td.classList.add("rp-entry");
+                    tr.append(td);
                 }
                 tbody.append(tr);
                 if(hasDetails&&expanded.has(r.id)){
@@ -733,7 +851,7 @@ function render(){
 render();
 // Defer layout writes out of the observer delivery cycle (including WebKit).
 function fitBoard(){
-    if(page==="sim"&&layout()!==breakpoint&&!editing&&!saving&&!root.querySelector("dialog[open]"))sim();
+    if(page==="sim"&&layout()!==breakpoint&&!editing&&!saving&&!picker)sim();
 }
 if(page==="sim"){
     new ResizeObserver(()=>{
@@ -764,7 +882,7 @@ const live=window.NeoLiveUpdates.create({
             if(result.data.operation!==state.operation||result.data.gateway!==state.gateway){
                 blocked=true;live.setEnabled(false);error("Sort changed.");return;
             }
-            if(editing||root.querySelector("dialog[open],select:focus")){
+            if(editing||picker||root.querySelector("select:focus")){
                 return;
             }
 

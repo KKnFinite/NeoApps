@@ -68,11 +68,29 @@ window.NeoSektorDischargeControls = {
         root.addEventListener('change', event => {
             const input = event.target;
             if (!canEdit || input.disabled) return;
-            if (input.matches('[data-discharge-stop]')) void save('stop', {
-                action: 'stop_sign', enabled: input.checked,
-                expected_version: current.routing.stop_sign_version,
-                expected_scope: current.routing.stop_sign_scope,
-            }, input);
+            if (input.matches('[data-discharge-stop]')) {
+                const command = {
+                    action: 'stop_sign', enabled: input.checked,
+                    expected_version: current.routing.stop_sign_version,
+                    expected_scope: current.routing.stop_sign_scope,
+                };
+                if (!command.enabled) return void save('stop', command, input);
+                input.checked = false;
+                const dialog = root.querySelector('[data-discharge-stop-confirm]');
+                if (dialog.open) return;
+                dialog.returnValue = '';
+                dialog.addEventListener('close', () => {
+                    if (dialog.returnValue !== 'on' || input.disabled || current.routing.stop_sign) return;
+                    if (command.expected_version !== current.routing.stop_sign_version ||
+                        command.expected_scope !== current.routing.stop_sign_scope) {
+                        onError('Stop Sign or Sort changed. Check the current setting and try again.', input);
+                        return;
+                    }
+                    input.checked = true;
+                    void save('stop', command, input);
+                }, {once: true});
+                dialog.showModal();
+            }
             if (input.matches('[data-discharge-fill-west]')) void save('fillWest', {
                 action: 'fill_west_first', enabled: input.checked,
                 expected_version: current.routing.fill_west_version,

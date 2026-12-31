@@ -2,7 +2,7 @@
 {% from 'neonodes/neosubzero/_operations_outbound_controls.html' import workspace, quick_actions, radio_section with context %}
 {% from 'neonodes/neosubzero/_departure_deice.html' import treatment_form, spray_reason with context %}
 {% macro treatment_status() -%}
-    <strong>{% if row.visual_state == 'gone' %}<span class="ops-list-label">GONE · </span>{{ row.visual_label.removeprefix('GONE · ') }}{% else %}{{ row.visual_label }}{% endif %}</strong>{% if row.pretreat_milestones_complete and row.visual_state != 'pretreated' %}<span class="ops-pretreated">PRETREATED</span>{% endif %}
+    <strong{% if row.visual_state in ('planned', 'configured', 'deicing') %} data-ops-pass-label="{{ row.visual_label }}"{% endif %}>{% if row.visual_state == 'gone' %}<span class="ops-list-label">GONE · </span>{{ row.visual_label.removeprefix('GONE · ') }}{% else %}{{ row.visual_label }}{% endif %}</strong>{% if row.pretreat_milestones_complete and row.visual_state != 'pretreated' %}<span class="ops-pretreated">PRETREATED</span>{% endif %}
 {%- endmacro %}
 <details class="ops-mission" data-ops-accordion{% if selected and row.mission_id == selected.mission_id %} open data-ops-initial-open{% endif %}>
     <summary class="ops-mission-summary" aria-label="{{ row.flight }} {{ row.tail }}">
@@ -23,7 +23,11 @@
         {% endif %}
         {% if row.visual_state == 'gone' and (row.block_out_at_utc or row.mission_departure_status == 'departed') %}
         <p>{% if row.block_out_at_utc %}Recorded Block-Out {{ row.block_out }}{% if row.block_out_source and row.block_out_source != 'unknown' %} · {{ row.block_out_source|replace('_',' ')|upper }}{% endif %}.{% else %}MotherBrain marks this mission departed.{% endif %}
+        {% if row.can_add_deice and can_edit and board == 'coordinator' %}
+        Choose ADD DEICE to enter treatment times and keep the recorded Block-Out.
+        {% else %}
         Deice RESET preserves the flight departure. Review the original source with a flight administrator.
+        {% endif %}
         {% if user_can('neomotherbrain.manage_sort.view') %}<a href="{{ url_for('neomotherbrain.mission_detail', operation_id=operation.id, mission_id=row.mission_id) }}">MotherBrain mission detail</a>{% endif %}</p>
         {% elif row.visual_state == 'gone' and not row.event %}
         <p>No matching departure deice event is available to reset. Review the recorded tail status.</p>

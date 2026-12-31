@@ -35,12 +35,17 @@ class FuelReportFobTest(unittest.TestCase):
                     None, dict(left=6000, right=6000),
                     dict(left=0, ctr=0, right=0)]
         for sequence, values in enumerate(readings, 1):
-            self.event(assignment, sequence, values,
+            event = self.event(assignment, sequence, values,
                        {2:'uplift', 3:'defuel'}.get(sequence, 'fuel'))
+            if sequence == 1:
+                event.performance_snapshot = {"fuel_density_source": "configured",
+                                              "fuel_density_lbs_per_gallon": "6.7345"}
         # Later shared-tail and mutable work readings are never report sources.
         self.fixture._tail_fuel(mission, inbound_lbs=99_000).fob_lbs = 99_000
         db.session.commit()
         report = fuel.fuel_report_context(self.gateway)
+        self.assertEqual([r["density_label"] for r in report["fuel_report_rows"]],
+                         ["6.7345 lb/US gal (configured)"] + ["Unknown"] * 5)
         expected = ['12.3','40.0','42.0','-','-','0.0']
         self.assertEqual([r['fob_display'] for r in report['fuel_report_rows']], expected)
         self.assertEqual(report['sort_fuel_totals']['transfer']['value'], 3000)
@@ -57,6 +62,8 @@ class FuelReportFobTest(unittest.TestCase):
         pdf = PdfReader(BytesIO(response.data))
         text = ''.join(page.extract_text() for page in pdf.pages)
         self.assertIn('FOB', text)
+        self.assertIn('6.7345', text)
+        self.assertIn('Unknown', text)
         for value in expected[:3]:self.assertIn(value, text)
         self.assertNotIn('123.0', text)
         self.assertEqual(self.truck.truck_number, '20')
@@ -64,10 +71,12 @@ class FuelReportFobTest(unittest.TestCase):
     def test_unsupported_tail_layout_never_creates_an_estimated_fob(self):
         mission = self.fixture._mission('UPS902', 'N491UP', 40_000, 1)
         assignment = self.fixture._assignment(mission, self.truck, transfer=500)
-        self.event(assignment, 1, dict(left=1000, ctr=0, right=1000))
+        self.event(assignment, 1, dict(unknown_tank=2000))
         db.session.commit()
         with patch.object(fuel, 'tank_layout_for_tail', return_value=()):
-            self.assertEqual(fuel.fuel_report_context(self.gateway)['fuel_report_rows'][0]['fob_display'], '-')
+            row = fuel.fuel_report_context(self.gateway)['fuel_report_rows'][0]
+            self.assertEqual(row['fob_display'], '-')
+            self.assertEqual(row['density_label'], 'Unknown')
 
     def test_event_snapshot_reads_remain_batched_as_report_grows(self):
         mission = self.fixture._mission('UPS902', 'N491UP', 40_000, 1)

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from flask import Blueprint, render_template, request, redirect, url_for, abort, jsonify, flash
 from flask_login import login_required, current_user
 from sqlalchemy.exc import IntegrityError
+from app.services.auth_session_security import admin_change_committed
 from app.extensions import db
 from app.models import (User, NeoScorpionVendorAccount, NeoScorpionVendorNight, NeoScorpionVendorRequest,
     NeoScorpionVendorAudit, NeoScorpionTruckDriver, NeoScorpionSortTruck, NeoScorpionFuelTruck)
@@ -480,6 +481,8 @@ def manage():
                 record_nightly_operational_change(state,operation.id)
             else:raise ValueError('Unsupported driver action.')
             db.session.commit()
+            if action in {"enable", "disable"}:
+                admin_change_committed()
         except (ValueError,TypeError,IntegrityError) as exc:
             db.session.rollback()
             message=str(exc) if isinstance(exc,ValueError) else 'Driver state changed. Refresh.'

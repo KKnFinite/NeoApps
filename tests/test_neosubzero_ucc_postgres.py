@@ -119,6 +119,18 @@ class UccPostgresTest(unittest.TestCase):
         db.session.commit()
         self.assertIsNone(stale_slot.person_id)
 
+    def test_undo_bound_to_editor_and_slot_version_has_one_winner(self):
+        from app.services.neosubzero_ucc import staffing_undo, undo_staffing
+        f = self.fixture
+        row = set_neosubzero_ucc_assignment(f.operation, "Alpha", 1, "driver", f.permanent)
+        token = staffing_undo(f.operation, None, "person", [(row, None)])
+        db.session.commit()
+        with self.assertRaises(NeoSubZeroUccError):
+            undo_staffing(f.operation, 42, token)
+        with self.assertRaises(NeoSubZeroUccError):
+            undo_staffing(f.operation, None, token + "invalid")
+        self.assertCountEqual(self.race(lambda i, op: undo_staffing(op, None, token)), ["saved", "conflict"])
+
     def test_simultaneous_whole_unit_moves_have_exactly_one_winner(self):
         from app.models import NeoSubZeroTruck
         f = self.fixture

@@ -5,7 +5,7 @@ from flask import current_app, g, has_request_context, request
 from flask_login import current_user
 from sqlalchemy import and_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import load_only
+from sqlalchemy.orm import contains_eager, load_only
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.extensions import db
@@ -537,6 +537,46 @@ def user_can_access_node(user, gateway_code, node_code, minimum_role="watcher"):
         return False
 
     return ROLE_LEVELS.get(role, 0) >= ROLE_LEVELS.get(minimum_role, 0)
+
+
+def node_preview_candidates(gateway, node_code, user_ids=None):
+    """Load list-page grants together. Per-action permission rules still apply."""
+    from app.services.account_scope_runtime import scoped_active
+
+    if not gateway.is_active:
+        return []
+    node_code = _normalize_node_code(node_code)
+    rows = db.session.query(User, PortalAppAccess, GatewayNodeRole).select_from(User).join(
+        GatewayMembership, GatewayMembership.user_id == User.id,
+    ).join(NeoNode, NeoNode.code == node_code).outerjoin(
+        PortalAppAccess, and_(PortalAppAccess.user_id == User.id, PortalAppAccess.app_code == "neogateway"),
+    ).outerjoin(
+        GatewayNodeRole, and_(GatewayNodeRole.gateway_membership_id == GatewayMembership.id,
+                              GatewayNodeRole.node_id == NeoNode.id),
+    ).outerjoin(User.scorpion_vendor).filter(
+        GatewayMembership.gateway_id == gateway.id, GatewayMembership.is_active.is_(True),
+        GatewayMembership.status == "approved", NeoNode.is_active.is_(True),
+        User.is_active.is_(True), User.email_verified_at.is_not(None), NeoScorpionVendorAccount.user_id.is_(None),
+    ).options(
+        contains_eager(User.scorpion_vendor).load_only(NeoScorpionVendorAccount.user_id),
+        load_only(User.first_name, User.last_name, User.full_name, User.email, User.username,
+                  User.employee_id, User.email_verified_at, User.is_active, User.role),
+        load_only(PortalAppAccess.app_code, PortalAppAccess.status, PortalAppAccess.is_active),
+        load_only(GatewayNodeRole.role, GatewayNodeRole.is_active),
+    ).order_by(User.last_name, User.first_name, User.id)
+    if user_ids is not None:
+        rows = rows.filter(User.id.in_(user_ids))
+    explicit = scoped_active()
+    users = []
+    for user, access, grant in rows:
+        # Legacy fallback derives application access only from an approved
+        # default membership. Leave other gateways to the ordinary resolver.
+        if gateway.code == _default_gateway_code():
+            allowed = _app_access_is_approved_active(access) if access else not explicit
+            role = effective_node_role(grant) if allowed else None
+            set_request_cached("access.node_role", (user.id, gateway.code, node_code), role)
+        users.append(user)
+    return users
 
 
 def prime_user_node_roles_for_request(user, gateway_code, node_codes):

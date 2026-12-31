@@ -96,10 +96,8 @@ def _arrival_sort_time(mission, planned, window):
     if value is None or mission.origin.strip().upper() == "HOT":
         return None
     instant = _utc_instant(value)
-    if reported is None:
-        instant = _overnight_arrival_sta(instant, window)
-    _, start, end = window
-    return instant if start is None or (instant is not None and start <= instant < end) else None
+    # The window disambiguates legacy overnight STAs. Early and late flights still sort by time.
+    return _overnight_arrival_sta(instant, window) if reported is None else instant
 
 
 def board_sources(user, gateway, operation):

@@ -42,7 +42,7 @@ from app.services.neosubzero_staffing import (
     current_subzero_staffing_pool,
     NeoSubZeroStaffingError,
     neosubzero_callout_context,
-    neosubzero_qualification_people,
+    qualification_page,
     set_neosubzero_callout_membership,
 )
 from app.services.neosubzero_ucc import (
@@ -51,7 +51,7 @@ from app.services.neosubzero_ucc import (
     move_neosubzero_ucc_assignment,
     neosubzero_ucc_context,
     neosubzero_ucc_revision,
-    move_ucc_unit,
+    move_ucc_unit, staffing_undo, undo_staffing,
     reorder_ucc_queue,
     validate_ucc_truck_unique,
 )
@@ -360,6 +360,7 @@ def ucc():
                     "The employee's UCC assignment changed while you were moving them. "
                     "Review current values."
                 )
+            displaced = assignment.person_id if assignment else None
             result = move_neosubzero_ucc_assignment(
                 locked_operation,
                 ramp,
@@ -371,9 +372,14 @@ def ucc():
                 destination_assignment=assignment,
                 source_assignment=source_assignment,
             )
+            undo = None
+            if result["changed"] and request.form.get("crew_planning") == "1":
+                undo = staffing_undo(locked_operation, current_user.id, "person", [
+                    (result["destination"], displaced), (result["source"], person_id),
+                ])
             db.session.commit()
             if _ucc_json_request():
-                return jsonify(ok=True, message="UCC staffing saved." if result["changed"] else "UCC staffing unchanged.")
+                return jsonify(ok=True, undo=undo, message="UCC staffing saved." if result["changed"] else "UCC staffing unchanged.")
             flash(
                 "UCC STAFFING SAVED." if result["changed"] else "UCC STAFFING UNCHANGED.",
                 "success" if result["changed"] else "info",
@@ -449,13 +455,13 @@ def _validate_ucc_sort(operation):
         raise NeoSubZeroUccError("The current sort changed. Your draft was not applied; reload current UCC.")
 
 
-@bp.route("/ucc/<any(unit,queue):planning_action>", methods=["POST"])
+@bp.route("/ucc/<any(unit,queue,undo):planning_action>", methods=["POST"])
 @gateway_node_required("subzero")
 def ucc_planning_mutate(planning_action):
     if not user_can("neosubzero.ucc.edit"):
         return jsonify(ok=False, error="Access denied."), 403
     gateway = get_current_gateway()
-    operation = _ucc_staffing_operation(gateway) if planning_action == "unit" else current_neosubzero_operation(gateway)
+    operation = _ucc_staffing_operation(gateway) if planning_action != "queue" else current_neosubzero_operation(gateway)
     try:
         if operation is None:
             raise NeoSubZeroUccError("No current sort is available.")
@@ -463,7 +469,11 @@ def ucc_planning_mutate(planning_action):
         _validate_ucc_sort(operation)
         if not request.form.get("operation_id"):
             raise NeoSubZeroUccError("Reload current UCC before making this change.")
-        if planning_action == "unit":
+        inverse_version = None
+        if planning_action == "undo":
+            undo_staffing(operation, current_user.id, request.form.get("undo", ""))
+            message = "Assignment restored."
+        elif planning_action == "unit":
             if request.form.get("resolution") not in {"move", "swap"}:
                 raise NeoSubZeroUccError("Choose MOVE TO EMPTY or SWAP UNITS.")
             source_ramp, source_position = request.form.get("ramp"), request.form.get("position_number")
@@ -471,7 +481,7 @@ def ucc_planning_mutate(planning_action):
                 source_ramp, separator, source_position = request.form["source_slot"].partition("|")
                 if not separator:
                     raise NeoSubZeroUccError("Choose a valid source unit.")
-            move_ucc_unit(
+            inverse_version = move_ucc_unit(
                 operation, source_ramp, source_position,
                 request.form.get("destination_ramp"), request.form.get("destination_position"),
                 expected_version=request.form.get("expected_version"),
@@ -487,11 +497,11 @@ def ucc_planning_mutate(planning_action):
             message = "Departure queue corrected."
         db.session.commit()
         if _ucc_json_request():
-            return jsonify(ok=True, message=message)
+            return jsonify(ok=True, message=message, inverse_version=inverse_version)
         flash(message, "success")
-    except (NeoSubZeroUccError, IntegrityError) as exc:
+    except (NeoSubZeroUccError, NeoSubZeroSprayError, IntegrityError) as exc:
         db.session.rollback()
-        message = str(exc) if isinstance(exc, NeoSubZeroUccError) else "UCC changed concurrently. Review current values before retrying."
+        message = str(exc) if isinstance(exc, (NeoSubZeroUccError, NeoSubZeroSprayError)) else "UCC changed concurrently. Review current values before retrying."
         if _ucc_json_request():
             return jsonify(ok=False, error=message), 409
         flash(message, "error")
@@ -634,6 +644,7 @@ def truck_mutate():
             except NeoSubZeroUccError as exc:
                 raise NeoSubZeroSprayError(str(exc)) from exc
         from app.services.neosubzero_evidence import evidence_values, audit_change
+        previous_number = truck.truck_number if truck else None
         before_truck = evidence_values(truck)
         truck = set_neosubzero_ucc_truck(
             locked_operation,
@@ -647,9 +658,12 @@ def truck_mutate():
         after_truck = evidence_values(truck)
         if before_truck != after_truck:
             audit_change(locked_operation, 'ucc_truck', actor_id=current_user.id, before=before_truck, after=after_truck)
+        undo = None
+        if board == "ucc" and before_truck != after_truck and request.form.get("crew_planning") == "1":
+            undo = staffing_undo(locked_operation, current_user.id, "truck", [(truck, previous_number)])
         db.session.commit()
         if board == "ucc" and _ucc_json_request():
-            return jsonify(ok=True, message="UCC truck saved.")
+            return jsonify(ok=True, undo=undo, message="UCC truck saved.")
         flash("UCC TRUCK SAVED.", "success")
     except (NeoSubZeroSprayError, IntegrityError) as exc:
         db.session.rollback()
@@ -1011,7 +1025,8 @@ def callouts():
     values = dict(
         gateway=gateway, tab=tab, access=access, eligibility=eligibility, search=search,
         can_edit=(eligibility if tab == "eligibility" else access)["can_edit"],
-        rows=neosubzero_qualification_people(search) if tab == "eligibility" else (),
+        **(qualification_page(search, trained=request.args.get("trained"), area=request.args.get("area", type=int),
+                              page=request.args.get("page", 1, type=int)) if tab == "eligibility" else {}),
         originals=originals, attendance_areas=attendance_areas,
         status_choices=staffing.attendance_status_choices(), refresh=refresh, **context,
     )
@@ -1072,7 +1087,9 @@ def _save_deice_qualification(access):
     except (ValueError, IntegrityError) as exc:
         db.session.rollback()
         flash_form_feedback(feedback_key, safe_mutation_error(exc, "save Deice qualification"), "error")
-    return redirect(url_for("neosubzero.callouts", tab="eligibility", search=search))
+    return redirect(url_for("neosubzero.callouts", tab="eligibility", search=search,
+                            area=request.form.get("area", type=int), trained=request.form.get("trained") or None,
+                            page=request.form.get("page", type=int)))
 
 
 @bp.route("/departure-deice/mutate", methods=["POST"])
@@ -1081,7 +1098,7 @@ def departure_deice_mutate():
     acknowledged_version = None
     entered_radio_pending = False
     action = str(request.form.get('action') or '').strip().lower()
-    if action in {'reset', 'undo_clear', 'radio_complete'} and not user_can('neosubzero.coordinator.edit'):
+    if (action in {'reset', 'undo_clear', 'radio_complete', 'add_deice'} or request.form.get('confirm_pad')) and not user_can('neosubzero.coordinator.edit'):
         return 'Access denied.', 403
     board = str(request.form.get("board") or "").strip().lower()
     permission = {
@@ -1131,6 +1148,8 @@ def departure_deice_mutate():
         acknowledged_version = None
         db.session.rollback()
         if request.endpoint == "neosubzero.operations_mutate":
+            if getattr(exc, 'confirm_pad', None) and user_can('neosubzero.coordinator.edit'):
+                return jsonify(ok=False, error=str(exc), confirm_pad=exc.confirm_pad), 409
             return jsonify(ok=False, error=str(exc) if isinstance(exc, ValueError) else "Unable to save departure deice.",
                            field=getattr(exc, "field", None)), 409
         flash(

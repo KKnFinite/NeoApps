@@ -170,8 +170,11 @@ def remove_unused_mission(operation, mission_id, actor, gateway, *, confirmed_id
         link.sort_date_mission_id = None
     reviews = FlightApiReviewItem.query.filter_by(accepted_mission_id=mission.id).populate_existing().with_for_update().all()
     for review in reviews:
+        alp_plan = (mission.mission_type == "arrival" and review.api_status == "ALP"
+                    and review.review_status == "accepted" and review.review_key.startswith("alp:arrival:"))
         if (review.sort_date_operation_id != operation.id or review.mission_type != mission.mission_type
-                or review.runway_time_utc is not None or (review.api_status or "").lower() not in ("", "scheduled")):
+                or review.runway_time_utc is not None
+                or (not alp_plan and (review.api_status or "").lower() not in ("", "scheduled"))):
             raise MissionRemovalConflict("Review the retained flight API evidence in MotherBrain before removing this mission.")
         review.accepted_mission_id = None
         review.review_status = "ignored"

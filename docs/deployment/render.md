@@ -30,6 +30,21 @@ web process. No schema repair runs on first request or during polling.
    health, relevant assets and authorization without test writes. Inspect logs
    for failed verification, worker timeouts and 5xx responses.
 
+## Intentional runtime dependency changes
+
+Render and the protected rehearsal install `requirements.txt` on Linux x86-64
+with the same CPython version. For local development use `tests/requirements-dev.txt`.
+
+1. Edit `requirements.in` only if the shared compatibility constraints change.
+   In a fresh matching environment resolve only the requested package and its
+   necessary dependencies, constraining the rest to the existing versions.
+2. Review the diff in `scripts/render-runtime-linux-py314.lock`. Pin every package
+   exactly and verify each artifact's SHA-256 against its published digest. Use
+   wheels except for the source distribution of psycopg2-binary 2.9.10.
+3. Require the clean CI install, `pip check`, startup and release checks before
+   merge. Compare the Render install log with the lock. Keep migration locks
+   separate and review them independently if a compatibility constraint changes.
+
 ## Failure and rollback
 
 - Failed migration before commit rolls back schema, grants, seeds and receipt.

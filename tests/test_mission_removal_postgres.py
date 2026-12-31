@@ -52,6 +52,22 @@ class MissionRemovalTest(TestCase):
         return self.client.post(self.url(mission), data=dict({"confirm_mission_id": str(mission.id),
             "expected_version": entity_version(mission)}, **fields), headers={"Accept": "application/json"})
 
+    def test_unused_alp_arrival_keeps_review_and_blocks_runway_evidence(self):
+        mission = self.seed("UPS7131", "arrival")
+        review = FlightApiReviewItem(sort_date_operation_id=self.op.id, gateway_id=self.gateway.id,
+            gateway_code="RFD", sort_date=self.op.sort_date, sort_name=self.op.sort_name, mission_type="arrival",
+            review_key="alp:arrival:7131:SDF::202612180340", review_status="accepted", flight_number=mission.flight_number,
+            origin="SDF", destination="RFD", api_status="ALP", raw_payload='{"source":"ALP"}',
+            accepted_mission_id=mission.id, runway_time_utc=mission.planned_datetime_utc)
+        db.session.add(review)
+        db.session.commit()
+        self.assertNotEqual(self.remove(mission).status_code, 200)
+        review.runway_time_utc = None
+        db.session.commit()
+        self.assertEqual(self.remove(mission).status_code, 200)
+        self.assertEqual((review.review_status, review.accepted_mission_id, review.api_status),
+                         ("ignored", None, "ALP"))
+
     def test_master_arrival_departure_reimport_and_shared_identity(self):
         arrival = self.seed("UPS7131", "arrival")
         departure = self.seed("UPS7132")

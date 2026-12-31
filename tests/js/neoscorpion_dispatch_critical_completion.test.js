@@ -6,7 +6,8 @@ const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../../app/static/js/neoscorpion_fuel_dispatch_live.js"), "utf8");
 const criticalStart = source.indexOf("    const applyCriticalCompletion = (");
 assert.ok(criticalStart >= 0, 'canonical critical updater must exist');
-const expression = 'const updateTopOffAlerts = () => {}; const applyMissionSearch = () => {}; const dispatchFingerprints = {};\n' + source.slice(criticalStart,
+const expression = source.slice(source.indexOf('    function initializeDispatchRowHeight('), source.indexOf('    initializeDispatchRowHeight(root);')) +
+    'const updateTopOffAlerts = () => {}; const applyMissionSearch = () => {}; const dispatchFingerprints = {};\n' + source.slice(criticalStart,
     source.indexOf("    const refreshCriticalCompletion = async", criticalStart));
 
 test('independent visit completion lines refresh while a mission draft stays protected',()=>{
@@ -104,7 +105,7 @@ test('same-stage status notes and READY pulse refresh without touching drafts',(
 });
 
 test('shared READY pulse switch updates during critical refresh without replacing drafts',()=>{
-    const preferences={dataset:{readyAssignmentPulse:'1',missionRowHeightPercent:'100'}};
+    const preferences={matches:()=>true,style:{setProperty(){}},dataset:{readyAssignmentPulse:'1',missionRowHeightPercent:'100'}};
     const nextPreferences={dataset:{readyAssignmentPulse:'0'}};
     const draft={value:'unsaved'};
     const context={root:{querySelectorAll:()=>[],querySelector:s=>s==='[data-dispatch-preferences]'?preferences:null},updateAssignmentAlerts(){}};
@@ -120,7 +121,7 @@ test('shared READY pulse switch updates during critical refresh without replacin
 
 test('shared row height applies to the fragment root and restores working scroll without touching drafts',()=>{
     const styles={};let snapshots=0,restores=0;
-    const preferences={dataset:{readyAssignmentPulse:'0',missionRowHeightPercent:'100'},
+    const preferences={matches:()=>true,dataset:{readyAssignmentPulse:'0',missionRowHeightPercent:'100'},
         style:{setProperty:(key,value)=>styles[key]=value}};
     const panel={dataset:{readyAssignmentPulse:'0',missionRowHeightPercent:'130'},matches:()=>true,querySelectorAll:()=>[],querySelector:()=>null};
     const draft={value:'unsaved'};

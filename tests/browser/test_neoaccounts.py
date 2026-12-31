@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 from unittest import TestCase
+from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
 from werkzeug.serving import make_server
@@ -62,8 +63,10 @@ class AccountsNavigationBrowserTest(TestCase):
                             page.goto(origin + "/login")
                             page.locator("input[name=email]").fill("lead@example.test")
                             page.locator("input[name=password]").fill(PASSWORD)
-                            page.locator("button[type=submit]").first.click()
-                            page.wait_for_url(lambda url: "/login" not in url)
+                            with patch("app.services.auth_session_security.time") as login_clock:
+                                login_clock.time.return_value = 1
+                                page.locator("button[type=submit]").first.click()
+                                page.wait_for_url(lambda url: "/login" not in url)
                             page.goto(origin + "/neorain/inbound")
                             header = page.locator("[data-header-controls]:visible")
                             header.get_by_label("Account menu").click()
@@ -83,8 +86,21 @@ class AccountsNavigationBrowserTest(TestCase):
                             form = page.locator(f'[data-contextual-post="scoped-role-{subject}"]')
                             form.locator("select").select_option("operator")
                             form.locator("[name=reason]").fill("Reviewed job duties")
+                            prompt = page.locator("#admin-confirmation")
+                            expect(prompt).to_be_hidden()
+                            form.get_by_role("button", name="Save role").click()
+                            expect(prompt).to_be_visible()
+                            prompt.locator("input").fill("incorrect")
+                            prompt.get_by_role("button", name="Confirm and continue").click()
+                            expect(prompt.get_by_role("alert")).to_contain_text("not accepted")
+                            expect(prompt.locator("input")).to_have_value("")
+                            self.assertEqual(role(subject), "watcher")
+                            prompt.get_by_role("button", name="Cancel").click()
+                            expect(form.locator("[name=reason]")).to_have_value("Reviewed job duties")
+                            form.get_by_role("button", name="Save role").click()
+                            prompt.locator("input").fill(PASSWORD)
                             with page.expect_navigation(url=path, wait_until="load"):
-                                form.get_by_role("button", name="Save role").click()
+                                prompt.get_by_role("button", name="Confirm and continue").click()
                             self.assertEqual(role(subject), "operator")
                             form.locator("select").select_option("simulator")
                             form.locator("[name=reason]").fill("Reviewed again")

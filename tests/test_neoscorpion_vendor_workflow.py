@@ -234,8 +234,15 @@ class VendorWorkflowTest(TestCase):
             self.assertEqual(re.findall(r'name="action" value="(\w+)"', html), actions)
             return response.json
 
+        with self.client.session_transaction() as signed:
+            signed['_admin_activity'] = 1
         update('revoked', 1, 'ENABLED · REVOKED · EMAIL VERIFIED', ['approved', 'disable'])
         update('approved', 2, 'ENABLED · APPROVED · EMAIL VERIFIED', ['revoked', 'disable'])
+        blocked = self.client.post(manage_url, data=dict(action='disable', user_id=user.id,
+            operation_id=operation_id, version=3, dispatch_assets_workspace='1'))
+        self.assertEqual(blocked.status_code, 403)
+        self.assertTrue(blocked.json['admin_reauth'])
+        self.login(self.dispatcher)
         update('disable', 3, 'DISABLED · REVOKED · EMAIL VERIFIED', ['enable'])
 
         with patch.object(service, 'current_sort_operation', return_value=None):
@@ -273,6 +280,26 @@ class VendorWorkflowTest(TestCase):
         self.assertIn(b'DISPATCHER APPROVAL REVOKED', response.data)
         self.assertNotIn(b'REQUEST DISPATCH APPROVAL', response.data)
         self.assertEqual(self.client.get('/neoscorpion/driver/live').status_code,403)
+
+    def test_rejected_reading_keeps_draft_and_disconnects_at_my_truck(self):
+        self.truck = self.fixture._nightly_truck()
+        db.session.commit()
+        user, _ = self.connect()
+        self.client.post('/login', data={'email': user.email, 'password': 'VendorPassword123!'})
+        driver_url = '/neoscorpion/driver'
+        invalid = self.client.post(f'{driver_url}/my-truck/fuel-reading', data={
+            'operation_id': self.operation.id, 'truck_id': self.truck.id, 'gallons': '-123',
+        })
+        self.assertEqual(invalid.status_code, 400)
+        self.assertIn(b'value="-123"', invalid.data)
+        import re
+        form = re.search(r'<form [^>]*>[^<]*(?:(?!</form>).)*?DISCONNECT DRIVER', invalid.text, re.S)
+        self.assertIsNotNone(form)
+        self.assertIn('action="/neoscorpion/driver/my-truck"', form[0].split('>')[0])
+        response = self.client.post(f'{driver_url}/my-truck', data={
+            'operation_id': self.operation.id, 'action': 'disconnect',
+        }, follow_redirects=True)
+        self.assertIn(b'NO APPROVED TRUCK', response.data)
 
     def test_truck_approval_unlocks_live_operation_and_disconnect_preserves_roster(self):
         self.prepare()

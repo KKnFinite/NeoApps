@@ -165,7 +165,11 @@ class RaidenTest(unittest.TestCase):
 
         missing = add("NO-TIME", status="cancelled")
         late = add("UPS0612", -1145)  # Legacy STA 01:55 on the Sort date
-        no_overnight = add("OUTSIDE", 495)
+        after_close = add("OUTSIDE", 495)
+        early = add("GXA0677", 20, eta=40, actual=-8, origin="MCI", status="arrived")
+        early.assigned_tail_number = "N989CM"
+        early_eta = add("EARLY", 30, eta=-3, status="en_route")
+        late_actual = add("LATE", 470, eta=475, actual=500, status="arrived")
         hot = add("HOT-01", 10, origin="HOT")
         eta = add("UPS1361", 110, eta=55)
         actual = add("UPS0540", 125, eta=250, actual=65)
@@ -182,20 +186,23 @@ class RaidenTest(unittest.TestCase):
 
         board = read()
         self.assertEqual([row["id"] for row in board["arrivals"]],
-                         [m.id for m in (eta, tied, actual, midnight, first_sta, middle_sta, late,
-                                         missing, no_overnight, hot)])
+                         [m.id for m in (early, early_eta, eta, tied, actual, midnight, first_sta, middle_sta,
+                                         late, after_close, late_actual, missing, hot)])
         self.assertEqual([(row["flight"], row["route_label"], row["tail"], row["parking"])
                           for row in board["departures"]],
                          [("FX202", "1st OAK", "N202", "B02"), ("FX101", "2nd OAK", "N101", None)])
         self.assertEqual(first_sta.planned_datetime_utc, start - timedelta(minutes=1200))
-        self.assertEqual(board["arrivals"][4]["planned"], "01:00")
-        self.assertEqual(board["arrivals"][5]["planned"], "01:30")
-        self.assertFalse(board["arrivals"][4]["eta"])
-        self.assertEqual(board["arrivals"][7]["status"], "cancelled")
+        rows = {row["id"]: row for row in board["arrivals"]}
+        self.assertEqual(rows[early.id]["actual"], "20:52")
+        self.assertEqual(rows[first_sta.id]["planned"], "01:00")
+        self.assertEqual(rows[middle_sta.id]["planned"], "01:30")
+        self.assertFalse(rows[first_sta.id]["eta"])
+        self.assertEqual(rows[missing.id]["status"], "cancelled")
+        early.actual_block_in_datetime_utc = start + timedelta(minutes=23)
         eta.eta_datetime_utc = start + timedelta(minutes=255)
         db.session.commit()
-        self.assertEqual([row["id"] for row in read()["arrivals"]][:6],
-                         [m.id for m in (tied, actual, midnight, first_sta, eta, middle_sta)])
+        self.assertEqual([row["id"] for row in read()["arrivals"]][:8],
+                         [m.id for m in (early_eta, early, tied, actual, midnight, first_sta, eta, middle_sta)])
 
     def test_arrival_variance_uses_authorized_status_and_sort_chronology(self):
         from app.services.neorain_daily_briefing import briefing_context

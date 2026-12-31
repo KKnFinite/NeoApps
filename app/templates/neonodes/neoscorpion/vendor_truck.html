@@ -56,7 +56,7 @@
 {% if not view_as %}<details{% if driver_form_action == 'claim' %} open{% endif %}><summary>REQUEST / CHANGE TRUCK</summary>{{ truck_request(operation) }}</details>
 <div data-vendor-truck-controls="{{ selected_driver_truck.id if selection else '' }}:{{ 'verify' if verification_available else '' }}">
 {% if selection %}
-<form method="post">{{ csrf_field() }}<input type="hidden" name="action" value="disconnect"><input type="hidden" name="operation_id" value="{{ operation.id }}"><button>DISCONNECT DRIVER</button>{% if driver_form_action == 'disconnect' %}{{ feedback(driver_form_error, 'error') }}{% endif %}</form>
+<form method="post" action="{{ url_for('scorpion_vendor.my_truck') }}">{{ csrf_field() }}<input type="hidden" name="action" value="disconnect"><input type="hidden" name="operation_id" value="{{ operation.id }}"><button>DISCONNECT DRIVER</button>{% if driver_form_action == 'disconnect' %}{{ feedback(driver_form_error, 'error') }}{% endif %}</form>
 {% endif %}
 {{ receipts('vendor-disconnect') }}
 {% if selection and verification_available %}

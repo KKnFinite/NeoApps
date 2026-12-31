@@ -65,6 +65,31 @@ class AccountSecurityPhase1PostgresTest(unittest.TestCase):
         self.assertEqual(client.post("/login", data={"username": actor_name, "password": PASSWORD}).status_code, 302)
         return client, actor_id, target_id
 
+    def test_logout_invalidates_inflight_session_without_an_extra_lookup(self):
+        client, actor_id, _ = self.prepare()
+        self.assertEqual(client.get("/accounts").status_code, 200)
+        with client.session_transaction() as tab:
+            prior = dict(tab)
+        self.assertEqual(client.post("/logout").status_code, 302)
+        with client.session_transaction() as tab:
+            tab.update(prior)
+        statements = []
+
+        def record(conn, cursor, statement, *args):
+            if "account_security_events" in statement:
+                statements.append(statement)
+
+        event.listen(self.engine, "before_cursor_execute", record)
+        try:
+            self.assertEqual(client.get("/accounts").status_code, 302)
+        finally:
+            event.remove(self.engine, "before_cursor_execute", record)
+        self.assertEqual(len(statements), 1)
+        self.assertIn("FROM users", statements[0])
+        with self.app.app_context():
+            entry = AccountSecurityEvent.query.filter_by(subject_user_id=actor_id, action="browser_logout").one()
+            self.assertNotIn(prior["_login_nonce"], str(entry.details))
+
     def test_email_correction_wins_against_waiting_recovery_and_verification(self):
         for kind in (PASSWORD_RESET, EMAIL_VERIFICATION):
             with self.subTest(kind=kind):

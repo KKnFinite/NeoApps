@@ -70,6 +70,52 @@ class AccountSecurityPhase1Test(TestCase):
             form[f"description_{rule.id}"] = rule.description
         return self.client.post("/motherbrain/permissions", data=form)
 
+    def test_logout_ends_only_this_browser_on_the_server(self):
+        user = fixture_user("logout", platform="grandmaster")
+        self.login(user)
+        with self.client.session_transaction() as tab:
+            earlier = dict(tab)
+        second = self.app.test_client()
+        g.pop("_login_user", None)
+        second.post("/login", data=dict(username=user.username, password=PASSWORD))
+        g.pop("_login_user", None)
+        self.assertEqual(self.client.post("/logout").status_code, 302)
+        with self.client.session_transaction() as tab:
+            tab.update(earlier)  # A response already in flight at logout.
+        g.pop("_login_user", None)
+        self.assertEqual(self.client.get("/accounts").location, "/login")
+        with self.client.session_transaction() as tab:
+            self.assertNotIn("_user_id", tab)
+            self.assertNotIn("_login_nonce", tab)
+        g.pop("_login_user", None)
+        self.assertEqual(second.get("/accounts").status_code, 200)
+
+    def test_temporary_expiry_also_applies_to_forced_change(self):
+        user = fixture_user("temporary")
+        user.password_reset_required = True
+        user.temporary_password_expires_at = datetime.utcnow() + timedelta(minutes=1)
+        self.login(user)
+        user.temporary_password_expires_at = datetime.utcnow() - timedelta(seconds=1)
+        db.session.commit()
+        g.pop("_login_user", None)
+        self.assertEqual(self.client.get("/change-password").location, "/login")
+
+    def test_failed_login_commit_never_issues_a_login(self):
+        from sqlalchemy.exc import SQLAlchemyError
+        user = fixture_user("interrupted")
+        db.session.commit()
+        with patch.object(db.session, "commit", side_effect=SQLAlchemyError()):
+            response = self.client.post("/login", data=dict(username=user.username, password=PASSWORD))
+        self.assertEqual(response.status_code, 500)
+        with self.client.session_transaction() as tab:
+            self.assertNotIn("_user_id", tab)
+
+    def test_database_errors_hide_parameters(self):
+        from app.config import configure_runtime_database_options
+        config = {"SQLALCHEMY_DATABASE_URI": "postgresql://localhost/test"}
+        configure_runtime_database_options(config)
+        self.assertTrue(config["SQLALCHEMY_ENGINE_OPTIONS"].get("hide_parameters"))
+
     def test_password_session_observes_current_factor_policy(self):
         for flag in ('mfa_required', 'mfa_enabled'):
             with self.subTest(flag=flag):

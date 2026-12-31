@@ -59,6 +59,29 @@ test('different users, gateways, sorts and screens remain isolated', async () =>
         a.api.revision('/revision',{},5000,'9'),a.api.revision('/other',{},5000,'8')]);
     assert.equal(w.requests,4);
 });
+test('a quick return without tab sharing gets a fresh Scorpion revision and can cancel the wait', async () => {
+    const w = world(), t = w.tab('one', false);
+    t.context.DOMException = DOMException;
+    const route = '/neoscorpion/fuel-assignments/revision';
+    await t.api.revision(route);
+    w.advance(1000);
+    t.api.resume(true);
+    const controller = new AbortController();
+    const pending = t.api.revision(route, {signal: controller.signal});
+    controller.abort();
+    await assert.rejects(pending, {name: 'AbortError'});
+    assert.equal(w.requests, 1);
+    w.setRevision(42);
+    const timer = t.context.setTimeout;
+    t.context.setTimeout = (fn, ms) => {
+        if (ms >= 5000) return timer(fn, ms);
+        w.advance(ms);
+        queueMicrotask(fn);
+    };
+    const response = await t.api.revision(route);
+    assert.equal((await response.json()).revision, 42);
+    assert.equal(w.requests, 2);
+});
 test('same-session Fueler tabs retain the sort-wide assignment total in revision hints', async () => {
     const w = world(), a = w.tab(), b = w.tab();
     let calls = 0;
@@ -91,6 +114,20 @@ test('429 is shared as a deadline and no network retry occurs before Retry-After
     w.advance(7000);w.setStatus(200);
     await Promise.all(tabs.map(t=>t.api.revision('/revision',{},5000,'8')));assert.equal(w.requests,2);
 });
+test('new tabs learn a route cooldown even when they missed the original 429', async () => {
+    const w = world(), route = '/neosektor/driver-routing/version';
+    w.setStatus(429);
+    await assert.rejects(w.tab().api.revision(route), e => e.status === 429);
+    for (let i = 0; i < 4; i++) {
+        await assert.rejects(w.tab().api.revision(route, {}, 1500, 'other'), e => e.status === 429);
+    }
+    assert.equal(w.requests, 1);
+    w.advance(12001);
+    w.setStatus(200);
+    assert.equal((await w.tab().api.revision(route)).status, 200);
+    assert.equal(w.requests, 2);
+});
+
 test('401 and 403 are never broadcast as successful revisions', async () => {
     for (const status of [401,403]) {const w=world(),a=w.tab(),b=w.tab();w.setStatus(status);
         await a.api.revision('/revision');await b.api.revision('/revision');assert.equal(w.requests,2);
@@ -112,6 +149,15 @@ test('unavailable Web Lock falls back instead of silently losing live updates', 
 test('newly opened tab requests a fresh peer hint without another GET',async()=>{
     const w=world(),a=w.tab();await a.api.revision('/revision');
     const b=w.tab();await b.api.revision('/revision');assert.equal(w.requests,1);
+});
+test('Ballmat respects separate east and west limits, never a revision-specific limit',async()=>{
+    const w=world(),a=w.tab();
+    w.setStatus(429);
+    await assert.rejects(a.api.fetch('/neosektor/ballmat/state?side=east&revision=1'));
+    w.setStatus(200);
+    await assert.rejects(a.api.fetch('/neosektor/ballmat/state?revision=2&side=east'));
+    assert.equal((await a.api.fetch('/neosektor/ballmat/state?side=west')).status,200);
+    assert.equal(w.requests,2);
 });
 test('changing query parameters cannot bypass an endpoint cooldown',async()=>{
     const w=world(),a=w.tab();w.setStatus(429);

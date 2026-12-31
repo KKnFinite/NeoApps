@@ -109,7 +109,7 @@ def update_linked_template(mission, master, previous, operation, *, explicit_ren
             old, new = previous[field], desired[field]
             if field == "wave":
                 old, new = normalize_wave(old), normalize_wave(new)
-            if field == "flight_number" and flight_identity(mission.flight_number) == old_key:
+            if field == "flight_number" and flight_identity(mission.flight_number) in (old_key, new_key):
                 old = mission.flight_number
             _check_value(mission, field, old, new)
     if any(previous[key] != desired[key] for key in ("planned_time_local", "timezone")):

@@ -389,6 +389,7 @@
         controller = window.NeoLiveUpdates.create({
             continuousWhileVisible: true,
             immediate: false,
+            staggerOnThrottle: true,
             intervalMs: pollIntervalMs,
             root,
             poll,

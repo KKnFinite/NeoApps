@@ -261,6 +261,13 @@ def projection(operation, *, authorized, now=None, payroll=False, current=True):
     enabled = runtime_enabled() and authorized
     value = receipt.get("value")
     next_slot = receipt.get("next_slot")
+    status = receipt.get("status", "unavailable")
+    if status == "pending":
+        # Claiming consumes the slot. Once publication is impossible, don't
+        # imply a dead worker can still deliver this observation.
+        start = receipt.get("due") if payroll else receipt.get("slot")
+        if not current or (start and (now or utcnow()) >= datetime.fromisoformat(start) + timedelta(minutes=1)):
+            status = "missed"
     if next_slot and not payroll and current and receipt.get("valid_slot"):
         # An in-progress Sort can retain a pre-migration 15-minute deadline.
         valid_slot = datetime.fromisoformat(receipt["valid_slot"])
@@ -272,16 +279,16 @@ def projection(operation, *, authorized, now=None, payroll=False, current=True):
     if not enabled:
         note = "reads off"
     elif value is None:
-        note = receipt.get("status", "unavailable")
+        note = status
         if note == "missed" and receipt.get("reason"):
             note += " · " + receipt["reason"]
         elif note == "queued" and not current:
             note = "no payroll observation"
         elif note == "pending":
             note = "claimed · awaiting verified result"
-    elif receipt["status"] != "valid" or (next_slot and
+    elif status != "valid" or (next_slot and
             (now or utcnow()) >= datetime.fromisoformat(next_slot) + timedelta(minutes=1)):
-        note = "stale · " + (receipt["status"] if receipt["status"] != "valid" else "missed slot")
+        note = "stale · " + (status if status != "valid" else "missed slot")
     else:
         note = "final" if not next_slot else "observed"
     notice = None

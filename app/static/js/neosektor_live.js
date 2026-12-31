@@ -17,7 +17,8 @@
         const pollUrl = new URL(stateUrl, window.location.href);
         pollUrl.searchParams.set("revision", revision);
         const response = pace && !manual && window.NeoLiveRevision?.pacedState
-            ? await window.NeoLiveRevision.pacedState(pollUrl, requestOptions, eligible)
+            ? await window.NeoLiveRevision.pacedState(pollUrl, requestOptions,
+                () => eligible() && (!cycle || cycle.current()))
             : await (window.NeoLiveRevision?.fetch || fetch)(pollUrl, requestOptions);
         if (!response.ok) {
             throw new Error(errorMessage);

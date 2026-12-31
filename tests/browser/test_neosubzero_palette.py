@@ -130,13 +130,7 @@ class PaletteBrowserTest(unittest.TestCase):
                     else:
                         plane=diagram.locator(f'[{attribute}="{ids[status]}"]')
                         expect(plane).to_have_class(re.compile('state-'+ducc_state))
-                        if width > 900:
-                            # Desktop DUCC now colors only the shared airplane;
-                            # its card and labels remain a readable dark surface.
-                            expect(plane).to_have_css('background-color','rgb(12, 30, 44)')
-                            expect(plane.locator('.ucc-plane-icon')).to_have_css('color',rgb(hex_color))
-                        else:
-                            expect(plane.locator('.ucc-tv-plane-icon')).to_have_css('background-color',rgb(hex_color))
+                        self.check_cutout(plane, hex_color)
                 self.assertLessEqual(ducc.evaluate('document.documentElement.scrollWidth-innerWidth'),1)
                 measurements.append(dict(engine=engine,screen='ducc',width=width,planes=planes))
                 if width in (390,1920):ducc.screenshot(path=str(EVIDENCE/f'{engine}-ducc-{width}.png'),full_page=True)
@@ -144,9 +138,9 @@ class PaletteBrowserTest(unittest.TestCase):
             for status,(ducc_state,hex_color) in PALETTE.items():
                 if status not in ('planned','configured','negative'):continue
                 plane=ducc.locator(f'[data-ucc-aircraft="{ids[status]}"]')
-                plane.hover();expect(plane.locator('.ucc-plane-icon')).to_have_css('color',rgb(hex_color))
+                plane.hover();self.check_cutout(plane, hex_color)
                 plane.click();expect(plane).to_have_attribute('aria-pressed','true')
-                expect(plane.locator('.ucc-plane-icon')).to_have_css('color',rgb(hex_color))
+                self.check_cutout(plane, hex_color)
                 ducc.keyboard.press('Tab');plane.focus();expect(plane).to_have_css('outline-style','solid')
                 expect(plane).to_have_css('outline-width','2px')
             with case.app.app_context():
@@ -156,6 +150,14 @@ class PaletteBrowserTest(unittest.TestCase):
             (EVIDENCE/f'{engine}-measurements.json').write_text(json.dumps(measurements,indent=2))
             if browser:browser.close()
             case.tearDownClass()
+
+    def check_cutout(self,plane,hex_color):
+        expect(plane).to_have_css('background-color','rgba(0, 0, 0, 0)')
+        icon=plane.locator('.ucc-plane-icon,.ucc-tv-plane-icon')
+        self.assertIn(rgb(hex_color),icon.evaluate('el=>getComputedStyle(el).boxShadow'))
+        self.assertEqual(icon.evaluate("el=>getComputedStyle(el,'::before').maskComposite.split(',')[0]"),'exclude')
+        for label in plane.evaluate_all(SNAPSHOT)[0]['text']:
+            self.assertGreaterEqual(contrast(label['color'],rgb(hex_color)),4.5,label)
 
     def check_color(self,row,hex_color):
         self.assertEqual(row['background'],rgb(hex_color))

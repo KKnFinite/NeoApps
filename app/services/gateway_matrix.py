@@ -9,6 +9,7 @@ from app.models import Gateway, GatewaySortMatrix, SortDateOperation, SortTimeli
 from app.services.operational_request_policy import (
     current_request_is_lightweight_live_state,
     operation_read_options,
+    sektor_state_read,
 )
 from app.services.request_cache import get_request_cached, request_cached, set_request_cached
 from app.services.sort_date_operations import generate_sort_date_operation_from_master
@@ -201,8 +202,16 @@ def current_operations_for_gateway(gateway, now=None):
                 .all()
             )
 
+        options = operation_read_options(gateway.id)
+        if sektor_state_read():
+            from sqlalchemy.orm import load_only
+            setting = SortTimelineSortSetting
+            options += (load_only(setting.gateway_code, setting.sort_name,
+                                  setting.sort_window_start_local, setting.sort_window_end_local,
+                                  setting.ops_window_start_local, setting.ops_window_end_local,
+                                  setting.planning_start_local),)
         rows = (
-            db.session.query(SortDateOperation, SortTimelineSortSetting).options(*operation_read_options(gateway.id))
+            db.session.query(SortDateOperation, SortTimelineSortSetting).options(*options)
             .outerjoin(
                 SortTimelineSortSetting,
                 and_(

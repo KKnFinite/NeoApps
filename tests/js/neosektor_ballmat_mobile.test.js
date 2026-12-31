@@ -91,6 +91,19 @@ function harness({available = true, mode = 1, canEdit = true} = {}) {
     return {api,server,panel,calls,pending,click,bay,type,finish,text,unlocked,select,listeners,timers,feedback};
 }
 
+test('a deliberate step replaces a rejected numeric draft and survives refresh', async () => {
+    for (const delta of [1, -1]) {
+        const h = harness();
+        h.type('first', 'total', 5);
+        await h.finish();
+        h.type('first', 'total', 'bad');
+        h.click('first', 'total', delta);
+        await h.finish();
+        h.api.apply(structuredClone(h.server));
+        assert.equal(h.text('[data-bm-value="first:total"]'), 5 + delta);
+    }
+});
+
 test('Spotter ignores retired Back Pickup controls and keeps count input working', async () => {
     const h=harness();
     const back=h.select('[data-bm-back="Bay 1"]')[0];

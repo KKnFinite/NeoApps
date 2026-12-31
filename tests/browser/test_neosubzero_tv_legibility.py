@@ -78,8 +78,14 @@ class DuccTvLegibilityTest(unittest.TestCase):
                 self.assertGreaterEqual(geometry['fonts']['upcoming'],10)
                 for hour in page.locator('.neosubzero-weather-current-sort > article').all():
                     self.assertTrue(hour.evaluate('e=>e.scrollWidth<=e.clientWidth+1'))
-                for plane in page.locator('.ucc-ramp:visible .ucc-plane').all():
-                    expect(plane).to_have_css('background-color','rgb(9, 23, 33)')
+                planes = page.locator('.ucc-tv-wallboard .ucc-tv-plane:visible')
+                expect(planes.first).to_be_visible()
+                for plane in planes.all():
+                    neutral = bool({'state-normal', 'is-in-throat'}.intersection(plane.get_attribute('class').split()))
+                    self.assertEqual(plane.evaluate('el=>getComputedStyle(el).backgroundColor')
+                                     == 'rgba(0, 0, 0, 0)', not neutral)
+                    self.assertEqual(plane.locator('.ucc-tv-plane-icon').evaluate(
+                        'el=>getComputedStyle(el).boxShadow') == 'none', neutral)
                     expect(plane.locator('.ucc-plane-status')).to_be_hidden()
                 page.screenshot(path=str(EVIDENCE/f'{engine}-tv-{width}.png'))
                 page.locator('[data-ucc-tv-exit]').click()

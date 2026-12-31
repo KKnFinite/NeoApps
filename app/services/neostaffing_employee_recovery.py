@@ -334,6 +334,11 @@ def restore_employee(actor, recovery_id):
     # Invalidate old editor versions; preserve original data/visit timestamps.
     db.session.execute(StaffingPerson.__table__.update().where(StaffingPerson.id==backup.person_id).values(
         updated_at=at,shift_flow_version=StaffingPerson.shift_flow_version+1))
+    # Core inserts bypass the normal StaffingPerson flush listener.
+    from app.services.staffing_identity import synchronize
+    employee_id = (payload["rows"]["staffing_people"][0]["employee_id"] or "").strip()
+    synchronize(db.session, user_ids=(), keys=(employee_id,) if employee_id else (),
+                actor_id=actor.id, person_ids=(backup.person_id,))
     backup.state='restored';backup.restored_at=at;backup.restored_by=actor.id
     db.session.add(Audit(recovery_id=backup.id,action='restored',actor_id=actor.id,occurred_at=at,
         row_counts={name:len(rows) for name,rows in payload['rows'].items()}))

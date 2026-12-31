@@ -7,6 +7,7 @@ from flask_login import current_user, login_required
 from sqlalchemy import exists, func, literal, or_, select, union_all
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.services.auth_session_security import admin_change_committed
 from app.auth import bp
 from app.auth import routes as legacy
 from app.extensions import db
@@ -251,6 +252,7 @@ def account_type_decision(user_id):
             request.form.get('employee_id'),request.form.get('identity_confirmed'),request.form.get('staffing_person_id'),
             request.form.get('reason',''))
         db.session.commit()
+        admin_change_committed()
     except PermissionError:
         db.session.rollback();abort(403)
     except (ValueError,SQLAlchemyError) as error:
@@ -277,6 +279,7 @@ def delete_account(user_id):
         target=remove(user_id,request.form.get('review_token',''),
             request.form.get('confirm_delete'),request.form.get('confirmed_user_id',''))
         db.session.commit()
+        admin_change_committed()
     except PermissionError:
         db.session.rollback();abort(403)
     except (ValueError,SQLAlchemyError) as error:
@@ -409,6 +412,7 @@ def account_action(user_id, action):
         else:
             abort(404)
         db.session.commit()
+        admin_change_committed()
         clear_request_cache()
     except (ValueError, SQLAlchemyError) as error:
         db.session.rollback()

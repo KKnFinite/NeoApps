@@ -7,7 +7,7 @@ import hashlib
 import json
 from math import ceil
 
-from sqlalchemy import event as orm_event, inspect, select, or_
+from sqlalchemy import event as orm_event, func, inspect, select, or_
 from sqlalchemy.orm import Session
 
 from app.extensions import db
@@ -76,44 +76,48 @@ def completed_scorpion_fuel_by_mission(operation, *, include_identity=False, mis
         return {}
     if mission_ids is not None and not mission_ids:
         return {}
-    rows = (
-        # Display and publication checks use final quantities and identity,
-        # never the historical performance snapshot or the full assignment.
-        db.session.query(
-            NeoScorpionFuelAssignment.sort_date_mission_id, NeoScorpionFuelingEvent.id,
-            NeoScorpionFuelingEvent.neo_fuel_lbs, NeoScorpionFuelingEvent.center_fuel_lbs,
-            NeoScorpionFuelingEvent.tail_number, NeoScorpionFuelingEvent.cycle_number,
-        )
-        .join(
-            NeoScorpionFuelingEvent,
-            NeoScorpionFuelingEvent.fuel_assignment_id == NeoScorpionFuelAssignment.id,
-        )
-        .filter(
-            NeoScorpionFuelAssignment.sort_date_operation_id == operation.id,
-            NeoScorpionFuelAssignment.completed_at_utc.isnot(None),
-        )
-        .order_by(
-            NeoScorpionFuelAssignment.sort_date_mission_id,
-            NeoScorpionFuelingEvent.cycle_number.desc(),
-            NeoScorpionFuelingEvent.sequence_number.desc(),
-            NeoScorpionFuelingEvent.id.desc(),
-        )
-        .populate_existing()
+    mission = NeoScorpionFuelAssignment.sort_date_mission_id
+    event = NeoScorpionFuelingEvent
+    newest = (event.cycle_number.desc(), event.sequence_number.desc(), event.id.desc())
+    columns = [mission, event.neo_fuel_lbs, event.center_fuel_lbs]
+    if include_identity:
+        columns.extend((event.id, event.tail_number, event.cycle_number))
+    rows = db.session.query(*columns).join(
+        event, event.fuel_assignment_id == NeoScorpionFuelAssignment.id,
+    ).filter(
+        NeoScorpionFuelAssignment.sort_date_operation_id == operation.id,
+        NeoScorpionFuelAssignment.completed_at_utc.isnot(None),
     )
-    publications_query = NeoRainFuelPublication.query.filter_by(sort_date_operation_id=operation.id)
+    publication = NeoRainFuelPublication
+    publications_query = db.session.query(
+        publication.sort_date_mission_id, publication.change_number,
+        publication.neo_fuel_lbs, publication.center_fuel_lbs,
+    ).filter(publication.sort_date_operation_id == operation.id)
     if mission_ids is not None:
-        rows = rows.filter(NeoScorpionFuelAssignment.sort_date_mission_id.in_(mission_ids))
-        publications_query = publications_query.filter(NeoRainFuelPublication.sort_date_mission_id.in_(mission_ids))
+        rows = rows.filter(mission.in_(mission_ids))
+        publications_query = publications_query.filter(publication.sort_date_mission_id.in_(mission_ids))
+
+    # A newer empty event must not displace the last usable quantities, but
+    # it still makes that older event ineligible as the latest evidence.
+    empty = event.neo_fuel_lbs.is_(None) & event.center_fuel_lbs.is_(None)
+    if include_identity:
+        rows = rows.add_columns(
+            (func.first_value(event.id).over(partition_by=mission, order_by=newest) == event.id).label("latest"),
+        )
+    else:
+        rows = rows.filter(~empty)
+    if db.session.get_bind().dialect.name == "postgresql":
+        rows = rows.distinct(mission).order_by(mission, *([empty] if include_identity else []), *newest)
+    else:
+        rows = rows.order_by(mission, *newest)
     publications = {
         row.sort_date_mission_id: row
         for row in publications_query.populate_existing().all()
     }
 
     values = {}
-    latest_events = {}
     for event in rows:
         mission_id = event.sort_date_mission_id
-        latest_events.setdefault(mission_id, event.id)
         if mission_id in values:
             continue
         if event.neo_fuel_lbs is None and event.center_fuel_lbs is None:
@@ -133,7 +137,7 @@ def completed_scorpion_fuel_by_mission(operation, *, include_identity=False, mis
             "revision": revision,
             "is_correction": change_number > 0,
             **({"tail": event.tail_number, "cycle": event.cycle_number, "event_id": event.id,
-                "latest_event": latest_events[mission_id] == event.id} if include_identity else {}),
+                "latest_event": event.latest} if include_identity else {}),
         }
     # Direct-entry attestations are a canonical completed source, but never a
     # physical fueling event or inventory transfer. Unknown APU stays unknown.

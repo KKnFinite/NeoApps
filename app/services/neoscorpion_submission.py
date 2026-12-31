@@ -3,6 +3,34 @@ import hashlib
 import json
 
 
+def lease_entry(assignment, mission, work):
+    """Ordinary outbound visits only. A completed visit keeps its recorded mode."""
+    if (getattr(mission, "mission_type", None) != "departure"
+            or (getattr(assignment, "current_cycle_type", None) or "fuel") != "fuel"):
+        return None
+    recorded = (getattr(work, "performance_context", None) or {}).get("lease_entry")
+    if recorded == "manual" or getattr(work, "physical_finalized_at_utc", None):
+        return recorded
+    number = (mission.flight_number or "").strip().upper()
+    if number.startswith("HOT-"):
+        from app.services.parking_plan import is_hot_placeholder_mission
+        if is_hot_placeholder_mission(mission):
+            return None
+    if number and number not in {"-", "—"} and not number.startswith("UPS"):
+        return "automatic"
+    return None
+
+
+def lease_problem(assignment, work, tanks):
+    if tanks or work.apu_running is not None or work.apu_allowance_lbs is not None:
+        return "Review existing aircraft measurements before Lease completion."
+    if not work.physical_truck_id or work.physical_truck_id != assignment.assigned_truck_id:
+        return "Verify the physical truck before Lease completion."
+    if not work.physical_transfer_gallons or work.physical_transfer_gallons != assignment.transfer_fuel_gallons:
+        return "Save actual positive T/F gallons for this visit."
+    return ""
+
+
 def evidence(assignment, mission, work, tanks):
     def stamp(value):
         return value.isoformat() if value is not None else None
@@ -20,6 +48,8 @@ def evidence(assignment, mission, work, tanks):
         override_lbs=work.apu_override_allowance_lbs,source=work.apu_source_tank_code,
         transfer=assignment.transfer_fuel_gallons,version=int(work.fueler_submission_version or 0),
         tanks=sorted((t.tank_code,t.remaining_lbs,t.actual_lbs) for t in tanks))
+    if mode := lease_entry(assignment, mission, work):
+        data.update(lease_entry=mode, flight=mission.flight_number, physical_transfer=work.physical_transfer_gallons)
     return hashlib.sha256(json.dumps(data,sort_keys=True,default=str).encode()).hexdigest()
 
 
@@ -64,6 +94,8 @@ def state(assignment, mission, work, tanks, *, on_trusted):
         problem='Record physical TRUCK OFF first.'
     elif fuel.utc_naive(work.off_at_utc) <= fuel.utc_naive(work.manual_on_at_utc or work.confirmed_on_at_utc or work.on_at_utc):
         problem='REVIEW REQUIRED: TRUCK OFF must be after physical TRUCK ON.'
+    elif lease_entry(assignment, mission, work):
+        problem = lease_problem(assignment, work, tanks)
     elif mission.planned_fuel_load is None:
         problem='Required Fuel is missing.'
     elif not layout:

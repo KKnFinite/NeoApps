@@ -7,13 +7,15 @@ from urllib.parse import urlsplit
 
 from flask import abort, g, jsonify, make_response, render_template, request, url_for
 from flask_login import current_user, login_required
-from sqlalchemy import text
+from sqlalchemy import and_, text
+from sqlalchemy.orm import load_only
 
 from app.auth import bp
 from app.neoaccounts.accounts import _tabs
 from app.extensions import db
-from app.models import NeoScorpionVendorAccount, User
-from app.services.access_control import get_current_gateway, get_user_node_role, user_can_access_node
+from app.models import FuelDriverIdentity, FuelVendorMembership, NeoScorpionVendorAccount, User
+from app.services.access_control import get_current_gateway, get_user_node_role, node_preview_candidates, user_can_access_node
+from app.services.request_cache import request_cached
 from app.services.account_types import administrator
 from app.services.fuel_driver_accounts import identity_verified, require_supervisor, supervisor_gateway_context, supervisor_membership
 from app.services.permission_rules import permission_access, user_can
@@ -74,11 +76,28 @@ def supervisor_subjects(gateway):
 
 
 def _vendor_subjects(gateway, *, supervisor):
-    users = User.query.join(NeoScorpionVendorAccount, NeoScorpionVendorAccount.user_id == User.id).filter(
-        NeoScorpionVendorAccount.gateway_id == gateway.id, NeoScorpionVendorAccount.enabled.is_(True),
-        User.is_active.is_(True), User.email_verified_at.is_not(None),
-    ).order_by(User.last_name, User.first_name, User.id).all()
-    return [user for user in users if _eligible_vendor(gateway, user, supervisor)]
+    # The two selectors share one request-local directory. Opening a preview
+    # still checks the selected account again through _eligible_vendor.
+    def read():
+        rows = db.session.query(User, FuelDriverIdentity, FuelVendorMembership.is_supervisor).join(
+            NeoScorpionVendorAccount, NeoScorpionVendorAccount.user_id == User.id,
+        ).outerjoin(FuelDriverIdentity, FuelDriverIdentity.user_id == User.id).outerjoin(
+            FuelVendorMembership, and_(FuelVendorMembership.user_id == User.id,
+                                       FuelVendorMembership.ended_at.is_(None)),
+        ).filter(
+            NeoScorpionVendorAccount.gateway_id == gateway.id, NeoScorpionVendorAccount.enabled.is_(True),
+            User.is_active.is_(True), User.email_verified_at.is_not(None),
+        ).options(load_only(User.first_name, User.last_name, User.full_name, User.email,
+                            User.username, User.employee_id)).order_by(User.last_name, User.first_name, User.id)
+        groups = {False: [], True: []}
+        for user, identity, legacy in rows:
+            kind = identity.account_type if identity else None
+            is_supervisor = kind == 'vendor_supervisor' if kind else bool(legacy)
+            if not is_supervisor or (identity and identity_verified(user)):
+                groups[is_supervisor].append(user)
+        return groups
+
+    return request_cached('view_as.vendor_groups', gateway.id, read)[supervisor]
 
 
 def _fueler_access(gateway, user):
@@ -92,11 +111,7 @@ def _fueler_access(gateway, user):
 
 
 def fueler_subjects(gateway):
-    from app.models import GatewayMembership
-    users = User.query.join(GatewayMembership, GatewayMembership.user_id == User.id).filter(
-        GatewayMembership.gateway_id == gateway.id, GatewayMembership.is_active.is_(True),
-        GatewayMembership.status == 'approved', User.is_active.is_(True), User.email_verified_at.is_not(None),
-    ).order_by(User.last_name, User.first_name, User.id)
+    users = node_preview_candidates(gateway, 'scorpion')
     results = []
     for user in users:
         try:
@@ -163,15 +178,10 @@ def _can_view_load_planner(gateway, user):
 
 
 def planner_subjects(gateway):
-    from app.models import GatewayMembership
     from app.neonodes.neorain.services import linked_load_planner_account_ids
     from app.services.staffing_identity import ID
 
-    users = User.query.join(GatewayMembership, GatewayMembership.user_id == User.id).filter(
-        GatewayMembership.gateway_id == gateway.id, GatewayMembership.is_active.is_(True),
-        GatewayMembership.status == 'approved', User.is_active.is_(True), User.email_verified_at.is_not(None),
-        User.id.in_(linked_load_planner_account_ids()),
-    ).order_by(User.last_name, User.first_name, User.id)
+    users = node_preview_candidates(gateway, 'rain', linked_load_planner_account_ids())
     return [user for user in users if ID.fullmatch((user.employee_id or '').strip())
             and _can_view_load_planner(gateway, user)]
 

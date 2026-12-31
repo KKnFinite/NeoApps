@@ -7,7 +7,7 @@ from app.services.form_feedback import register_contextual_posts
 
 bp = Blueprint("auth", __name__)
 
-from app.auth import routes  # noqa: E402,F401
+from app.auth import admin_reauth, routes  # noqa: E402,F401
 # Preserve all existing endpoints and imports, including legacy extension hooks.
 from app.neoaccounts import accounts, staffing_ids, fuel_driver_accounts, scoped_access, view_as  # noqa: E402
 

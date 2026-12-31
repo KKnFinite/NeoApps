@@ -423,6 +423,9 @@
         if (!refreshController) {
             refreshController = window.NeoLiveUpdates.create({root,
                 intervalMs: config.refresh.live_screen_refresh_interval_ms,
+                // A freshly rendered door already has its authorized state and revision.
+                immediate: !currentRevision,
+                staggerOnThrottle: true,
                 statusElement: document.querySelector("[data-live-update-status]"),
                 poll: refreshState,
                 continuousWhileVisible: true,
@@ -490,7 +493,10 @@
         const pollUrl = new URL(stateUrl, window.location.origin);
         if (initialRefreshStatus?.snapshot_operation_id) pollUrl.searchParams.set("snapshot_operation", initialRefreshStatus.snapshot_operation_id);
         if (currentRevision) pollUrl.searchParams.set("revision", currentRevision);
-        const response = await (window.NeoLiveRevision?.fetch || fetch)(pollUrl, {signal: cycle?.signal, cache: "no-store", credentials: "same-origin"});
+        const options = {signal: cycle?.signal, cache: "no-store", credentials: "same-origin"};
+        const response = cycle && window.NeoLiveRevision?.pacedState
+            ? await window.NeoLiveRevision.pacedState(pollUrl, options, cycle.current)
+            : await (window.NeoLiveRevision?.fetch || fetch)(pollUrl, options);
         if (!response.ok) throw new Error("Door View refresh failed.");
         const payload = await response.json();
         if (cycle && !cycle.current()) return;

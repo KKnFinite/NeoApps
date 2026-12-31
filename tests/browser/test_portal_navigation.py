@@ -50,11 +50,33 @@ def portal_fixture():
 
 def login(page,origin,name):
     page.goto(origin+'/login')
+    logo = page.locator('.portal-login-page .pc-wordmark')
+    expect(logo).to_be_visible()
+    login_paths = logo.inner_html()
+    halo = page.locator('.portal-core .pc-halo')
+    expect(halo).to_have_css('animation-duration', '6s')
+    dots = page.locator('.portal-login-page .pc-current')
+    expect(dots).to_have_count(2)
+    for dot in (dots.first, dots.last):
+        expect(dot).to_have_css('display', 'inline')
+        expect(dot).to_have_css('animation-name', 'portal-flow')
+    page.locator('.portal-motion').click()
+    expect(halo).to_have_css('animation-play-state', 'paused')
+    for dot in (dots.first, dots.last):
+        expect(dot).to_have_css('animation-play-state', 'paused')
+    page.emulate_media(reduced_motion='reduce')
+    expect(halo).to_have_css('animation-name', 'none')
+    expect(dots.first).to_have_css('display', 'none')
+    expect(dots.last).to_have_css('display', 'none')
+    expect(page.locator('.portal-motion')).to_be_hidden()
+    page.emulate_media(reduced_motion='no-preference')
     page.get_by_label('Email',exact=True).fill(name+'@example.test')
     page.get_by_label('Password',exact=True).fill(PASSWORD)
     with page.expect_navigation(wait_until='domcontentloaded'):
         page.locator('form button[type=submit]').first.click()
     page.goto(origin+'/portal')
+    expect(page.locator('.portal-core .pc-wordmark')).to_have_count(1)
+    assert page.locator('.portal-core .pc-wordmark').inner_html() == login_paths
 
 
 def capture_baseline():
@@ -90,14 +112,24 @@ class PortalNavigationBrowserTest(TestCase):
                     for width, height in sizes:
                         with self.subTest(engine=engine, width=width):
                             page.set_viewport_size(dict(width=width, height=height))
-                            top, side, bottom = {390:(47,0,34), 844:(0,47,21)}.get(width, (0,0,0))
+                            top, side, bottom = {390:(47,0,34), 430:(59,0,34), 844:(0,47,21)}.get(width, (0,0,0))
                             page.evaluate("""([top,side,bottom]) => {
                                 const root = document.documentElement;
                                 for (const [k,v] of Object.entries({top,left:side,right:side,bottom}))
                                     root.style.setProperty('--neo-safe-'+k, v+'px');
                                 return document.fonts.ready;
                             }""", [top,side,bottom])
-                            page.locator('.portal-launcher-hero img').evaluate('img => img.decode()')
+                            expect(page.locator('.portal-core svg')).to_be_visible()
+                            expect(page.locator('.portal-core .pc-wordmark')).to_have_css('fill', 'rgb(255, 255, 255)')
+                            pause = header.locator('.portal-motion')
+                            pause.click()
+                            expect(pause).to_have_attribute('aria-pressed', 'true')
+                            expect(page.locator('.portal-launcher')).to_have_attribute('data-still', '')
+                            for layer in ('.pc-halo', '.pc-light', '.pc-current'):
+                                expect(page.locator(layer).first).to_have_css('animation-play-state', 'paused')
+                            pause.click()
+                            expect(page.locator('.pc-halo')).to_have_css('animation-play-state', 'running')
+                            expect(pause).to_have_attribute('aria-pressed', 'false')
                             page.screenshot(path=str(evidence/f'portal-{engine}-{width}.png'))
                             self.assertTrue(page.evaluate("""() => {
                                 const root = document.documentElement;
@@ -111,6 +143,8 @@ class PortalNavigationBrowserTest(TestCase):
                                 link = page.locator(f'[data-portal-app={code}]')
                                 expect(link).to_be_visible()
                                 self.assertTrue(link.evaluate('e => e.scrollWidth <= e.clientWidth'))
+                                self.assertTrue(link.locator('.portal-launch-copy').evaluate(
+                                    'e => e.scrollWidth <= e.clientWidth + 1'))
                                 box = link.bounding_box()
                                 self.assertGreaterEqual(box['x'], side)
                                 self.assertLessEqual(box['x']+box['width'], width-side)

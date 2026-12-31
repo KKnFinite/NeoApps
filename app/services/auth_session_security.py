@@ -1,5 +1,7 @@
 """Session-bound authorization state for sensitive account flows."""
 
+import hashlib
+import secrets
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -10,6 +12,26 @@ FORCED_PASSWORD_CHANGE_AUTHENTICATED_AT_SESSION_KEY = (
     "forced_password_change_authenticated_at"
 )
 FORCED_PASSWORD_CHANGE_SESSION_TTL_SECONDS = 15 * 60
+ADMIN_IDLE_SECONDS = 15 * 60
+
+
+def record_admin_activity(session_data):
+    # Server-issued, signed with this browser's login and session version.
+    session_data["_admin_activity"] = int(time.time())
+
+
+def admin_change_committed():
+    """Only called after the administrative transaction succeeds."""
+    from flask import session
+    record_admin_activity(session)
+
+
+def admin_seconds_left(session_data):
+    last = session_data.get("_admin_activity")
+    if type(last) is not int:
+        return 0
+    age = int(time.time()) - last
+    return ADMIN_IDLE_SECONDS - age if 0 <= age < ADMIN_IDLE_SECONDS else 0
 
 
 def user_session_version(user):
@@ -50,8 +72,28 @@ def password_session_allowed(user):
     return bool(user and user.is_active and not (user.mfa_required or user.mfa_enabled))
 
 
+def session_fingerprint(session_data):
+    """One browser login. Older signed sessions already have a per-login CSRF nonce."""
+    from app.services.csrf import CSRF_SESSION_NONCE_KEY
+    nonce = session_data.get("_login_nonce") or session_data.get(CSRF_SESSION_NONCE_KEY)
+    return hashlib.sha256(nonce.encode()).hexdigest() if nonce else None
+
+
+def record_browser_logout(user, session_data):
+    from app.extensions import db
+    from app.models import AccountSecurityEvent
+    fingerprint = session_fingerprint(session_data)
+    if fingerprint:
+        db.session.add(AccountSecurityEvent(
+            actor_user_id=user.id, subject_user_id=user.id, action="browser_logout",
+            details={"fingerprint": fingerprint},
+        ))
+
+
 def establish_authenticated_session(session_data, user, *, forced_password_change=False):
     """Record a fresh login and, when needed, its short-lived forced-change grant."""
+    session_data["_login_nonce"] = secrets.token_urlsafe(32)
+    record_admin_activity(session_data)
     session_data[AUTH_SESSION_VERSION_SESSION_KEY] = user_session_version(user)
     clear_forced_password_change_session(session_data)
     if forced_password_change:
@@ -84,6 +126,8 @@ def clear_forced_password_change_session(session_data):
 
 def clear_authenticated_session_security_state(session_data):
     """Discard all session data used to authenticate or bypass a password prompt."""
+    session_data.pop("_login_nonce", None)
+    session_data.pop("_admin_activity", None)
     session_data.pop(AUTH_SESSION_VERSION_SESSION_KEY, None)
     clear_forced_password_change_session(session_data)
 

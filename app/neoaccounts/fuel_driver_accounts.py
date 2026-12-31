@@ -3,6 +3,7 @@ from flask import abort, flash, g, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.services.auth_session_security import admin_change_committed
 from app.auth import bp
 from app.neoaccounts.accounts import _tabs
 from app.extensions import db
@@ -54,6 +55,7 @@ def fuel_driver_identity(user_id):
         verify_ups_id(user_id, request.form.get("review_token", ""), request.form.get("ups_id"),
             request.form.get("verification_reference"), request.form.get("staffing_person_id"))
         db.session.commit()
+        admin_change_committed()
     except (ValueError, SQLAlchemyError) as error:
         return _failure(error, target)
     flash("UPS ID verified and saved. Account identity and operational history were preserved.", "info")

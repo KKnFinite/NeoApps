@@ -61,6 +61,39 @@ class AccountsViewAsTest(TestCase):
         url = f'{VIEW_AS}/{key}' + (f'/live/{part}' if part else '')
         return self.client.get(url, query_string=subject)
 
+    def test_selector_queries_are_bounded_and_exclude_disabled_grants(self):
+        from app.models import GatewayMembership, GatewayNodeRole, NeoNode
+        from app.neoaccounts.view_as import fueler_subjects, driver_subjects, supervisor_subjects
+
+        gateway = self.fixture.gateway
+        def select_ids():
+            db.session.expire_all()
+            queries = []
+            def collect(*args):
+                queries.append(args[2])
+            with self.client.application.test_request_context(VIEW_AS):
+                event.listen(db.engine, 'before_cursor_execute', collect)
+                try:
+                    groups = tuple([user.id for user in selector(gateway)]
+                                   for selector in (fueler_subjects, driver_subjects, supervisor_subjects))
+                finally:
+                    event.remove(db.engine, 'before_cursor_execute', collect)
+            return groups, len(queries)
+
+        (_, drivers, supervisors), before = select_ids()
+        self.assertIn(self.driver.id, drivers)
+        self.assertIn(self.supervisor.id, supervisors)
+        extra = fixture_user('extra-preview', nodes={'scorpion': 'operator'})
+        member = GatewayMembership.query.filter_by(user_id=self.other_fueler.id, gateway_id=gateway.id).one()
+        GatewayNodeRole.query.filter_by(gateway_membership_id=member.id,
+            node_id=NeoNode.query.filter_by(code='scorpion').one().id).one().is_active = False
+        db.session.commit()
+        (fuelers, _, _), after = select_ids()
+        self.assertEqual(after, before)
+        self.assertIn(extra.id, fuelers)
+        self.assertNotIn(self.other_fueler.id, fuelers)
+        self.assertNotIn(self.driver.id, fuelers)
+
     def test_preview_contains_real_scoped_assignments_and_current_access_without_writes(self):
         statements = []
 

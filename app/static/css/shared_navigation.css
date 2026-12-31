@@ -1,4 +1,5 @@
 /* Shared navigation chrome. Screen contents and scope controls retain their own layouts. */
+.portal-topbar,
 .neo-header-controls,
 [data-operational-sidebar],
 .neo-drawer-links {

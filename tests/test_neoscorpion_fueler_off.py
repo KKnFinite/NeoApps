@@ -68,13 +68,22 @@ class NeoScorpionFuelerOffTest(unittest.TestCase):
         self.assertIsNone(work.physical_finalized_at_utc)
         self.assertIsNone(work.fueler_submitted_at_utc)
         self.assertFalse(work.tank_states)
-        with self.assertRaisesRegex(ValueError, "Aircraft tank configuration is unavailable"):
+        with self.assertRaisesRegex(ValueError, "actual positive T/F"):
             off_workflow.submit(self, assignment, self.user)
         db.session.rollback()
         self.assertEqual(NeoScorpionFuelingEvent.query.count(), 0)
         rev = off_workflow.revision(operation)
         self.assertEqual(self.client.post(url, **request).status_code, 200)
         self.assertEqual(off_workflow.revision(operation), rev)
+        fuel.save_fueler_entry(self.gateway, self.user, dict(assignment_id=assignment.id, transfer_fuel_gallons="200"))
+        db.session.commit()
+        off_workflow.submit(self, assignment, self.user)
+        result = fuel.complete_fueled_assignment(self.gateway, dispatcher, assignment.id)
+        db.session.commit()
+        self.assertEqual(result.fueling_event.transfer_fuel_gallons, 200)
+        self.assertEqual(stock.current_gallons, 800)
+        self.assertFalse(work.tank_states)
+        self.assertIsNone(result.fueling_event.neo_fuel_lbs)
 
     def setUp(self):
         TestConfig = type(

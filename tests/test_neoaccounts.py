@@ -42,7 +42,9 @@ class NeoAccountsTest(TestCase):
     def sign_in(self, user):
         with self.client.session_transaction() as session:
             session.clear()
-            session.update(_user_id=str(user.id), _fresh=True, auth_session_version=user.auth_session_version)
+            from app.services.auth_session_security import establish_authenticated_session
+            session.update(_user_id=str(user.id), _fresh=True)
+            establish_authenticated_session(session, user)
         g.pop("_login_user", None)
         clear_request_cache()
 

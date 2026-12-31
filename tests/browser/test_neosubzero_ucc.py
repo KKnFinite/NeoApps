@@ -167,6 +167,34 @@ class UccBrowserTest(unittest.TestCase):
                 finally:
                     browser.close()
 
+    def test_desktop_picker_search_and_undo_with_collapsed_weather(self):
+        for engine in (self.pw.chromium, self.pw.webkit):
+            with engine.launch() as browser:
+                page = browser.new_page(viewport={"width": 1366, "height": 768})
+                page.clock.install(time=self.sort_now)
+                self.login(page)
+                self.ready(page, "/neosubzero/ucc")
+                weather = page.locator("[data-ucc-weather-toggle]")
+                weather.click()
+                page.locator("[data-plan-search]").fill("Christopher")
+                expect(page.locator("[data-plan-matches]")).to_have_text("1")
+                select = page.locator('[data-ucc-editor="Echo-4"] [name=truck_number]')
+                select.click()
+                search = page.locator(".ucc-picker input")
+                expect(search).to_be_focused()
+                search.fill("831")
+                with page.expect_response(lambda r: r.request.method == "POST") as saved:
+                    search.press("Enter")
+                self.assertEqual(saved.value.status, 200)
+                expect(select).to_have_value("UCC-831")
+                expect(select).to_be_enabled()
+                with page.expect_response(lambda r: r.request.method == "POST") as restored:
+                    page.locator("[data-plan-undo]").click()
+                self.assertEqual(restored.value.status, 200)
+                expect(select).to_have_value("")
+                expect(weather).to_have_attribute("aria-expanded", "false")
+                expect(page.locator("[data-plan-search]")).to_have_value("Christopher")
+
     def test_mobile_staffing_autosave_persists_without_a_caption(self):
         with self.pw.webkit.launch() as browser:
             page = browser.new_page(**self.pw.devices["iPhone 13"], service_workers="block")
@@ -197,6 +225,7 @@ class UccBrowserTest(unittest.TestCase):
             page.clock.install(time=self.sort_now)
             self.login(page)
             self.ready(page, "/neosubzero/ucc")
+            page.locator("[data-plan-air]").click()
             alpha = page.locator('[data-ucc-ramp="Alpha"]')
             aircraft = f'[data-ucc-aircraft="{mission_id}"]'
             expect(alpha.locator("[data-ucc-deice-pad] " + aircraft)).to_be_visible()
@@ -284,7 +313,9 @@ class UccBrowserTest(unittest.TestCase):
             page.on("pageerror", lambda error: errors.append(str(error)))
             self.login(page)
             self.ready(page, "/neosubzero/ucc")
-            for width, height in ((1920,1080), (1366,900), (1024,768), (820,1180), (390,844), (375,812)):
+            expect(page.locator("[data-ucc-deice-pad]").first).to_be_hidden()
+            page.locator("[data-plan-air]").click()
+            for width, height in ((1920,1080), (1536,864), (1366,768), (1024,768), (820,1180), (390,844), (375,812)):
                 page.set_viewport_size({"width":width,"height":height})
                 expect(page.locator('[data-ucc-ramp="Alpha"]')).to_be_visible()
                 geometry = page.evaluate("""() => ({width:innerWidth, overflow:document.documentElement.scrollWidth-innerWidth, ramps:[...document.querySelectorAll('[data-ucc-ramp]')].slice(0,5).map(el=>({name:el.dataset.uccRamp,x:el.getBoundingClientRect().x,y:el.getBoundingClientRect().y,width:el.getBoundingClientRect().width})), fields:[...document.querySelectorAll('.ucc-team[open] input:not([type=hidden]), .ucc-team[open] select')].map(el=>{const r=el.getBoundingClientRect(); return {left:r.left,right:r.right};})})""")
@@ -304,15 +335,18 @@ class UccBrowserTest(unittest.TestCase):
                     for ramp in page.locator('[data-ucc-ramp]').all()[:5]:
                         one, two, four, three, pad, parking = [ramp.locator(selector).bounding_box() for selector in (
                             '.position-1', '.position-2', '.position-4', '.position-3', '[data-ucc-deice-pad]', '.ucc-parking-grid')]
-                        self.assertLessEqual(one['x'] + one['width'], pad['x'])
-                        self.assertLessEqual(pad['x'] + pad['width'], four['x'])
+                        illustration = ramp.locator(".ucc-plan-plane").bounding_box()
+                        self.assertLessEqual(one['x'] + one['width'], four['x'])
+                        self.assertLessEqual(one['y'] + one['height'], illustration['y'])
+                        self.assertLessEqual(illustration['y'] + illustration['height'], two['y'])
+                        self.assertLessEqual(two['y'] + two['height'], pad['y'])
                         self.assertAlmostEqual(one['y'], four['y'], delta=1)
                         self.assertAlmostEqual(two['y'], three['y'], delta=1)
                         self.assertLess(two['y'], parking['y'])
                     if width in (1366, 1920):
                         picker = page.locator(".ucc-team-controls:popover-open")
                         left = page.locator('[data-ucc-editor="Alpha-1"]')
-                        button = left.locator('[data-ucc-crew-edit="driver"]')
+                        button = left.locator('[data-plan-move]')
                         expect(left.locator('[data-ucc-crew-line="driver"] .ucc-crew-value')).to_have_text('C. Longname-Deicer-0')
                         expect(left.locator('[data-ucc-crew-line="driver"]')).not_to_contain_text('Christopher')
                         right = page.locator('[data-ucc-editor="Echo-4"]')
@@ -338,7 +372,7 @@ class UccBrowserTest(unittest.TestCase):
                 if width == 1920:
                     page.screenshot(path=str(self.evidence / f"ucc-management-{engine}-1920x1080.png"))
             page.set_viewport_size({"width":1440,"height":1000})
-            expect(page.locator('[data-ucc-weather-toggle]')).to_have_count(0)
+            expect(page.locator('[data-ucc-weather-toggle]')).to_have_attribute("aria-expanded", "true")
             current_weather = page.locator('#ucc-weather-current')
             upcoming = page.locator('#ucc-weather-upcoming')
             expect(current_weather).to_be_visible()
@@ -350,9 +384,8 @@ class UccBrowserTest(unittest.TestCase):
             slot = page.locator('[data-ucc-editor="Alpha-2"]')
             for role, value in (('truck', '12'), ('driver', str(self.people[2])), ('flyer', str(self.people[1]))):
                 control = slot.locator(f'[data-ucc-crew-form="{role}"] select')
-                pencil = slot.locator(f'[data-ucc-crew-edit="{role}"]')
                 expect(control).to_be_visible()
-                expect(pencil).to_be_hidden()
+                expect(slot.locator(f'[data-ucc-crew-edit="{role}"]')).to_be_hidden()
                 version = control.locator('xpath=ancestor::form').locator('[name="expected_version"]')
                 before_save = version.input_value()
                 with page.expect_response(lambda r: r.request.method == 'POST') as saved:
@@ -361,8 +394,6 @@ class UccBrowserTest(unittest.TestCase):
                 expect(slot.locator('[data-ucc-management-save]')).to_be_hidden()
                 expect(version).not_to_have_value(before_save)
                 expect(control).to_have_value(value)
-                expect(control).to_be_hidden()
-                pencil.click()
                 expect(control).to_be_visible()
                 assigned_version = version.input_value()
                 with page.expect_response(lambda r: r.request.method == 'POST') as cleared:
@@ -371,6 +402,7 @@ class UccBrowserTest(unittest.TestCase):
                 expect(version).not_to_have_value(assigned_version)
                 expect(control).to_have_value('')
             self.ready(page, "/neosubzero/ucc")
+            page.locator("[data-plan-air]").click()
             plane = page.locator('[data-ucc-parking="C09"] .ucc-plane')
             plane.scroll_into_view_if_needed()
             plane.click()

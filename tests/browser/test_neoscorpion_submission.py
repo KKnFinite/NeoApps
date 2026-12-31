@@ -43,14 +43,21 @@ class SubmissionBrowserTest(unittest.TestCase):
                     finally:browser.close()
         finally:F.tearDownClass()
 
+    def test_chromium_webkit_lease_recordkeeping(self):
+        self._handoff(lease=True)
+
     def test_chromium_webkit_preparation_off_handoff_and_correction(self):
+        self._handoff(lease=False)
+
+    def _handoff(self, *, lease):
         from zoneinfo import ZoneInfo
         from tests.test_neorain_sort_refresh import configure_sort_window
         F=fixtures.MobileDrawerBrowserTest;F.setUpClass();F.app.config['LIVE_SCREEN_REFRESH_INTERVAL_MS']=1000
         try:
             with F.app.app_context():
                 gateway=ensure_default_gateway_and_nodes();u=User.query.filter_by(username='drawer-admin').one()
-                op=SortDateOperation(generated_by_user_id=u.id,gateway_id=gateway.id,gateway_code=gateway.code,sort_date=date.today(),sort_name='night',window_minutes=60)
+                # Keep the simulated night behind the real CSRF token expiry.
+                op=SortDateOperation(generated_by_user_id=u.id,gateway_id=gateway.id,gateway_code=gateway.code,sort_date=date.today()-timedelta(days=1),sort_name='night',window_minutes=60)
                 _, opening = configure_sort_window(gateway, op.sort_date)
                 inside = opening.replace(tzinfo=ZoneInfo('America/Chicago')) + timedelta(minutes=15)
                 F.app.config['CURRENT_GATEWAY_LOCAL_DATETIME_OVERRIDE'] = inside
@@ -60,6 +67,11 @@ class SubmissionBrowserTest(unittest.TestCase):
                 for index in range(2):
                     truck=NeoScorpionFuelTruck(gateway_id=gateway.id,truck_number=str(50+index),capacity_gallons=20000)
                     m=SortDateMission(sort_date_operation_id=oid,sort_date=op.sort_date,gateway_code=gateway.code,sort_name='night',mission_type='departure',mission_source='manual',flight_number=f'UPS{801+index}',origin=gateway.code,destination='SDF',assigned_tail_number=f'N49{index+1}UP',planned_datetime_utc=datetime.utcnow()+timedelta(hours=2),timezone='America/Chicago',planned_fuel_load=25000)
+                    if lease:
+                        m.flight_number = f'GXA067{4+index}'
+                        m.planned_fuel_load = None
+                        if index:
+                            m.assigned_tail_number = 'N989CM'
                     db.session.add_all([truck,m]);db.session.flush()
                     db.session.add(NeoScorpionSortTruck(sort_date_operation_id=oid,fuel_truck_id=truck.id,status='available',starting_gallons=10000,current_gallons=10000))
                     a=NeoScorpionFuelAssignment(sort_date_operation_id=oid,sort_date_mission_id=m.id,assigned_fueler_user_id=u.id,assigned_truck_id=truck.id,confirmed_tail_number=m.assigned_tail_number)
@@ -77,6 +89,37 @@ class SubmissionBrowserTest(unittest.TestCase):
                         if card.count()==0:card=page.locator('[data-fuel-data-card]').filter(has=page.locator(f'input[name="assignment_id"][value="{aid}"]')).first
                         off=card.locator('.neoscorpion-fueler-off-form button');submit=card.locator('[data-fueler-submit-form] button')
                         expect(off).to_be_visible();expect(off).to_be_disabled();expect(submit).to_be_disabled()
+                        if lease:
+                            if engine == F.pw.webkit:
+                                page.set_viewport_size({'width':390,'height':844})
+                            expect(card.locator('[name="apu_running"],[data-fuel-reading]')).to_have_count(0)
+                            expect(submit).to_have_text('Complete Mission')
+                            card.locator('[data-truck-on-form] button').click()
+                            expect(off).to_be_enabled()
+                            off.click()
+                            expect(card.locator('.scorpion-fueler-finish')).to_contain_text('TRUCK OFF')
+                            page.reload()
+                            gallons=card.locator('[name="transfer_fuel_gallons"]')
+                            gallons.fill('630')
+                            wait_for_fuel_saved(card)
+                            expect(submit).to_be_enabled()
+                            submit.click()
+                            expect(card.locator('[data-fueler-submission-status]')).to_contain_text('READY FOR DISPATCHER COMPLETE')
+                            # Mobile Dispatch is read-only. Verify from the desktop console.
+                            page.set_viewport_size({'width':1440,'height':900})
+                            F().ready(page,'/neoscorpion/fuel-dispatch')
+                            row=page.locator(f'[data-dispatch-mission-id="{mid}"]')
+                            row.locator('button[formaction$="/fuel-dispatch/complete"]').first.click(timeout=10000)
+                            expect(row).to_have_class(__import__('re').compile('is-complete'),timeout=10000)
+                            with F.app.app_context():
+                                event=NeoScorpionFuelingEvent.query.filter_by(fuel_assignment_id=aid).one()
+                                self.assertEqual(event.transfer_fuel_gallons,630)
+                                self.assertIsNone(event.neo_fuel_lbs)
+                            continue
+                        if engine == F.pw.chromium:
+                            card.get_by_role('button',name='Use Lease entry').click()
+                            expect(card.locator('[name="apu_running"]')).to_have_count(0)
+                            card.get_by_role('button',name='Use standard entry').click()
                         card.locator('[name="apu_running"]').select_option('no')
                         for code in ('left','ctr','right'):card.locator(f'[name="remaining_{code}"]').fill('0' if code=='ctr' else '6')
                         wait_for_fuel_saved(card)

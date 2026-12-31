@@ -10,6 +10,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from sqlalchemy import select, union_all
 
 from app.extensions import db
+from app.services.neoscorpion_density import density_evidence, density_label, with_density
 from app.models import (NeoScorpionDirectEntry, NeoScorpionFuelAssignment,
     NeoScorpionFuelWorkState, NeoScorpionFuelingEvent, NeoScorpionFuelAuditEntry,
     NeoScorpionFuelCycleHistory, NeoScorpionPendingUplift, SortDateMission)
@@ -69,12 +70,14 @@ def _locked_scope(gateway, mission_id):
     if not operation:
         raise DirectEntryConflict('No current sort is available. Draft retained.')
     operation, state = lock_nightly_asset_scope_for_mutation(operation)
-    mission = SortDateMission.query.filter_by(id=mission_id, sort_date_operation_id=operation.id,
+    query = SortDateMission.query.filter_by(id=mission_id, sort_date_operation_id=operation.id,
         mission_type='departure', master_retirement=None).options(fuel.mission_aircraft_state_option()
-        ).populate_existing().with_for_update(of=SortDateMission).first()
-    if not mission:
+        )
+    row = with_density(query, gateway.id).populate_existing().with_for_update(of=SortDateMission).first()
+    if not row:
         raise DirectEntryConflict('Mission is not in the current gateway/sort. Draft retained.')
-    return operation, state, mission
+    mission, settings_id, density = row
+    return operation, state, mission, density_evidence(settings_id, density)
 
 
 def _has_history(assignment):
@@ -158,7 +161,7 @@ def complete_entry(gateway, user, mission_id, form, *, now_utc=None):
         expected = serializer().loads(form.get('direct_entry_token', ''), max_age=12*60*60)
     except BadSignature as exc:
         raise DirectEntryConflict('Entry expired or invalid. Draft retained; reopen current mission to review.') from exc
-    operation, state, mission = _locked_scope(gateway, mission_id)
+    operation, state, mission, density_snapshot = _locked_scope(gateway, mission_id)
     if expected.get('actor') != user.id or expected.get('mission_id') != mission.id:
         raise DirectEntryConflict('This entry belongs to another user or mission.')
     # Fingerprint the submitted facts, not a recalculated APU clock, so an
@@ -179,6 +182,7 @@ def complete_entry(gateway, user, mission_id, form, *, now_utc=None):
     if reason:
         raise DirectEntryConflict(reason+' Draft retained.')
     snapshot = parse_entry(gateway, operation, mission, form, now)
+    snapshot.update(density_snapshot)
     record = NeoScorpionDirectEntry(gateway_id=gateway.id, sort_date_operation_id=operation.id,
         sort_date_mission_id=mission.id, tail_number=expected['tail'], aircraft_type=expected['aircraft_type'],
         request_key=expected['request_key'], request_fingerprint=fingerprint, completed_by_user_id=user.id,
@@ -202,6 +206,7 @@ def _published_neo(snapshot):
 def project(row, snapshot):
     """Use the same server math and tank presentation as the operational card."""
     from app.services import neoscorpion as fuel
+    row['density_label'] = density_label(snapshot)
     layout = snapshot['tank_layout']
     tanks = {code:SimpleNamespace(tank_code=code, **values) for code,values in snapshot.get('tanks', {}).items()}
     running, allowance = snapshot.get('apu_running'), snapshot.get('apu_allowance_lbs')

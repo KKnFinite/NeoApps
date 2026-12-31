@@ -187,6 +187,7 @@
 
         if (!refreshController) {
             refreshController = window.NeoLiveUpdates.create({
+                staggerOnThrottle: true,
                 intervalMs: {{ state.refresh.live_screen_refresh_interval_ms }},
                 continuousWhileVisible: true,
                 immediate: false,

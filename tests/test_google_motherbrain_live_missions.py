@@ -316,6 +316,30 @@ class GoogleMotherBrainLiveMissionTest(unittest.TestCase):
         self.assertEqual(result["results"][1]["mission_id"], original["mission_id"])
         self.assertFalse(result["results"][1]["created"])
 
+    def test_matched_repeat_does_not_fetch_unchanged_crews(self):
+        inbound = self._inbound(4, "947", "N457UP")
+        outbound = self._outbound(5, "948", "N457UP")
+        self._apply_arrivals(inbound)
+        self._apply_departures(outbound)
+        db.session.commit()
+        db.session.expunge_all()
+        self.operation = SortDateOperation.query.one()
+        reads = []
+
+        def capture(conn, cursor, statement, *args):
+            if "sort_date_crew_assignments" in statement.lower() or (
+                "master_template" in statement.lower() and "where sort_date_missions.id =" in statement.lower()
+            ):
+                reads.append(statement)
+
+        event.listen(db.engine, "before_cursor_execute", capture)
+        try:
+            self.assertEqual(self._apply_arrivals(inbound)["applied_count"], 1)
+            self.assertEqual(self._apply_departures(outbound)["applied_count"], 1)
+        finally:
+            event.remove(db.engine, "before_cursor_execute", capture)
+        self.assertEqual(len(reads), 0)
+
     def test_matched_repeat_import_does_not_hydrate_opposite_missions(self):
         inbound = self._inbound(4, "947", "N457UP")
         self.assertEqual(self._apply_arrivals(inbound)["applied_count"], 1)
@@ -1536,8 +1560,10 @@ class GoogleMotherBrainLiveMissionTest(unittest.TestCase):
     def test_row_database_error_is_not_exposed_in_results(self):
         error = IntegrityError("SECRET_SQL", {"private": "PRIVATE_PARAMETER"}, Exception("PRIVATE_CONSTRAINT"))
         with patch("app.services.google_motherbrain_live_missions._apply_live_row", side_effect=error), \
-             self.assertLogs(self.app.logger, level="ERROR"):
+             self.assertLogs(self.app.logger, level="ERROR") as logs:
             result = self._apply_arrivals(self._inbound(15, "947", "N457UP"))
+        for marker in ("flight=", "sheet=", "row=", "SECRET_SQL", "PRIVATE_PARAMETER", "PRIVATE_CONSTRAINT"):
+            self.assertNotIn(marker, str(logs.output))
         self.assertIn("Unable to apply live mission", str(result))
         for marker in ("SECRET_SQL", "PRIVATE_PARAMETER", "PRIVATE_CONSTRAINT"):
             self.assertNotIn(marker, str(result))

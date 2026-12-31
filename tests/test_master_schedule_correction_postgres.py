@@ -209,6 +209,14 @@ class MasterCorrectionTest(TestCase):
         self.assertIn("superseded", result["reason"])
         self.assertEqual(SortDateMission.query.filter_by(sort_date_operation_id=operation.id).count(), 1)
 
+    def test_equivalent_google_number_keeps_worked_arrival(self):
+        operation, master, placeholder, actual, link, delay = self._arrival_correction_fixture()
+        actual.flight_number = link.last_flight_number = "UPS673"
+        db.session.commit()
+        unused = placeholder.id
+        self.assertEqual(self._correct_arrival(master).status_code, 302)
+        self._assert_retained_arrival(operation, master, unused, actual, link, delay)
+
     def test_adopts_manually_edited_arrival_when_unused_placeholder_remains(self):
         operation, master, placeholder, actual, link, delay = self._arrival_correction_fixture()
         unused_id = placeholder.id

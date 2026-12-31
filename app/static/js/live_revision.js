@@ -24,7 +24,12 @@
         if (!data || typeof data.key !== 'string' || data.key.length > 1000) return;
         const entry = entryFor(data.key);
         if (data.type === 'request') {
-            if (entry.until > Date.now()) send({type: 'cooldown', key: data.key, until: entry.until});
+            // A newly opened tab missed the original 429. Reply to the
+            // existing hint request with the route deadline, across Sort keys.
+            if (typeof data.route === 'string' && data.route.startsWith('cooldown:') && data.route.length <= 1000) {
+                const until = entries.get(data.route)?.until;
+                if (until > Date.now()) send({type: 'cooldown', key: data.route, until});
+            }
             if (entry.value && Date.now() - entry.at < 60000) send({type: 'revision', key: data.key, at: entry.at, value: entry.value});
         } else if (data.type === 'cooldown' && Number.isFinite(data.until)) {
             entry.until = Math.max(entry.until, data.until);
@@ -63,7 +68,11 @@
         else signal?.addEventListener("abort", stop, {once: true});
     });
     const throttled = until => Object.assign(new Error('Live refresh cooling down; retrying automatically.'), {retryAt: until, status: 429});
-    const cooldownKey = target => `cooldown:${target.origin}${target.pathname}`;
+    // Match the server's separate EBM/WBM screen keys. Revisions never change a limit.
+    const stateKey = target => target.pathname === '/neosektor/ballmat/state'
+        ? target.pathname + (target.searchParams.get('side')?.trim().toLowerCase() === 'west' ? ':west' : ':east')
+        : target.pathname;
+    const cooldownKey = target => `cooldown:${target.origin}${stateKey(target)}`;
     const verifyScope = response => {
         if (response.redirected) {
             response.body?.cancel().catch(() => {});
@@ -86,7 +95,9 @@
         const entry = entryFor(key);
         if (entry.until > Date.now()) throw throttled(entry.until);
         if (options.signal?.aborted) throw new DOMException("Automatic request paused", "AbortError");
+        const started = Date.now();
         const response = await fetch(url, options);
+        if (response.ok && !response.redirected) entry.acceptedAt = started;
         if (owner && (response.redirected || [401, 403].includes(response.status))) denied.add(owner);
         if (options.signal?.aborted) throw new DOMException("Obsolete read", "AbortError");
         if (response.status === 429) {
@@ -107,6 +118,17 @@
         };
         assertOpen();
         const target = new URL(url, window.location.href);
+        // A wake invalidates the old fingerprint. Keep the fresh request, but
+        // wait out the screen's admission floor after our own successful GET.
+        if (!manual && target.origin === window.location.origin &&
+                ['/neoscorpion/fuel-dispatch/revision', '/neoscorpion/fuel-assignments/revision'].includes(target.pathname)) {
+            const previous = entries.get(cooldownKey(target))?.acceptedAt;
+            const elapsed = Date.now() - previous;
+            if (previous <= resumedAt && elapsed >= 0 && elapsed < 5000) {
+                await delay(5100 - elapsed, options.signal);
+                assertOpen();
+            }
+        }
         if (!channel || target.origin !== window.location.origin) {
             const abort = linked(options?.signal);
             const timer = window.setTimeout(() => abort.abort(), 10000);
@@ -121,7 +143,7 @@
         const entry = entryFor(key);
         const maxAge = Math.min(freshResume ? 4900 : 60000, Math.max(0, Number(intervalMs) - 100));
         freshResume = false;
-        send({type: 'request', key});
+        send({type: 'request', key, route: cooldownKey(target)});
         const read = async () => {
             assertOpen();  // A cross-tab lock can be acquired after the closing boundary.
             const started = Date.now();
@@ -173,7 +195,7 @@
         // No lock API: correctness takes precedence over request deduplication.
         return read();
     };
-    // Driver displays need their own authorized state response. Coordinate the
+    // Each display needs its own authorized state response. Coordinate the
     // request start times only; the storage slot contains no operational data.
     const pacedState = async (url, options, eligible) => {
         const requireVisibleSort = () => {
@@ -182,7 +204,7 @@
         requireVisibleSort();
         const target = new URL(url, window.location.href);
         if (scope && target.origin === window.location.origin && navigator.locks?.request) {
-            const key = 'neo-state-slot:' + target.pathname;
+            const key = 'neo-state-slot:' + stateKey(target);
             const abort = linked(options?.signal);
             const timeout = window.setTimeout(() => abort.abort(), 30000);
             try {
@@ -190,7 +212,10 @@
                     let previous;
                     try { previous = JSON.parse(window.localStorage.getItem(key)); } catch (_) { return; }
                     const elapsed = Date.now() - previous?.at;
-                    if (previous?.scope === scope && elapsed >= 0 && elapsed < 5100) {
+                    // Preserve Driver Routing's existing jitter margin. Other screens
+                    // only defer a read that falls inside the five-second limit.
+                    const floor = target.pathname === '/neosektor/driver-routing/state' ? 5100 : 5000;
+                    if (previous?.scope === scope && elapsed >= 0 && elapsed < floor) {
                         await delay(5100 - elapsed, options?.signal);
                     }
                     requireVisibleSort();

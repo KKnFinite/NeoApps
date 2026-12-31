@@ -79,7 +79,8 @@ class OperationsTest(unittest.TestCase):
         self.f._login(self.client, actor)
         self.assertEqual(self.post(board='outbound', action='initial_contact').status_code, 200)
         event = NeoSubZeroDepartureDeiceEvent.query.one()
-        for action in ('undo_clear', 'radio_complete', 'reset'):
+        self.assertEqual(self.post(board='outbound', action='save_treatment', confirm_pad='stale').status_code, 403)
+        for action in ('undo_clear', 'radio_complete', 'reset', 'add_deice'):
             for board in ('outbound', 'coordinator'):
                 response = self.post(board=board, action=action, expected_version=entity_version(event))
                 self.assertEqual(response.status_code, 403)
