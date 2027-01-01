@@ -1,5 +1,7 @@
 # NeoGateway / NeoApps
 
+See the [NeoApps task register](docs/task-register.md) for open work, release evidence, owner holds and the historical branch summary.
+
 NeoGateway is the public platform brand. NeoApps is the technical Flask framework powering the operational tools. RFD is the current default Rockford Air Hub gateway workspace, and NeoMotherBrain is the operations core module inside that workspace.
 
 ## Access Model
@@ -96,33 +98,21 @@ loads, polling, or refreshes. The standalone sheet has no cell for
 NeoGateway-only Discharge events or the custom down-timer value, so the bridge
 does not alter that sheet layout.
 
-## Production Bootstrap
+## Production releases
 
-PostgreSQL web-worker construction is database-free. All production schema
-compatibility and seed work runs through `python scripts/bootstrap_database.py`,
-never through startup ensures or first-request migrations. `/healthz` is DB-free
-process liveness, not a database readiness check. `init_db.py` is SQLite-only.
-
-Database bootstrap is an idempotent manual/deployment step, not a web-worker or
-Render Free Build Command step. Paid Render services can use the Pre-Deploy
-Command; Render Free schema changes require the one-time command documented in
-[`docs/deployment/render.md`](docs/deployment/render.md). Set these environment
-variables for the bootstrap command:
-
-```text
-BOOTSTRAP_ADMIN_USERNAME
-BOOTSTRAP_ADMIN_EMAIL
-BOOTSTRAP_ADMIN_PASSWORD
-```
-
-The bootstrap creates tables, ensures the RFD gateway and active NeoNodes exist, marks the bootstrap admin email verified, grants approved RFD access, and grants Grandmaster node access. Running it more than once updates missing required seed data without creating duplicates. The bootstrap admin password is only applied when the bootstrap admin user is created for the first time. Later runs preserve the existing password while repairing missing gateway access or node roles.
+Follow the [protected release procedure](docs/deployment/render.md). The main
+push workflow verifies the exact commit and records a database release receipt,
+including for documentation changes. Render verifies the receipt with the
+restricted runtime login before serving the release. Keep migration credentials
+in the protected workflow. The web process performs no bootstrap.
+The database-free `/healthz` endpoint checks process liveness. Use `init_db.py`
+only for local SQLite.
 
 ## Local Development
 
 Run these commands from the project folder:
 
 ```powershell
-cd C:\DevProj\NeoApps
 .\.venv\Scripts\python.exe scripts\seed_dev_user.py
 .\.venv\Scripts\python.exe run.py
 ```
@@ -171,14 +161,10 @@ http://127.0.0.1:5000/admin/users
 
 ## Local Dev Login
 
-The local development seed script creates or updates a Grandmaster account:
-
-```text
-Username: Kessler
-Password: LocalDevPassphrase2026!
-```
-
-To use a different local password, set `NEOAPPS_DEV_GRANDMASTER_PASSWORD` before running the seed script. Passwords must meet the NeoApps 12-128 character policy.
+Set `NEOAPPS_DEV_GRANDMASTER_USERNAME` and `NEOAPPS_DEV_GRANDMASTER_PASSWORD`
+privately before seeding the local SQLite database. Use a unique development
+password that meets the 12–128 character policy. Confirm the target is local
+before running the seed script.
 
 ## Codex Result Summary Format
 

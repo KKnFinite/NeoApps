@@ -1,5 +1,10 @@
 # Ermac pilot readiness, December 3
 
+> **Historical only.** The [December 17 decision](https://github.com/KKnFinite/NeoApps/issues/87)
+> cancelled Data Delivery and superseded all pilot approvals. Use canonical direct reads.
+> Follow the [current release procedure](deployment/render.md) for ordinary releases.
+> Any future pilot requires a new plan and measured net savings.
+
 The final recommendation is **GO for separately authorized staged Ermac commissioning**. The [writer and cutoff release decision](neoermac-writer-contract-87.md) records the all-screen results, single-host requirements and immediate rollback. Production remains on canonical direct reads. The remaining sections retain the earlier trial evidence.
 
 The historical results below use production main `2dde1a52d6dd68d31836f0dea7a829561686b707` as the canonical control and describe the draft before the revised policy.

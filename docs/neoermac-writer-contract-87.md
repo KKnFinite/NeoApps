@@ -1,5 +1,10 @@
 # Ermac writer coordination and deadline ownership
 
+> **Historical only.** The [December 17 decision](https://github.com/KKnFinite/NeoApps/issues/87)
+> cancelled Data Delivery and superseded all pilot approvals. Use canonical direct reads.
+> Follow the [current release procedure](deployment/render.md) for ordinary releases.
+> Any future pilot requires a new plan and measured net savings.
+
 **Recommendation on main `39ee3316` — GO for a staged NeoErmac pilot on the existing single instance, subject to separate owner authorization.** Production continues on canonical direct reads. This decision covers Upcoming Pulls, Building Lineup, View Outbound and Door View.
 
 ### Physical close and operational continuity
